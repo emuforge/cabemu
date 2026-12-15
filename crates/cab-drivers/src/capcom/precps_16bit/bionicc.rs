@@ -97,7 +97,7 @@ struct BioniccState {
     mcu_p3: u8,
     mcu_int0: bool,
     mcu_int1: bool,
-    mcu_dma_triggered: bool,
+    m68k_halted: bool,
 
     // Interrupt latches for 68000 (IRQ2 = VBlank, IRQ4 = scanline 128).
     irq2: bool,
@@ -131,7 +131,7 @@ impl BioniccState {
         self.mcu_p3 = 0xFF;
         self.mcu_int0 = false;
         self.mcu_int1 = false;
-        self.mcu_dma_triggered = false;
+        self.m68k_halted = false;
         self.irq2 = false;
         self.irq4 = false;
     }
@@ -286,7 +286,7 @@ impl BioniccState {
             }
             0xE801A..=0xE801B => {
                 self.mcu_int0 = true;
-                self.mcu_dma_triggered = true;
+                self.m68k_halted = true;
             }
             0xEC000..=0xEFFFF => {
                 let idx = ((a & 0x0FFF) / 2) as usize;
@@ -610,6 +610,16 @@ impl Mcs51Bus for BioniccMcuBus<'_> {
     fn read_port(&mut self, port: u8, latch: u8, _at: u64) -> u8 {
         match port {
             1 => self.0.audiocpu_to_mcu & latch,
+            3 => {
+                let mut v = latch;
+                if self.0.mcu_int0 {
+                    v &= !0x04;
+                }
+                if self.0.mcu_int1 {
+                    v &= !0x08;
+                }
+                v
+            }
             _ => latch,
         }
     }
@@ -621,6 +631,7 @@ impl Mcs51Bus for BioniccMcuBus<'_> {
                 let prev = self.0.mcu_p3;
                 if (prev & 0x01) != 0 && (value & 0x01) == 0 {
                     self.0.mcu_int0 = false;
+                    self.0.m68k_halted = false;
                 }
                 if (prev & 0x10) != 0 && (value & 0x10) == 0 {
                     self.0.mcu_int1 = false;
@@ -754,7 +765,7 @@ impl BioniccBoard {
             mcu_p3: 0xFF,
             mcu_int0: false,
             mcu_int1: false,
-            mcu_dma_triggered: false,
+            m68k_halted: false,
             irq2: false,
             irq4: false,
             input: FrameInput::default(),
@@ -778,18 +789,43 @@ impl BioniccBoard {
         Ok(board)
     }
 
-    fn service_mcu_dma(&mut self) {
-        if !self.state.mcu_dma_triggered {
-            return;
-        }
-        self.state.mcu_dma_triggered = false;
-        let mut bus = BioniccMcuBus(&mut self.state);
-        // Step the i8751 until it services INT0 and releases 68000 HALT via falling edge of P3.0.
-        for _ in 0..40_000 {
-            if !bus.0.mcu_int0 {
-                break;
+    fn step_slice(&mut self, slice_pixels: u64) {
+        self.master_pixels += slice_pixels;
+        let m68k_until = self.target_m68k(self.master_pixels);
+        let z80_until = Self::target_z80(self.master_pixels);
+        let mcu_until = Self::target_mcu(self.master_pixels);
+
+        // Run the 68000 up to m68k_until unless halted by an active i8751 DMA handshake.
+        if self.state.m68k_halted {
+            self.m68k.set_cycles(m68k_until);
+        } else {
+            while self.m68k.cycles() < m68k_until {
+                {
+                    let mut bus = BioniccM68kBus(&mut self.state);
+                    self.m68k.step(&mut bus);
+                }
+                if self.state.z80_nmi_pending {
+                    self.state.z80_nmi_pending = false;
+                    self.z80.nmi();
+                }
+                if self.state.m68k_halted {
+                    // Align MCU to current wall time and halt 68000 for the rest of this slice.
+                    self.m68k.set_cycles(m68k_until);
+                    break;
+                }
             }
-            self.mcu.step(&mut bus);
+        }
+
+        // Advance i8751 protection MCU concurrently at its 6 MHz clock (500 kHz M-cycles).
+        if self.mcu.cycles() < mcu_until {
+            let mut mcu_bus = BioniccMcuBus(&mut self.state);
+            self.mcu.run(&mut mcu_bus, mcu_until);
+        }
+
+        // Advance Z80 audio CPU.
+        {
+            let mut z80_bus = BioniccZ80Bus(&mut self.state);
+            self.z80.run(&mut z80_bus, z80_until);
         }
     }
 
@@ -840,36 +876,12 @@ impl ArcadeDriver for BioniccBoard {
                 self.m68k.invalidate_irq_cache();
             }
 
-            self.master_pixels += PIXELS_PER_LINE;
-            let m68k_until = self.target_m68k(self.master_pixels);
-            let z80_until = Self::target_z80(self.master_pixels);
-            let mcu_until = Self::target_mcu(self.master_pixels);
-
-            // Step 68000 in slices, immediately servicing synchronous i8751 DMA triggers and Z80 NMIs.
-            while self.m68k.cycles() < m68k_until {
-                {
-                    let mut bus = BioniccM68kBus(&mut self.state);
-                    self.m68k.step(&mut bus);
-                }
-                if self.state.mcu_dma_triggered {
-                    self.service_mcu_dma();
-                }
-                if self.state.z80_nmi_pending {
-                    self.state.z80_nmi_pending = false;
-                    self.z80.nmi();
-                }
-            }
-
-            // Advance MCU free-running loop (boot init + idle polling).
-            if self.mcu.cycles() < mcu_until {
-                let mut mcu_bus = BioniccMcuBus(&mut self.state);
-                self.mcu.run(&mut mcu_bus, mcu_until);
-            }
-
-            // Advance Z80 audio CPU.
-            {
-                let mut z80_bus = BioniccZ80Bus(&mut self.state);
-                self.z80.run(&mut z80_bus, z80_until);
+            // Step 68000, i8751 MCU, and Z80 in tight 96-pixel (16 us) interleaved slices
+            // so the i8751 services INT0 DMA and returns via RETI cleanly while 68000 is halted.
+            const SLICES_PER_LINE: u64 = 4;
+            const SLICE_PIXELS: u64 = PIXELS_PER_LINE / SLICES_PER_LINE;
+            for _ in 0..SLICES_PER_LINE {
+                self.step_slice(SLICE_PIXELS);
             }
         }
 
@@ -897,13 +909,8 @@ impl ArcadeDriver for BioniccBoard {
             let mut bus = BioniccM68kBus(&mut self.state);
             self.m68k.reset(&mut bus);
         }
-        self.z80.reset();
-        self.mcu.reset();
-        // Let the i8751 run its post-reset initialization loop so INT0 is enabled before the first 68k DMA.
-        {
-            let mut mcu_bus = BioniccMcuBus(&mut self.state);
-            self.mcu.run(&mut mcu_bus, 2_000);
-        }
+        self.z80 = Z80Cpu::new();
+        self.mcu = Mcs51Cpu::new(Mcs51Model::I8751);
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();
         self.frame_count = 0;
@@ -960,10 +967,244 @@ impl ArcadeDriver for BioniccBoard {
             self.state.mcu_p3.state(io);
             self.state.mcu_int0.state(io);
             self.state.mcu_int1.state(io);
-            self.state.mcu_dma_triggered.state(io);
+            self.state.m68k_halted.state(io);
             self.state.irq2.state(io);
             self.state.irq4.state(io);
             self.mixer.state(io);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cab_rom::{Orientation, RomRegionDesc, ScreenSpec};
+
+    static TEST_BIONICC_DESC: RomSetDesc = RomSetDesc {
+        shortname: "bionicc_test",
+        parent: None,
+        bios: None,
+        description: "Synthetic Bionic Commando Test Board",
+        year: "1987",
+        manufacturer: "Capcom",
+        driver_id: DRIVER_ID,
+        screen: ScreenSpec {
+            width: SCREEN_W,
+            height: SCREEN_H,
+            refresh_hz: 60.096,
+            orientation: Orientation::Horizontal,
+        },
+        players: 2,
+        buttons: 2,
+        uses_pointer: false,
+        uses_analog: false,
+        regions: &[] as &[RomRegionDesc],
+    };
+
+    fn make_synthetic_board(
+        main_rom: Vec<u8>,
+        audio_rom: Vec<u8>,
+        mcu_rom: Vec<u8>,
+    ) -> BioniccBoard {
+        let state = BioniccState {
+            main_rom,
+            audio_rom,
+            mcu_rom,
+            tx_tiles: Vec::new(),
+            tx_count: 0,
+            bg_tiles: Vec::new(),
+            bg_count: 0,
+            fg_tiles: Vec::new(),
+            fg_count: 0,
+            spr_tiles: Vec::new(),
+            spr_count: 0,
+            wram: vec![0; 0x4000],
+            obj_bank: vec![0; 0x800],
+            buffered_spr: vec![0; 0x280],
+            tx_ram: vec![0; 0x800],
+            fg_ram: vec![0; 0x2000],
+            bg_ram: vec![0; 0x2000],
+            pal_raw: vec![0; 1024],
+            palette: vec![[0, 0, 0, 0xFF]; 1024],
+            scroll: [0; 4],
+            flip_screen: false,
+            z80_ram: vec![0; 0x800],
+            ym2151: Ym2151::new(),
+            ym_cycle: 0,
+            ym_buf: Vec::with_capacity(1024),
+            render_audio_now: true,
+            z80_nmi_pending: false,
+            audiocpu_to_mcu: 0,
+            mcu_to_audiocpu: 0,
+            mcu_p1: 0,
+            mcu_p3: 0xFF,
+            mcu_int0: false,
+            mcu_int1: false,
+            m68k_halted: false,
+            irq2: false,
+            irq4: false,
+            input: FrameInput::default(),
+            cfg: DriverConfig::default(),
+        };
+        let mut board = BioniccBoard {
+            desc: &TEST_BIONICC_DESC,
+            m68k: M68kCpu::new(),
+            z80: Z80Cpu::new(),
+            mcu: Mcs51Cpu::new(Mcs51Model::I8751),
+            state,
+            fb: Framebuffer::new(SCREEN_W, SCREEN_H),
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            frame_count: 0,
+            master_pixels: 0,
+            audio_sample_rem: 0,
+            cpu_speed_percent: 100,
+        };
+        board.reset();
+        board
+    }
+
+    #[test]
+    fn mcu_consecutive_dma_handshakes_z80_nmi_ym2151_and_reset() {
+        // 68000 program: wait for i8751 init, trigger two consecutive DMA handshakes (0xE801A),
+        // then pulse Z80 NMI (0xE4002) and halt in a loop.
+        let mut main_rom = vec![0u8; 0x40000];
+        let emit_be32 = |buf: &mut [u8], addr: usize, val: u32| {
+            buf[addr..addr + 4].copy_from_slice(&val.to_be_bytes());
+        };
+        let emit_be16 = |buf: &mut [u8], addr: usize, val: u16| {
+            buf[addr..addr + 2].copy_from_slice(&val.to_be_bytes());
+        };
+        emit_be32(&mut main_rom, 0x0000, 0x000F_FF00);
+        emit_be32(&mut main_rom, 0x0004, 0x0000_0100);
+        let mut pc = 0x0100usize;
+        // Delay loop so i8751 enables INT0 before first DMA.
+        emit_be16(&mut main_rom, pc, 0x303C); // MOVE.W #$0100, D0
+        pc += 2;
+        emit_be16(&mut main_rom, pc, 0x0100);
+        pc += 2;
+        emit_be16(&mut main_rom, pc, 0x51C8); // DBRA D0, -2
+        pc += 2;
+        emit_be16(&mut main_rom, pc, 0xFFFE);
+        pc += 2;
+        // Two back-to-back DMA triggers (regression check: MCU must finish SETB P3.0/CLR IE0/RETI).
+        for _ in 0..2 {
+            emit_be16(&mut main_rom, pc, 0x33FC); // MOVE.W #$0000, $000E801A.L
+            pc += 2;
+            emit_be16(&mut main_rom, pc, 0x0000);
+            pc += 2;
+            emit_be32(&mut main_rom, pc, 0x000E_801A);
+            pc += 4;
+            // Short gap (still well within a scanline) before next DMA.
+            emit_be16(&mut main_rom, pc, 0x303C); // MOVE.W #$0020, D0
+            pc += 2;
+            emit_be16(&mut main_rom, pc, 0x0020);
+            pc += 2;
+            emit_be16(&mut main_rom, pc, 0x51C8); // DBRA D0, -2
+            pc += 2;
+            emit_be16(&mut main_rom, pc, 0xFFFE);
+            pc += 2;
+        }
+        // Pulse Z80 NMI via 0xE4002.
+        emit_be16(&mut main_rom, pc, 0x13FC); // MOVE.B #$00, $000E4002.L
+        pc += 2;
+        emit_be16(&mut main_rom, pc, 0x0000);
+        pc += 2;
+        emit_be32(&mut main_rom, pc, 0x000E_4002);
+        pc += 4;
+        emit_be16(&mut main_rom, pc, 0x60FE); // BRA.S $
+
+        // i8751 program matching real firmware INT0 ISR tail (CLR P3.0 -> SETB P3.0 -> CLR IE0 -> SETB EA -> RETI).
+        let mut mcu_rom = vec![0u8; 0x1000];
+        mcu_rom[0x0000..0x0003].copy_from_slice(&[0x02, 0x01, 0x00]); // LJMP 0x0100
+        mcu_rom[0x0003..0x0006].copy_from_slice(&[0x02, 0x02, 0x00]); // LJMP 0x0200 (INT0)
+        mcu_rom[0x0100..0x010B].copy_from_slice(&[
+            0x75, 0x30, 0x00, // MOV 0x30, #0
+            0x75, 0x88, 0x05, // MOV TCON, #0x05 (IT0=1, IT1=1)
+            0x75, 0xA8, 0x85, // MOV IE, #0x85 (EA|EX1|EX0)
+            0x80, 0xFE, // SJMP $
+        ]);
+        let mcu_isr: &[u8] = &[
+            0xC2, 0xAF, // CLR EA
+            0xC2, 0xB5, // CLR P3.5 (DMA on)
+            0x05, 0x30, // INC 0x30
+            0xE5, 0x30, // MOV A, 0x30
+            0x90, 0x07, 0x00, // MOV DPTR, #0x0700 (-> m68k 0xFFE01 = wram[0x3E01])
+            0xF0, // MOVX @DPTR, A
+            0xF5, 0x90, // MOV P1, A
+            0xC2, 0xB6, // CLR P3.6 (latch mcu_to_audiocpu)
+            0xD2, 0xB6, // SETB P3.6
+            0xD2, 0xB5, // SETB P3.5 (DMA off)
+            0xC2, 0xB0, // CLR P3.0 (ack INT0 & resume 68000)
+            0xD2, 0xB0, // SETB P3.0
+            0xC2, 0x89, // CLR IE0
+            0xD2, 0xAF, // SETB EA
+            0x32, // RETI
+        ];
+        mcu_rom[0x0200..0x0200 + mcu_isr.len()].copy_from_slice(mcu_isr);
+
+        // Z80 program: on NMI, copy 0xA000 (mcu_to_audiocpu) to 0xC000 and key-on YM2151 ch0.
+        let mut audio_rom = vec![0u8; 0x8000];
+        audio_rom[0x0000..0x0005].copy_from_slice(&[0x31, 0xF0, 0xC7, 0x18, 0xFE]);
+        let mut zpc = 0x0066usize;
+        let nmi_head = [
+            0x3A, 0x00, 0xA0, // LD A, (0xA000)
+            0x32, 0x00, 0xC0, // LD (0xC000), A
+        ];
+        audio_rom[zpc..zpc + nmi_head.len()].copy_from_slice(&nmi_head);
+        zpc += nmi_head.len();
+        let ym_seq: [(u8, u8); 9] = [
+            (0x20, 0xC7),
+            (0x28, 0x4A),
+            (0x40, 0x01),
+            (0x60, 0x00),
+            (0x80, 0x1F),
+            (0xA0, 0x00),
+            (0xC0, 0x00),
+            (0xE0, 0x0F),
+            (0x08, 0x08),
+        ];
+        for (reg, val) in ym_seq {
+            let chunk = [0x3E, reg, 0x32, 0x00, 0x80, 0x3E, val, 0x32, 0x01, 0x80];
+            audio_rom[zpc..zpc + chunk.len()].copy_from_slice(&chunk);
+            zpc += chunk.len();
+        }
+        audio_rom[zpc..zpc + 2].copy_from_slice(&[0xED, 0x45]); // RETN
+
+        let mut board = make_synthetic_board(main_rom, audio_rom, mcu_rom);
+        let input = FrameInput::default();
+        board.step_frame(&input, false, true);
+        board.step_frame(&input, false, true);
+
+        // Both consecutive MCU DMAs must have completed without deadlocking INT0.
+        assert!(!board.state.m68k_halted);
+        assert!(!board.state.mcu_int0);
+        assert_eq!(board.state.wram[0x3E01], 2);
+        assert_eq!(board.state.mcu_to_audiocpu, 2);
+        assert_eq!(board.state.z80_ram[0], 2);
+        let peak = board.audio_samples().iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        assert!(peak > 0, "expected active YM2151 audio after MCU -> Z80 NMI handshake");
+
+        // Verify reset() cleanly zeroes all three CPU cycle counters and reproduces identical state.
+        let audio_run1 = board.audio_samples().to_vec();
+        board.reset();
+        assert_eq!((board.z80.cycles(), board.mcu.cycles()), (0, 0));
+        assert!(board.m68k.cycles() <= 200);
+        board.step_frame(&input, false, true);
+        board.step_frame(&input, false, true);
+        assert_eq!(board.state.wram[0x3E01], 2);
+        assert_eq!(board.audio_samples(), audio_run1.as_slice());
+
+        // Verify savestate round-trip determinism.
+        let mut save_io = StateIo::save();
+        board.state(&mut save_io);
+        let snap = save_io.into_bytes();
+        board.step_frame(&input, false, true);
+        let next_audio = board.audio_samples().to_vec();
+
+        let mut load_io = StateIo::load(snap);
+        board.state(&mut load_io);
+        assert!(load_io.failed().is_none());
+        board.step_frame(&input, false, true);
+        assert_eq!(board.audio_samples(), next_audio.as_slice());
     }
 }
