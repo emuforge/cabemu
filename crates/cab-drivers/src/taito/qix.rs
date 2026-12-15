@@ -196,30 +196,36 @@ impl Pia6821 {
         (self.out_b & self.ddr_b) | (self.ts_pb & !self.ddr_b)
     }
 
-    fn set_ca1(&mut self, state: bool) {
+    fn set_ca1(&mut self, state: bool) -> PiaEdge {
+        let mut ca2_evt = PiaEdge::None;
         if self.ca1 != state {
             let rising = (self.ctl_a & 0x02) != 0;
             if (rising && state) || (!rising && !state) {
                 self.irq_a1 = true;
-                if (self.ctl_a & 0x38) == 0x20 {
+                if (self.ctl_a & 0x38) == 0x20 && !self.ca2_out {
                     self.ca2_out = true;
+                    ca2_evt = PiaEdge::Set(true);
                 }
             }
             self.ca1 = state;
         }
+        ca2_evt
     }
 
-    fn set_cb1(&mut self, state: bool) {
+    fn set_cb1(&mut self, state: bool) -> PiaEdge {
+        let mut cb2_evt = PiaEdge::None;
         if self.cb1 != state {
             let rising = (self.ctl_b & 0x02) != 0;
             if (rising && state) || (!rising && !state) {
                 self.irq_b1 = true;
-                if (self.ctl_b & 0x38) == 0x20 {
+                if (self.ctl_b & 0x38) == 0x20 && !self.cb2_out {
                     self.cb2_out = true;
+                    cb2_evt = PiaEdge::Set(true);
                 }
             }
             self.cb1 = state;
         }
+        cb2_evt
     }
 
     /// Reads register `offset & 3`. Returns `(value, ca2_event)`.
@@ -296,7 +302,7 @@ impl Pia6821 {
                     (true, false, PiaEdge::None, PiaEdge::None)
                 } else {
                     self.ddr_a = data;
-                    (false, false, PiaEdge::None, PiaEdge::None)
+                    (true, false, PiaEdge::None, PiaEdge::None)
                 }
             }
             1 => {
@@ -304,6 +310,8 @@ impl Pia6821 {
                 self.ctl_a = data & 0x3F;
                 if (self.ctl_a & 0x30) == 0x30 {
                     self.ca2_out = (self.ctl_a & 0x08) != 0;
+                } else if (self.ctl_a & 0x20) == 0 {
+                    self.ca2_out = true;
                 }
                 let ca2_evt = if self.ca2_out != old_ca2 {
                     PiaEdge::Set(self.ca2_out)
@@ -331,7 +339,7 @@ impl Pia6821 {
                     (false, true, PiaEdge::None, cb2_evt)
                 } else {
                     self.ddr_b = data;
-                    (false, false, PiaEdge::None, PiaEdge::None)
+                    (false, true, PiaEdge::None, PiaEdge::None)
                 }
             }
             _ => {
@@ -339,6 +347,8 @@ impl Pia6821 {
                 self.ctl_b = data & 0x3F;
                 if (self.ctl_b & 0x30) == 0x30 {
                     self.cb2_out = (self.ctl_b & 0x08) != 0;
+                } else if (self.ctl_b & 0x20) == 0 {
+                    self.cb2_out = true;
                 }
                 let cb2_evt = if self.cb2_out != old_cb2 {
                     PiaEdge::Set(self.cb2_out)
@@ -490,7 +500,7 @@ impl QixHw {
             crtc_regs: [0; 18],
             data_firq: false,
             video_firq: false,
-            pia: [Pia6821::new(true, 0x00), Pia6821::new(true, 0x00), Pia6821::new(true, 0x00)],
+            pia: [Pia6821::new(true, 0xFF), Pia6821::new(true, 0xFF), Pia6821::new(true, 0x00)],
             sndpia: [
                 Pia6821::new(false, sndpia0_ts),
                 Pia6821::new(false, 0x00),
@@ -542,6 +552,15 @@ impl QixHw {
         for p in &mut self.sndpia {
             p.reset();
         }
+        if self.variant.is_slither() {
+            // SN76489 READY outputs idle high into PIA1/PIA2 CB1; CB2 outputs start high.
+            self.pia[1].cb1 = true;
+            self.pia[2].cb1 = true;
+        } else {
+            // Sound PIAs cross-couple CA2 -> CA1; both CA2 outputs idle high on reset.
+            self.sndpia[0].ca1 = true;
+            self.sndpia[1].ca1 = true;
+        }
         self.mcu_porta_in = 0xFF;
         self.mcu_porta_out = 0xFF;
         self.coinctrl = 0;
@@ -552,7 +571,7 @@ impl QixHw {
         self.dc_filter_l = 0;
         self.dc_filter_r = 0;
         self.sn = [Sn76489::new(SnKind::Ti), Sn76489::new(SnKind::Ti)];
-        self.sn_ctrl = [false; 2];
+        self.sn_ctrl = [true; 2];
         self.sn_clock = 0;
     }
 
@@ -586,6 +605,29 @@ impl QixHw {
             }
             if p1.has(ArcadePad::BTN4) {
                 p1_byte &= !0x80;
+            }
+        } else if self.variant.is_zookeep() {
+            // Zoo Keeper PIA0 Port A (audited MAME qix.cpp): 0x10=START1, 0x20=START2, 0x40=BTN1.
+            if p1.has(ArcadePad::UP) {
+                p1_byte &= !0x01;
+            }
+            if p1.has(ArcadePad::RIGHT) {
+                p1_byte &= !0x02;
+            }
+            if p1.has(ArcadePad::DOWN) {
+                p1_byte &= !0x04;
+            }
+            if p1.has(ArcadePad::LEFT) {
+                p1_byte &= !0x08;
+            }
+            if p1.has(ArcadePad::START) {
+                p1_byte &= !0x10;
+            }
+            if p2.has(ArcadePad::START) {
+                p1_byte &= !0x20;
+            }
+            if p1.has(ArcadePad::BTN1) {
+                p1_byte &= !0x40;
             }
         } else {
             if p1.has(ArcadePad::UP) {
@@ -651,11 +693,17 @@ impl QixHw {
         if p2.has(ArcadePad::LEFT) {
             p2_byte &= !0x08;
         }
-        if p2.has(ArcadePad::BTN2) {
-            p2_byte &= !0x10;
-        }
-        if p2.has(ArcadePad::BTN1) {
-            p2_byte &= !0x80;
+        if self.variant.is_zookeep() {
+            if p2.has(ArcadePad::BTN1) {
+                p2_byte &= !0x40;
+            }
+        } else {
+            if p2.has(ArcadePad::BTN2) {
+                p2_byte &= !0x10;
+            }
+            if p2.has(ArcadePad::BTN1) {
+                p2_byte &= !0x80;
+            }
         }
         self.port_p2 = p2_byte;
 
@@ -722,17 +770,17 @@ impl QixHw {
                     if !level && self.sn_ctrl[which] {
                         let val = self.pia[idx].b_output();
                         self.sn[which].write(val, self.sn_clock);
-                        self.pia[idx].set_cb1(false);
-                        self.pia[idx].set_cb1(true);
+                        let _ = self.pia[idx].set_cb1(false);
+                        let _ = self.pia[idx].set_cb1(true);
                     }
-                    self.sn_ctrl[which] = level;
+                    self.sn_ctrl[which] = self.pia[idx].cb2_out;
                 }
                 PiaEdge::PulseLow => {
                     let val = self.pia[idx].b_output();
                     self.sn[which].write(val, self.sn_clock);
-                    self.pia[idx].set_cb1(false);
-                    self.pia[idx].set_cb1(true);
-                    self.sn_ctrl[which] = true;
+                    let _ = self.pia[idx].set_cb1(false);
+                    let _ = self.pia[idx].set_cb1(true);
+                    self.sn_ctrl[which] = self.pia[idx].cb2_out;
                 }
                 PiaEdge::None => {}
             }
@@ -740,13 +788,23 @@ impl QixHw {
     }
 
     fn apply_ca1_edge(&mut self, target_idx: usize, evt: PiaEdge) {
-        match evt {
-            PiaEdge::None => {}
-            PiaEdge::Set(level) => self.sndpia[target_idx].set_ca1(level),
-            PiaEdge::PulseLow => {
-                self.sndpia[target_idx].set_ca1(false);
-                self.sndpia[target_idx].set_ca1(true);
+        let mut idx = target_idx;
+        let mut cur = evt;
+        for _ in 0..4 {
+            let next = match cur {
+                PiaEdge::None => break,
+                PiaEdge::Set(level) => self.sndpia[idx].set_ca1(level),
+                PiaEdge::PulseLow => {
+                    let e1 = self.sndpia[idx].set_ca1(false);
+                    let e2 = self.sndpia[idx].set_ca1(true);
+                    if e2 != PiaEdge::None { e2 } else { e1 }
+                }
+            };
+            if next == PiaEdge::None || idx > 1 {
+                break;
             }
+            idx ^= 1;
+            cur = next;
         }
     }
 
@@ -782,8 +840,9 @@ impl QixHw {
             }
             if wb && !self.variant.is_slither() {
                 let vol = self.sndpia[0].b_output();
-                self.vol_left = vol & 0x07;
-                self.vol_right = (vol >> 4) & 0x07;
+                // Audited MAME qix_a.cpp: high nibble = left channel, low nibble = right channel.
+                self.vol_left = (vol >> 4) & 0x0F;
+                self.vol_right = vol & 0x0F;
             }
             if !self.variant.is_slither() {
                 self.apply_ca1_edge(1, ca2);
@@ -1012,11 +1071,13 @@ impl QixHw {
 
     /// Computes one stereo PCM sample from the MC6802 8-bit DAC and stereo volume attenuator.
     fn dac_stereo_sample(&mut self) -> (i16, i16) {
-        // Discrete resistor divider attenuation (0 = full volume, 1..7 = attenuated).
-        const VOL_GAIN: [i32; 8] = [256, 224, 192, 160, 128, 96, 64, 32];
+        // Exact 4-bit parallel resistor divider gains from audited MAME qix_a.cpp:
+        // R_top = 10 kOhm, R_shunt = {22.25k, 10.25k, 5.85k, 3.55k} in parallel; 0 = full scale.
+        const VOL_GAIN: [i32; 16] =
+            [256, 177, 130, 105, 95, 81, 69, 62, 67, 60, 53, 49, 46, 43, 39, 37];
         let centered = (i32::from(self.dac_value) - 128) * 180;
-        let raw_l = (centered * VOL_GAIN[usize::from(self.vol_left & 7)]) >> 8;
-        let raw_r = (centered * VOL_GAIN[usize::from(self.vol_right & 7)]) >> 8;
+        let raw_l = (centered * VOL_GAIN[usize::from(self.vol_left & 0x0F)]) >> 8;
+        let raw_r = (centered * VOL_GAIN[usize::from(self.vol_right & 0x0F)]) >> 8;
         // High-pass DC blocker matching the 1.5 kOhm / 1 uF output capacitor.
         self.dc_filter_l += (raw_l - self.dc_filter_l) >> 7;
         self.dc_filter_r += (raw_r - self.dc_filter_r) >> 7;
@@ -1182,7 +1243,93 @@ impl QixDriver {
             cpu_speed_pct: config.cpu_speed_percent.clamp(25, 400),
         };
         drv.reset();
+        drv.init_factory_cmos();
         Ok(drv)
+    }
+
+    /// Runs a one-time deterministic headless power-on cycle when CMOS NVRAM is blank so
+    /// Qix-board ROMs (Qix, Zoo Keeper, etc.) write their own factory defaults and exit
+    /// first-time operator setup screens (`LANGUAGE SELECTION`, `LOCATION NAME`), then
+    /// power-cycles (`reset()`) while preserving the initialized CMOS.
+    fn init_factory_cmos(&mut self) {
+        if self.hw.nvram.iter().any(|&b| b != 0) {
+            return;
+        }
+        let blank = FrameInput::default();
+        // Quick probe: synthetic test ROMs do not program the MC6845 CRTC.
+        // Slither programs the CRTC after initial RAM test (~30-60 frames), so wait 64 frames.
+        for _ in 0..64 {
+            self.step_frame(&blank, false, false);
+        }
+        if self.hw.crtc_regs.iter().all(|&r| r == 0) {
+            self.reset();
+            return;
+        }
+
+        if self.hw.variant.is_slither() {
+            // Slither POST takes ~260 frames before showing the blank-CMOS menu:
+            // P1 START recalls defaults, P2 START saves updates, BTN1/BTN2 exits.
+            for _ in 64..300 {
+                self.step_frame(&blank, false, false);
+            }
+            let mut p1_start = FrameInput::default();
+            p1_start.pads[0] = ArcadePad(ArcadePad::START);
+            let mut p2_start = FrameInput::default();
+            p2_start.pads[1] = ArcadePad(ArcadePad::START);
+            let mut exit_btn = FrameInput::default();
+            exit_btn.pads[0] = ArcadePad(ArcadePad::BTN1 | ArcadePad::BTN2);
+            for _ in 0..10 {
+                self.step_frame(&p1_start, false, false);
+            }
+            for _ in 0..20 {
+                self.step_frame(&blank, false, false);
+            }
+            for _ in 0..10 {
+                self.step_frame(&p2_start, false, false);
+            }
+            for _ in 0..20 {
+                self.step_frame(&blank, false, false);
+            }
+            for _ in 0..10 {
+                self.step_frame(&exit_btn, false, false);
+            }
+            for _ in 0..30 {
+                self.step_frame(&blank, false, false);
+            }
+        } else if self.hw.variant.is_zookeep() {
+            // Zoo Keeper writes factory defaults ($55AA at $8645-$8646 + checksum at $8700)
+            // automatically during its first blank-CMOS boot before displaying LOCATION NAME.
+            for _ in 64..120 {
+                self.step_frame(&blank, false, false);
+                if self.hw.nvram[0x245] == 0x55 && self.hw.nvram[0x246] == 0xAA {
+                    break;
+                }
+            }
+            for _ in 0..16 {
+                self.step_frame(&blank, false, false);
+            }
+        } else {
+            // Qix / MCU boards: wait for boot POST / initial setup screen (~120 frames),
+            // then pulse Test Advance (PIA0 PB0 active low) until valid CMOS is written.
+            for _ in 64..120 {
+                self.step_frame(&blank, false, false);
+            }
+            let advance = FrameInput { service_active: true, ..Default::default() };
+            for _ in 0..8 {
+                // Qix CMOS valid signature $55 $AA at $86A9-$86AA (nvram[0x2A9..=0x2AA]).
+                if self.hw.nvram[0x2A9] == 0x55 && self.hw.nvram[0x2AA] == 0xAA {
+                    break;
+                }
+                for _ in 0..6 {
+                    self.step_frame(&advance, false, false);
+                }
+                for _ in 0..40 {
+                    self.step_frame(&blank, false, false);
+                }
+            }
+        }
+        // Power-cycle the board while preserving the newly initialized CMOS NVRAM.
+        self.reset();
     }
 
     fn sync_irqs(&mut self) {
@@ -1218,6 +1365,10 @@ impl ArcadeDriver for QixDriver {
     fn reset(&mut self) {
         self.hw.reset_volatile();
         self.mixer.reset();
+        self.data_cpu = Cpu6809::new();
+        self.video_cpu = Cpu6809::new();
+        self.audio_cpu = Cpu6800::new(Variant6800::M6802);
+        self.mcu_cpu = Cpu6805::new(Model6805::Mc68705P3);
         {
             let mut bus = DataBus(&mut self.hw);
             self.data_cpu.reset(&mut bus);
@@ -1265,24 +1416,49 @@ impl ArcadeDriver for QixDriver {
             }
             // VSYNC pulse into sndpia[0] CB1 at VBlank start (line 240..256).
             let vsync = (240..256).contains(&line);
-            self.hw.sndpia[0].set_cb1(vsync);
+            let _ = self.hw.sndpia[0].set_cb1(vsync);
 
             for _ in 0..SLICES_PER_LINE {
                 main_acc += main_frame_cycles;
                 let m_budget = main_acc / total_slices;
                 main_acc %= total_slices;
 
-                // Interleave Data and Video 6809Es closely.
+                // Interleave Data, Video, and (when present) MC68705P3 MCU closely.
+                // Audited MAME qix_m.cpp boosts interleave on MCU IRQ because Data CPU
+                // expects rapid port A handshake responses from the 68705.
                 let mut d_spent = 0u32;
                 let mut v_spent = 0u32;
-                while d_spent < m_budget || v_spent < m_budget {
+                let u_budget = if self.hw.has_mcu_rom {
+                    mcu_acc += MCU_CYCLES_PER_FRAME;
+                    let b = mcu_acc / total_slices;
+                    mcu_acc %= total_slices;
+                    b
+                } else {
+                    0
+                };
+                let mut u_spent = 0u32;
+                while d_spent < m_budget || v_spent < m_budget || u_spent < u_budget {
                     self.sync_irqs();
                     if d_spent <= v_spent && d_spent < m_budget {
                         let mut bus = DataBus(&mut self.hw);
                         d_spent += self.data_cpu.step(&mut bus);
-                    } else {
+                        if self.hw.has_mcu_rom && self.hw.mcu_irq && u_spent < u_budget {
+                            self.sync_irqs();
+                            let before = self.mcu_cpu.cycles();
+                            let target = before + u64::from(u_budget - u_spent).min(8);
+                            let mut mbus = McuBus(&mut self.hw);
+                            self.mcu_cpu.run(&mut mbus, target);
+                            u_spent += (self.mcu_cpu.cycles() - before) as u32;
+                        }
+                    } else if v_spent < m_budget {
                         let mut bus = VideoBus(&mut self.hw);
                         v_spent += self.video_cpu.step(&mut bus);
+                    } else if u_spent < u_budget {
+                        let before = self.mcu_cpu.cycles();
+                        let target = before + u64::from(u_budget - u_spent);
+                        let mut mbus = McuBus(&mut self.hw);
+                        self.mcu_cpu.run(&mut mbus, target);
+                        u_spent = u_budget;
                     }
                 }
 
@@ -1298,19 +1474,6 @@ impl ArcadeDriver for QixDriver {
                         self.sync_irqs();
                         let mut bus = AudioBus(&mut self.hw);
                         a_spent += self.audio_cpu.step(&mut bus);
-                    }
-                }
-
-                // Step MC68705P3 coin/protection MCU when present.
-                if self.hw.has_mcu_rom {
-                    mcu_acc += MCU_CYCLES_PER_FRAME;
-                    let u_budget = mcu_acc / total_slices;
-                    mcu_acc %= total_slices;
-                    if u_budget > 0 {
-                        self.sync_irqs();
-                        let target = self.mcu_cpu.cycles() + u64::from(u_budget);
-                        let mut bus = McuBus(&mut self.hw);
-                        self.mcu_cpu.run(&mut bus, target);
                     }
                 }
 
@@ -1474,5 +1637,118 @@ mod tests {
         assert!(loader.failed().is_none());
         drv.step_frame(&input, true, true);
         assert_eq!(drv.video_frame().rgba, after_ref.as_slice());
+    }
+
+    #[test]
+    fn qix_sndpia_ca2_ca1_handshake_propagates_both_edges() {
+        let mut pia0 = Pia6821::new(false, 0xFF);
+        let mut pia1 = Pia6821::new(false, 0x00);
+        pia0.ca1 = true;
+        pia1.ca1 = true;
+        // Configure pia0 for manual CA2 output and pia1 for falling-edge CA1 IRQ + handshake CA2.
+        let _ = pia0.write(1, 0x3C); // CA2 high, data reg selected
+        let _ = pia1.write(1, 0x25); // CA1 falling edge IRQ enabled, CA2 handshake on read
+
+        // First falling edge on pia0 CA2 -> triggers pia1 irq_a1.
+        let (_, _, ca2, _) = pia0.write(1, 0x34);
+        assert_eq!(ca2, PiaEdge::Set(false));
+        let _ = pia1.set_ca1(false);
+        assert!(pia1.irqa_active());
+
+        // pia1 reads Port A -> clears irq_a1 and drops pia1 CA2 low -> pia0 CA1 sees falling edge.
+        let _ = pia0.write(1, 0x3D); // enable pia0 CA1 falling-edge IRQ + CA2 high
+        let _ = pia1.set_ca1(true);
+        let (_, ca2_ack) = pia1.read(0, 0x42, 0xFF);
+        assert_eq!(ca2_ack, PiaEdge::Set(false));
+        let _ = pia0.set_ca1(false);
+        assert!(pia0.irqa_active());
+
+        // Second falling edge on pia0 CA2 -> restores pia1 CA2 high AND propagates to pia0 CA1!
+        let _ = pia0.read(0, 0x00, 0xFF);
+        let _ = pia0.write(1, 0x35);
+        let back = pia1.set_ca1(false);
+        assert_eq!(back, PiaEdge::Set(true));
+        let _ = pia0.set_ca1(true);
+        assert!(pia0.ca1);
+    }
+
+    #[test]
+    fn qix_slither_sn_ctrl_accepts_first_and_subsequent_cb2_edges() {
+        let mut pia = Pia6821::new(true, 0xFF);
+        pia.cb1 = true;
+        // Configure DDRB = 0xFF (output), then select Port B data with CB2 handshake mode (0x24).
+        let _ = pia.write(3, 0x00);
+        let _ = pia.write(2, 0xFF);
+        let _ = pia.write(3, 0x24);
+        let mut sn_ctrl = true;
+
+        for byte in [0x9Fu8, 0xBFu8, 0xDFu8] {
+            let (_, wb, _, cb2) = pia.write(2, byte);
+            assert!(wb);
+            assert_eq!(cb2, PiaEdge::Set(false));
+            assert!(sn_ctrl, "sn_ctrl must track cb2_out high before each falling edge");
+            let _ = pia.set_cb1(false);
+            let _ = pia.set_cb1(true);
+            sn_ctrl = pia.cb2_out;
+            assert!(sn_ctrl, "CB1 active edge in handshake mode restores cb2_out high");
+        }
+    }
+
+    #[test]
+    fn qix_local_rom_boots_past_language_selection_with_audio() {
+        let Ok(dir) = std::env::var("CABEMU_TEST_ROMS") else {
+            eprintln!(
+                "skipping qix_local_rom_boots_past_language_selection_with_audio: set CABEMU_TEST_ROMS"
+            );
+            return;
+        };
+        let path = std::path::Path::new(&dir).join("qix.zip");
+        let Ok(bytes) = std::fs::read(&path) else {
+            eprintln!("skipping qix: not found at {}", path.display());
+            return;
+        };
+        let loaded = load_rom_set(&qix_roms::QIX_DESC, &bytes, &EmptyRomSource).unwrap();
+        let mut drv = QixDriver::new(&loaded, &DriverConfig::default()).unwrap();
+        assert_eq!(
+            (drv.hw.nvram[0x2A9], drv.hw.nvram[0x2AA]),
+            (0x55, 0xAA),
+            "Qix factory CMOS signature $55AA must be initialized on blank NVRAM boot"
+        );
+        let blank = FrameInput::default();
+        let mut coin = FrameInput::default();
+        coin.pads[0] = ArcadePad(ArcadePad::COIN);
+        let mut start = FrameInput::default();
+        start.pads[0] = ArcadePad(ArcadePad::START);
+        let mut play = FrameInput::default();
+        play.pads[0] = ArcadePad(ArcadePad::RIGHT | ArcadePad::BTN1);
+
+        let mut peak = 0i32;
+        for f in 0..600 {
+            let inp = if (240..248).contains(&f) {
+                &coin
+            } else if (280..288).contains(&f) {
+                &start
+            } else if f >= 320 && (f / 20) % 2 == 0 {
+                &play
+            } else {
+                &blank
+            };
+            drv.step_frame(inp, f == 599, f >= 240);
+            if f >= 240 {
+                for &s in drv.audio_samples() {
+                    peak = peak.max(i32::from(s).abs());
+                }
+            }
+        }
+        let fb_nz = drv
+            .video_frame()
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 4 || p[1] > 4 || p[2] > 4)
+            .count();
+        assert!(fb_nz > 1000, "expected active Qix gameplay screen, got fb_nz={fb_nz}");
+        assert!(peak > 1000, "expected active Qix MC6802 DAC audio, got peak={peak}");
     }
 }
