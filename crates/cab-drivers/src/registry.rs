@@ -7,7 +7,9 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 
-use crate::{ArcadeDriver, DriverConfig, classic, cps1, golden, neogeo, test_board};
+use crate::{
+    ArcadeDriver, DriverConfig, capcom, classic, cps1, golden, neogeo, sega16, taito, test_board,
+};
 
 /// Constructor function signature for an arcade board driver family.
 pub type DriverConstructor =
@@ -40,6 +42,9 @@ pub fn all_drivers() -> Vec<DriverFactory> {
     out.extend_from_slice(classic::drivers());
     out.extend_from_slice(cps1::drivers());
     out.extend_from_slice(neogeo::drivers());
+    out.extend_from_slice(capcom::drivers());
+    out.extend_from_slice(sega16::drivers());
+    out.extend_from_slice(taito::drivers());
     out
 }
 
@@ -52,6 +57,9 @@ pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend(classic::rom_sets());
     out.extend(cps1::rom_sets());
     out.extend(neogeo::rom_sets());
+    out.extend(capcom::rom_sets());
+    out.extend(sega16::rom_sets());
+    out.extend(taito::rom_sets());
     out
 }
 

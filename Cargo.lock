@@ -194,18 +194,38 @@ dependencies = [
  "cab-rom",
  "cab-sched",
  "forge-6502",
+ "forge-eeprom",
+ "forge-hc55516",
  "forge-i8080",
+ "forge-m6800",
  "forge-m68000",
+ "forge-m6805",
  "forge-m6809",
  "forge-mcs48",
+ "forge-mcs51",
+ "forge-msm5205",
+ "forge-namco-wsg",
  "forge-ng-bios",
  "forge-ng-video",
  "forge-oki6295",
+ "forge-opl",
+ "forge-planar",
  "forge-pokey",
+ "forge-qsound",
+ "forge-rf5c68",
+ "forge-s2650",
+ "forge-segapcm",
+ "forge-sn76489",
  "forge-state",
+ "forge-tms9918",
+ "forge-upd7759",
  "forge-ym2149",
  "forge-ym2151",
+ "forge-ym2203",
+ "forge-ym2413",
  "forge-ym2610",
+ "forge-ym2612",
+ "forge-ymz280b",
  "forge-z80",
 ]
 
@@ -772,6 +792,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-eeprom"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-extra-autofire"
 version = "0.1.0"
 
@@ -785,6 +812,13 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha1",
+]
+
+[[package]]
+name = "forge-hc55516"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
 ]
 
 [[package]]
@@ -816,7 +850,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-m6800"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-m68000"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-m6805"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -837,8 +885,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-mcs51"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-menu"
 version = "0.1.0"
+
+[[package]]
+name = "forge-msm5205"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-namco-wsg"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
 
 [[package]]
 name = "forge-ng-bios"
@@ -859,6 +928,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-opl"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-planar"
+version = "0.1.0"
+
+[[package]]
 name = "forge-pokey"
 version = "0.1.0"
 dependencies = [
@@ -874,6 +954,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-qsound"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-rf5c68"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-s2650"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-segapcm"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-sn76489"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-state"
 version = "0.1.0"
 
@@ -885,6 +1000,21 @@ dependencies = [
  "jpeg-encoder",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "forge-tms9918"
+version = "0.1.0"
+dependencies = [
+ "forge-planar",
+ "forge-state",
+]
+
+[[package]]
+name = "forge-upd7759"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
 ]
 
 [[package]]
@@ -911,11 +1041,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-ym2203"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+ "forge-ym2149",
+]
+
+[[package]]
+name = "forge-ym2413"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-ym2610"
 version = "0.1.0"
 dependencies = [
  "forge-state",
  "forge-ym2149",
+]
+
+[[package]]
+name = "forge-ym2612"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-ymz280b"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
 ]
 
 [[package]]

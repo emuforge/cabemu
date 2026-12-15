@@ -5,11 +5,14 @@
 //! plugs into [`registry`] as an independent submodule implementing [`ArcadeDriver`].
 #![forbid(unsafe_code)]
 
+pub mod capcom;
 pub mod classic;
 pub mod cps1;
 pub mod golden;
 pub mod neogeo;
 pub mod registry;
+pub mod sega16;
+pub mod taito;
 pub mod test_board;
 
 use cab_rom::RomSetDesc;
