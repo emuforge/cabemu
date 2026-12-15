@@ -55,6 +55,11 @@ const FRC_DIV_MODE1: u64 = 1536;
 const GGROUND_SLOW_CYCLES: u64 = 20_000_000;
 /// Maximum CPU cycles per synchronized dual-CPU interleaving quantum.
 const MAX_QUANTUM_CYCLES: u64 = 205;
+/// Floppy drive spindle index pulse period in frames.
+/// A real 3.5" 300 RPM drive rotates every ~11.5 frames at 57.52 Hz; with a full-frame
+/// index pulse window, 16 frames (~278 ms) is the fastest cadence that safely clears the
+/// System 24 BIOS index-rate check at 0x852 across Bonanza Bros, Gain Ground, and Crack Down.
+const FDC_INDEX_FRAMES: u8 = 16;
 
 /// Main BIOS ROM window size (256 KiB).
 const MAIN_ROM_SIZE: usize = 0x40000;
@@ -2455,7 +2460,7 @@ impl ArcadeDriver for SegaS24Driver {
                 self.board.irq_synctime = line_start;
                 self.board.schedule_next_timer(line_start);
                 self.board.irq_vblank = true;
-                self.board.fdc_index_count = (self.board.fdc_index_count + 1) % 20;
+                self.board.fdc_index_count = (self.board.fdc_index_count + 1) % FDC_INDEX_FRAMES;
                 self.main_cpu.invalidate_irq_cache();
                 self.sub_cpu.invalidate_irq_cache();
             } else if line == SCREEN_H + 1 {
@@ -2985,5 +2990,64 @@ mod tests {
         drv.step_frame(&input, true, true);
         assert_eq!(drv.video_frame().rgba, frame_a.as_slice());
         assert_eq!(drv.audio_samples(), audio_a.as_slice());
+    }
+
+    #[test]
+    fn fdc_index_pulse_cadence_and_service_coin_start_ym2151() {
+        let profile = select_profile("bnzabros", true, true);
+        let mut drv = SegaS24Driver::from_parts(
+            &TEST_S24_DESC,
+            &DriverConfig::default(),
+            vec![0; MAIN_ROM_SIZE],
+            vec![0; ROMBOARD_SIZE],
+            vec![0; profile.track_size * 4],
+            None,
+        );
+        drv.board.profile = profile;
+
+        // Verify 315-5296 Port E (SERVICE) active-low Coin/Start wiring and Port G (DSW) default.
+        let mut inp = FrameInput::default();
+        assert_eq!(drv.board.read_io_port_in(4), 0xFF);
+        assert_eq!(drv.board.read_io_port_in(6), 0xFE); // bnzabros Demo Sounds ON (bit 0 = 0)
+        inp.pads[0].0 |= ArcadePad::COIN | ArcadePad::START;
+        drv.board.update_frame_inputs(&inp);
+        assert_eq!(drv.board.read_io_port_in(4), 0xEE);
+
+        // Verify FDC index pulse (status bit 5 = 0) fires once every FDC_INDEX_FRAMES frames.
+        let mut pulse_frames = Vec::new();
+        let blank = FrameInput::default();
+        for f in 0..(usize::from(FDC_INDEX_FRAMES) * 2) {
+            drv.step_frame(&blank, false, false);
+            if (drv.board.fdc_status_r() & 0x20) == 0 {
+                pulse_frames.push(f);
+            }
+        }
+        assert_eq!(
+            pulse_frames,
+            vec![usize::from(FDC_INDEX_FRAMES) - 1, usize::from(FDC_INDEX_FRAMES) * 2 - 1]
+        );
+
+        // Verify CNT2 (bit 2 of 315-5296 reg 0x0E) releases YM2151 reset and produces FM audio.
+        drv.board.write_byte_io(0x80_001D, 0x04, drv.board.board_cycle);
+        assert!(drv.board.ym_reset_n);
+        let ym_writes: [(u8, u8); 10] = [
+            (0x20, 0xC7), // ch0 RL=both, alg=7 (all 4 ops carriers)
+            (0x28, 0x4A), // ch0 KC
+            (0x40, 0x01), // M1 MUL=1
+            (0x60, 0x00), // M1 TL=0 (max volume)
+            (0x80, 0x1F), // M1 AR=31 (instant attack)
+            (0xA0, 0x00), // M1 D1R=0
+            (0xC0, 0x00), // M1 D2R=0
+            (0xE0, 0x0F), // M1 D1L=0, RR=15
+            (0x08, 0x00), // key off ch0
+            (0x08, 0x08), // key on ch0 M1
+        ];
+        for (reg, val) in ym_writes {
+            drv.board.write_byte_io(0x80_0101, reg, drv.board.board_cycle);
+            drv.board.write_byte_io(0x80_0103, val, drv.board.board_cycle);
+        }
+        drv.step_frame(&blank, false, true);
+        let peak = drv.audio_samples().iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        assert!(peak > 0, "expected active YM2151 FM audio after releasing CNT2 reset");
     }
 }
