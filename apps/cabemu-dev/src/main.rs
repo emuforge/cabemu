@@ -312,8 +312,9 @@ fn write_wav(path: &str, samples: &[i16], sample_rate: u32) -> Result<(), String
 }
 
 fn cmd_drivers() -> Result<(), DevErr> {
-    println!("Registered board families ({}):", cab_drivers::registry::DRIVERS.len());
-    for f in cab_drivers::registry::DRIVERS {
+    let drivers = cab_drivers::registry::all_drivers();
+    println!("Registered board families ({}):", drivers.len());
+    for f in drivers {
         println!("  {:<12} {}", f.driver_id, f.family_name);
     }
     let sets = cab_drivers::registry::all_rom_sets();

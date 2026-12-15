@@ -193,7 +193,23 @@ version = "0.1.0"
 dependencies = [
  "cab-rom",
  "cab-sched",
+ "forge-6502",
+ "forge-eeprom",
+ "forge-i8080",
+ "forge-m68000",
+ "forge-m6809",
+ "forge-mcs48",
+ "forge-ng-bios",
+ "forge-ng-video",
+ "forge-oki6295",
+ "forge-planar",
+ "forge-pokey",
  "forge-state",
+ "forge-ym2149",
+ "forge-ym2151",
+ "forge-ym2203",
+ "forge-ym2610",
+ "forge-z80",
 ]
 
 [[package]]
@@ -692,6 +708,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
+name = "forge-6502"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-app"
 version = "0.1.0"
 dependencies = [
@@ -752,6 +775,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-eeprom"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-extra-autofire"
 version = "0.1.0"
 
@@ -765,6 +795,13 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha1",
+]
+
+[[package]]
+name = "forge-i8080"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
 ]
 
 [[package]]
@@ -789,8 +826,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-m68000"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-m6809"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-mcs48"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-menu"
 version = "0.1.0"
+
+[[package]]
+name = "forge-ng-bios"
+version = "0.1.0"
+
+[[package]]
+name = "forge-ng-video"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-oki6295"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-planar"
+version = "0.1.0"
+
+[[package]]
+name = "forge-pokey"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
 
 [[package]]
 name = "forge-pulse"
@@ -821,6 +908,43 @@ dependencies = [
  "forge-app",
  "log",
  "serde_json",
+]
+
+[[package]]
+name = "forge-ym2149"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-ym2151"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-ym2203"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+ "forge-ym2149",
+]
+
+[[package]]
+name = "forge-ym2610"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+ "forge-ym2149",
+]
+
+[[package]]
+name = "forge-z80"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
 ]
 
 [[package]]

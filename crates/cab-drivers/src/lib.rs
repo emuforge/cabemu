@@ -5,6 +5,10 @@
 //! plugs into [`registry`] as an independent submodule implementing [`ArcadeDriver`].
 #![forbid(unsafe_code)]
 
+pub mod classic;
+pub mod cps1;
+pub mod golden;
+pub mod neogeo;
 pub mod registry;
 pub mod test_board;
 

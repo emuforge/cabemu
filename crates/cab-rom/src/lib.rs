@@ -96,6 +96,8 @@ impl RomFlags {
     pub const BIOS: Self = Self(1 << 8);
     /// Reverse byte order across the loaded ROM slice.
     pub const REVERSE: Self = Self(1 << 9);
+    /// Optional BIOS ROM that may be omitted when a built-in HLE/BIOS replacement exists.
+    pub const BIOS_OPTIONAL: Self = Self(Self::BIOS.0 | Self::OPTIONAL.0);
 
     /// Combines two flag bitmasks.
     #[inline]

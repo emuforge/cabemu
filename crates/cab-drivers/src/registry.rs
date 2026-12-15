@@ -1,11 +1,13 @@
 //! Static board driver registry and ROM set catalog.
 //!
-//! New hardware family workers register their `RomSetDesc` slice and factory
-//! entry here without modifying other drivers.
+//! Each Wave 1 hardware family (`golden`, `classic`, `cps1`, `neogeo`) exposes
+//! `pub fn drivers() -> &'static [DriverFactory]` and
+//! `pub fn rom_sets() -> Vec<&'static RomSetDesc>` in its own `mod.rs` and is
+//! aggregated here automatically with zero shared-file edits.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 
-use crate::{ArcadeDriver, DriverConfig, test_board};
+use crate::{ArcadeDriver, DriverConfig, classic, cps1, golden, neogeo, test_board};
 
 /// Constructor function signature for an arcade board driver family.
 pub type DriverConstructor =
@@ -22,18 +24,34 @@ pub struct DriverFactory {
     pub create: DriverConstructor,
 }
 
-/// All registered arcade board driver families.
-pub static DRIVERS: &[DriverFactory] = &[DriverFactory {
+/// Built-in self-test driver factory.
+static BUILTIN_DRIVERS: &[DriverFactory] = &[DriverFactory {
     driver_id: test_board::DRIVER_ID,
     family_name: "Built-in Synthetic Self-Test Board",
     create: test_board::create_driver,
 }];
 
-/// All static ROM set manifests across every registered driver family.
+/// Returns all registered arcade board driver families across built-in and family modules.
+#[must_use]
+pub fn all_drivers() -> Vec<DriverFactory> {
+    let mut out = Vec::new();
+    out.extend_from_slice(BUILTIN_DRIVERS);
+    out.extend_from_slice(golden::drivers());
+    out.extend_from_slice(classic::drivers());
+    out.extend_from_slice(cps1::drivers());
+    out.extend_from_slice(neogeo::drivers());
+    out
+}
+
+/// All static ROM set manifests across every registered driver family (parents and clones).
 #[must_use]
 pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     let mut out = Vec::new();
     out.extend_from_slice(test_board::ROM_SETS);
+    out.extend(golden::rom_sets());
+    out.extend(classic::rom_sets());
+    out.extend(cps1::rom_sets());
+    out.extend(neogeo::rom_sets());
     out
 }
 
@@ -45,8 +63,8 @@ pub fn find_rom_set(shortname: &str) -> Option<&'static RomSetDesc> {
 
 /// Looks up a registered board family factory by `driver_id`.
 #[must_use]
-pub fn find_driver(driver_id: &str) -> Option<&'static DriverFactory> {
-    DRIVERS.iter().find(|d| d.driver_id == driver_id)
+pub fn find_driver(driver_id: &str) -> Option<DriverFactory> {
+    all_drivers().into_iter().find(|d| d.driver_id == driver_id)
 }
 
 /// Instantiates the appropriate [`ArcadeDriver`] for `rom_set`.
@@ -76,6 +94,7 @@ mod tests {
         assert!(find_driver(test_board::DRIVER_ID).is_some());
         assert!(find_rom_set("cabtest").is_some());
         assert!(find_rom_set("cabtest_v").is_some());
+        assert!(!all_drivers().is_empty());
         assert!(!all_rom_sets().is_empty());
     }
 }

@@ -219,7 +219,12 @@ fn find_entry_index(
 
 fn is_optional_pld_region(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower == "plds" || lower == "pld" || lower.ends_with("plds")
+    lower == "plds"
+        || lower == "pld"
+        || lower == "pals"
+        || lower == "pal"
+        || lower.ends_with("plds")
+        || lower.ends_with("pals")
 }
 
 fn place_rom(region: &mut [u8], rom: &RomEntry, mut data: Vec<u8>) -> Result<(), String> {
@@ -698,5 +703,80 @@ mod tests {
         assert_eq!(desc.shortname, "game_clone");
         assert_eq!(id.parent, "game_parent");
         assert_eq!(id.id, canonical_parent_id("game_parent"));
+    }
+
+    #[test]
+    fn split_clone_matches_renamed_parent_rom_by_crc_and_skips_pld_and_optional_bios() {
+        static RENAMED_REGIONS: [RomRegionDesc; 3] = [
+            RomRegionDesc {
+                name: "maincpu",
+                total_size: 4,
+                fill_byte: 0,
+                entries: &[RomEntry {
+                    name: "pacman.6e",
+                    size: 4,
+                    crc32: 0xDB17_20A5, // crc32(b"ABCD")
+                    offset: 0,
+                    flags: RomFlags::NONE,
+                }],
+            },
+            RomRegionDesc {
+                name: "bboardplds",
+                total_size: 8,
+                fill_byte: 0xAA,
+                entries: &[RomEntry {
+                    name: "buf1.jed",
+                    size: 8,
+                    crc32: 0xDEAD_BEEF,
+                    offset: 0,
+                    flags: RomFlags::NONE,
+                }],
+            },
+            RomRegionDesc {
+                name: "bios",
+                total_size: 4,
+                fill_byte: 0x55,
+                entries: &[RomEntry {
+                    name: "sp-s2.sp1",
+                    size: 4,
+                    crc32: 0x1234_5678,
+                    offset: 0,
+                    flags: RomFlags::BIOS_OPTIONAL,
+                }],
+            },
+        ];
+        static RENAMED_CLONE: RomSetDesc = RomSetDesc {
+            shortname: "pacman",
+            parent: Some("puckman"),
+            bios: Some("neogeo"),
+            description: "Pac-Man (Split Clone Test)",
+            year: "1980",
+            manufacturer: "Namco",
+            driver_id: "pacman",
+            screen: ScreenSpec {
+                width: 288,
+                height: 224,
+                refresh_hz: 60.6061,
+                orientation: Orientation::Rotate90,
+            },
+            players: 2,
+            buttons: 0,
+            uses_pointer: false,
+            uses_analog: false,
+            regions: &RENAMED_REGIONS,
+        };
+
+        assert_eq!(crate::crc32(b"ABCD"), 0xDB17_20A5);
+        let clone_zip = make_stored_zip(&[("dummy.bin", b"0000")]);
+        // Parent zip holds the ROM under a completely different filename ("pm1_prg1.6e") with matching CRC32 + size.
+        let parent_zip = make_stored_zip(&[("pm1_prg1.6e", b"ABCD")]);
+        let mut source = MemoryRomSource::new();
+        source.insert("puckman.zip", parent_zip);
+
+        // No neogeo.zip present, no PLD present: both optional BIOS and PLD region are skipped cleanly.
+        let loaded = load_rom_set(&RENAMED_CLONE, &clone_zip, &source).unwrap();
+        assert_eq!(loaded.region("maincpu").unwrap(), b"ABCD");
+        assert_eq!(loaded.region("bboardplds").unwrap(), &[0xAA; 8]);
+        assert_eq!(loaded.region("bios").unwrap(), &[0x55; 4]);
     }
 }
