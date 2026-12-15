@@ -497,6 +497,7 @@ pub struct BublboblBoard {
     sound_to_main_pending: bool,
     sound_nmi_enable: bool,
     sound_nmi_prev: bool,
+    sound_nmi_pending: bool,
 
     /// Bootleg IC43 PAL state (`boblbobl` and clones).
     ic43_a: u8,
@@ -623,6 +624,7 @@ impl BublboblBoard {
             sound_to_main_pending: false,
             sound_nmi_enable: false,
             sound_nmi_prev: false,
+            sound_nmi_pending: false,
             ic43_a: 0,
             ic43_b: 0,
             ic43_prng: 0x9E37_79B9,
@@ -685,7 +687,7 @@ impl BublboblBoard {
     fn update_sound_nmi(&mut self) {
         let level = self.sound_nmi_enable && self.main_to_sound_pending;
         if level && !self.sound_nmi_prev && !self.audio_reset {
-            self.audio_cpu.nmi();
+            self.sound_nmi_pending = true;
         }
         self.sound_nmi_prev = level;
     }
@@ -698,6 +700,7 @@ impl BublboblBoard {
             self.sound_to_main_pending = false;
             self.sound_nmi_enable = false;
             self.sound_nmi_prev = false;
+            self.sound_nmi_pending = false;
         }
         self.audio_reset = asserted;
         if !asserted && was_reset {
@@ -1568,6 +1571,14 @@ impl Z80Bus for BubAudioBus<'_> {
     fn next_interrupt(&mut self, at: u64) -> u64 {
         if self.board.audio_irq_active() { at } else { u64::MAX }
     }
+
+    fn nmi(&mut self, _at: u64) -> bool {
+        std::mem::take(&mut self.board.sound_nmi_pending)
+    }
+
+    fn next_nmi(&mut self, at: u64) -> u64 {
+        if self.board.sound_nmi_pending { at } else { u64::MAX }
+    }
 }
 
 struct Bub6801Bus<'a> {
@@ -1742,6 +1753,7 @@ impl ArcadeDriver for BublboblBoard {
         self.sound_to_main_pending = false;
         self.sound_nmi_enable = false;
         self.sound_nmi_prev = false;
+        self.sound_nmi_pending = false;
         self.audio_reset = false;
         self.sub_reset = false;
         self.ic43_a = 0;
@@ -1924,7 +1936,7 @@ impl ArcadeDriver for BublboblBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"BUBL", 1, |io, _| {
+        io.section(*b"BUBL", 2, |io, v| {
             self.main_cpu.state(io);
             self.sub_cpu.state(io);
             self.audio_cpu.state(io);
@@ -1962,6 +1974,11 @@ impl ArcadeDriver for BublboblBoard {
             self.last_ym3526_sample.state(io);
             self.audio_mixer.state(io);
             self.frame_count.state(io);
+            if v >= 2 {
+                self.sound_nmi_pending.state(io);
+            } else {
+                self.sound_nmi_pending = false;
+            }
         });
         if io.loading() {
             self.rebuild_palette();
@@ -2203,5 +2220,67 @@ mod tests {
         }
         assert_eq!(drv.video_frame().rgba, expected_video.as_slice());
         assert_eq!(drv.audio_samples(), expected_audio.as_slice());
+    }
+
+    #[test]
+    fn sound_nmi_re_enable_delivers_pending_latch_command() {
+        let mut maincpu = vec![0x00u8; 0x8000];
+        // Write 0x42 to the main->sound latch ($FA00) immediately on boot, before the audio CPU
+        // has enabled sound NMI via $B001.
+        let main_prog: &[u8] = &[
+            0x3E, 0x42, // LD A, $42
+            0x32, 0x00, 0xFA, // LD ($FA00), A
+            0x18, 0xFE, // JR $
+        ];
+        maincpu[..main_prog.len()].copy_from_slice(main_prog);
+
+        let mut subcpu = vec![0x00u8; 0x8000];
+        subcpu[..2].copy_from_slice(&[0x18, 0xFE]);
+
+        let mut audiocpu = vec![0x00u8; 0x8000];
+        // Audio CPU enables sound NMI ($B001) while a command is already pending in the latch,
+        // matching the real Bubble Bobble audio ROM ($02A3/$02B0) window.
+        let audio_boot: &[u8] = &[
+            0x31, 0x00, 0x8F, // LD SP, $8F00
+            0x32, 0x01, 0xB0, // LD ($B001), A  (enable sound NMI)
+            0x18, 0xFE, // JR $
+        ];
+        audiocpu[..audio_boot.len()].copy_from_slice(audio_boot);
+
+        // NMI handler at $0066: disable NMI ($B002), read command ($B000), record command & count
+        // in audio RAM ($8000/$8001), re-enable NMI ($B001), RETN.
+        let audio_nmi: &[u8] = &[
+            0x32, 0x02, 0xB0, // LD ($B002), A
+            0x3A, 0x00, 0xB0, // LD A, ($B000)
+            0x32, 0x00, 0x80, // LD ($8000), A
+            0x21, 0x01, 0x80, // LD HL, $8001
+            0x34, // INC (HL)
+            0x32, 0x01, 0xB0, // LD ($B001), A
+            0xED, 0x45, // RETN
+        ];
+        audiocpu[0x0066..0x0066 + audio_nmi.len()].copy_from_slice(audio_nmi);
+
+        let gfx1 = vec![0xFFu8; 0x80000];
+        let zip = build_stored_zip(&[
+            ("main.bin", &maincpu),
+            ("sub.bin", &subcpu),
+            ("audio.bin", &audiocpu),
+            ("gfx.bin", &gfx1),
+        ]);
+        let rom_set = load_rom_set(&SYNTH_DESC, &zip, &EmptyRomSource).expect("load synthetic");
+        let mut board = BublboblBoard::new(&rom_set, &DriverConfig::default()).expect("board");
+
+        let input = FrameInput::default();
+        board.step_frame(&input, false, false);
+        assert_eq!(board.audio_ram[0], 0x42, "pending command must fire NMI on $B001 enable");
+        assert_eq!(board.audio_ram[1], 1, "NMI handler must execute once for first command");
+        assert!(!board.main_to_sound_pending, "latch semaphore must clear after $B000 read");
+
+        // Follow-up command written while NMI is enabled must also trigger NMI cleanly.
+        board.main_write(0xFA00, 0x99, 0);
+        board.step_frame(&input, false, false);
+        assert_eq!(board.audio_ram[0], 0x99, "second command must be delivered via NMI");
+        assert_eq!(board.audio_ram[1], 2, "NMI handler must execute for second command");
+        assert!(!board.main_to_sound_pending);
     }
 }
