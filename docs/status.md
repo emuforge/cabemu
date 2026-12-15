@@ -8,18 +8,19 @@ emuforge.org, and never here.
 
 | Subsystem | State | Notes |
 |---|---|---|
-| Workspace scaffold and license (`GPL-3.0-or-later`) | done | Initial Milestone 1 commit with provenance policy in `ATTRIBUTION.md` |
-| ROM set loader (`cab-rom`) | planned | Split, merged, and non-merged `.zip` sets over `forge-zip` and `CompanionFiles` |
-| Multi-CPU scheduler, blitter, rotation, audio mixer (`cab-sched`) | planned | Event-driven catch-up, 0/90/180/270 + TATE, optional low-pass filter |
-| Board driver registry (`cab-drivers`) | planned | Modular `ArcadeDriver` trait and Wave 1 board families |
-| Core (`cabemu-core`) | planned | Stepped core, flat settings, inputs, DIPs, NVRAM, savestates |
+| Workspace scaffold and license (`GPL-3.0-or-later`) | done | Provenance policy and pinned MAME `mame0289` commit in `ATTRIBUTION.md` |
+| ROM set loader (`cab-rom`) | done | Split, merged, and non-merged `.zip` loader over `forge-zip`, CRC-32 + parent/BIOS fallback, byte-swap/interleave helpers, canonical parent ID |
+| Multi-CPU scheduler, blitter, rotation, audio mixer (`cab-sched`) | done | Event-driven catch-up scheduler, priority blitter, 0/90/180/270 + TATE transform, stereo mixer and zero-cost-when-off low-pass filter |
+| Board driver registry (`cab-drivers`) | done | Modular `ArcadeDriver` trait, registry, and built-in synthetic self-test board (`cabtest` / `cabtest_v`); Wave 1 commercial board families next |
+| Core (`cabemu-core`) | done | Pure stepped core, flat settings, 4-player + 6-button + pointer/analog inputs, DIPs, NVRAM/high-score hooks, versioned `forge-state` savestates |
 
 ## The app
 
-None of the five applications (`apps/cabemu`, `apps/cabemu-libretro`,
-`apps/cabemu-wasm`, `apps/cabemu-dev`, `apps/cabemu-lab`) are built yet in
-Milestone 1. Logo assets (`assets/logo/cabemu-{text,icon,mark}.svg` and
-`packaging/linux/cabemu.png`) and the Linux desktop entry are in place.
+The five applications (`apps/cabemu`, `apps/cabemu-libretro`,
+`apps/cabemu-wasm`, `apps/cabemu-dev`, `apps/cabemu-lab`) and controller
+artwork are scheduled for Milestone 3 next. Logo assets
+(`assets/logo/cabemu-{text,icon,mark}.svg` and `packaging/linux/cabemu.png`)
+and the Linux desktop entry are in place.
 
 ## Commandments not kept yet
 
@@ -28,11 +29,12 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1 to 9 | core infrastructure, board drivers, apps, savestates, and lab sweeps are not built yet |
-| 10 | exact pinned MAME release tag and per-file SPDX list in `ATTRIBUTION.md` (to be recorded before any MAME-derived driver code is committed) |
+| 1 to 8 | standalone app, libretro + `forge-c` v0.2 dual export, WebAssembly build, `-dev` CLI, `-lab` sweeps, and Wave 1 commercial board drivers |
+| 9 | no optimization pass or `docs/performance.md` baseline yet |
 
 ## Known gaps and guesses
 
-- No arcade board hardware is emulated yet in Milestone 1. Subsystem gaps and
-  hardware approximations will be listed here and in `docs/hw/` as each board
-  family is implemented.
+- Only the built-in synthetic self-test board (`cabtest` / `cabtest_v`) is
+  registered in `cab-drivers` so far. Wave 1 board families (Golden Age,
+  Capcom CPS-1, SNK Neo Geo MVS) plug into `crates/cab-drivers` next with
+  their dedicated `docs/hw/` pages.

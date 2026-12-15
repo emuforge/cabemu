@@ -15,6 +15,17 @@ homepage = "https://emuforge.org/emulators/cabemu/"
 # Released as binaries from GitHub, not as crates.
 publish = false
 
+[workspace.dependencies]
+# Shared crates from local emuforge/forge workspace (switched to pinned git rev at launch).
+forge-extra-autofire = { path = "../forge/crates/forge-extra-autofire" }
+forge-extra-speed = { path = "../forge/crates/forge-extra-speed" }
+forge-state = { path = "../forge/crates/forge-state" }
+forge-zip = { path = "../forge/crates/forge-zip" }
+
+cab-drivers = { path = "crates/cab-drivers" }
+cab-rom = { path = "crates/cab-rom" }
+cab-sched = { path = "crates/cab-sched" }
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"

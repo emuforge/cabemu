@@ -1,0 +1,18 @@
+[package]
+name = "cab-drivers"
+description = "Modular 2D arcade board driver trait, registry, and hardware family implementations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cab-rom.workspace = true
+cab-sched.workspace = true
+forge-state.workspace = true

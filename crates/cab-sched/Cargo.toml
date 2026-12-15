@@ -1,0 +1,17 @@
+[package]
+name = "cab-sched"
+description = "Deterministic multi-CPU scheduler, 2D arcade tilemap/sprite blitter, rotation/TATE transform, and audio mixer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cab-rom.workspace = true
+forge-state.workspace = true

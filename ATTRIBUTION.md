@@ -38,12 +38,13 @@ problems here, and not to them.
   individually verified as `BSD-3-Clause` or `GPL-2.0-or-later` (post-March-2016
   relicensing with all non-commercial restrictions removed). Both `BSD-3-Clause`
   and `GPL-2.0-or-later` are compatible with `GPL-3.0-or-later`.
-- **Pinned release:** Pending Wave 1 MAME audit pin (recorded here with exact
-  tag, commit SHA, and per-file SPDX list before any MAME-derived driver code is
-  committed).
-- **What is ported:** None yet (Wave 0 workspace scaffold and framework only).
-  Each board driver added in Wave 1 and later records its exact audited MAME
-  source file paths and SPDX headers here and in its `docs/hw/` page.
+- **Pinned release:** `mame0289` (MAME 0.289, annotated tag
+  `d0b7160e54874fa58f553614db373d73100d5ecb`, commit
+  `f34f02505e32c1993c6a782b6814232cbfc74e36`, 2026-07-30).
+- **What is ported:** Wave 0 workspace scaffold and core infrastructure only
+  (zero MAME code ported yet). Wave 1 board drivers and ROM manifests reference
+  individually SPDX-audited `BSD-3-Clause` / `CC0-1.0` files from `mame0289`
+  recorded here and in each family's `docs/hw/` page as each driver lands.
 
 ## Others
 

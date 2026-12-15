@@ -1,27 +1,632 @@
-//! The Arcade as a library.
+//! Pure stepped 2D arcade emulator core (`cabemu-core`).
 //!
-//! Every mode of the one binary (standalone, `--core`, the C API and libretro)
-//! uses it through emuforge's own interface, and so do the lab and the tests.
-//! The core has no window, sound device, gamepad, clock or file dialog: a mode
-//! gives it input and shows what it makes. The same settings, game and input
-//! give the same output on every machine.
+//! Connects [`cab_rom`], [`cab_sched`], and [`cab_drivers`] behind a
+//! front-end-agnostic stepped `Console` with zero windowing, audio device,
+//! or platform dependencies. Every mode (standalone, libretro, `forge-c`,
+//! WebAssembly, `-dev`, and `-lab`) runs this core.
 #![forbid(unsafe_code)]
 
-/// What has to be the same for two runs to be the same.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PowerOn {
-    /// What every byte of RAM holds when the console is turned on.
-    pub ram_fill: u8,
-    /// What the console's random numbers, if it has any, start from.
-    pub seed: u64,
+mod settings;
+
+pub use cab_drivers::{
+    ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, PointerInput, Region, VideoFrame,
+};
+#[cfg(not(target_family = "wasm"))]
+pub use cab_rom::{DirRomSource, identify_path};
+pub use cab_rom::{
+    EmptyRomSource, FnRomSource, LoadedRomSet, MemoryRomSource, Orientation, RomIdentity,
+    RomSetDesc, RomSource, ScreenSpec, build_stored_zip, canonical_parent_id, identify_bytes,
+};
+pub use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, RotationAngle, RotationMode, Rotator};
+pub use forge_extra_autofire::TurboRate;
+pub use forge_extra_speed::PercentOverclock;
+pub use settings::{CPU_SPEED_CHOICES, CoreSettings, ServiceInputMode, cpu_speed_from_index};
+
+use forge_extra_autofire::{Autofire, apply_macros_consuming};
+use forge_state::{StateIo, Stateful};
+
+/// Magic header for cabemu's combined NVRAM + optional high-score battery payload.
+const SAVE_MAGIC: &[u8; 5] = b"CABS\x01";
+
+/// Number of frames P1 Start must be held for [`ServiceInputMode::HoldStart`] (3 seconds at 60 Hz).
+const HOLD_START_SERVICE_FRAMES: u16 = 180;
+
+/// Bitmask of the 6 primary arcade action buttons (bits 4..=9 in raw front-end button order).
+const ACTION_BUTTON_MASK: u32 = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9);
+
+/// Default virtual arcade macro triggers in raw front-end button bit order:
+/// - bit 13 (`macro_3p`): Buttons 1 + 2 + 3 (3 Punches)
+/// - bit 14 (`macro_3k`): Buttons 4 + 5 + 6 (3 Kicks)
+/// - bit 15 (`macro_ab`): Buttons 1 + 2 (A+B)
+/// - bit 16 (`macro_cd`): Buttons 3 + 4 (C+D)
+const MACRO_BINDINGS: [(u32, u32); 4] = [
+    (1 << 13, (1 << 4) | (1 << 5) | (1 << 6)),
+    (1 << 14, (1 << 7) | (1 << 8) | (1 << 9)),
+    (1 << 15, (1 << 4) | (1 << 5)),
+    (1 << 16, (1 << 6) | (1 << 7)),
+];
+
+/// Raw 4-player input delivered from a front end (before macros, autofire, and sensitivity).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RawInput {
+    /// Raw button bitmasks per player (matching `Emulator::buttons` order).
+    pub buttons: [u32; 4],
+    /// Raw analog axes per player (`-32767..=32767`).
+    pub axes: [[i16; 4]; 4],
+}
+
+/// Identifies a `.zip` ROM archive against all registered `cab-drivers` ROM sets.
+///
+/// # Errors
+/// Returns an error if `zip_bytes` is not a valid ZIP or matches no supported game.
+pub fn identify_zip(
+    zip_bytes: &[u8],
+    filename_hint: Option<&str>,
+) -> Result<(&'static RomSetDesc, RomIdentity), String> {
+    let catalog = cab_drivers::registry::all_rom_sets();
+    identify_bytes(zip_bytes, filename_hint, &catalog)
+}
+
+/// Identifies a `.zip` ROM file on disk against all registered `cab-drivers` ROM sets.
+///
+/// # Errors
+/// Returns an error if the file cannot be read or matches no supported game.
+#[cfg(not(target_family = "wasm"))]
+pub fn identify_file(path: &std::path::Path) -> Result<(&'static RomSetDesc, RomIdentity), String> {
+    let catalog = cab_drivers::registry::all_rom_sets();
+    identify_path(path, &catalog)
+}
+
+/// Pure stepped 2D arcade emulator instance.
+pub struct Console {
+    driver: Box<dyn ArcadeDriver>,
+    canonical_id: String,
+    settings: CoreSettings,
+    frame_count: u64,
+    start_hold_frames: u16,
+    autofire: [Autofire; 4],
+    rotator: Rotator,
+    lp_state: [i32; 2],
+    filtered_audio: Vec<i16>,
+    pointer: PointerInput,
+    prev_pointer_xy: (f32, f32),
+    has_prev_pointer: bool,
+    save_buf: Vec<u8>,
+}
+
+impl Console {
+    /// Loads an arcade `.zip` ROM set using `source` for split parent/BIOS fallback.
+    ///
+    /// # Errors
+    /// Returns a player-facing error if the archive cannot be identified, any required
+    /// ROM is missing, or the board driver fails to initialize.
+    pub fn load(
+        zip_bytes: &[u8],
+        filename_hint: Option<&str>,
+        source: &dyn RomSource,
+        settings: CoreSettings,
+    ) -> Result<Self, String> {
+        let (desc, identity) = identify_zip(zip_bytes, filename_hint)?;
+        let loaded = cab_rom::load_rom_set(desc, zip_bytes, source)?;
+        let driver_cfg = settings.driver_config();
+        let driver = cab_drivers::registry::create_driver(&loaded, &driver_cfg)?;
+
+        let mut console = Self {
+            driver,
+            canonical_id: identity.id,
+            settings,
+            frame_count: 0,
+            start_hold_frames: 0,
+            autofire: [Autofire::new(); 4],
+            rotator: Rotator::new(),
+            lp_state: [0; 2],
+            filtered_audio: Vec::new(),
+            pointer: PointerInput::default(),
+            prev_pointer_xy: (0.0, 0.0),
+            has_prev_pointer: false,
+            save_buf: Vec::new(),
+        };
+        if console.settings.fast_boot {
+            console.run_fast_boot();
+        }
+        console.refresh_save_buf();
+        Ok(console)
+    }
+
+    /// Loads an arcade `.zip` directly from disk, resolving sibling parent/BIOS archives
+    /// lazily from the same directory.
+    ///
+    /// # Errors
+    /// Returns an error if the file cannot be read or loaded.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn load_file(path: &std::path::Path, settings: CoreSettings) -> Result<Self, String> {
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let hint = path.file_name().and_then(|n| n.to_str());
+        let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+        let source = DirRomSource::new(dir);
+        Self::load(&bytes, hint, &source, settings)
+    }
+
+    /// Returns the static ROM set descriptor of the active board.
+    #[inline]
+    #[must_use]
+    pub fn rom_set(&self) -> &'static RomSetDesc {
+        self.driver.rom_set()
+    }
+
+    /// Returns the canonical 40-hex parent set ID matching `cabemu-lab` and `forge-c`.
+    #[inline]
+    #[must_use]
+    pub fn canonical_id(&self) -> &str {
+        &self.canonical_id
+    }
+
+    /// Returns the human-readable board hardware summary.
+    #[must_use]
+    pub fn hardware_summary(&self) -> String {
+        self.driver.hardware_summary()
+    }
+
+    /// Returns the active [`CoreSettings`].
+    #[inline]
+    #[must_use]
+    pub const fn settings(&self) -> &CoreSettings {
+        &self.settings
+    }
+
+    /// Updates live-changeable settings and forwards hardware changes to the active driver.
+    pub fn set_settings(&mut self, settings: CoreSettings) {
+        let lowpass_turned_off = self.settings.arcade_lowpass && !settings.arcade_lowpass;
+        let turbo_turned_off =
+            !self.settings.autofire_rate.is_off() && settings.autofire_rate.is_off();
+        self.settings = settings;
+        if lowpass_turned_off {
+            self.lp_state = [0; 2];
+            self.filtered_audio.clear();
+            self.filtered_audio.shrink_to_fit();
+        }
+        if turbo_turned_off {
+            for af in &mut self.autofire {
+                af.reset();
+            }
+        }
+        self.driver.apply_config(&self.settings.driver_config());
+        self.refresh_save_buf();
+    }
+
+    /// Supplies raw pointer coordinates from the host (scaled by `analog_sensitivity_pct`).
+    pub fn set_pointer(&mut self, x: f32, y: f32, left: bool, right: bool, on_screen: bool) {
+        let scale = f32::from(self.settings.analog_sensitivity_pct) / 100.0;
+        let (dx, dy) = if self.has_prev_pointer && on_screen {
+            ((x - self.prev_pointer_xy.0) * scale, (y - self.prev_pointer_xy.1) * scale)
+        } else {
+            (0.0, 0.0)
+        };
+        self.prev_pointer_xy = (x, y);
+        self.has_prev_pointer = on_screen;
+        self.pointer = PointerInput { x, y, dx, dy, left, right, on_screen };
+    }
+
+    /// Resets the emulated arcade board (preserving NVRAM and running Fast Boot if enabled).
+    pub fn reset(&mut self) {
+        self.driver.reset();
+        self.frame_count = 0;
+        self.start_hold_frames = 0;
+        for af in &mut self.autofire {
+            af.reset();
+        }
+        self.lp_state = [0; 2];
+        self.filtered_audio.clear();
+        self.has_prev_pointer = false;
+        if self.settings.fast_boot {
+            self.run_fast_boot();
+        }
+    }
+
+    fn run_fast_boot(&mut self) {
+        let warmup = self.driver.fast_boot_frames();
+        if warmup == 0 {
+            return;
+        }
+        let blank = FrameInput {
+            dip_a: self.settings.dip_a,
+            dip_b: self.settings.dip_b,
+            ..FrameInput::default()
+        };
+        for _ in 0..warmup {
+            self.driver.step_frame(&blank, false, false);
+        }
+    }
+
+    /// Advances the console by one frame with full video and audio rendering.
+    pub fn step_frame(&mut self, input: &RawInput) {
+        self.step_frame_opts(input, true, true);
+    }
+
+    /// Advances the console by one frame with explicit video/audio toggles (for headless benchmarks/lab).
+    pub fn step_frame_opts(&mut self, input: &RawInput, render_video: bool, render_audio: bool) {
+        let mut pads = [ArcadePad::default(); 4];
+        for p in 0..4 {
+            let mut bits = input.buttons[p];
+            if self.settings.button_macros {
+                bits = apply_macros_consuming(bits, &MACRO_BINDINGS);
+            }
+            if !self.settings.autofire_rate.is_off() {
+                bits =
+                    self.autofire[p].apply(bits, ACTION_BUTTON_MASK, self.settings.autofire_rate);
+            }
+            // Lower 13 bits map 1-to-1 to ArcadePad (UP..SERVICE).
+            pads[p] = ArcadePad((bits & 0x1FFF) as u16);
+        }
+
+        let service_active = self.evaluate_service_input(pads[0]);
+        if service_active {
+            pads[0].0 |= ArcadePad::SERVICE | ArcadePad::TEST;
+        }
+
+        let axes = if self.settings.analog_sensitivity_pct == 100 {
+            input.axes
+        } else {
+            let pct = i32::from(self.settings.analog_sensitivity_pct);
+            let mut scaled = [[0i16; 4]; 4];
+            for p in 0..4 {
+                for a in 0..4 {
+                    let v = (i32::from(input.axes[p][a]) * pct) / 100;
+                    scaled[p][a] = v.clamp(-32767, 32767) as i16;
+                }
+            }
+            scaled
+        };
+
+        let frame_input = FrameInput {
+            pads,
+            axes,
+            pointer: self.pointer,
+            dip_a: self.settings.dip_a,
+            dip_b: self.settings.dip_b,
+            service_active,
+        };
+        self.driver.step_frame(&frame_input, render_video, render_audio);
+        self.frame_count = self.frame_count.wrapping_add(1);
+        // Clear one-frame pointer delta after delivery.
+        self.pointer.dx = 0.0;
+        self.pointer.dy = 0.0;
+
+        if render_audio && self.settings.arcade_lowpass {
+            let raw = self.driver.audio_samples();
+            AudioMixer::apply_lowpass_into(&mut self.lp_state, raw, &mut self.filtered_audio);
+        }
+        self.refresh_save_buf();
+    }
+
+    fn evaluate_service_input(&mut self, p1: ArcadePad) -> bool {
+        match self.settings.service_input {
+            ServiceInputMode::ServiceButton => {
+                self.start_hold_frames = 0;
+                p1.has(ArcadePad::SERVICE)
+            }
+            ServiceInputMode::HoldStart => {
+                if p1.has(ArcadePad::START) {
+                    self.start_hold_frames = self.start_hold_frames.saturating_add(1);
+                } else {
+                    self.start_hold_frames = 0;
+                }
+                self.start_hold_frames >= HOLD_START_SERVICE_FRAMES
+            }
+            ServiceInputMode::CoinPlusStart => {
+                self.start_hold_frames = 0;
+                p1.has(ArcadePad::COIN | ArcadePad::START)
+            }
+            ServiceInputMode::Off => {
+                self.start_hold_frames = 0;
+                false
+            }
+        }
+    }
+
+    /// Returns the output `(width, height, rgba_bytes)` after applying the active [`RotationMode`].
+    ///
+    /// Zero-copy when the effective rotation angle is `0` degrees (`Horizontal` or `TATE`).
+    pub fn video_output(&mut self) -> (u32, u32, &[u8]) {
+        let native = self.driver.rom_set().screen.orientation;
+        let angle = self.settings.rotation.effective_angle(native);
+        let frame = self.driver.video_frame();
+        self.rotator.transform(frame.rgba, frame.width, frame.height, angle)
+    }
+
+    /// Returns the display aspect ratio (`4:3` landscape or `3:4` vertical upright).
+    #[inline]
+    #[must_use]
+    pub fn display_aspect(&self) -> f64 {
+        Rotator::aspect_ratio(self.driver.rom_set().screen.orientation, self.settings.rotation)
+    }
+
+    /// Returns the native vertical refresh rate in Hz.
+    #[inline]
+    #[must_use]
+    pub fn frame_rate(&self) -> f64 {
+        self.driver.rom_set().screen.refresh_hz
+    }
+
+    /// Returns the audio sample rate in Hz.
+    #[inline]
+    #[must_use]
+    pub fn audio_sample_rate(&self) -> u32 {
+        self.driver.audio_sample_rate()
+    }
+
+    /// Returns interleaved stereo `i16` PCM samples for the last frame.
+    #[inline]
+    #[must_use]
+    pub fn audio_samples(&self) -> &[i16] {
+        if self.settings.arcade_lowpass {
+            &self.filtered_audio
+        } else {
+            self.driver.audio_samples()
+        }
+    }
+
+    /// Converts the current rotated RGBA8888 frame to packed RGB888 (used by `cabemu-lab`).
+    #[must_use]
+    pub fn picture_rgb(&mut self) -> (u32, u32, Vec<u8>) {
+        let (w, h, rgba) = self.video_output();
+        let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+        for px in rgba.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&px[0..3]);
+        }
+        (w, h, rgb)
+    }
+
+    /// Total frames stepped since boot or reset.
+    #[inline]
+    #[must_use]
+    pub const fn frame_count(&self) -> u64 {
+        self.frame_count
+    }
+
+    /// Optional primary work RAM slice for memory inspection and dev hashing.
+    pub fn system_ram(&mut self) -> Option<&mut [u8]> {
+        self.driver.system_ram()
+    }
+
+    /// Passes an external firmware/BIOS dump override to the active driver (`--features firmware`).
+    pub fn set_firmware_override(&mut self, bytes: Vec<u8>) {
+        self.driver.set_firmware_override(bytes);
+    }
+
+    fn refresh_save_buf(&mut self) {
+        let nvram = if self.settings.save_nvram { self.driver.nvram() } else { None };
+        let hiscore =
+            if self.settings.save_hiscores { self.driver.hiscore_snapshot() } else { None };
+        if nvram.is_none() && hiscore.is_none() {
+            self.save_buf.clear();
+            return;
+        }
+        let nv = nvram.unwrap_or(&[]);
+        let hi = hiscore.as_deref().unwrap_or(&[]);
+        self.save_buf.clear();
+        self.save_buf.reserve(SAVE_MAGIC.len() + 8 + nv.len() + hi.len());
+        self.save_buf.extend_from_slice(SAVE_MAGIC);
+        self.save_buf.extend_from_slice(&(nv.len() as u32).to_le_bytes());
+        self.save_buf.extend_from_slice(nv);
+        self.save_buf.extend_from_slice(&(hi.len() as u32).to_le_bytes());
+        self.save_buf.extend_from_slice(hi);
+    }
+
+    /// Returns the persistent battery/NVRAM (+ optional high-score) save slice, or `None` when disabled.
+    #[must_use]
+    pub fn battery(&self) -> Option<&[u8]> {
+        if self.save_buf.is_empty() { None } else { Some(&self.save_buf) }
+    }
+
+    /// Restores persistent battery/NVRAM (+ optional high-score) bytes loaded from disk.
+    pub fn load_battery(&mut self, data: &[u8]) -> bool {
+        if let Some(rest) = data.strip_prefix(SAVE_MAGIC) {
+            if rest.len() < 8 {
+                return false;
+            }
+            let nv_len = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+            let after_nv = 4usize.saturating_add(nv_len);
+            if after_nv + 4 > rest.len() {
+                return false;
+            }
+            let nv_slice = &rest[4..after_nv];
+            let hi_len = u32::from_le_bytes([
+                rest[after_nv],
+                rest[after_nv + 1],
+                rest[after_nv + 2],
+                rest[after_nv + 3],
+            ]) as usize;
+            let hi_start = after_nv + 4;
+            let hi_end = hi_start.saturating_add(hi_len);
+            if hi_end > rest.len() {
+                return false;
+            }
+            let hi_slice = &rest[hi_start..hi_end];
+            if self.settings.save_nvram && !nv_slice.is_empty() {
+                self.driver.load_nvram(nv_slice);
+            }
+            if self.settings.save_hiscores && !hi_slice.is_empty() {
+                self.driver.load_hiscore(hi_slice);
+            }
+            self.refresh_save_buf();
+            return true;
+        }
+        // Raw legacy NVRAM fallback.
+        if self.settings.save_nvram && !data.is_empty() {
+            self.driver.load_nvram(data);
+            self.refresh_save_buf();
+            return true;
+        }
+        false
+    }
+
+    /// Serializes the entire machine state into a deterministic `forge-state` byte stream.
+    #[must_use]
+    pub fn save_state(&mut self) -> Vec<u8> {
+        let mut io = StateIo::save();
+        self.state(&mut io);
+        io.into_bytes()
+    }
+
+    /// Validates and restores a previously saved `forge-state` byte stream.
+    ///
+    /// # Errors
+    /// Returns an error without corrupting live state if the stream is truncated,
+    /// belongs to a different board driver, or fails section version validation.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let tags = forge_state::check(bytes)?;
+        if tags.len() < 2 || tags[0] != *b"CORE" || tags[1] != *b"DRVR" {
+            return Err("invalid cabemu savestate: missing CORE/DRVR sections".into());
+        }
+        // Pre-validate driver_id from CORE section before mutating live state.
+        let mut probe_io = StateIo::load(bytes.to_vec());
+        let mut saved_driver = String::new();
+        probe_io.section(*b"CORE", 1, |io, _| {
+            saved_driver.state(io);
+        });
+        if let Some(why) = probe_io.failed() {
+            return Err(format!("invalid cabemu savestate header: {why}"));
+        }
+        let expected_driver = self.driver.rom_set().driver_id;
+        if saved_driver != expected_driver {
+            return Err(format!(
+                "savestate is for driver '{saved_driver}', active board is '{expected_driver}'"
+            ));
+        }
+
+        let mut io = StateIo::load(bytes.to_vec());
+        self.state(&mut io);
+        if let Some(why) = io.failed() {
+            return Err(format!("savestate load failed: {why}"));
+        }
+        self.filtered_audio.clear();
+        self.refresh_save_buf();
+        Ok(())
+    }
+}
+
+impl Stateful for Console {
+    fn state(&mut self, io: &mut StateIo) {
+        io.section(*b"CORE", 1, |io, _| {
+            let mut driver_id = self.driver.rom_set().driver_id.to_owned();
+            driver_id.state(io);
+            self.frame_count.state(io);
+            self.start_hold_frames.state(io);
+            for af in &mut self.autofire {
+                let mut f = af.save_state();
+                f.state(io);
+                if io.loading() {
+                    af.load_state(f);
+                }
+            }
+            self.lp_state.state(io);
+            self.settings.state(io);
+        });
+        io.section(*b"DRVR", 1, |io, _| {
+            self.driver.state(io);
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cab_drivers::test_board::synthetic_test_zip;
 
     #[test]
-    fn two_consoles_are_turned_on_alike_by_default() {
-        assert_eq!(PowerOn::default(), PowerOn { ram_fill: 0, seed: 0 });
+    fn synthetic_test_board_boots_steps_deterministically_and_rotates_tate() {
+        let zip = synthetic_test_zip();
+        let mut a =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+        let mut b =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+
+        let input = RawInput { buttons: [(1 << 3) | (1 << 4), 0, 0, 0], axes: [[0; 4]; 4] };
+        for _ in 0..10 {
+            a.step_frame(&input);
+            b.step_frame(&input);
+        }
+        let (wa, ha, fa) = a.video_output();
+        let (wb, hb, fb) = b.video_output();
+        assert_eq!((wa, ha), (320, 224));
+        assert_eq!((wa, ha), (wb, hb));
+        assert_eq!(fa, fb);
+        assert_eq!(a.audio_samples(), b.audio_samples());
+        assert!(a.audio_samples().iter().any(|&s| s != 0), "BTN1 should produce test tone");
+
+        // Vertical test set auto-rotates 288x224 -> 224x288, while TATE stays unrotated 288x224.
+        let mut vert =
+            Console::load(&zip, Some("cabtest_v.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+        vert.step_frame(&RawInput::default());
+        let (vw, vh, _) = vert.video_output();
+        assert_eq!((vw, vh), (224, 288));
+        assert!((vert.display_aspect() - 3.0 / 4.0).abs() < 1e-6);
+
+        let mut tate = *vert.settings();
+        tate.rotation = RotationMode::Tate;
+        vert.set_settings(tate);
+        let (tw, th, _) = vert.video_output();
+        assert_eq!((tw, th), (288, 224));
+        assert!((vert.display_aspect() - 4.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_saved_layout_of_core_is_stable_and_reload_matches_continuous_run() {
+        let zip = synthetic_test_zip();
+        let mut a =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+
+        let mut probe = StateIo::probe();
+        a.state(&mut probe);
+        assert!(probe.shape().starts_with("COREv1{blob,8,2,4,4,4,4,4,4,"));
+        assert!(probe.shape().contains("DRVRv1{TESTv1{SCHDv1{"));
+
+        let input =
+            RawInput { buttons: [(1 << 3) | (1 << 4) | (1 << 11), 0, 0, 0], axes: [[0; 4]; 4] };
+        for _ in 0..8 {
+            a.step_frame(&input);
+        }
+        let saved = a.save_state();
+
+        let mut b =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+        b.load_state(&saved).unwrap();
+
+        for _ in 0..8 {
+            a.step_frame(&input);
+            b.step_frame(&input);
+        }
+        assert_eq!(a.video_output().2, b.video_output().2);
+        assert_eq!(a.audio_samples(), b.audio_samples());
+    }
+
+    #[test]
+    fn nvram_and_hiscore_persistence_roundtrips_and_respects_toggles() {
+        let zip = synthetic_test_zip();
+        let mut settings =
+            CoreSettings { save_nvram: true, save_hiscores: true, ..CoreSettings::default() };
+        let mut c1 = Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, settings).unwrap();
+        // Insert 2 coins across alternating frames.
+        c1.step_frame(&RawInput { buttons: [1 << 11, 0, 0, 0], axes: [[0; 4]; 4] });
+        c1.step_frame(&RawInput::default());
+        c1.step_frame(&RawInput { buttons: [1 << 11, 0, 0, 0], axes: [[0; 4]; 4] });
+        let saved = c1.battery().expect("NVRAM + hiscore save should be present").to_vec();
+
+        let mut c2 = Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, settings).unwrap();
+        assert!(c2.load_battery(&saved));
+        assert_eq!(c2.battery().unwrap(), saved.as_slice());
+
+        // Disabling both NVRAM and high scores disables battery persistence cleanly.
+        settings.save_nvram = false;
+        settings.save_hiscores = false;
+        c2.set_settings(settings);
+        assert!(c2.battery().is_none());
     }
 }

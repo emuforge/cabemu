@@ -1,6 +1,6 @@
 [package]
 name = "cabemu-core"
-description = "The Arcade as a library: a core that any front end can be built on."
+description = "2D arcade emulator core: pure stepped machine over cab-rom, cab-sched, and cab-drivers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,11 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+cab-drivers.workspace = true
+cab-rom.workspace = true
+cab-sched.workspace = true
+forge-extra-autofire.workspace = true
+forge-extra-speed.workspace = true
+forge-state.workspace = true
