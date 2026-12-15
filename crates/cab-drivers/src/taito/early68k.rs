@@ -741,20 +741,20 @@ impl Early68kState {
         self.cchip.asic_ram[1] = 0x01;
         match self.kind {
             BoardKind::Rbisland | BoardKind::Volfied => {
-                // C-Chip shared RAM bank 0:
-                // 0x003 (0x800007 / 0xF00007) = PA (START1/2, SERVICE1, TILT active LOW)
+                // C-Chip shared RAM bank 0 (from audited MAME rbisland.cpp & volfied.cpp):
+                // 0x003 (0x800007 / 0xF00007) = PA (START2=0x20, START1=0x40, SERVICE1=0x80 active LOW)
                 // 0x004 (0x800009 / 0xF00009) = PB (COIN1=0x01, COIN2=0x02 active HIGH -> idle 0xFC)
                 // 0x005 (0x80000B / 0xF0000B) = PC (P1 joystick + buttons active LOW)
                 // 0x006 (0x80000D / 0xF0000D) = AD (P2 joystick + buttons active LOW)
                 let mut pa = 0xFFu8;
-                if p1.has(ArcadePad::START) {
-                    pa &= !0x01;
-                }
                 if p2.has(ArcadePad::START) {
-                    pa &= !0x02;
+                    pa &= !0x20;
+                }
+                if p1.has(ArcadePad::START) {
+                    pa &= !0x40;
                 }
                 if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
-                    pa &= !0x04;
+                    pa &= !0x80;
                 }
                 let mut pb = 0xFCu8;
                 if p1.has(ArcadePad::COIN) {
@@ -763,10 +763,62 @@ impl Early68kState {
                 if p2.has(ArcadePad::COIN) {
                     pb |= 0x02;
                 }
+                let mut pc = 0xFFu8;
+                if self.kind == BoardKind::Volfied {
+                    if p1.has(ArcadePad::UP) {
+                        pc &= !0x04;
+                    }
+                    if p1.has(ArcadePad::DOWN) {
+                        pc &= !0x08;
+                    }
+                }
+                if p1.has(ArcadePad::LEFT) {
+                    pc &= !0x10;
+                }
+                if p1.has(ArcadePad::RIGHT) {
+                    pc &= !0x20;
+                }
+                if p1.has(ArcadePad::BTN1) {
+                    pc &= !0x40;
+                }
+                if self.kind == BoardKind::Rbisland && p1.has(ArcadePad::BTN2) {
+                    pc &= !0x80;
+                }
+                let mut ad = 0xFFu8;
+                if self.kind == BoardKind::Rbisland {
+                    if p2.has(ArcadePad::LEFT) {
+                        ad &= !0x08;
+                    }
+                    if p2.has(ArcadePad::RIGHT) {
+                        ad &= !0x10;
+                    }
+                    if p2.has(ArcadePad::BTN1) {
+                        ad &= !0x20;
+                    }
+                    if p2.has(ArcadePad::BTN2) {
+                        ad &= !0x40;
+                    }
+                } else {
+                    if p2.has(ArcadePad::UP) {
+                        ad &= !0x02;
+                    }
+                    if p2.has(ArcadePad::DOWN) {
+                        ad &= !0x04;
+                    }
+                    if p2.has(ArcadePad::RIGHT) {
+                        ad &= !0x10;
+                    }
+                    if p2.has(ArcadePad::BTN1) {
+                        ad &= !0x20;
+                    }
+                    if p2.has(ArcadePad::LEFT) {
+                        ad &= !0x80;
+                    }
+                }
                 self.cchip.sram[0x003] = pa;
                 self.cchip.sram[0x004] = pb;
-                self.cchip.sram[0x005] = self.player_byte(0);
-                self.cchip.sram[0x006] = self.player_byte(1);
+                self.cchip.sram[0x005] = pc;
+                self.cchip.sram[0x006] = ad;
                 if self.cchip.sram[0x008] != 0 {
                     self.cchip.sram[0x008] = 0;
                 }
@@ -2265,11 +2317,10 @@ impl Early68kState {
         }
         let idx = if addr < 0x4000 {
             usize::from(addr)
-        } else if self.kind == BoardKind::Rbisland && !self.is_jumping {
-            // Rainbow Islands 64 KiB ROM: fixed 0x0000..0x3FFF, 3 x 16 KiB banks at 0x4000..0xFFFF.
-            let b = usize::from(self.z80_bank) % 3;
-            0x4000 + b * 0x4000 + usize::from(addr & 0x3FFF)
         } else {
+            // Fixed 0x0000..0x3FFF + 16 KiB banked window at 0x4000..0x7FFF.
+            // On Rainbow Islands (b22-14.43, 64 KiB), YM2151 CT1/CT2 bank 1..3 maps
+            // directly to ROM offsets 0x4000, 0x8000, and 0xC000 (matching rbisland.cpp).
             let banks = (self.z80_rom.len() / 0x4000).max(1);
             (usize::from(self.z80_bank) % banks) * 0x4000 + usize::from(addr & 0x3FFF)
         };
@@ -2489,7 +2540,12 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                     self.0.ym2610.write_port((address & 3) as u8, value);
                 }
                 0xE200 => self.0.syt.slave_port_w(value),
-                0xE201 => self.0.syt.slave_comm_w(value),
+                0xE201 => {
+                    self.0.syt.slave_comm_w(value);
+                    if !self.0.syt.nmi_asserted() {
+                        self.0.syt_prev_nmi = false;
+                    }
+                }
                 0xF200 => self.0.z80_bank = value & 0x0F,
                 _ => {}
             },
@@ -2498,10 +2554,17 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                 0xE000..=0xE001 => {
                     self.0.catch_up_audio(at);
                     self.0.ym2151.write_port((address & 1) as u8, value);
-                    self.0.z80_bank = self.0.ym2151.ct & 0x03;
+                    if (address & 1) == 1 && self.0.ym2151.addr == 0x1B {
+                        self.0.z80_bank = self.0.ym2151.ct & 0x03;
+                    }
                 }
                 0xE200 => self.0.syt.slave_port_w(value),
-                0xE201 => self.0.syt.slave_comm_w(value),
+                0xE201 => {
+                    self.0.syt.slave_comm_w(value);
+                    if !self.0.syt.nmi_asserted() {
+                        self.0.syt_prev_nmi = false;
+                    }
+                }
                 0xF200 => self.0.z80_bank = value & 0x0F,
                 _ => {}
             },
@@ -2510,17 +2573,29 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                 0x9000..=0x9001 => {
                     self.0.catch_up_audio(at);
                     self.0.ym2151.write_port((address & 1) as u8, value);
-                    self.0.z80_bank = self.0.ym2151.ct & 0x03;
+                    if (address & 1) == 1 && self.0.ym2151.addr == 0x1B {
+                        self.0.z80_bank = self.0.ym2151.ct & 0x03;
+                    }
                 }
                 0xA000 => self.0.syt.slave_port_w(value),
-                0xA001 => self.0.syt.slave_comm_w(value),
+                0xA001 => {
+                    self.0.syt.slave_comm_w(value);
+                    if !self.0.syt.nmi_asserted() {
+                        self.0.syt_prev_nmi = false;
+                    }
+                }
                 0xE000 | 0xF000 => self.0.z80_bank = value & 0x07,
                 _ => {}
             },
             SoundKind::Ym2203Volfied => match address {
                 0x8000..=0x87FF => self.0.z80_ram[usize::from(address - 0x8000)] = value,
                 0x8800 => self.0.syt.slave_port_w(value),
-                0x8801 => self.0.syt.slave_comm_w(value),
+                0x8801 => {
+                    self.0.syt.slave_comm_w(value);
+                    if !self.0.syt.nmi_asserted() {
+                        self.0.syt_prev_nmi = false;
+                    }
+                }
                 0x9000..=0x9001 => {
                     self.0.catch_up_audio(at);
                     self.0.ym2203_a.write_port((address & 1) as u8, value);
@@ -2538,7 +2613,12 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                     self.0.ym2203_b.write_port((address & 1) as u8, value);
                 }
                 0xB000 => self.0.syt.slave_port_w(value),
-                0xB001 => self.0.syt.slave_comm_w(value),
+                0xB001 => {
+                    self.0.syt.slave_comm_w(value);
+                    if !self.0.syt.nmi_asserted() {
+                        self.0.syt_prev_nmi = false;
+                    }
+                }
                 0xDC00 => self.0.z80_bank = value & 0x03,
                 _ => {}
             },
@@ -3721,7 +3801,7 @@ impl ArcadeDriver for Early68kBoard {
                 self.state.z80_reset_requested = false;
                 self.z80.reset();
                 self.state.z80_bank = 0;
-                self.state.last_z80_cycle = 0;
+                self.state.last_z80_cycle = self.z80.cycles();
                 self.state.synth_cycle_rem = 0;
                 self.state.syt_prev_nmi = false;
             }
@@ -3982,4 +4062,198 @@ pub fn create_warriorb_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(Early68kBoard::new(BoardKind::Warriorb, rom_set, config)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::taito::m68k_sub_mod::early68k_roms;
+    use cab_rom::{EmptyRomSource, build_stored_zip, load_rom_set};
+
+    fn rbisland_desc() -> &'static RomSetDesc {
+        early68k_roms::ROM_SETS
+            .iter()
+            .copied()
+            .find(|d| d.shortname == "rbisland")
+            .expect("rbisland descriptor missing")
+    }
+
+    fn build_synthetic_rbisland_zip(z80_rom: &[u8]) -> Vec<u8> {
+        let mut main_rom = vec![0u8; 0x8_0000];
+        // Reset stack = 0x10FF00, reset PC = 0x000100: BRA.S -2 (0x60FE)
+        main_rom[0..8].copy_from_slice(&[0x00, 0x10, 0xFF, 0x00, 0x00, 0x00, 0x01, 0x00]);
+        main_rom[0x100] = 0x60;
+        main_rom[0x101] = 0xFE;
+        let pc080 = vec![0u8; 0x8_0000];
+        let pc090 = vec![0u8; 0xA_0000];
+        let cchip = vec![0u8; 0x2000];
+        let mut files: Vec<(&str, &[u8])> = Vec::new();
+        for reg in rbisland_desc().regions {
+            let src = match reg.name {
+                "maincpu" => &main_rom[..],
+                "audiocpu" => z80_rom,
+                "pc080sn" => &pc080[..],
+                "pc090oj" => &pc090[..],
+                "cchip" => &cchip[..],
+                _ => continue,
+            };
+            for e in reg.entries {
+                files.push((e.name, &src[e.offset..e.offset + e.size]));
+            }
+        }
+        build_stored_zip(&files)
+    }
+
+    #[test]
+    fn rbisland_ym2151_ct_bank_maps_16k_banks_1_to_3_and_plays_fm_audio() {
+        // Build a 64 KiB Z80 ROM where banks 1..3 hold distinct markers and a YM2151 key-on routine
+        // in bank 1 (ROM offset 0x4000). With the old off-by-one banking, CT=1 mapped 0x8000 instead
+        // of 0x4000 and never executed the FM setup routine.
+        let mut z80_rom = vec![0x76u8; 0x1_0000]; // HALT everywhere by default
+        // Fixed ROM at 0x0000: select YM2151 reg 0x1B = 0x40 (CT=1 -> bank 1 at 0x4000), then JP 0x4000.
+        let boot: &[u8] = &[
+            0x3E, 0x1B, // LD A, 0x1B
+            0x32, 0x00, 0x90, // LD (0x9000), A
+            0x3E, 0x40, // LD A, 0x40 (CT1=1, CT2=0 -> bank 1)
+            0x32, 0x01, 0x90, // LD (0x9001), A
+            0xC3, 0x00, 0x40, // JP 0x4000
+        ];
+        z80_rom[0..boot.len()].copy_from_slice(boot);
+
+        // Bank 1 (0x4000): configure YM2151 ch 0 algo 7, pan L+R, KC=0x4A, op0 TL=0, AR=31, key-on.
+        let bank1_code: &[u8] = &[
+            0x21, 0x00, 0x90, // LD HL, 0x9000
+            0x36, 0x20, 0x23, 0x36, 0xC7, 0x2B, // reg 0x20 = 0xC7 (L+R, algo 7)
+            0x36, 0x28, 0x23, 0x36, 0x4A, 0x2B, // reg 0x28 = 0x4A (KC)
+            0x36, 0x40, 0x23, 0x36, 0x01, 0x2B, // reg 0x40 = 0x01 (MUL=1)
+            0x36, 0x60, 0x23, 0x36, 0x00, 0x2B, // reg 0x60 = 0x00 (TL=0)
+            0x36, 0x80, 0x23, 0x36, 0x1F, 0x2B, // reg 0x80 = 0x1F (AR=31)
+            0x36, 0xE0, 0x23, 0x36, 0x0F, 0x2B, // reg 0xE0 = 0x0F (RR=15)
+            0x36, 0x08, 0x23, 0x36, 0x78, 0x2B, // reg 0x08 = 0x78 (key on all ops ch 0)
+            0x76, // HALT
+        ];
+        z80_rom[0x4000..0x4000 + bank1_code.len()].copy_from_slice(bank1_code);
+        // Put distinct markers at bank 2 and bank 3.
+        z80_rom[0x8000] = 0x22;
+        z80_rom[0xC000] = 0x33;
+
+        let zip = build_synthetic_rbisland_zip(&z80_rom);
+        let loaded = load_rom_set(rbisland_desc(), &zip, &EmptyRomSource).unwrap();
+        let mut drv =
+            Early68kBoard::new(BoardKind::Rbisland, &loaded, &DriverConfig::default()).unwrap();
+
+        let input = FrameInput::default();
+        let mut peak = 0i32;
+        for _ in 0..4 {
+            drv.step_frame(&input, false, true);
+            for &s in drv.audio_samples() {
+                peak = peak.max(i32::from(s).abs());
+            }
+        }
+        assert_eq!(drv.state.z80_bank, 1);
+        assert!(peak > 500, "expected active YM2151 FM audio from bank 1, got peak={peak}");
+
+        // Verify banks 2 and 3 read from ROM offsets 0x8000 and 0xC000.
+        drv.state.z80_bank = 2;
+        assert_eq!(drv.state.read_z80_rom(0x4000), 0x22);
+        drv.state.z80_bank = 3;
+        assert_eq!(drv.state.read_z80_rom(0x4000), 0x33);
+    }
+
+    #[test]
+    fn rbisland_cchip_inputs_match_hardware_bits_without_tilt_on_up() {
+        let z80_rom = vec![0x76u8; 0x1_0000];
+        let zip = build_synthetic_rbisland_zip(&z80_rom);
+        let loaded = load_rom_set(rbisland_desc(), &zip, &EmptyRomSource).unwrap();
+        let mut drv =
+            Early68kBoard::new(BoardKind::Rbisland, &loaded, &DriverConfig::default()).unwrap();
+
+        let mut input = FrameInput::default();
+        input.pads[0] = ArcadePad(
+            ArcadePad::COIN
+                | ArcadePad::START
+                | ArcadePad::UP
+                | ArcadePad::LEFT
+                | ArcadePad::BTN1
+                | ArcadePad::BTN2,
+        );
+        drv.state.input = input;
+        drv.state.update_cchip_inputs();
+
+        assert_eq!(drv.state.cchip.sram[0x003] & 0x40, 0, "START1 must drive 800007 bit 6 low");
+        assert_eq!(drv.state.cchip.sram[0x004] & 0x01, 0x01, "COIN1 must drive 800009 bit 0 high");
+        assert_eq!(
+            drv.state.cchip.sram[0x005] & 0x01,
+            0x01,
+            "UP must never assert TILT (80000B bit 0 low)"
+        );
+        assert_eq!(drv.state.cchip.sram[0x005] & 0x10, 0, "LEFT must drive 80000B bit 4 low");
+        assert_eq!(drv.state.cchip.sram[0x005] & 0x40, 0, "BTN1 must drive 80000B bit 6 low");
+        assert_eq!(drv.state.cchip.sram[0x005] & 0x80, 0, "BTN2 must drive 80000B bit 7 low");
+    }
+
+    #[test]
+    fn rbisland_local_rom_coin_start_gameplay_and_music() {
+        let Ok(dir) = std::env::var("CABEMU_TEST_ROMS") else {
+            eprintln!(
+                "skipping rbisland_local_rom_coin_start_gameplay_and_music: set CABEMU_TEST_ROMS"
+            );
+            return;
+        };
+        let path = std::path::Path::new(&dir).join("rbisland.zip");
+        let Ok(bytes) = std::fs::read(&path) else {
+            eprintln!("skipping rbisland: not found at {}", path.display());
+            return;
+        };
+        let loaded = load_rom_set(rbisland_desc(), &bytes, &EmptyRomSource).unwrap();
+        let mut drv =
+            Early68kBoard::new(BoardKind::Rbisland, &loaded, &DriverConfig::default()).unwrap();
+
+        let blank = FrameInput::default();
+        let mut coin = FrameInput::default();
+        coin.pads[0] = ArcadePad(ArcadePad::COIN);
+        let mut start = FrameInput::default();
+        start.pads[0] = ArcadePad(ArcadePad::START);
+        let mut play = FrameInput::default();
+        play.pads[0] = ArcadePad(ArcadePad::RIGHT | ArcadePad::BTN1);
+
+        let mut peak_post_start = 0i32;
+        let mut gameplay_non_black = 0usize;
+        for f in 0..1760 {
+            let inp = if (1150..1158).contains(&f) {
+                &coin
+            } else if (1620..1630).contains(&f) {
+                &start
+            } else if f >= 1660 && (f / 20) % 2 == 0 {
+                &play
+            } else {
+                &blank
+            };
+            let rv = matches!(f, 1599 | 1640 | 1750);
+            drv.step_frame(inp, rv, f >= 1620);
+            if f >= 1620 {
+                for &s in drv.audio_samples() {
+                    peak_post_start = peak_post_start.max(i32::from(s).abs());
+                }
+            }
+            if f == 1750 {
+                gameplay_non_black = drv
+                    .video_frame()
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[0] > 4 || p[1] > 4 || p[2] > 4)
+                    .count();
+            }
+        }
+        assert!(
+            peak_post_start > 500,
+            "expected active YM2151 gameplay music, got peak={peak_post_start}"
+        );
+        assert!(
+            gameplay_non_black > 5000,
+            "expected active Round 1 gameplay screen, got non_black={gameplay_non_black}"
+        );
+    }
 }
