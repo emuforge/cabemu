@@ -337,13 +337,18 @@ fn coin_start_input_for_frame(frame: usize, total_frames: usize) -> RawInput {
     let mut p1 = 0u32;
 
     if post >= 240 {
-        // Full arcade schedule: two spaced coin-up/start waves (t=0..92 for fast-booting
-        // boards, and t=140..228 for boards with 5-6s hardware POST such as Pac-Man/Neo Geo),
-        // interleaved with sustained directional movement and BTN1/BTN2/BTN3 gameplay taps.
+        // Full arcade schedule: spaced coin-up/start waves (t=0..92 for fast-booting boards,
+        // t=140..228 for boards with 5-6s hardware POST such as Pac-Man/Neo Geo, and t=480..568
+        // when post >= 600 for floppy-booting boards such as Sega System 24), interleaved with
+        // sustained directional movement and BTN1/BTN2/BTN3 gameplay taps.
+        let wave3 = post >= 600;
         match t {
             0..8 | 28..36 | 140..148 | 168..176 => p1 |= BIT_COIN,
             56..64 | 196..204 => p1 |= BIT_START,
             84..92 | 220..228 => p1 |= BIT_BTN1,
+            480..488 | 508..516 if wave3 => p1 |= BIT_COIN,
+            536..544 if wave3 => p1 |= BIT_START,
+            560..568 if wave3 => p1 |= BIT_BTN1,
             g if (96..136).contains(&g) || g >= 232 => {
                 let step = if g >= 232 { g - 232 } else { g - 96 };
                 p1 |= match (step / 24) % 4 {
@@ -750,12 +755,25 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
     }
 
     // Measure counterfactual input response by re-running the comparison window with no input.
+    // For slow-booting media (such as floppy-based System 24 games that finish loading after
+    // frame 600), continue idle replay to the final frame if the early 360-frame window saw
+    // zero delta so late-wave coin/start/gameplay responses are measured accurately.
     let (input_delta_pixels, _) = if console.load_state(&attract_state).is_ok() {
-        for _ in 0..compare_len {
-            console.step_frame_opts(&RawInput::default(), true, false);
+        for i in 0..compare_len {
+            let render = i + 1 == compare_len;
+            console.step_frame_opts(&RawInput::default(), render, false);
         }
-        let fb_idle = console.video_output().2;
-        frame_delta_pixels(fb_idle, &fb_with_input)
+        let early = frame_delta_pixels(console.video_output().2, &fb_with_input);
+        if early.0 == 0 && ingame_frames > compare_len {
+            let rem = ingame_frames - compare_len;
+            for i in 0..rem {
+                let render = i + 1 == rem;
+                console.step_frame_opts(&RawInput::default(), render, false);
+            }
+            frame_delta_pixels(console.video_output().2, &ingame_fb)
+        } else {
+            early
+        }
     } else {
         (0, (width as usize) * (height as usize))
     };
@@ -946,7 +964,7 @@ mod tests {
 
     #[test]
     fn coin_start_schedule_injects_two_coins_start_and_all_gameplay_inputs() {
-        for total in [720usize, 600, 300, 180, 80] {
+        for total in [1200usize, 900, 720, 600, 300, 180, 80] {
             let attract = coin_start_attract_frames(total);
             for f in 0..attract {
                 assert_eq!(coin_start_input_for_frame(f, total), RawInput::default());
@@ -965,7 +983,11 @@ mod tests {
                 prev_coin = coin;
                 seen |= bits;
             }
-            assert!(coin_edges >= 2, "expected at least 2 coin pulses for total={total}");
+            let min_coins = if total >= 840 { 6 } else { 2 };
+            assert!(
+                coin_edges >= min_coins,
+                "expected at least {min_coins} coin pulses for total={total}, got {coin_edges}"
+            );
             for required in [
                 BIT_COIN, BIT_START, BIT_UP, BIT_DOWN, BIT_LEFT, BIT_RIGHT, BIT_BTN1, BIT_BTN2,
                 BIT_BTN3,
