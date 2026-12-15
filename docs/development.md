@@ -16,21 +16,51 @@ cargo install --locked cargo-deny
 cargo install --locked --git https://github.com/emuforge/forge forge-docs
 ```
 
-## Workspace layout
+## Playing and building targets
 
-As Milestone 2 and Milestone 3 land, the workspace is organized into:
+- **Standalone:** `cargo run --release -p cabemu -- path/to/game.zip`
+- **Dual-export libretro and `forge-c` v0.2:**
+  `cargo build --release -p cabemu-libretro`
+- **WebAssembly (`wasm32-unknown-unknown`):**
+  `../forge/release/build-wasm.sh .`
 
-- `crates/cab-rom`: ROM set manifests, split/merged/non-merged `.zip` loading,
-  byte-swap/interleave helpers, and canonical set identification.
-- `crates/cab-sched`: deterministic multi-CPU scheduler, tilemap/sprite/palette
-  blitter, rotation and TATE transform, and multi-chip audio mixer.
-- `crates/cab-drivers`: modular `ArcadeDriver` trait and per-family board
-  drivers.
-- `crates/cabemu-core`: stepped core, settings, inputs, NVRAM/high-score
-  persistence, and `forge-state` savestates.
-- `apps/*`: standalone app, dual-export libretro + `forge-c` v0.2 library,
-  WebAssembly core, headless developer CLI (`cabemu-dev`), and compatibility lab
-  (`cabemu-lab`).
+## Without a window (`cabemu-dev`)
+
+`cabemu-dev` runs games or the built-in synthetic self-test board (`@cabtest`
+and vertical `@cabtest_v`) headlessly:
+
+```text
+cargo run --release -p cabemu-dev -- drivers
+cargo run --release -p cabemu-dev -- identify path/to/game.zip
+cargo run --release -p cabemu-dev -- run --frames 300 @cabtest
+cargo run --release -p cabemu-dev -- verify --frames 120 --seed 1 @cabtest
+cargo run --release -p cabemu-dev -- core --frames 120 --out /tmp/core.bin @cabtest
+cargo run --release -p cabemu-dev -- reload --frames 120 --seed 1 @cabtest
+```
+
+Supported flags for `run`, `verify`, `core`, and `reload`: `--frames N`,
+`--headless` / `--no-video`, `--seed N`,
+`--rotation auto|0|90|270|180|tate`, `--fast-boot`, `--screenshot PATH.ppm`,
+`--wav PATH.wav`, `--state PATH`, `--out FILE`.
+
+For boundary-only BIOS/MCU watching on a developer's own hardware dump (per
+[the harness's firmware rules](https://github.com/emuforge/harness/blob/main/guides/firmware.md)),
+build with the opt-in `firmware` feature (never enabled in published builds):
+
+```text
+cargo run --release -p cabemu-dev --features firmware -- firmware-id path/to/dump.bin
+cargo run --release -p cabemu-dev --features firmware -- run --firmware path/to/dump.bin path/to/game.zip
+```
+
+## The lab (`cabemu-lab`)
+
+`cabemu-lab` wraps `forge-sweep` to run unattended library sweeps and identify
+parent ROM sets in `apps/cabemu-lab/games.tsv`:
+
+```text
+cargo run --release -p cabemu-lab -- identify path/to/game.zip
+cargo run --release -p cabemu-lab -- sweep path/to/arcade/roms
+```
 
 ## This documentation
 

@@ -369,8 +369,12 @@ impl Console {
 
     /// Converts the current rotated RGBA8888 frame to packed RGB888 (used by `cabemu-lab`).
     #[must_use]
-    pub fn picture_rgb(&mut self) -> (u32, u32, Vec<u8>) {
-        let (w, h, rgba) = self.video_output();
+    pub fn picture_rgb(&self) -> (u32, u32, Vec<u8>) {
+        let native = self.driver.rom_set().screen.orientation;
+        let angle = self.settings.rotation.effective_angle(native);
+        let frame = self.driver.video_frame();
+        let mut rot = Rotator::new();
+        let (w, h, rgba) = rot.transform(frame.rgba, frame.width, frame.height, angle);
         let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
         for px in rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&px[0..3]);

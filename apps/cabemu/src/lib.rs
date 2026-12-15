@@ -1,0 +1,369 @@
+//! cabemu standalone application and core descriptor (`EMULATOR` / `CORE`).
+//!
+//! Joins `cabemu-core` to `forge-app` with a flat settings list, 4-player
+//! 6-button arcade controls, analog stick and pointer forwarding, split-set
+//! sibling archive resolution via `CompanionFiles`, and desktop metadata.
+#![deny(unsafe_code)]
+
+use cabemu_core::{
+    CPU_SPEED_CHOICES, Console as ArcadeConsole, CoreSettings, Difficulty, FnRomSource, RawInput,
+    Region, RotationMode, ServiceInputMode, TurboRate, cpu_speed_from_index,
+};
+use forge_app::screen::Screen;
+use forge_app::standalone::{
+    Axis, Button, Console, Core, Emulator, Input, Opens, PLAYERS, Pointer, Setting, Start, Values,
+};
+
+const fn btn(name: &'static str, pad: &'static str) -> Button {
+    Button { name, pad }
+}
+
+/// Standard 6-button arcade fightstick + cabinet utility switches + optional combo macros.
+///
+/// Order matches `cabemu_core::ArcadePad` bits `0..=12` and macro triggers `13..=16`,
+/// and every lower-case name matches `assets/controller/cabemu-layout.toml`.
+static BUTTONS: [Button; 17] = [
+    btn("up", "up"),
+    btn("down", "down"),
+    btn("left", "left"),
+    btn("right", "right"),
+    btn("button1", "south"),
+    btn("button2", "east"),
+    btn("button3", "west"),
+    btn("button4", "north"),
+    btn("button5", "l1"),
+    btn("button6", "r1"),
+    btn("start", "start"),
+    btn("coin", "select"),
+    btn("service", "r3"),
+    btn("macro_3p", "l2"),
+    btn("macro_3k", "r2"),
+    btn("macro_ab", "l3"),
+    btn("macro_cd", "none"),
+];
+
+/// Analog axes exposed for boards that use analog sticks, steering wheels, or pedals.
+static AXES: [Axis; 2] = [
+    Axis { names: ["stick_left", "stick_right"], pad: "left_x", keys: 32767 },
+    Axis { names: ["stick_down", "stick_up"], pad: "left_y", keys: 32767 },
+];
+
+// Flat settings indices ordered by player frequency.
+const SETTING_ROTATION: usize = 0;
+const SETTING_SERVICE_INPUT: usize = 1;
+const SETTING_REGION: usize = 2;
+const SETTING_FREE_PLAY: usize = 3;
+const SETTING_DIFFICULTY: usize = 4;
+const SETTING_DIP_A: usize = 5;
+const SETTING_DIP_B: usize = 6;
+const SETTING_SAVE_NVRAM: usize = 7;
+const SETTING_ANALOG_SENS: usize = 8;
+const SETTING_CPU_SPEED: usize = 9;
+const SETTING_BUTTON_MACROS: usize = 10;
+const SETTING_AUTOFIRE_RATE: usize = 11;
+const SETTING_ARCADE_LOWPASS: usize = 12;
+const SETTING_SAVE_HISCORES: usize = 13;
+const SETTING_FAST_BOOT: usize = 14;
+
+const fn setting(
+    name: &'static str,
+    label: &'static str,
+    values: Values,
+    default: i32,
+    at_reset: bool,
+    per_game: bool,
+) -> Setting {
+    Setting { name, label, values, default, at_reset, on_controls: false, excludes: "", per_game }
+}
+
+static SETTINGS: [Setting; 15] = [
+    setting("rotation", "Screen rotation", Values::Choice(&RotationMode::CHOICES), 0, false, true),
+    setting(
+        "service_input",
+        "Service / Test input",
+        Values::Choice(&ServiceInputMode::CHOICES),
+        0,
+        false,
+        false,
+    ),
+    setting("region", "Region", Values::Choice(&Region::CHOICES), 0, true, false),
+    setting("free_play", "Free Play", Values::Toggle, 0, false, false),
+    setting("difficulty", "Difficulty", Values::Choice(&Difficulty::CHOICES), 0, true, false),
+    setting("dip_a", "DIP Switch Bank A", Values::Range(0, 255, 1, ""), 0, true, true),
+    setting("dip_b", "DIP Switch Bank B", Values::Range(0, 255, 1, ""), 0, true, true),
+    setting("nvram_save", "Save NVRAM / EEPROM", Values::Toggle, 1, true, false),
+    setting(
+        "analog_sensitivity",
+        "Analog / pointer sensitivity",
+        Values::Range(25, 300, 25, "%"),
+        100,
+        false,
+        false,
+    ),
+    setting("cpu_speed", "CPU Speed", Values::Choice(&CPU_SPEED_CHOICES), 0, false, true),
+    setting("button_macros", "Button macros", Values::Toggle, 0, false, false),
+    setting("autofire_rate", "Autofire rate", Values::Choice(&TurboRate::CHOICES), 0, false, false),
+    setting("arcade_lowpass", "Arcade low-pass filter", Values::Toggle, 0, false, false),
+    setting("hiscores", "Save high scores", Values::Toggle, 0, true, false),
+    setting("fast_boot", "Fast boot", Values::Toggle, 0, true, false),
+];
+
+/// What `forge-app` runs.
+pub static EMULATOR: Emulator = Emulator {
+    name: "cabemu",
+    version: env!("CARGO_PKG_VERSION"),
+    commit: option_env!("EMUFORGE_BUILD_COMMIT"),
+    files: &["zip"],
+    buttons: &BUTTONS,
+    own_screen: false,
+    settings: &SETTINGS,
+    help: "\
+Gamepad: D-pad or left stick, Buttons 1-4 (face), Buttons 5-6 (L1/R1)
+Cabinet: Start, Select (Coin), R3 (Service)
+Arcade macros (when enabled): L2 (3P), R2 (3K), L3 (A+B)",
+    load: |game, start| Ok(Box::new(Game::load(game, start)?)),
+};
+
+fn settings_from_start(start: &Start) -> CoreSettings {
+    let at = |idx: usize, fallback: i32| start.settings().get(idx).copied().unwrap_or(fallback);
+    CoreSettings {
+        rotation: RotationMode::from_index(at(SETTING_ROTATION, 0).max(0) as usize),
+        service_input: ServiceInputMode::from_index(at(SETTING_SERVICE_INPUT, 0).max(0) as usize),
+        region: Region::from_index(at(SETTING_REGION, 0).max(0) as usize),
+        free_play: at(SETTING_FREE_PLAY, 0) != 0,
+        difficulty: Difficulty::from_index(at(SETTING_DIFFICULTY, 0).max(0) as usize),
+        dip_a: at(SETTING_DIP_A, 0).clamp(0, 255) as u8,
+        dip_b: at(SETTING_DIP_B, 0).clamp(0, 255) as u8,
+        save_nvram: at(SETTING_SAVE_NVRAM, 1) != 0,
+        analog_sensitivity_pct: at(SETTING_ANALOG_SENS, 100).clamp(25, 300) as u16,
+        cpu_speed: cpu_speed_from_index(at(SETTING_CPU_SPEED, 0).max(0) as usize),
+        button_macros: at(SETTING_BUTTON_MACROS, 0) != 0,
+        autofire_rate: TurboRate::from_index(at(SETTING_AUTOFIRE_RATE, 0).max(0) as usize),
+        arcade_lowpass: at(SETTING_ARCADE_LOWPASS, 0) != 0,
+        save_hiscores: at(SETTING_SAVE_HISCORES, 0) != 0,
+        fast_boot: at(SETTING_FAST_BOOT, 0) != 0,
+    }
+}
+
+struct Game {
+    console: ArcadeConsole,
+    id_data: Vec<u8>,
+    last_dims: (u32, u32),
+}
+
+impl Game {
+    fn load(bytes: &[u8], start: &Start) -> Result<Self, String> {
+        let settings = settings_from_start(start);
+        let companions = start.companions();
+        let source = FnRomSource(|name: &str| companions.read(name).map(|arc| arc.to_vec()));
+        let mut console = ArcadeConsole::load(bytes, start.game_name(), &source, settings)?;
+        let id_data = format!("cabemu:set:{}", console.rom_set().canonical_parent()).into_bytes();
+
+        if (settings.save_nvram || settings.save_hiscores)
+            && let Some(saved) = start.battery(&id_data)?
+        {
+            let _ = console.load_battery(&saved);
+        }
+
+        let dims = (console.rom_set().screen.width, console.rom_set().screen.height);
+        Ok(Self { console, id_data, last_dims: dims })
+    }
+}
+
+impl Console for Game {
+    fn data(&self) -> Vec<u8> {
+        self.id_data.clone()
+    }
+
+    fn game_id(&self) -> Option<String> {
+        Some(self.console.canonical_id().to_owned())
+    }
+
+    fn title(&self) -> Option<String> {
+        Some(self.console.rom_set().description.to_owned())
+    }
+
+    fn about(&self) -> (&'static str, String) {
+        ("Board", self.console.hardware_summary())
+    }
+
+    fn uses_mouse(&self) -> bool {
+        self.console.rom_set().uses_pointer
+    }
+
+    fn set_pointer(&mut self, pointer: Pointer) {
+        let (w, h) = self.last_dims;
+        let (x, y, on_screen) = match pointer.dot {
+            Some((px, py)) if w > 0 && h > 0 => (
+                (px as f32 / w as f32).clamp(0.0, 1.0),
+                (py as f32 / h as f32).clamp(0.0, 1.0),
+                true,
+            ),
+            _ => (0.0, 0.0, false),
+        };
+        self.console.set_pointer(x, y, pointer.buttons[0], pointer.buttons[1], on_screen);
+    }
+
+    fn axes(&self) -> &'static [Axis] {
+        if self.console.rom_set().uses_analog { &AXES } else { &[] }
+    }
+
+    fn step(&mut self, input: &[Input; PLAYERS]) -> Result<(), String> {
+        let raw = RawInput {
+            buttons: [input[0].buttons, input[1].buttons, input[2].buttons, input[3].buttons],
+            axes: [input[0].axes, input[1].axes, input[2].axes, input[3].axes],
+        };
+        self.console.step_frame(&raw);
+        Ok(())
+    }
+
+    fn reset(&mut self) -> bool {
+        self.console.reset();
+        true
+    }
+
+    fn present(&mut self, screen: &mut Screen<'_>) -> Result<(), String> {
+        let (w, h, rgba) = self.console.video_output();
+        self.last_dims = (w, h);
+        let dst = screen.pixels(w, h);
+        if dst.len() != rgba.len() {
+            return Err(format!("video frame size mismatch for {w}x{h}"));
+        }
+        dst.copy_from_slice(rgba);
+        Ok(())
+    }
+
+    fn square(&self) -> f64 {
+        self.console.display_aspect()
+    }
+
+    fn preferred_shape(&self) -> Option<f64> {
+        Some(self.console.display_aspect())
+    }
+
+    fn sound(&self) -> &[i16] {
+        self.console.audio_samples()
+    }
+
+    fn sound_rate(&self) -> f64 {
+        f64::from(self.console.audio_sample_rate())
+    }
+
+    fn frame_rate(&self) -> f64 {
+        self.console.frame_rate()
+    }
+
+    fn set(&mut self, setting: usize, value: i32) {
+        let mut s = *self.console.settings();
+        match setting {
+            SETTING_ROTATION => s.rotation = RotationMode::from_index(value.max(0) as usize),
+            SETTING_SERVICE_INPUT => {
+                s.service_input = ServiceInputMode::from_index(value.max(0) as usize)
+            }
+            SETTING_FREE_PLAY => s.free_play = value != 0,
+            SETTING_ANALOG_SENS => s.analog_sensitivity_pct = value.clamp(25, 300) as u16,
+            SETTING_CPU_SPEED => s.cpu_speed = cpu_speed_from_index(value.max(0) as usize),
+            SETTING_BUTTON_MACROS => s.button_macros = value != 0,
+            SETTING_AUTOFIRE_RATE => s.autofire_rate = TurboRate::from_index(value.max(0) as usize),
+            SETTING_ARCADE_LOWPASS => s.arcade_lowpass = value != 0,
+            _ => return,
+        }
+        self.console.set_settings(s);
+    }
+
+    fn save_state(&mut self) -> Vec<u8> {
+        self.console.save_state()
+    }
+
+    fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
+        self.console.load_state(state)
+    }
+
+    fn battery(&self) -> Option<&[u8]> {
+        self.console.battery()
+    }
+
+    fn load_battery(&mut self, kept: &[u8]) -> bool {
+        self.console.load_battery(kept)
+    }
+
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        self.console.system_ram()
+    }
+}
+
+/// Core descriptor consumed by `cabemu-libretro`, `forge-c`, and `cabemu-wasm`.
+pub static CORE: Core = Core { emulator: &EMULATOR, opens: Opens::Files };
+
+/// Desktop metadata (icon and `.desktop` entry).
+pub const DESKTOP: forge_app::desktop::App = forge_app::desktop::App {
+    id: "cabemu",
+    icon: Some(include_bytes!("../../../packaging/linux/cabemu.png")),
+    entry: Some(include_str!("../../../packaging/linux/cabemu.desktop")),
+};
+
+/// Desktop standalone entry point.
+#[cfg(not(target_os = "android"))]
+pub fn main() -> std::process::ExitCode {
+    forge_app::desktop::set(DESKTOP);
+    forge_app::standalone::main(&EMULATOR)
+}
+
+/// Android entry point.
+#[cfg(all(target_os = "android", feature = "activity"))]
+#[allow(unsafe_code, reason = "the activity finds the app by this name")]
+#[unsafe(no_mangle)]
+fn android_main(app: forge_app::standalone::AndroidApp) {
+    forge_app::standalone::android_main(&EMULATOR, app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cabemu_core::build_stored_zip;
+
+    fn default_settings() -> Vec<i32> {
+        SETTINGS.iter().map(|s| s.default).collect()
+    }
+
+    fn test_zip() -> Vec<u8> {
+        build_stored_zip(&[("test.rom", b"CABEMU_TEST_ROM_V1\0\0\0\0\0\0\0\0\0\0\0\0\0\0")])
+    }
+
+    #[test]
+    fn controller_layout_matches_all_emulator_buttons_and_axes() {
+        let layout = include_str!("../../../assets/controller/cabemu-layout.toml");
+        for b in BUTTONS {
+            let needle = format!("id = \"{}\"", b.name);
+            assert!(layout.contains(&needle), "controller layout missing button '{}'", b.name);
+        }
+        for axis in AXES {
+            for dir in axis.names {
+                assert!(layout.contains(dir), "controller layout missing axis direction '{dir}'");
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_console_loads_steps_rotates_and_saves_state() {
+        let defaults = default_settings();
+        let start = Start::for_tests(&defaults).with_game_name("cabtest_v.zip");
+        let mut game = Game::load(&test_zip(), &start).unwrap();
+
+        let input = [Input::default(); PLAYERS];
+        game.step(&input).unwrap();
+
+        let (mut fb, mut scratch) = (Vec::new(), Vec::new());
+        game.present(&mut Screen::in_memory(&mut fb, &mut scratch)).unwrap();
+        assert_eq!(fb.len(), 224 * 288 * 4);
+
+        // Live switch to TATE mode keeps native 288x224 orientation.
+        game.set(SETTING_ROTATION, RotationMode::Tate.to_index() as i32);
+        let mut tate_fb = Vec::new();
+        game.present(&mut Screen::in_memory(&mut tate_fb, &mut scratch)).unwrap();
+        assert_eq!(tate_fb.len(), 288 * 224 * 4);
+
+        let state = game.save_state();
+        game.load_state(&state).unwrap();
+    }
+}

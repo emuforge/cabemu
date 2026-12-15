@@ -16,11 +16,14 @@ emuforge.org, and never here.
 
 ## The app
 
-The five applications (`apps/cabemu`, `apps/cabemu-libretro`,
-`apps/cabemu-wasm`, `apps/cabemu-dev`, `apps/cabemu-lab`) and controller
-artwork are scheduled for Milestone 3 next. Logo assets
-(`assets/logo/cabemu-{text,icon,mark}.svg` and `packaging/linux/cabemu.png`)
-and the Linux desktop entry are in place.
+| Target | State | Notes |
+|---|---|---|
+| Standalone (`apps/cabemu`) | done | `forge-app` desktop/Android wrapper, 15 flat settings, 4-player 6-button + analog + pointer controls, `CompanionFiles` split-set bridge |
+| Dual-export core (`apps/cabemu-libretro`) | done | Exports both `retro_*` and `emuforge_*` (`forge-c` v0.2) with embedded controller SVG, layout TOML, PNG icon, and `identify` |
+| WebAssembly (`apps/cabemu-wasm`) | done | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
+| Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `identify`, `run`, `verify`, `core`, `reload`, and `--features firmware` (`firmware-id` / `--firmware`) |
+| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner tracking canonical parent sets |
+| Logo and controller artwork | done | `assets/logo/cabemu-{text,icon,mark}.svg`, `packaging/linux/cabemu.{png,desktop}`, and `assets/controller/cabemu-{controller.svg,layout.toml}` |
 
 ## Commandments not kept yet
 
@@ -29,12 +32,12 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1 to 8 | standalone app, libretro + `forge-c` v0.2 dual export, WebAssembly build, `-dev` CLI, `-lab` sweeps, and Wave 1 commercial board drivers |
-| 9 | no optimization pass or `docs/performance.md` baseline yet |
+| 1, 8 | Wave 1 commercial arcade board drivers (Golden Age, CPS-1, Neo Geo MVS) and initial `cabemu-lab` compatibility sweep |
+| 9 | optimization pass and `docs/performance.md` baseline once Wave 1 drivers run |
 
 ## Known gaps and guesses
 
 - Only the built-in synthetic self-test board (`cabtest` / `cabtest_v`) is
-  registered in `cab-drivers` so far. Wave 1 board families (Golden Age,
+  registered in `cab-drivers` in Wave 0. Wave 1 board families (Golden Age,
   Capcom CPS-1, SNK Neo Geo MVS) plug into `crates/cab-drivers` next with
   their dedicated `docs/hw/` pages.

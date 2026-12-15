@@ -1,0 +1,23 @@
+[package]
+name = "cabemu-libretro"
+description = "cabemu dual-export core library: forge-libretro and forge-c v0.2."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "cabemu_libretro"
+crate-type = ["cdylib"]
+
+[dependencies]
+cabemu = { path = "../cabemu", default-features = false }
+cabemu-core.workspace = true
+forge-c.workspace = true
+forge-libretro.workspace = true

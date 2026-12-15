@@ -1,0 +1,3 @@
+# cabemu compatibility lab parent-set catalog (tab-separated, 7 fields).
+# Tracks parent sets only; cab-rom resolves clones and revisions at runtime.
+# Fields: key(40-hex)	id	release	name	publisher	aliases	pictures

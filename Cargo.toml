@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/*"]
 # An extra has its own workspace and lock file, so that it cannot change what
 # the standard build is made of.
 exclude = ["extras"]
@@ -17,14 +17,21 @@ publish = false
 
 [workspace.dependencies]
 # Shared crates from local emuforge/forge workspace (switched to pinned git rev at launch).
+forge-app = { path = "../forge/crates/forge-app" }
+forge-c = { path = "../forge/crates/forge-c" }
 forge-extra-autofire = { path = "../forge/crates/forge-extra-autofire" }
 forge-extra-speed = { path = "../forge/crates/forge-extra-speed" }
+forge-firmware = { path = "../forge/crates/forge-firmware" }
+forge-libretro = { path = "../forge/crates/forge-libretro" }
 forge-state = { path = "../forge/crates/forge-state" }
+forge-sweep = { path = "../forge/crates/forge-sweep" }
+forge-wasm = { path = "../forge/crates/forge-wasm" }
 forge-zip = { path = "../forge/crates/forge-zip" }
 
 cab-drivers = { path = "crates/cab-drivers" }
 cab-rom = { path = "crates/cab-rom" }
 cab-sched = { path = "crates/cab-sched" }
+cabemu-core = { path = "crates/cabemu-core" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
