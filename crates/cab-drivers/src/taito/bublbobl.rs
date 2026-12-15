@@ -512,9 +512,8 @@ pub struct BublboblBoard {
     fm_clock_accum: u64,
     opl_clock_accum: u64,
     audio_sample_accum: u64,
-    last_ym2203_sample: i16,
-    last_ym3526_sample: i16,
-    mono_scratch: Vec<i16>,
+    ym2203_buf: Vec<i16>,
+    ym3526_buf: Vec<i16>,
     audio_mixer: AudioMixer,
 
     /// Decoded 256-entry palette and 256x224 RGBA8888 framebuffer.
@@ -633,9 +632,8 @@ impl BublboblBoard {
             fm_clock_accum: 0,
             opl_clock_accum: 0,
             audio_sample_accum: 0,
-            last_ym2203_sample: 0,
-            last_ym3526_sample: 0,
-            mono_scratch: Vec::with_capacity(1024),
+            ym2203_buf: Vec::with_capacity(1024),
+            ym3526_buf: Vec::with_capacity(1024),
             audio_mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             palette: Palette::new(256),
             framebuffer: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
@@ -1422,7 +1420,7 @@ impl BublboblBoard {
         if audio_cycles == 0 {
             return;
         }
-        // Step YM2203 native samples / timers.
+        // Step YM2203 at its native sample rate (`3_000_000 / ym2203.clocks_per_sample()` Hz).
         let fm_cps = u64::from(self.ym2203.clocks_per_sample());
         self.fm_clock_accum += audio_cycles;
         let fm_steps = (self.fm_clock_accum / fm_cps) as u32;
@@ -1430,14 +1428,14 @@ impl BublboblBoard {
         if fm_steps > 0 {
             if render_audio {
                 for _ in 0..fm_steps {
-                    self.last_ym2203_sample = self.ym2203.step_sample();
+                    self.ym2203_buf.push(self.ym2203.step_sample());
                 }
             } else {
                 self.ym2203.step_timers_only(fm_steps);
             }
         }
 
-        // Step YM3526 native samples / timers (Bubble Bobble boards).
+        // Step YM3526 at its native sample rate (`3_000_000 / 72` Hz on Bubble Bobble boards).
         if self.variant.has_ym3526() {
             let opl_cps = u64::from(self.ym3526.clocks_per_sample());
             self.opl_clock_accum += audio_cycles;
@@ -1446,28 +1444,11 @@ impl BublboblBoard {
             if opl_steps > 0 {
                 if render_audio {
                     for _ in 0..opl_steps {
-                        self.last_ym3526_sample = self.ym3526.step_sample();
+                        self.ym3526_buf.push(self.ym3526.step_sample());
                     }
                 } else {
                     self.ym3526.step_timers_only(opl_steps);
                 }
-            }
-        }
-
-        // Emit output samples at DEFAULT_SAMPLE_RATE synchronized to SOUND_CLOCK_HZ.
-        self.audio_sample_accum += audio_cycles * u64::from(DEFAULT_SAMPLE_RATE);
-        let out_samples = (self.audio_sample_accum / SOUND_CLOCK_HZ) as usize;
-        self.audio_sample_accum %= SOUND_CLOCK_HZ;
-        if render_audio && out_samples > 0 {
-            let mixed = if self.variant.has_ym3526() {
-                ((i32::from(self.last_ym2203_sample) * 5 + i32::from(self.last_ym3526_sample) * 8)
-                    >> 3)
-                    .clamp(-32768, 32767) as i16
-            } else {
-                self.last_ym2203_sample
-            };
-            for _ in 0..out_samples {
-                self.mono_scratch.push(mixed);
             }
         }
     }
@@ -1764,8 +1745,8 @@ impl ArcadeDriver for BublboblBoard {
         self.fm_clock_accum = 0;
         self.opl_clock_accum = 0;
         self.audio_sample_accum = 0;
-        self.last_ym2203_sample = 0;
-        self.last_ym3526_sample = 0;
+        self.ym2203_buf.clear();
+        self.ym3526_buf.clear();
 
         self.tokio_mcu.hard_reset();
         self.reset_6801();
@@ -1786,7 +1767,8 @@ impl ArcadeDriver for BublboblBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.input = *input;
-        self.mono_scratch.clear();
+        self.ym2203_buf.clear();
+        self.ym3526_buf.clear();
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
         let line_main = (MAIN_CYCLES_PER_LINE * speed_pct) / 100;
@@ -1902,10 +1884,23 @@ impl ArcadeDriver for BublboblBoard {
         if render_video {
             self.render_frame();
         }
+        // Compute exact frame output samples synchronized to SOUND_CLOCK_HZ.
+        let frame_audio_cycles = AUDIO_CYCLES_PER_LINE * u64::from(VTOTAL);
+        self.audio_sample_accum += frame_audio_cycles * u64::from(DEFAULT_SAMPLE_RATE);
+        let out_samples = (self.audio_sample_accum / SOUND_CLOCK_HZ) as usize;
+        self.audio_sample_accum %= SOUND_CLOCK_HZ;
         if render_audio {
-            let n = self.mono_scratch.len();
-            self.audio_mixer.begin_frame(n);
-            self.audio_mixer.mix_mono(&self.mono_scratch, 256);
+            self.audio_mixer.begin_frame(out_samples);
+            if self.variant.has_ym3526() {
+                // Balanced 0.25 : 0.50 (1:2) YM2203 : YM3526 gain ratio matching MAME bublbobl.cpp.
+                self.audio_mixer.mix_resampled_mono(&self.ym2203_buf, 128);
+                self.audio_mixer.mix_resampled_mono(&self.ym3526_buf, 256);
+            } else {
+                self.audio_mixer.mix_resampled_mono(&self.ym2203_buf, 256);
+            }
+            let _ = self.audio_mixer.finish_frame(false);
+        } else {
+            self.audio_mixer.begin_frame(0);
             let _ = self.audio_mixer.finish_frame(false);
         }
         self.frame_count += 1;
@@ -1936,7 +1931,7 @@ impl ArcadeDriver for BublboblBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"BUBL", 2, |io, v| {
+        io.section(*b"BUBL", 3, |io, v| {
             self.main_cpu.state(io);
             self.sub_cpu.state(io);
             self.audio_cpu.state(io);
@@ -1970,8 +1965,12 @@ impl ArcadeDriver for BublboblBoard {
             self.fm_clock_accum.state(io);
             self.opl_clock_accum.state(io);
             self.audio_sample_accum.state(io);
-            self.last_ym2203_sample.state(io);
-            self.last_ym3526_sample.state(io);
+            if v < 3 {
+                let mut legacy_ym2203: i16 = 0;
+                let mut legacy_ym3526: i16 = 0;
+                legacy_ym2203.state(io);
+                legacy_ym3526.state(io);
+            }
             self.audio_mixer.state(io);
             self.frame_count.state(io);
             if v >= 2 {
@@ -2282,5 +2281,22 @@ mod tests {
         assert_eq!(board.audio_ram[0], 0x99, "second command must be delivered via NMI");
         assert_eq!(board.audio_ram[1], 2, "NMI handler must execute for second command");
         assert!(!board.main_to_sound_pending);
+    }
+
+    #[test]
+    fn native_per_chip_buffers_resample_cleanly_to_output_rate() {
+        let rom_set = synthetic_bublbobl_set();
+        let mut board = BublboblBoard::new(&rom_set, &DriverConfig::default()).expect("board");
+        let input = FrameInput::default();
+        board.step_frame(&input, false, true);
+
+        // One frame = 264 * 192 = 50,688 audio cycles @ 3 MHz:
+        // YM2203 (default prescaler 72) and YM3526 (72) each emit 50,688 / 72 = 704 native samples,
+        // linearly resampled to floor(50,688 * 44,100 / 3,000,000) = 745 stereo frames (1,490 i16).
+        assert_eq!(board.ym2203_buf.len(), 704);
+        assert_eq!(board.ym3526_buf.len(), 704);
+        assert_eq!(board.audio_samples().len(), 745 * 2);
+        let peak = board.audio_samples().iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        assert!(peak > 0, "expected active resampled YM2203 SSG tone");
     }
 }
