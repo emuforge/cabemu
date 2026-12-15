@@ -1309,15 +1309,17 @@ impl S24Board {
         if self.profile.has_adc {
             for p in 0..4 {
                 let pad = input.pads[p];
-                let axis = input.axes[p][1];
+                let axis_ly = input.axes[p][1];
+                let axis_ry = input.axes[p][3];
+                let trig_r2 = input.triggers[p][1];
                 let pedal = if pad.has(ArcadePad::BTN1) || pad.has(ArcadePad::UP) {
                     0xFF
-                } else if axis < -2048 {
-                    let mag = (-(i32::from(axis)) * 254 / 32767).clamp(1, 255);
-                    mag as u8
-                } else if axis > 2048 {
-                    let mag = (i32::from(axis) * 254 / 32767).clamp(1, 255);
-                    mag as u8
+                } else if trig_r2 > 0 {
+                    trig_r2.max(1)
+                } else if axis_ry > 2048 {
+                    ((i32::from(axis_ry) * 254 / 32767).clamp(1, 255)) as u8
+                } else if axis_ly > 2048 {
+                    ((i32::from(axis_ly) * 254 / 32767).clamp(1, 255)) as u8
                 } else {
                     0x01
                 };

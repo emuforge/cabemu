@@ -42,11 +42,17 @@ static BUTTONS: [Button; 17] = [
     btn("macro_cd", "none"),
 ];
 
-/// Analog axes exposed for boards that use analog sticks, steering wheels, or pedals.
-static AXES: [Axis; 2] = [
+/// Analog axes exposed for boards that use dual analog sticks, steering wheels, yokes, or pedals.
+static AXES: [Axis; 4] = [
     Axis { names: ["stick_left", "stick_right"], pad: "left_x", keys: 32767 },
     Axis { names: ["stick_down", "stick_up"], pad: "left_y", keys: 32767 },
+    Axis { names: ["right_left", "right_right"], pad: "right_x", keys: 32767 },
+    Axis { names: ["right_down", "right_up"], pad: "right_y", keys: 32767 },
 ];
+
+/// Analog pressure button indices into [`BUTTONS`] (`13` = L2, `14` = R2) for smooth racing pedals
+/// and throttle/trigger input when fighting-game `button_macros` is disabled.
+static ANALOG_TRIGGERS: [usize; 2] = [13, 14];
 
 // Flat settings indices ordered by player frequency.
 const SETTING_ROTATION: usize = 0;
@@ -118,7 +124,8 @@ pub static EMULATOR: Emulator = Emulator {
     own_screen: false,
     settings: &SETTINGS,
     help: "\
-Gamepad: D-pad or left stick, Buttons 1-4 (face), Buttons 5-6 (L1/R1)
+Gamepad: D-pad or left/right sticks, Buttons 1-4 (face), Buttons 5-6 (L1/R1)
+Racing/Analog: Left Stick or D-pad (steer), R2 / A / Up (gas), L2 / B / Down (brake), X / L1 / R1 (gear), Y (turbo)
 Cabinet: Start, Select (Coin), R3 (Service)
 Arcade macros (when enabled): L2 (3P), R2 (3K), L3 (A+B)",
     load: |game, start| Ok(Box::new(Game::load(game, start)?)),
@@ -208,7 +215,17 @@ impl Console for Game {
         if self.console.rom_set().uses_analog { &AXES } else { &[] }
     }
 
+    fn analog(&self) -> &'static [usize] {
+        if self.console.rom_set().uses_analog { &ANALOG_TRIGGERS } else { &[] }
+    }
+
     fn step(&mut self, input: &[Input; PLAYERS]) -> Result<(), String> {
+        self.console.set_triggers([
+            [input[0].pressure[0], input[0].pressure[1]],
+            [input[1].pressure[0], input[1].pressure[1]],
+            [input[2].pressure[0], input[2].pressure[1]],
+            [input[3].pressure[0], input[3].pressure[1]],
+        ]);
         let raw = RawInput {
             buttons: [input[0].buttons, input[1].buttons, input[2].buttons, input[3].buttons],
             axes: [input[0].axes, input[1].axes, input[2].axes, input[3].axes],
@@ -365,5 +382,13 @@ mod tests {
 
         let state = game.save_state();
         game.load_state(&state).unwrap();
+
+        // Analog test board exposes all 4 axes and L2/R2 analog triggers; non-analog board exposes none.
+        assert!(game.axes().is_empty());
+        assert!(game.analog().is_empty());
+        let analog_start = Start::for_tests(&defaults).with_game_name("cabtest.zip");
+        let analog_game = Game::load(&test_zip(), &analog_start).unwrap();
+        assert_eq!(analog_game.axes().len(), 4);
+        assert_eq!(analog_game.analog(), &[13, 14]);
     }
 }

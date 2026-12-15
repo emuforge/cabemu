@@ -579,10 +579,11 @@ impl WilliamsBoard {
                 let ly = i32::from(self.input.axes[0][1]);
                 let ry = i32::from(self.input.axes[0][3]);
 
-                if p1.has(ArcadePad::UP) || ly < -8000 {
+                // Host analog stick axes use +X = right, +Y = up.
+                if p1.has(ArcadePad::UP) || ly > 8000 {
                     v |= 0x01;
                 }
-                if p1.has(ArcadePad::DOWN) || ly > 8000 {
+                if p1.has(ArcadePad::DOWN) || ly < -8000 {
                     v |= 0x02;
                 }
                 if p1.has(ArcadePad::LEFT) || lx < -8000 {
@@ -597,10 +598,12 @@ impl WilliamsBoard {
                 if p2.has(ArcadePad::START) {
                     v |= 0x20;
                 }
-                if p1.has(ArcadePad::BTN1) || p2.has(ArcadePad::UP) || ry < -8000 {
+                // Face button diamond (North/BTN4=Up, South/BTN1=Down, West/BTN3=Left, East/BTN2=Right)
+                // plus Right Stick and P2 stick fallback.
+                if p1.has(ArcadePad::BTN4) || p2.has(ArcadePad::UP) || ry > 8000 {
                     v |= 0x40;
                 }
-                if p1.has(ArcadePad::BTN2) || p2.has(ArcadePad::DOWN) || ry > 8000 {
+                if p1.has(ArcadePad::BTN1) || p2.has(ArcadePad::DOWN) || ry < -8000 {
                     v |= 0x80;
                 }
             }
@@ -653,7 +656,7 @@ impl WilliamsBoard {
                 if p1.has(ArcadePad::BTN3) || p2.has(ArcadePad::LEFT) || rx < -8000 {
                     v |= 0x01;
                 }
-                if p1.has(ArcadePad::BTN4) || p2.has(ArcadePad::RIGHT) || rx > 8000 {
+                if p1.has(ArcadePad::BTN2) || p2.has(ArcadePad::RIGHT) || rx > 8000 {
                     v |= 0x02;
                 }
             }

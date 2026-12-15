@@ -181,11 +181,22 @@ analog = false
 
 [[stick]]
 id = "left"
-label = "Analog Stick"
+label = "Left Analog Stick"
 x_axis = ["stick_left", "stick_right"]
 y_axis = ["stick_down", "stick_up"]
 press = ""
 x = 0.240
+y = 0.631
+r = 0.085
+gate = "octagon"
+
+[[stick]]
+id = "right"
+label = "Right Analog Stick"
+x_axis = ["right_left", "right_right"]
+y_axis = ["right_down", "right_up"]
+press = ""
+x = 0.650
 y = 0.631
 r = 0.085
 gate = "octagon"

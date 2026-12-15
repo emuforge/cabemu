@@ -31,17 +31,45 @@ failed to start, `2` invalid arguments, `3` runtime core error) apply.
 
 ## Controls
 
-cabemu supports up to 4 players on standard gamepads and keyboard, plus analog
-axes and pointer/mouse input for trackball, spinner, dial, and light-gun boards.
+cabemu supports up to 4 players out of the box on standard modern gamepads (dual
+analog sticks, analog `L2`/`R2` triggers, D-pad, face buttons, `L1`/`R1`,
+`Start`/`Select`) and keyboard, plus mouse/pointer input for trackball, spinner,
+dial, and light-gun boards.
 
 - **Shared hotkeys:** `F1` or `Escape` toggles the menu, `F2` saves a state,
   `F4` loads a state, `F6` / `F7` cycles savestate slots, `F11` toggles
   fullscreen, `F12` saves a screenshot, and fast-forward / rewind use the
   standard `forge-app` bindings.
-- **Arcade controls (per player):** 8-way Stick (`up`, `down`, `left`, `right`),
-  6 action buttons (`button1` through `button6`), `start`, `coin`, `service`,
-  and optional macro triggers (`macro_3p`, `macro_3k`, `macro_ab`, `macro_cd`)
-  when button macros are enabled.
+- **Standard arcade controls (per player):**
+  - **Movement:** D-pad / Left Stick (keyboard: Arrow keys, `W`/`A`/`S`/`D` on
+    analog boards).
+  - **Action buttons 1 to 6:** South/A (`Z`), East/B (`X`), West/X (`C`),
+    North/Y (`V`), `L1` (`1`), `R1` (`2`).
+  - **Cabinet switches:** `Start` (`Enter`), `Select` / Coin (`Backspace`),
+    `R3` / Service (`H`).
+  - **Triggers and macros:** When **Button Macros** is `Off` (the default),
+    `L2` (`Q`) and `R2` (`E`) deliver smooth analog trigger pressure to racing,
+    flight, and light-gun boards. When **Button Macros** is `On`, `L2` maps to
+    `3P` (Buttons 1+2+3), `R2` to `3K` (Buttons 4+5+6), and `L3` (`F`) to `A+B`.
+- **Specialized cabinet adaptations (work out of the box with no remapping):**
+  - **Driving and racing** (OutRun, Hang-On, Super Hang-On, Turbo OutRun, Power
+    Drift, Super Monaco GP, Chase H.Q., Hot Rod): Left Stick or D-pad Left/Right
+    steers; `R2` trigger (analog), `A` (`Z`), `Up`, or Right Stick Up (`I`)
+    accelerates; `L2` trigger (analog), `B` (`X`), `Down`, or Right Stick Down
+    (`K`) brakes; `X` (`C`), `L1` (`1`), or `R1` (`2`) shifts Low/High gear;
+    `Y` (`V`) activates Turbo/Boost where present.
+  - **Flight yokes and rail shooters** (After Burner, Space Harrier, Thunder
+    Blade, Galaxy Force II, G-LOC): Left Stick or D-pad controls pitch and roll;
+    face buttons and triggers fire/lock on; Right Stick Y or `L2`/`R2` adjusts
+    throttle.
+  - **Twin-stick shooters** (Robotron: 2084): Left Stick or D-pad moves; Right
+    Stick (`I`/`J`/`K`/`L`) or the 4-way face-button diamond (`Y` Up, `A` Down,
+    `X` Left, `B` Right) fires.
+  - **Trackballs, spinners, and dials** (Centipede, Arkanoid): Mouse/pointer,
+    Left/Right Stick, or D-pad all control motion.
+  - **Light guns** (Line of Fire, Rail Chase, Space Gun, Battle Shark):
+    Mouse/pointer or Left/Right Stick aims; mouse clicks, `R2`/`L2` triggers,
+    and `A`/`B` fire and launch secondary weapons.
 
 ## Settings
 

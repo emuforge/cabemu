@@ -85,7 +85,11 @@ pub struct FrameInput {
     /// Up to 4 players of digital arcade controls.
     pub pads: [ArcadePad; 4],
     /// Up to 4 players of 4 analog axes (`-32767..=32767`, sensitivity-scaled).
+    /// Order: `[left_x, left_y, right_x, right_y]` with right and up above zero.
     pub axes: [[i16; 4]; 4],
+    /// Up to 4 players of analog trigger pressures (`0..=255`): `[L2, R2]`.
+    /// Active when fighting-game `button_macros` is disabled (default).
+    pub triggers: [[u8; 2]; 4],
     /// Pointer / trackball / spinner / light-gun state.
     pub pointer: PointerInput,
     /// Hardware DIP switch bank A (active override byte).

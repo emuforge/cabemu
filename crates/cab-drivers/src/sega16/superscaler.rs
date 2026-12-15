@@ -428,35 +428,66 @@ fn analog_centered(
     }
 }
 
-/// Maps a unipolar pedal/throttle axis or digital button into `[rest_val, full_val]`.
+/// Maps a unipolar pedal/throttle input from an analog trigger (`0..=255`), positive analog
+/// stick deflection (`0..=32767`), or digital button into `[rest_val, full_val]`.
 #[inline]
-fn analog_pedal(axis: i16, digital_held: bool, rest_val: u8, full_val: u8) -> u8 {
-    if digital_held {
-        full_val
-    } else if axis > 512 {
-        let frac = u32::from(axis as u16);
-        let lo = i32::from(rest_val);
-        let hi = i32::from(full_val);
-        let v = lo + (((hi - lo) * frac as i32) / 32767);
-        v.clamp(0, 255) as u8
+fn analog_pedal(trigger: u8, stick_pos: i16, digital_held: bool, rest_val: u8, full_val: u8) -> u8 {
+    let stick_level = if stick_pos > 512 {
+        ((u32::from(stick_pos as u16) * 255) / 32767).min(255) as u8
     } else {
-        rest_val
+        0
+    };
+    let level = if digital_held { 255 } else { trigger.max(stick_level) };
+    if level == 0 {
+        return rest_val;
     }
+    let lo = i32::from(rest_val);
+    let hi = i32::from(full_val);
+    let v = lo + (((hi - lo) * i32::from(level)) / 255);
+    v.clamp(0, 255) as u8
 }
 
-/// Maps lightgun pointer (or fallback analog stick / digital pad) into `0..=255`.
+/// Maps a centered flight throttle from Right Stick Y (`stick_y`, positive = faster),
+/// analog triggers (`trig_down` = L2 slower, `trig_up` = R2 faster), or digital buttons
+/// (`dec_held`, `inc_held`) into `[min_val, max_val]`.
+#[inline]
+fn analog_throttle(
+    trig_down: u8,
+    trig_up: u8,
+    stick_y: i16,
+    dec_held: bool,
+    inc_held: bool,
+    min_val: u8,
+    max_val: u8,
+) -> u8 {
+    let axis = if stick_y.abs() > 512 {
+        stick_y
+    } else if trig_up > 8 || trig_down > 8 {
+        let diff = i32::from(trig_up) - i32::from(trig_down);
+        ((diff * 32767) / 255).clamp(-32767, 32767) as i16
+    } else {
+        0
+    };
+    analog_centered(axis, dec_held, inc_held, min_val, max_val, false)
+}
+
+/// Maps lightgun pointer (or fallback primary/secondary analog stick or digital pad) into
+/// `0x08..=0xF8`. Pass `reverse = true` for Y axes where `+32767` / `pos_held` is screen top.
 #[inline]
 fn analog_lightgun(
     pointer_on: bool,
     pointer_coord: f32,
-    axis: i16,
+    axis_primary: i16,
+    axis_secondary: i16,
     neg_held: bool,
     pos_held: bool,
+    reverse: bool,
 ) -> u8 {
     if pointer_on {
         (pointer_coord.clamp(0.0, 1.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
     } else {
-        analog_centered(axis, neg_held, pos_held, 0x08, 0xF8, false)
+        let axis = if axis_primary.abs() > 512 { axis_primary } else { axis_secondary };
+        analog_centered(axis, neg_held, pos_held, 0x08, 0xF8, reverse)
     }
 }
 
@@ -905,13 +936,14 @@ impl HangOnState {
                 }
             }
             HangOnInputKind::SpaceHarrier => {
+                let trig = self.input.triggers[0];
                 if p.has(ArcadePad::START) {
                     v &= !0x10;
                 }
-                if p.has(ArcadePad::BTN1) {
+                if p.has(ArcadePad::BTN1) || trig[1] > 32 {
                     v &= !0x20;
                 }
-                if p.has(ArcadePad::BTN2) {
+                if p.has(ArcadePad::BTN2) || trig[0] > 32 {
                     v &= !0x40;
                 }
                 if p.has(ArcadePad::BTN3) {
@@ -978,6 +1010,7 @@ impl HangOnState {
     fn read_analog(&self) -> u8 {
         let p = self.input.pads[0];
         let ax = self.input.axes[0];
+        let trig = self.input.triggers[0];
         match self.input_kind {
             HangOnInputKind::SpaceHarrier => match self.adc_select & 3 {
                 0 => analog_centered(
@@ -990,26 +1023,36 @@ impl HangOnState {
                 ),
                 1 => analog_centered(
                     ax[1],
-                    p.has(ArcadePad::UP),
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
                     0x20,
                     0xE0,
-                    true,
+                    false,
                 ),
                 _ => 0x80,
             },
             HangOnInputKind::EnduroRacer => match self.adc_select & 3 {
-                0 => {
-                    analog_pedal(ax[2], p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP), 0x00, 0xFF)
-                }
-                1 => analog_pedal(ax[3], p.has(ArcadePad::BTN2), 0x00, 0xFF),
+                0 => analog_pedal(
+                    trig[1],
+                    ax[3],
+                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
+                    0x00,
+                    0xFF,
+                ),
+                1 => analog_pedal(
+                    trig[0],
+                    ax[3].saturating_neg(),
+                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
+                    0x00,
+                    0xFF,
+                ),
                 2 => analog_centered(
                     ax[1],
-                    p.has(ArcadePad::UP),
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
                     0x20,
                     0xE0,
-                    false,
+                    true,
                 ),
                 _ => analog_centered(
                     ax[0],
@@ -1029,11 +1072,16 @@ impl HangOnState {
                     0xE0,
                     true,
                 ),
-                1 => {
-                    analog_pedal(ax[2], p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP), 0x00, 0xFF)
-                }
-                2 => analog_pedal(
+                1 => analog_pedal(
+                    trig[1],
                     ax[3],
+                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
+                    0x00,
+                    0xFF,
+                ),
+                2 => analog_pedal(
+                    trig[0],
+                    ax[3].saturating_neg(),
                     p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
                     0x00,
                     0xFF,
@@ -2595,6 +2643,7 @@ impl OutRunState {
     fn read_analog(&self) -> u8 {
         let p = self.input.pads[0];
         let ax = self.input.axes[0];
+        let trig = self.input.triggers[0];
         let steer_rev = self.shangon_video;
         match self.adc_select & 7 {
             0 => analog_centered(
@@ -2605,8 +2654,20 @@ impl OutRunState {
                 0xE0,
                 steer_rev,
             ),
-            1 => analog_pedal(ax[2], p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP), 0x00, 0xFF),
-            2 => analog_pedal(ax[3], p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN), 0x00, 0xFF),
+            1 => analog_pedal(
+                trig[1],
+                ax[3],
+                p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
+                0x00,
+                0xFF,
+            ),
+            2 => analog_pedal(
+                trig[0],
+                ax[3].saturating_neg(),
+                p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
+                0x00,
+                0xFF,
+            ),
             3 => {
                 if self.shangon_video {
                     0x10
@@ -2945,7 +3006,12 @@ impl M68kBus for OutRunMainBus<'_> {
         if self.0.vblank_irq_state || self.0.irq2_state { at } else { u64::MAX }
     }
 
-    fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        if level == 2 {
+            self.0.irq2_state = false;
+        } else if level == 4 {
+            self.0.vblank_irq_state = false;
+        }
         if let Some(fd) = &mut self.0.main_fd1094 {
             fd.on_irq();
         }
@@ -3022,6 +3088,13 @@ impl M68kBus for OutRunSubBus<'_> {
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
         if self.0.sub_irq4 { at } else { u64::MAX }
+    }
+
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        if level == 4 {
+            self.0.sub_irq4 = false;
+        }
+        None
     }
 }
 
@@ -3438,8 +3511,10 @@ impl ArcadeDriver for SegaOutRunBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.state.input = *input;
-        // Toggle OutRun gear shift on BTN3 rising edge.
-        let gear_btn = input.pads[0].has(ArcadePad::BTN3);
+        // Toggle OutRun gear shift on BTN3 / L1 (BTN5) / R1 (BTN6) rising edge.
+        let gear_btn = input.pads[0].has(ArcadePad::BTN3)
+            || input.pads[0].has(ArcadePad::BTN5)
+            || input.pads[0].has(ArcadePad::BTN6);
         if gear_btn && !self.state.prev_gear_btn {
             self.state.gear_high = !self.state.gear_high;
         }
@@ -3762,6 +3837,7 @@ impl XBoardState {
         let p2 = self.input.pads[1];
         let ax = self.input.axes[0];
         let ax2 = self.input.axes[1];
+        let trig = self.input.triggers[0];
 
         let mut val = match self.input_kind {
             XBoardInputKind::AfterBurner | XBoardInputKind::AfterBurner2 => match which {
@@ -3775,19 +3851,20 @@ impl XBoardState {
                 ),
                 1 => analog_centered(
                     ax[1],
-                    p.has(ArcadePad::UP),
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
                     0x40,
                     0xC0,
-                    true,
+                    false,
                 ),
-                2 => analog_centered(
-                    ax[2],
+                2 => analog_throttle(
+                    trig[0],
+                    trig[1],
+                    ax[3],
                     p.has(ArcadePad::BTN4),
                     p.has(ArcadePad::BTN3),
                     0x00,
                     0xFF,
-                    false,
                 ),
                 3 | 4 => 0x80,
                 _ => 0x10,
@@ -3801,21 +3878,22 @@ impl XBoardState {
                     0xFF,
                     true,
                 ),
-                1 => analog_centered(
-                    ax[2],
+                1 => analog_throttle(
+                    trig[0],
+                    trig[1],
+                    ax[3],
                     p.has(ArcadePad::BTN4),
                     p.has(ArcadePad::BTN3),
                     0x00,
                     0xFF,
-                    false,
                 ),
                 2 => analog_centered(
                     ax[1],
-                    p.has(ArcadePad::UP),
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
                     0x01,
                     0xFF,
-                    false,
+                    true,
                 ),
                 _ => 0x10,
             },
@@ -3824,15 +3902,19 @@ impl XBoardState {
                     self.input.pointer.on_screen,
                     self.input.pointer.x,
                     ax[0],
+                    ax[2],
                     p.has(ArcadePad::LEFT),
                     p.has(ArcadePad::RIGHT),
+                    false,
                 ),
                 1 => analog_lightgun(
                     self.input.pointer.on_screen,
                     self.input.pointer.y,
                     ax[1],
-                    p.has(ArcadePad::UP),
+                    ax[3],
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
+                    true,
                 ),
                 2 => analog_centered(
                     ax2[0],
@@ -3844,11 +3926,11 @@ impl XBoardState {
                 ),
                 3 => analog_centered(
                     ax2[1],
-                    p2.has(ArcadePad::UP),
                     p2.has(ArcadePad::DOWN),
+                    p2.has(ArcadePad::UP),
                     0x08,
                     0xF8,
-                    false,
+                    true,
                 ),
                 _ => 0x80,
             },
@@ -3861,11 +3943,16 @@ impl XBoardState {
                     0xE0,
                     true,
                 ),
-                1 => {
-                    analog_pedal(ax[2], p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP), 0x00, 0xFF)
-                }
-                2 => analog_pedal(
+                1 => analog_pedal(
+                    trig[1],
                     ax[3],
+                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
+                    0x00,
+                    0xFF,
+                ),
+                2 => analog_pedal(
+                    trig[0],
+                    ax[3].saturating_neg(),
                     p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
                     0x00,
                     0xFF,
@@ -3881,11 +3968,16 @@ impl XBoardState {
                     0xC8,
                     false,
                 ),
-                1 => {
-                    analog_pedal(ax[2], p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP), 0x38, 0xB8)
-                }
-                2 => analog_pedal(
+                1 => analog_pedal(
+                    trig[1],
                     ax[3],
+                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
+                    0x38,
+                    0xB8,
+                ),
+                2 => analog_pedal(
+                    trig[0],
+                    ax[3].saturating_neg(),
                     p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
                     0x28,
                     0xA8,
@@ -3901,9 +3993,13 @@ impl XBoardState {
                     0xE0,
                     true,
                 ),
-                1 => {
-                    analog_pedal(ax[2], p.has(ArcadePad::BTN2) || p.has(ArcadePad::UP), 0x00, 0xFF)
-                }
+                1 => analog_pedal(
+                    trig[1],
+                    ax[3],
+                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::UP),
+                    0x00,
+                    0xFF,
+                ),
                 _ => 0x10,
             },
             XBoardInputKind::GpRider => match which {
@@ -3915,11 +4011,16 @@ impl XBoardState {
                     0xFF,
                     false,
                 ),
-                1 => {
-                    analog_pedal(ax[2], p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP), 0xEF, 0x10)
-                }
-                2 => analog_pedal(
+                1 => analog_pedal(
+                    trig[1],
                     ax[3],
+                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
+                    0xEF,
+                    0x10,
+                ),
+                2 => analog_pedal(
+                    trig[0],
+                    ax[3].saturating_neg(),
                     p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
                     0xEF,
                     0x10,
@@ -4014,10 +4115,10 @@ impl XBoardState {
                         if p.has(ArcadePad::START) {
                             v &= !0x08;
                         }
-                        if p.has(ArcadePad::BTN4) {
+                        if p.has(ArcadePad::BTN4) || p.has(ArcadePad::BTN6) {
                             v &= !0x10;
                         }
-                        if p.has(ArcadePad::BTN3) {
+                        if p.has(ArcadePad::BTN3) || p.has(ArcadePad::BTN5) {
                             v &= !0x20;
                         }
                     }
@@ -4025,10 +4126,10 @@ impl XBoardState {
                         if p.has(ArcadePad::START) {
                             v &= !0x08;
                         }
-                        if p.has(ArcadePad::BTN4) {
+                        if p.has(ArcadePad::BTN4) || p.has(ArcadePad::BTN6) {
                             v &= !0x10;
                         }
-                        if p.has(ArcadePad::BTN3) {
+                        if p.has(ArcadePad::BTN3) || p.has(ArcadePad::BTN5) {
                             v &= !0x20;
                         }
                     }
@@ -4048,17 +4149,19 @@ impl XBoardState {
             }
             1 => match self.input_kind {
                 XBoardInputKind::LineOfFire => {
+                    let trig = self.input.triggers[0];
+                    let trig2 = self.input.triggers[1];
                     let mut v = 0xFFu8;
-                    if p2.has(ArcadePad::BTN2) {
+                    if p2.has(ArcadePad::BTN2) || trig2[0] > 32 {
                         v &= !0x10;
                     }
-                    if p2.has(ArcadePad::BTN1) {
+                    if p2.has(ArcadePad::BTN1) || trig2[1] > 32 {
                         v &= !0x20;
                     }
-                    if p.has(ArcadePad::BTN2) || self.input.pointer.right {
+                    if p.has(ArcadePad::BTN2) || self.input.pointer.right || trig[0] > 32 {
                         v &= !0x40;
                     }
-                    if p.has(ArcadePad::BTN1) || self.input.pointer.left {
+                    if p.has(ArcadePad::BTN1) || self.input.pointer.left || trig[1] > 32 {
                         v &= !0x80;
                     }
                     v
@@ -4511,7 +4614,10 @@ impl M68kBus for XBoardMainBus<'_> {
         if self.0.main_ipl() != 0 { at } else { u64::MAX }
     }
 
-    fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        if level == 4 {
+            self.0.vblank_irq_state = false;
+        }
         if let Some(fd) = &mut self.0.main_fd1094 {
             fd.on_irq();
         }
@@ -4613,6 +4719,13 @@ impl M68kBus for XBoardSubBus<'_> {
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
         if self.0.sub_irq4 { at } else { u64::MAX }
+    }
+
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        if level == 4 {
+            self.0.sub_irq4 = false;
+        }
+        None
     }
 }
 
@@ -5219,10 +5332,10 @@ struct YBoardState {
     io: Io315_5296,
     adc: Msm6253,
 
-    // Control / IRQ state
+    // Control / IRQ state (bits 0..2 = main, subx, suby pending hold lines)
     misc_io_data: u8,
-    timer_irq_state: bool,
-    vblank_irq_state: bool,
+    timer_irq_mask: u8,
+    vblank_irq_mask: u8,
     subx_reset_held: bool,
     subx_reset_edge: bool,
     suby_reset_held: bool,
@@ -5270,8 +5383,8 @@ impl YBoardState {
         self.io.reset();
         self.adc.reset();
         self.misc_io_data = 0;
-        self.timer_irq_state = false;
-        self.vblank_irq_state = false;
+        self.timer_irq_mask = 0;
+        self.vblank_irq_mask = 0;
         self.subx_reset_held = false;
         self.subx_reset_edge = false;
         self.suby_reset_held = false;
@@ -5291,8 +5404,17 @@ impl YBoardState {
         self.pcm_buf.clear();
     }
 
-    fn ipl(&self) -> u8 {
-        (if self.vblank_irq_state { 4 } else { 0 }) | (if self.timer_irq_state { 2 } else { 0 })
+    fn ipl_for(&self, cpu_bit: u8) -> u8 {
+        (if (self.vblank_irq_mask & cpu_bit) != 0 { 4 } else { 0 })
+            | (if (self.timer_irq_mask & cpu_bit) != 0 { 2 } else { 0 })
+    }
+
+    fn ack_for(&mut self, cpu_bit: u8, level: u8) {
+        if level == 2 {
+            self.timer_irq_mask &= !cpu_bit;
+        } else if level == 4 {
+            self.vblank_irq_mask &= !cpu_bit;
+        }
     }
 
     fn read_adc_channel(&self, ch: usize) -> u8 {
@@ -5300,20 +5422,26 @@ impl YBoardState {
         let p2 = self.input.pads[1];
         let ax = self.input.axes[0];
         let ax2 = self.input.axes[1];
+        let trig = self.input.triggers[0];
 
         let eff_ch = if ch == 3 { 3 + usize::from(self.misc_io_data & 3) } else { ch };
 
         match self.input_kind {
             YBoardInputKind::PowerDrift => match eff_ch {
                 3 => analog_pedal(
-                    ax[3],
+                    trig[0],
+                    ax[3].saturating_neg(),
                     p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
                     0x00,
                     0xFF,
                 ),
-                4 => {
-                    analog_pedal(ax[2], p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP), 0x00, 0xFF)
-                }
+                4 => analog_pedal(
+                    trig[1],
+                    ax[3],
+                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
+                    0x00,
+                    0xFF,
+                ),
                 5 => analog_centered(
                     ax[0],
                     p.has(ArcadePad::LEFT),
@@ -5335,38 +5463,40 @@ impl YBoardState {
                 ),
                 1 => analog_centered(
                     ax[1],
-                    p.has(ArcadePad::UP),
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
                     0x01,
                     0xFF,
-                    true,
+                    false,
                 ),
-                2 => analog_centered(
-                    ax[2],
+                2 => analog_throttle(
+                    trig[0],
+                    trig[1],
+                    ax[3],
                     p.has(ArcadePad::BTN4),
                     p.has(ArcadePad::BTN3),
                     0x01,
                     0xFF,
-                    false,
                 ),
                 _ => 0x80,
             },
             YBoardInputKind::Gloc | YBoardInputKind::StrikeFighter => match eff_ch {
                 3 => analog_centered(
                     ax[1],
-                    p.has(ArcadePad::UP),
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
                     0x40,
                     0xC0,
-                    true,
+                    false,
                 ),
-                4 => analog_centered(
-                    ax[2],
+                4 => analog_throttle(
+                    trig[0],
+                    trig[1],
+                    ax[3],
                     p.has(ArcadePad::BTN4),
                     p.has(ArcadePad::BTN3),
                     0x00,
                     0xFF,
-                    false,
                 ),
                 5 => analog_centered(
                     ax[0],
@@ -5382,11 +5512,11 @@ impl YBoardState {
                 0 | 2 => 0x7F,
                 3 => analog_centered(
                     ax[1],
-                    p.has(ArcadePad::UP),
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
                     0x20,
                     0xE0,
-                    true,
+                    false,
                 ),
                 5 => analog_centered(
                     ax[0],
@@ -5403,15 +5533,19 @@ impl YBoardState {
                     self.input.pointer.on_screen,
                     self.input.pointer.x,
                     ax[0],
+                    ax[2],
                     p.has(ArcadePad::LEFT),
                     p.has(ArcadePad::RIGHT),
+                    false,
                 ),
                 1 => analog_lightgun(
                     self.input.pointer.on_screen,
                     self.input.pointer.y,
                     ax[1],
-                    p.has(ArcadePad::UP),
+                    ax[3],
                     p.has(ArcadePad::DOWN),
+                    p.has(ArcadePad::UP),
+                    true,
                 ),
                 2 => analog_centered(
                     ax2[0],
@@ -5423,11 +5557,11 @@ impl YBoardState {
                 ),
                 3 => analog_centered(
                     ax2[1],
-                    p2.has(ArcadePad::UP),
                     p2.has(ArcadePad::DOWN),
+                    p2.has(ArcadePad::UP),
                     0x08,
                     0xF8,
-                    false,
+                    true,
                 ),
                 _ => 0x80,
             },
@@ -5442,11 +5576,13 @@ impl YBoardState {
             1 => {
                 // GENERAL
                 if self.input_kind == YBoardInputKind::RailChase {
+                    let trig = self.input.triggers[0];
+                    let trig2 = self.input.triggers[1];
                     let mut v = 0xFFu8;
-                    if p2.has(ArcadePad::BTN1) {
+                    if p2.has(ArcadePad::BTN1) || trig2[1] > 32 {
                         v &= !0x01;
                     }
-                    if p.has(ArcadePad::BTN1) || self.input.pointer.left {
+                    if p.has(ArcadePad::BTN1) || self.input.pointer.left || trig[1] > 32 {
                         v &= !0x02;
                     }
                     if p.has(ArcadePad::TEST) || self.input.service_active {
@@ -5734,11 +5870,16 @@ impl M68kBus for YBoardMainBus<'_> {
     }
 
     fn ipl(&mut self, _at: u64) -> u8 {
-        self.0.ipl()
+        self.0.ipl_for(0x01)
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.0.ipl() != 0 { at } else { u64::MAX }
+        if self.0.ipl_for(0x01) != 0 { at } else { u64::MAX }
+    }
+
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        self.0.ack_for(0x01, level);
+        None
     }
 }
 
@@ -5818,11 +5959,16 @@ impl M68kBus for YBoardSubXBus<'_> {
     }
 
     fn ipl(&mut self, _at: u64) -> u8 {
-        self.0.ipl()
+        self.0.ipl_for(0x02)
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.0.ipl() != 0 { at } else { u64::MAX }
+        if self.0.ipl_for(0x02) != 0 { at } else { u64::MAX }
+    }
+
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        self.0.ack_for(0x02, level);
+        None
     }
 }
 
@@ -5922,11 +6068,16 @@ impl M68kBus for YBoardSubYBus<'_> {
     }
 
     fn ipl(&mut self, _at: u64) -> u8 {
-        self.0.ipl()
+        self.0.ipl_for(0x04)
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.0.ipl() != 0 { at } else { u64::MAX }
+        if self.0.ipl_for(0x04) != 0 { at } else { u64::MAX }
+    }
+
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        self.0.ack_for(0x04, level);
+        None
     }
 }
 
@@ -6084,8 +6235,8 @@ impl SegaYBoard {
             io: Io315_5296::new(),
             adc: Msm6253::default(),
             misc_io_data: 0,
-            timer_irq_state: false,
-            vblank_irq_state: false,
+            timer_irq_mask: 0,
+            vblank_irq_mask: 0,
             subx_reset_held: false,
             subx_reset_edge: false,
             suby_reset_held: false,
@@ -6216,7 +6367,9 @@ impl ArcadeDriver for SegaYBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.state.input = *input;
-        let gear_btn = input.pads[0].has(ArcadePad::BTN3);
+        let gear_btn = input.pads[0].has(ArcadePad::BTN3)
+            || input.pads[0].has(ArcadePad::BTN5)
+            || input.pads[0].has(ArcadePad::BTN6);
         if gear_btn && !self.state.prev_gear_btn {
             self.state.gear_high = !self.state.gear_high;
         }
@@ -6239,22 +6392,22 @@ impl ArcadeDriver for SegaYBoard {
         for line in 0..SCANLINES_PER_FRAME {
             match line {
                 170 => {
-                    self.state.timer_irq_state = true;
+                    self.state.timer_irq_mask = 0x07;
                     self.maincpu.invalidate_irq_cache();
                     self.subx.invalidate_irq_cache();
                     self.suby.invalidate_irq_cache();
                 }
                 171 => {
-                    self.state.timer_irq_state = false;
+                    self.state.timer_irq_mask = 0;
                 }
                 223 => {
-                    self.state.vblank_irq_state = true;
+                    self.state.vblank_irq_mask = 0x07;
                     self.maincpu.invalidate_irq_cache();
                     self.subx.invalidate_irq_cache();
                     self.suby.invalidate_irq_cache();
                 }
                 224 => {
-                    self.state.vblank_irq_state = false;
+                    self.state.vblank_irq_mask = 0;
                 }
                 _ => {}
             }
@@ -6344,7 +6497,7 @@ impl ArcadeDriver for SegaYBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SYBD", 1, |io, _| {
+        io.section(*b"SYBD", 2, |io, ver| {
             self.maincpu.state(io);
             self.subx.state(io);
             self.suby.state(io);
@@ -6370,8 +6523,19 @@ impl ArcadeDriver for SegaYBoard {
             self.state.io.state(io);
             self.state.adc.state(io);
             self.state.misc_io_data.state(io);
-            self.state.timer_irq_state.state(io);
-            self.state.vblank_irq_state.state(io);
+            if ver == 1 {
+                let mut t = self.state.timer_irq_mask != 0;
+                let mut v = self.state.vblank_irq_mask != 0;
+                t.state(io);
+                v.state(io);
+                if io.loading() {
+                    self.state.timer_irq_mask = if t { 0x07 } else { 0 };
+                    self.state.vblank_irq_mask = if v { 0x07 } else { 0 };
+                }
+            } else {
+                self.state.timer_irq_mask.state(io);
+                self.state.vblank_irq_mask.state(io);
+            }
             self.state.subx_reset_held.state(io);
             self.state.subx_reset_edge.state(io);
             self.state.suby_reset_held.state(io);
@@ -6549,9 +6713,72 @@ mod tests {
         assert_eq!(analog_centered(0, false, true, 0x20, 0xE0, false), 0xE0);
         assert_eq!(analog_centered(0, true, false, 0x20, 0xE0, true), 0xE0);
         assert_eq!(analog_centered(32767, false, false, 0x20, 0xE0, false), 0xE0);
-        assert_eq!(analog_pedal(0, false, 0x00, 0xFF), 0x00);
-        assert_eq!(analog_pedal(0, true, 0x00, 0xFF), 0xFF);
-        assert_eq!(analog_pedal(32767, false, 0x10, 0xEF), 0xEF);
+        assert_eq!(analog_pedal(0, 0, false, 0x00, 0xFF), 0x00);
+        assert_eq!(analog_pedal(0, 0, true, 0x00, 0xFF), 0xFF);
+        assert_eq!(analog_pedal(128, 0, false, 0x00, 0xFF), 128);
+        assert_eq!(analog_pedal(255, 0, false, 0xEF, 0x10), 0x10);
+        assert_eq!(analog_pedal(0, 32767, false, 0x10, 0xEF), 0xEF);
+        assert_eq!(analog_throttle(0, 0, 0, false, false, 0x00, 0xFF), 0x7F);
+        assert_eq!(analog_throttle(0, 255, 0, false, false, 0x00, 0xFF), 0xFF);
+        assert_eq!(analog_throttle(255, 0, 0, false, false, 0x00, 0xFF), 0x00);
+        assert_eq!(analog_lightgun(false, 0.0, 0, 32767, false, false, true), 0x08);
+        assert_eq!(analog_lightgun(false, 0.0, 0, -32767, false, false, true), 0xF8);
+    }
+
+    #[test]
+    fn outrun_irq2_clears_on_acknowledge_so_adc_never_double_fires() {
+        let cfg = DriverConfig::default();
+        let mut regions = BTreeMap::new();
+        regions.insert("maincpu".to_string(), make_m68k_idle_rom(0x40000, 0x0006_7FF0));
+        regions.insert("subcpu".to_string(), make_m68k_idle_rom(0x40000, 0x0007_FF00));
+        regions.insert("soundcpu".to_string(), make_z80_halt_rom(0x10000));
+        regions.insert("gfx1".to_string(), vec![0u8; 0x18000]);
+        regions.insert("sprites".to_string(), vec![0u8; 0x40000]);
+        regions.insert("segaic16road".to_string(), vec![0u8; 0x10000]);
+        regions.insert("pcm".to_string(), vec![0x80u8; 0x10000]);
+
+        let outrun_meta = SegaGameMeta {
+            shortname: "synth_outrun",
+            machine: "outrun",
+            input: "outrun",
+            init: "init_outrun",
+            source_driver: "segaorun",
+        };
+        let mut board =
+            SegaOutRunBoard::from_parts(&SYNTH_OUTRUN, outrun_meta, regions, &cfg).unwrap();
+
+        board.state.irq2_state = true;
+        board.state.vblank_irq_state = true;
+        board.state.sub_irq4 = true;
+        {
+            let mut mbus = OutRunMainBus(&mut board.state);
+            assert_eq!(mbus.ipl(0), 6);
+            mbus.acknowledge_interrupt(4, 0);
+            assert!(!mbus.0.vblank_irq_state, "IRQ4 must clear on acknowledge");
+            assert!(mbus.0.irq2_state, "acknowledging IRQ4 must preserve pending IRQ2");
+            assert_eq!(mbus.ipl(0), 2);
+            mbus.acknowledge_interrupt(2, 0);
+            assert!(!mbus.0.irq2_state, "IRQ2 must clear on acknowledge to prevent double-firing");
+            assert_eq!(mbus.ipl(0), 0);
+        }
+        {
+            let mut sbus = OutRunSubBus(&mut board.state);
+            assert_eq!(sbus.ipl(0), 4);
+            sbus.acknowledge_interrupt(4, 0);
+            assert!(!sbus.0.sub_irq4, "sub CPU IRQ4 must clear on acknowledge");
+        }
+
+        // Verify R2 trigger, BTN1, L2 trigger, and Left Stick map cleanly to OutRun ADC channels.
+        let mut inp = FrameInput::default();
+        inp.axes[0][0] = -32767;
+        inp.triggers[0] = [128, 200];
+        board.state.input = inp;
+        board.state.adc_select = 0;
+        assert_eq!(board.state.read_analog(), 0x20, "full left steering");
+        board.state.adc_select = 1;
+        assert_eq!(board.state.read_analog(), 200, "R2 analog trigger drives gas pedal");
+        board.state.adc_select = 2;
+        assert_eq!(board.state.read_analog(), 128, "L2 analog trigger drives brake pedal");
     }
 
     #[test]
@@ -6648,6 +6875,213 @@ mod tests {
             drv.step_frame(&input, true, true);
             assert_eq!(drv.video_frame().rgba, frame_a.as_slice());
             assert_eq!(drv.audio_samples(), audio_a.as_slice());
+        }
+    }
+
+    #[test]
+    fn real_outrun_accelerates_steers_shifts_and_plays_audio() {
+        let Some(dir) = std::env::var_os("CABEMU_TEST_ROMS_DIR") else {
+            eprintln!("CABEMU_TEST_ROMS_DIR not set, skipping real OutRun driving test");
+            return;
+        };
+        let path = std::path::PathBuf::from(dir).join("outrun.zip");
+        if !path.exists() {
+            eprintln!("outrun.zip not present, skipping real-ROM driving check");
+            return;
+        }
+        let zip_bytes = std::fs::read(&path).unwrap();
+        let catalog = crate::registry::all_rom_sets();
+        let (desc, _) = cab_rom::identify_bytes(&zip_bytes, Some("outrun.zip"), &catalog).unwrap();
+        let src = cab_rom::DirRomSource::new(path.parent().unwrap());
+        let loaded = cab_rom::load_rom_set(desc, &zip_bytes, &src).unwrap();
+        let mut board = SegaOutRunBoard::new(&loaded, &DriverConfig::default()).unwrap();
+
+        let read_row = |b: &SegaOutRunBoard, row: usize| -> String {
+            let mut s = String::new();
+            for col in 24..64usize {
+                let ch = (b.state.tilemap.textram[row * 64 + col] & 0xFF) as u8;
+                s.push(if (0x20..=0x7E).contains(&ch) { ch as char } else { ' ' });
+            }
+            s.trim_end().to_string()
+        };
+
+        let blank = FrameInput::default();
+        for _ in 0..360 {
+            board.step_frame(&blank, false, false);
+        }
+
+        // Insert Coin and press Start to enter Music Select (radio dial).
+        let mut coin = FrameInput::default();
+        coin.pads[0] = ArcadePad(ArcadePad::COIN);
+        for _ in 0..10 {
+            board.step_frame(&coin, false, false);
+        }
+        for _ in 0..20 {
+            board.step_frame(&blank, false, false);
+        }
+        let mut start = FrameInput::default();
+        start.pads[0] = ArcadePad(ArcadePad::START);
+        for _ in 0..10 {
+            board.step_frame(&start, false, false);
+        }
+        for _ in 0..45 {
+            board.step_frame(&blank, false, false);
+        }
+        // Verify Left Stick X steering changes the rendered radio dial on Music Select
+        // (OutRun draws the radio hand, needle, and track title in sprites/tilemap).
+        let mut steer_left = FrameInput::default();
+        steer_left.axes[0][0] = -32767;
+        for f in 0..25 {
+            board.step_frame(&steer_left, f == 24, false);
+        }
+        let fb_music_left = board.video_frame().rgba.to_vec();
+        let mut steer_right = FrameInput::default();
+        steer_right.axes[0][0] = 32767;
+        for f in 0..25 {
+            board.step_frame(&steer_right, f == 24, false);
+        }
+        let fb_music_right = board.video_frame().rgba.to_vec();
+        let music_diff_px = fb_music_left
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(fb_music_right.as_chunks::<4>().0.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!("OutRun Music Select Left vs Right steer pixel diff: {music_diff_px}");
+        assert!(
+            music_diff_px > 500,
+            "Left Stick X steering should move OutRun's radio dial (diff={music_diff_px} px)"
+        );
+
+        // Hold R2 analog trigger (gas = 255) to confirm music and accelerate off the grid.
+        let mut gas_r2 = FrameInput::default();
+        gas_r2.triggers[0] = [0, 255];
+        let mut max_audio_peak = 0i32;
+        for f in 0..420 {
+            let want_audio = f >= 360;
+            board.step_frame(&gas_r2, false, want_audio);
+            if want_audio {
+                for &s in board.audio_samples() {
+                    max_audio_peak = max_audio_peak.max(i32::from(s).abs());
+                }
+            }
+        }
+        let row2_low = read_row(&board, 2);
+        let row25_low = read_row(&board, 25);
+        let row26_low = read_row(&board, 26);
+        eprintln!(
+            "OutRun R2 gas (Low gear): R02='{row2_low}' R25='{row25_low}' R26='{row26_low}' audio_peak={max_audio_peak}"
+        );
+        assert!(
+            max_audio_peak > 500,
+            "OutRun gameplay audio should be active (peak={max_audio_peak})"
+        );
+        assert!(
+            !row25_low.starts_with("     `tuv"),
+            "OutRun speedometer should accelerate off 0 km/h (R25='{row25_low}')"
+        );
+
+        // Shift to High gear (R1 / BTN6 rising edge) while keeping R2 gas held.
+        let mut shift_and_gas = gas_r2;
+        shift_and_gas.pads[0] = ArcadePad(ArcadePad::BTN6);
+        for _ in 0..6 {
+            board.step_frame(&shift_and_gas, false, false);
+        }
+        assert!(board.state.gear_high, "R1/BTN6 should toggle OutRun into High gear");
+        for _ in 0..180 {
+            board.step_frame(&gas_r2, false, false);
+        }
+        let row2_high = read_row(&board, 2);
+        let row25_high = read_row(&board, 25);
+        let row26_high = read_row(&board, 26);
+        eprintln!(
+            "OutRun High gear + R2 gas: R02='{row2_high}' R25='{row25_high}' R26='{row26_high}'"
+        );
+        assert_ne!(
+            row2_low, row2_high,
+            "OutRun score/distance should continue advancing in High gear"
+        );
+
+        // Verify L2 brake + Left Stick X steering decelerate cleanly.
+        let mut brake_left = FrameInput::default();
+        brake_left.axes[0][0] = -32767;
+        brake_left.triggers[0] = [255, 0];
+        for _ in 0..90 {
+            board.step_frame(&brake_left, false, false);
+        }
+        let row25_braked = read_row(&board, 25);
+        eprintln!("OutRun after L2 brake + Left steer: R25='{row25_braked}'");
+        assert_ne!(row25_high, row25_braked, "L2 brake should decelerate the Ferrari");
+    }
+
+    #[test]
+    fn real_hangon_and_chasehq_spot_check() {
+        let Some(dir_os) = std::env::var_os("CABEMU_TEST_ROMS_DIR") else {
+            eprintln!("CABEMU_TEST_ROMS_DIR not set, skipping hangon/chasehq spot-check");
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir_os);
+        if !dir.exists() {
+            eprintln!("CABEMU_TEST_ROMS_DIR does not exist, skipping hangon/chasehq spot-check");
+            return;
+        }
+        let catalog = crate::registry::all_rom_sets();
+        let src = cab_rom::DirRomSource::new(&dir);
+
+        for name in ["hangon.zip", "chasehq.zip"] {
+            let path = dir.join(name);
+            if !path.exists() {
+                eprintln!("{name} not present, skipping");
+                continue;
+            }
+            let zip_bytes = std::fs::read(&path).unwrap();
+            let (desc, _) = cab_rom::identify_bytes(&zip_bytes, Some(name), &catalog).unwrap();
+            let loaded = cab_rom::load_rom_set(desc, &zip_bytes, &src).unwrap();
+            let mut drv =
+                crate::registry::create_driver(&loaded, &DriverConfig::default()).unwrap();
+
+            let blank = FrameInput::default();
+            for _ in 0..240 {
+                drv.step_frame(&blank, false, false);
+            }
+            let mut coin = FrameInput::default();
+            coin.pads[0] = ArcadePad(ArcadePad::COIN);
+            for _ in 0..8 {
+                drv.step_frame(&coin, false, false);
+            }
+            for _ in 0..20 {
+                drv.step_frame(&blank, false, false);
+            }
+            let mut start = FrameInput::default();
+            start.pads[0] = ArcadePad(ArcadePad::START);
+            for _ in 0..8 {
+                drv.step_frame(&start, false, false);
+            }
+            let mut gas_r2 = FrameInput::default();
+            gas_r2.triggers[0] = [0, 255];
+            let mut peak = 0i32;
+            for f in 0..240 {
+                let want_v = f == 239;
+                let want_a = f >= 180;
+                drv.step_frame(&gas_r2, want_v, want_a);
+                if want_a {
+                    for &s in drv.audio_samples() {
+                        peak = peak.max(i32::from(s).abs());
+                    }
+                }
+            }
+            let non_black = drv
+                .video_frame()
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[0] > 8 || px[1] > 8 || px[2] > 8)
+                .count();
+            eprintln!("Spot-check {name}: non_black={non_black} audio_peak={peak}");
+            assert!(non_black > 1000, "{name} should render gameplay pixels");
+            assert!(peak > 200, "{name} should produce active gameplay audio");
         }
     }
 }

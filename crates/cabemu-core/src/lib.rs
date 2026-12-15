@@ -91,6 +91,7 @@ pub struct Console {
     pointer: PointerInput,
     prev_pointer_xy: (f32, f32),
     has_prev_pointer: bool,
+    triggers: [[u8; 2]; 4],
     save_buf: Vec<u8>,
 }
 
@@ -124,6 +125,7 @@ impl Console {
             pointer: PointerInput::default(),
             prev_pointer_xy: (0.0, 0.0),
             has_prev_pointer: false,
+            triggers: [[0; 2]; 4],
             save_buf: Vec::new(),
         };
         if console.settings.fast_boot {
@@ -208,6 +210,11 @@ impl Console {
         self.pointer = PointerInput { x, y, dx, dy, left, right, on_screen };
     }
 
+    /// Supplies per-player analog trigger pressures `[L2, R2]` (`0..=255`) from the host.
+    pub fn set_triggers(&mut self, triggers: [[u8; 2]; 4]) {
+        self.triggers = triggers;
+    }
+
     /// Resets the emulated arcade board (preserving NVRAM and running Fast Boot if enabled).
     pub fn reset(&mut self) {
         self.driver.reset();
@@ -219,6 +226,7 @@ impl Console {
         self.lp_state = [0; 2];
         self.filtered_audio.clear();
         self.has_prev_pointer = false;
+        self.triggers = [[0; 2]; 4];
         if self.settings.fast_boot {
             self.run_fast_boot();
         }
@@ -247,10 +255,30 @@ impl Console {
     /// Advances the console by one frame with explicit video/audio toggles (for headless benchmarks/lab).
     pub fn step_frame_opts(&mut self, input: &RawInput, render_video: bool, render_audio: bool) {
         let mut pads = [ArcadePad::default(); 4];
+        let mut triggers = [[0u8; 2]; 4];
         for p in 0..4 {
-            let mut bits = input.buttons[p];
+            let raw_bits = input.buttons[p];
+            let mut bits = raw_bits;
             if self.settings.button_macros {
                 bits = apply_macros_consuming(bits, &MACRO_BINDINGS);
+            } else {
+                // When fighting-game macros are off (default), L2 (bit 13) and R2 (bit 14)
+                // forward smooth analog trigger pressure (or full 255 on digital-only hosts).
+                let l2 = if self.triggers[p][0] > 0 {
+                    self.triggers[p][0]
+                } else if (raw_bits & (1 << 13)) != 0 {
+                    255
+                } else {
+                    0
+                };
+                let r2 = if self.triggers[p][1] > 0 {
+                    self.triggers[p][1]
+                } else if (raw_bits & (1 << 14)) != 0 {
+                    255
+                } else {
+                    0
+                };
+                triggers[p] = [l2, r2];
             }
             if !self.settings.autofire_rate.is_off() {
                 bits =
@@ -282,6 +310,7 @@ impl Console {
         let frame_input = FrameInput {
             pads,
             axes,
+            triggers,
             pointer: self.pointer,
             dip_a: self.settings.dip_a,
             dip_b: self.settings.dip_b,
@@ -632,5 +661,28 @@ mod tests {
         settings.save_hiscores = false;
         c2.set_settings(settings);
         assert!(c2.battery().is_none());
+    }
+
+    #[test]
+    fn analog_triggers_forward_when_macros_are_off_and_yield_when_macros_are_on() {
+        let zip = synthetic_test_zip();
+        let mut console =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+
+        // Analog triggers set via set_triggers survive stepping while button_macros is Off.
+        console.set_triggers([[64, 200], [0, 0], [0, 0], [0, 0]]);
+        console.step_frame(&RawInput { buttons: [1 << 14, 0, 0, 0], axes: [[0; 4]; 4] });
+        assert_eq!(console.triggers[0], [64, 200]);
+
+        // Enabling button_macros turns bit 13 (L2) into 3P (BTN1|BTN2|BTN3) and triggers test tone.
+        let mut macro_settings = *console.settings();
+        macro_settings.button_macros = true;
+        console.set_settings(macro_settings);
+        console.step_frame(&RawInput { buttons: [1 << 13, 0, 0, 0], axes: [[0; 4]; 4] });
+        assert!(
+            console.audio_samples().iter().any(|&s| s != 0),
+            "L2 macro_3p should assert BTN1 when button_macros is enabled"
+        );
     }
 }

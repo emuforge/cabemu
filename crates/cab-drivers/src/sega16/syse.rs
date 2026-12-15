@@ -562,14 +562,18 @@ impl SysEBoard {
                 0x80
             }
         } else {
-            // Accelerator pedal: 0x00 .. 0xFF
-            let axis = self.input.axes[0][1];
-            if axis > 0 {
-                ((i32::from(axis) * 0xFF) / 32767).clamp(0, 0xFF) as u8
-            } else if self.input.pads[0].has(ArcadePad::BTN1)
-                || self.input.pads[0].has(ArcadePad::UP)
-            {
+            // Accelerator pedal: 0x00 .. 0xFF (R2 trigger, BTN1, UP, Right Stick Y+, or Left Stick Y+)
+            let trig_r2 = self.input.triggers[0][1];
+            let axis_ry = self.input.axes[0][3];
+            let axis_ly = self.input.axes[0][1];
+            if self.input.pads[0].has(ArcadePad::BTN1) || self.input.pads[0].has(ArcadePad::UP) {
                 0xFF
+            } else if trig_r2 > 0 {
+                trig_r2
+            } else if axis_ry > 512 {
+                ((i32::from(axis_ry) * 0xFF) / 32767).clamp(0, 0xFF) as u8
+            } else if axis_ly > 512 {
+                ((i32::from(axis_ly) * 0xFF) / 32767).clamp(0, 0xFF) as u8
             } else {
                 0x00
             }
