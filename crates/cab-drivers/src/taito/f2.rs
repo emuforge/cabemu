@@ -74,6 +74,9 @@ struct F2Profile {
     synth_clock_hz: u64,
     sound_chip: TaitoSoundChip,
     has_oki: bool,
+    oki_clock_hz: u64,
+    oki_pin7_high: bool,
+    oki_gain_q8: i32,
     f2_sound_map: bool,
     pal_format: PaletteFormat,
     pal_entries: usize,
@@ -108,6 +111,9 @@ impl F2Profile {
             synth_clock_hz: F2_YM2610_CLOCK_HZ,
             sound_chip: TaitoSoundChip::Ym2610,
             has_oki: false,
+            oki_clock_hz: 1_000_000,
+            oki_pin7_high: true,
+            oki_gain_q8: 128,
             f2_sound_map: true,
             pal_format: PaletteFormat::Rgbx444,
             pal_entries: 4096,
@@ -170,6 +176,9 @@ impl F2Profile {
                 p.synth_clock_hz = 3_000_000;
                 p.sound_chip = TaitoSoundChip::Ym2203;
                 p.has_oki = true;
+                p.oki_clock_hz = 1_056_000; // 4.224 MHz XTAL / 4, Pin 7 HIGH -> 8,000 Hz
+                p.oki_pin7_high = true;
+                p.oki_gain_q8 = 128;
                 p.f2_sound_map = false;
                 p.buf_mode = SpriteBufferMode::PartialDelayed;
                 p.video_mode = F2VideoMode::PriRoz;
@@ -333,6 +342,9 @@ impl F2Profile {
                 p.pal_format = PaletteFormat::Xrgb555;
                 p.has_tc0430grw = true;
                 p.has_oki = true;
+                p.oki_clock_hz = 1_000_000; // 8 MHz XTAL / 8, Pin 7 LOW -> 6,060.6 Hz
+                p.oki_pin7_high = false;
+                p.oki_gain_q8 = 256;
                 p.pivot_xdisp = -16;
                 p.pivot_ydisp = 16;
                 p.video_mode = F2VideoMode::PriRoz;
@@ -2517,7 +2529,7 @@ impl TaitoF2Board {
         let adpcm_b = rom_set.region("ymsnd:adpcmb").unwrap_or(&[]).to_vec();
         let oki_rom = rom_set.region("oki").unwrap_or(&[]).to_vec();
 
-        let sound = TaitoZ80Sound::new(
+        let mut sound = TaitoZ80Sound::new(
             profile.sound_chip,
             profile.z80_clock_hz,
             profile.synth_clock_hz,
@@ -2529,6 +2541,7 @@ impl TaitoF2Board {
             false,
             profile.f2_sound_map,
         );
+        sound.configure_oki(profile.oki_clock_hz, profile.oki_pin7_high);
 
         let pal_shift = if profile.use_tc0110pcr { 1 } else { 0 };
         let palette = Tc0110Pcr::with_entries(profile.pal_entries, pal_shift, profile.pal_format);
@@ -2692,8 +2705,14 @@ impl ArcadeDriver for TaitoF2Board {
         let out_frames = (num / F2_REFRESH_HZ) as usize;
         self.audio_sample_rem = num % F2_REFRESH_HZ;
         self.mixer.begin_frame(out_frames);
-        if render_audio && !self.state.sound.stereo_buf.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.state.sound.stereo_buf, 256);
+        if render_audio {
+            if !self.state.sound.stereo_buf.is_empty() {
+                self.mixer.mix_resampled_stereo(&self.state.sound.stereo_buf, 256);
+            }
+            if !self.state.sound.oki_buf.is_empty() {
+                self.mixer
+                    .mix_resampled_mono(&self.state.sound.oki_buf, self.state.profile.oki_gain_q8);
+            }
         }
         let _ = self.mixer.finish_frame(false);
 

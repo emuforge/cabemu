@@ -2909,14 +2909,20 @@ pub struct TaitoZ80Sound {
     pub adpcm_b_rom: Vec<u8>,
     /// `OKI6295` / `MSM5205` sample ROM.
     pub sample_rom: Vec<u8>,
+    /// Optional `OKI6295` clock in Hz (e.g. `1_056_000` on `cameltrya`, `1_000_000` on `driveout`).
+    pub oki_clock_hz: u64,
     /// Current synth sample accumulator (numerator in `z80_cycles * synth_clock`).
     synth_cycle_rem: u64,
+    /// Current `OKI6295` sample accumulator (numerator in `z80_cycles * oki_clock`).
+    oki_cycle_rem: u64,
     /// Last Z80 cycle at which synth was caught up.
     last_z80_cycle: u64,
     /// Whether the Z80 is currently generating audio samples.
     render_audio: bool,
-    /// Per-frame stereo output scratch buffer (`L, R, L, R, ...`).
+    /// Per-frame stereo output scratch buffer (`L, R, L, R, ...`) at primary synth native rate.
     pub stereo_buf: Vec<i16>,
+    /// Per-frame mono `OKI6295` output scratch buffer at `oki_clock_hz / oki.clocks_per_sample()`.
+    pub oki_buf: Vec<i16>,
     /// Optional separate secondary Z80 memory map (`true` = F2/Z/B YM2610 map; `false` = Rastan/Asuka YM2151 map).
     pub f2_map: bool,
 }
@@ -2956,10 +2962,13 @@ impl TaitoZ80Sound {
             adpcm_a_rom,
             adpcm_b_rom,
             sample_rom,
+            oki_clock_hz: 1_000_000,
             synth_cycle_rem: 0,
+            oki_cycle_rem: 0,
             last_z80_cycle: 0,
             render_audio: false,
             stereo_buf: Vec::with_capacity(2048),
+            oki_buf: Vec::with_capacity(256),
             f2_map,
         };
         s.msm.set_bit_width(BitWidth::Bit4);
@@ -2967,29 +2976,39 @@ impl TaitoZ80Sound {
         s
     }
 
+    /// Configures the optional `OKI6295` master clock in Hz and Pin 7 (`SS`) divider mode.
+    pub fn configure_oki(&mut self, clock_hz: u64, pin7_high: bool) {
+        self.oki_clock_hz = clock_hz.max(1);
+        self.oki.set_pin7(pin7_high);
+    }
+
     /// Resets the Z80, `TC0140SYT`, RAM, and sound chips.
     pub fn reset(&mut self) {
         self.z80.reset();
         self.syt.reset();
         self.ram.fill(0);
-        self.bank = 0;
+        // Non-F2 sound maps (such as Cameltry YM2203 + OKI6295) use flat 32 KiB ROM at 0x0000..=0x7FFF.
+        self.bank = if self.f2_map { 0 } else { 1 };
         self.ym2610.reset();
         self.ym2151.reset();
         self.ym2203.reset();
         self.oki.reset();
         self.msm.reset();
         self.synth_cycle_rem = 0;
+        self.oki_cycle_rem = 0;
         self.last_z80_cycle = 0;
         self.stereo_buf.clear();
+        self.oki_buf.clear();
     }
 
     /// Resets only the Z80 CPU (called on `TC0140SYT` mode 4 hi->lo transition).
     pub fn pulse_z80_reset(&mut self) {
         let cur = self.z80.cycles();
         self.z80.reset();
-        self.bank = 0;
+        self.bank = if self.f2_map { 0 } else { 1 };
         self.last_z80_cycle = 0;
         self.synth_cycle_rem = 0;
+        self.oki_cycle_rem = 0;
         let _ = cur;
     }
 
@@ -3004,10 +3023,11 @@ impl TaitoZ80Sound {
         (self.synth_clock_hz as f64) / div
     }
 
-    /// Clears the per-frame stereo buffer before stepping a frame.
+    /// Clears the per-frame stereo and OKI6295 buffers before stepping a frame.
     pub fn begin_frame(&mut self, render_audio: bool) {
         self.render_audio = render_audio;
         self.stereo_buf.clear();
+        self.oki_buf.clear();
     }
 
     /// Advances the Z80 sound CPU by `z80_cycles` T-states and catches up the synth chips.
@@ -3047,39 +3067,47 @@ impl TaitoZ80Sound {
         let samples = (total / u128::from(denom)) as u32;
         self.synth_cycle_rem = (total % u128::from(denom)) as u64;
 
-        if samples == 0 {
-            return;
-        }
-
-        if !self.render_audio {
-            match self.chip {
-                TaitoSoundChip::Ym2610 => self.ym2610.step_timers_only(samples),
-                TaitoSoundChip::Ym2151 => self.ym2151.step_timers_only(samples),
-                TaitoSoundChip::Ym2203 => self.ym2203.step_timers_only(samples),
-            }
-            return;
-        }
-
-        for _ in 0..samples {
-            let (mut l, mut r) = match self.chip {
-                TaitoSoundChip::Ym2610 => {
-                    let b_rom = if self.adpcm_b_rom.is_empty() {
-                        &self.adpcm_a_rom
-                    } else {
-                        &self.adpcm_b_rom
-                    };
-                    self.ym2610.step_sample(&self.adpcm_a_rom, b_rom)
+        if samples > 0 {
+            if !self.render_audio {
+                match self.chip {
+                    TaitoSoundChip::Ym2610 => self.ym2610.step_timers_only(samples),
+                    TaitoSoundChip::Ym2151 => self.ym2151.step_timers_only(samples),
+                    TaitoSoundChip::Ym2203 => self.ym2203.step_timers_only(samples),
                 }
-                TaitoSoundChip::Ym2151 => self.ym2151.step_sample(),
-                TaitoSoundChip::Ym2203 => self.ym2203.step_sample_stereo(),
-            };
-            if self.has_oki && !self.sample_rom.is_empty() {
-                let o = self.oki.step_sample(&self.sample_rom);
-                l = l.saturating_add(o >> 1);
-                r = r.saturating_add(o >> 1);
+            } else {
+                for _ in 0..samples {
+                    let (l, r) = match self.chip {
+                        TaitoSoundChip::Ym2610 => {
+                            let b_rom = if self.adpcm_b_rom.is_empty() {
+                                &self.adpcm_a_rom
+                            } else {
+                                &self.adpcm_b_rom
+                            };
+                            self.ym2610.step_sample(&self.adpcm_a_rom, b_rom)
+                        }
+                        TaitoSoundChip::Ym2151 => self.ym2151.step_sample(),
+                        TaitoSoundChip::Ym2203 => self.ym2203.step_sample_stereo(),
+                    };
+                    self.stereo_buf.push(l);
+                    self.stereo_buf.push(r);
+                }
             }
-            self.stereo_buf.push(l);
-            self.stereo_buf.push(r);
+        }
+
+        // Advance OKIM6295 at its own hardware native sample rate (`oki_clock_hz / divider`).
+        if self.has_oki && !self.sample_rom.is_empty() {
+            let oki_cps = u64::from(self.oki.clocks_per_sample());
+            let oki_denom = self.z80_clock_hz * oki_cps;
+            let oki_total =
+                u128::from(self.oki_cycle_rem) + u128::from(dz) * u128::from(self.oki_clock_hz);
+            let oki_samples = (oki_total / u128::from(oki_denom)) as u32;
+            self.oki_cycle_rem = (oki_total % u128::from(oki_denom)) as u64;
+            for _ in 0..oki_samples {
+                let s = self.oki.step_sample(&self.sample_rom);
+                if self.render_audio {
+                    self.oki_buf.push(s);
+                }
+            }
         }
     }
 
@@ -3154,7 +3182,10 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
                     }
                 }
                 0xA001 => self.snd.syt.slave_comm_r(),
-                0xB000 if self.snd.has_oki => self.snd.oki.read_status(),
+                0xB000..=0xB001 if self.snd.has_oki => {
+                    self.snd.catch_up_synth(at);
+                    self.snd.oki.read_status()
+                }
                 _ => 0xFF,
             }
         }
@@ -3201,7 +3232,8 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
                 }
                 0xA000 => self.snd.syt.slave_port_w(value),
                 0xA001 => self.snd.syt.slave_comm_w(value),
-                0xB000 if self.snd.has_oki => {
+                0xB000..=0xB001 if self.snd.has_oki => {
+                    self.snd.catch_up_synth(at);
                     self.snd.oki.write(value, &self.snd.sample_rom);
                 }
                 0xE000 | 0xF000 => {
@@ -3250,7 +3282,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
 
 impl Stateful for TaitoZ80Sound {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TSND", 1, |io, _| {
+        io.section(*b"TSND", 2, |io, v| {
             self.z80.state(io);
             self.syt.state(io);
             io.bytes(&mut self.ram);
@@ -3262,6 +3294,11 @@ impl Stateful for TaitoZ80Sound {
             self.msm.state(io);
             self.synth_cycle_rem.state(io);
             self.last_z80_cycle.state(io);
+            if v >= 2 {
+                self.oki_cycle_rem.state(io);
+            } else {
+                self.oki_cycle_rem = 0;
+            }
         });
     }
 }
@@ -3291,4 +3328,74 @@ pub fn blit_indexed_to_fb(indexed: &[u16], palette: &Tc0110Pcr, fb: &mut Framebu
 pub const fn sext(val: u16, bits: u32) -> i32 {
     let shift = 32 - bits;
     ((val as u32 as i32) << shift) >> shift
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn taito_z80_sound_clocks_oki6295_independently_at_hardware_native_rate() {
+        // Build a valid OKI6295 ROM with phrase 1 covering bytes 0x0400..=0x07FF.
+        let mut oki_rom = vec![0x77u8; 0x1000];
+        oki_rom[8..14].copy_from_slice(&[0x00, 0x04, 0x00, 0x00, 0x07, 0xFF]);
+
+        // Cameltry (YM2203 @ 3 MHz, Z80 @ 6 MHz, OKI6295 @ 1.056 MHz Pin 7 HIGH -> 8,000 Hz).
+        let mut snd = TaitoZ80Sound::new(
+            TaitoSoundChip::Ym2203,
+            6_000_000,
+            3_000_000,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            oki_rom.clone(),
+            true,
+            false,
+            false,
+        );
+        snd.configure_oki(1_056_000, true);
+        snd.oki.write(0x81, &snd.sample_rom); // select phrase 1
+        snd.oki.write(0x10, &snd.sample_rom); // start ch0 at 0 dB
+        snd.begin_frame(true);
+        // 1/60 s = 100,000 Z80 cycles @ 6 MHz -> 8,000 / 60 = 133 OKI samples, NOT 694 FM samples.
+        snd.run_cycles(100_000);
+        assert_eq!(snd.oki_buf.len(), 133);
+        assert_eq!(snd.stereo_buf.len() / 2, 694);
+        assert!(snd.oki_buf.iter().any(|&s| s != 0), "expected decoded OKI6295 ADPCM samples");
+
+        // Drive Out (Z80 @ 4 MHz, YM2610 @ 8 MHz, OKI6295 @ 1 MHz Pin 7 LOW -> 6,060.6 Hz).
+        let mut drv = TaitoZ80Sound::new(
+            TaitoSoundChip::Ym2610,
+            4_000_000,
+            8_000_000,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            oki_rom,
+            true,
+            false,
+            true,
+        );
+        drv.configure_oki(1_000_000, false);
+        drv.begin_frame(true);
+        // 1/60 s = 66,667 Z80 cycles @ 4 MHz -> floor(66667 * 1e6 / (4e6 * 165)) = 101 OKI samples.
+        drv.run_cycles(66_667);
+        assert_eq!(drv.oki_buf.len(), 101);
+
+        // Verify TSND v2 savestate preserves OKI fractional remainder deterministically.
+        let mut save_io = StateIo::save();
+        drv.state(&mut save_io);
+        let blob = save_io.into_bytes();
+
+        drv.begin_frame(true);
+        drv.run_cycles(66_667);
+        let expected_oki = drv.oki_buf.clone();
+
+        let mut load_io = StateIo::load(blob);
+        drv.state(&mut load_io);
+        assert!(load_io.failed().is_none());
+        drv.begin_frame(true);
+        drv.run_cycles(66_667);
+        assert_eq!(drv.oki_buf, expected_oki);
+    }
 }
