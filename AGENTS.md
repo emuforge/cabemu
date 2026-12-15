@@ -125,6 +125,13 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   verified past `COIN` + `START` into active gameplay with non-zero audio
   verified AND interactive controls confirmed working (acceleration/steering,
   movement/firing, shifting, etc.).
+- **Visual and Idle-Audio Completion Audit:** When finishing any new board
+  family (or modifying video/audio hardware), capture and visually inspect at
+  least one title/attract PNG screenshot and one active-gameplay PNG screenshot
+  (catching upside-down screens, garbled tiles/sprites, corrupt columns, or
+  swapped color channels), and verify the idle/attract audio floor on discrete
+  and DAC sound boards (catching stuck noise gates or constant DC offsets)
+  against closed-box `/usr/games/mame` reference captures.
 - **Finish each wave cleanly:** Every wave MUST pass Coin + Start + Gameplay +
   Audio probes, modern-gamepad control checks, and savestate determinism before
   moving on to the next wave.

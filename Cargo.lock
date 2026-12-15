@@ -194,9 +194,15 @@ dependencies = [
  "cab-rom",
  "cab-sched",
  "forge-6502",
+ "forge-deco16",
  "forge-eeprom",
  "forge-hc55516",
+ "forge-hd6309",
+ "forge-huc6280",
  "forge-i8080",
+ "forge-ics2115",
+ "forge-irem-ga20",
+ "forge-konami-snd",
  "forge-m6800",
  "forge-m68000",
  "forge-m6805",
@@ -209,6 +215,8 @@ dependencies = [
  "forge-ng-video",
  "forge-oki6295",
  "forge-opl",
+ "forge-pgm-bios",
+ "forge-pic16c5x",
  "forge-pokey",
  "forge-qsound",
  "forge-rf5c68",
@@ -216,7 +224,11 @@ dependencies = [
  "forge-segapcm",
  "forge-sn76489",
  "forge-state",
+ "forge-tlcs90",
  "forge-upd7759",
+ "forge-v30",
+ "forge-vlm5030",
+ "forge-x1-010",
  "forge-ym2149",
  "forge-ym2151",
  "forge-ym2203",
@@ -780,6 +792,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-deco16"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-disc"
 version = "0.1.0"
 dependencies = [
@@ -820,7 +839,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-hd6309"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-huc6280"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-i8080"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-ics2115"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-irem-ga20"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-konami-snd"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -933,6 +987,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-pgm-bios"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-pic16c5x"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-pokey"
 version = "0.1.0"
 dependencies = [
@@ -997,7 +1065,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-tlcs90"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-upd7759"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-v30"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-vlm5030"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -1010,6 +1099,13 @@ dependencies = [
  "forge-app",
  "log",
  "serde_json",
+]
+
+[[package]]
+name = "forge-x1-010"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
 ]
 
 [[package]]

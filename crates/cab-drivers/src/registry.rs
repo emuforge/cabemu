@@ -8,8 +8,8 @@
 use cab_rom::{LoadedRomSet, RomSetDesc};
 
 use crate::{
-    ArcadeDriver, DriverConfig, capcom, classic, classic_ext, cps1, golden, namco_snk, neogeo,
-    sega16, shmup16, taito, test_board,
+    ArcadeDriver, DriverConfig, capcom, classic, classic_ext, cps1, dataeast, golden, igs,
+    irem_seibu, konami, mid90s, namco_snk, neogeo, sega16, shmup16, taito, test_board,
 };
 
 /// Constructor function signature for an arcade board driver family.
@@ -49,6 +49,11 @@ pub fn all_drivers() -> Vec<DriverFactory> {
     out.extend_from_slice(shmup16::drivers());
     out.extend_from_slice(namco_snk::drivers());
     out.extend_from_slice(classic_ext::drivers());
+    out.extend_from_slice(igs::drivers());
+    out.extend_from_slice(konami::drivers());
+    out.extend_from_slice(irem_seibu::drivers());
+    out.extend_from_slice(dataeast::drivers());
+    out.extend_from_slice(mid90s::drivers());
     out
 }
 
@@ -67,6 +72,11 @@ pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend(shmup16::rom_sets());
     out.extend(namco_snk::rom_sets());
     out.extend(classic_ext::rom_sets());
+    out.extend(igs::rom_sets());
+    out.extend(konami::rom_sets());
+    out.extend(irem_seibu::rom_sets());
+    out.extend(dataeast::rom_sets());
+    out.extend(mid90s::rom_sets());
     out
 }
 

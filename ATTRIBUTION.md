@@ -253,11 +253,14 @@ problems here, and not to them.
 - Phoenix, Pleiads, Naughty Boy, and Crazy Climber:
   - `src/mame/phoenix/pleiads.h`, `pleiads.cpp` (`GPL-2.0-or-later`)
   - `src/mame/phoenix/phoenix.h`, `phoenix.cpp`, `phoenix_v.cpp`,
-    `phoenix_a.cpp`, `naughtyb.h`, `naughtyb.cpp`, `naughtyb_v.cpp`
-    (`BSD-3-Clause`)
-  - `src/devices/sound/tms36xx.cpp` (`BSD-3-Clause`)
-  - `src/mame/nichibutsu/cclimber.cpp`, `src/mame/shared/cclimber_a.cpp`
-    (`BSD-3-Clause`)
+    `phoenix_a.h`, `phoenix_a.cpp`, `naughtyb.h`, `naughtyb.cpp`,
+    `naughtyb_v.cpp` (`BSD-3-Clause`)
+  - `src/devices/sound/tms36xx.h`, `tms36xx.cpp`, `discrete.h`, `discrete.cpp`,
+    `disc_cls.h`, `disc_dev.hxx`, `disc_flt.hxx`, `disc_wav.hxx`,
+    `disc_mth.hxx`, `disc_sys.hxx` (`BSD-3-Clause`)
+  - `src/devices/machine/rescap.h`, `src/emu/video/resnet.cpp` (`BSD-3-Clause`)
+  - `src/mame/nichibutsu/cclimber.cpp`, `src/mame/shared/cclimber_a.h`,
+    `cclimber_a.cpp` (`BSD-3-Clause`)
 - Sega Classic (`vicdual`, `zaxxon`, `turbo`):
   - `src/mame/sega/vicdual.h`, `vicdual.cpp`, `vicdual_v.cpp`, `vicdual_a.cpp`,
     `zaxxon.h`, `zaxxon.cpp`, `zaxxon_v.cpp`, `zaxxon_a.cpp`, `turbo.h`,
