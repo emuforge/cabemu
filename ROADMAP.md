@@ -4,45 +4,40 @@ Where cabemu is going. `docs/status.md` says where it is today. cabemu targets
 2D arcade hardware from the 1978 Golden Age through late-1990s 2D boards. 3D
 polygon arcade boards are out of scope.
 
-## Wave 0: Shared chips and repository scaffold
+## Wave 0: Shared chips and repository scaffold (done)
 
-1. Lift existing `MPL-2.0` shared chips (`forge-m68000`, `forge-m6809`,
-   `forge-ym2610`, `forge-ng-video`, `forge-ng-bios`) and home-cook Wave 1
-   standard chips (`forge-i8080`, `forge-ym2151`, `forge-oki6295`,
-   `forge-ym2203`) in `emuforge/forge`.
-2. Pin and SPDX-audit a modern post-March-2016 MAME release tag for board
-   drivers, ROM manifests, custom ASICs, and cartridge decryption.
-3. Build core workspace infrastructure: `cab-rom` (split/merged/non-merged `.zip`
-   loader over `forge-zip` and `CompanionFiles`), `cab-sched` (deterministic
-   multi-CPU scheduler, tilemap/sprite/palette blitter, 0/90/180/270-degree
-   rotation and TATE transform, multi-chip audio mixer with optional low-pass
-   filter), `cab-drivers` (modular `ArcadeDriver` registry), and `cabemu-core`
-   (stepped core with flat settings, 4-player arcade input, analog/pointer
-   support, DIP switches, NVRAM/EEPROM, high-score hook, and `forge-state`
-   savestates).
-4. Ship all five apps (`cabemu`, `cabemu-libretro` dual-exporting `forge-c`
-   v0.2, `cabemu-wasm`, `cabemu-dev`, `cabemu-lab`), brand-free arcade
-   controller SVG and layout TOML, and logo assets.
+1. Lifted `MPL-2.0` shared chips (`forge-m68000`, `forge-m6809`, `forge-ym2610`,
+   `forge-ng-video`, `forge-ng-bios`) and home-cooked Wave 1 standard chips
+   (`forge-i8080`, `forge-ym2151`, `forge-oki6295`, `forge-ym2203`) in
+   `emuforge/forge`.
+2. Pinned and SPDX-audited MAME `mame0289` (`f34f02505e32`) in `ATTRIBUTION.md`.
+3. Built core workspace infrastructure (`cab-rom`, `cab-sched`, `cab-drivers`,
+   `cabemu-core`), all five apps (`cabemu`, `cabemu-libretro` dual-exporting
+   `forge-c` v0.2, `cabemu-wasm`, `cabemu-dev`, `cabemu-lab`), logo assets, and
+   brand-free fightstick controller artwork.
 
-## Wave 1: v0.1 launch milestone
+## Wave 1: v0.1 launch milestone (drivers implemented)
 
-1. **Golden Age classics:** Space Invaders (`i8080`), Pac-Man and Ms. Pac-Man
-   (`z80`, Namco WSG, TATE), Galaxian and Galaga (multi-`z80`, starfield),
-   Frogger and Scramble (`z80`, `ym2149`), Donkey Kong (`z80`, `mcs48`),
-   Centipede (`6502`, `pokey`, trackball/pointer), and Williams classics
-   (`m6809`: Defender, Joust, Robotron).
-2. **Capcom CPS-1:** `m68000` + `z80` + `ym2151` + `oki6295` + CPS-B mappers
-   with 6-button fighting layout.
-3. **SNK Neo Geo MVS:** MVS arcade `.zip` sets reusing `forge-m68000`,
-   `forge-ym2610`, `forge-z80`, `forge-ng-video`, and `forge-ng-bios` (no
-   external `neogeo.zip` required), plus audited encrypted cartridge ciphers
-   (`CMC42`, `CMC50`, `SMA`, `PCM2`, `PVC`).
-4. Pass `tools/check.sh`, `forge-libretro-check`, `cabemu-lab` sweeps, complete
-   `docs/hw/` pages, and register `cabemu` in `emuforge/frontend`.
+1. **Golden Age Z80 and 8080 boards (done):** Space Invaders (`mw8080bw`),
+   Pac-Man / Ms. Pac-Man (`pacman`), Galaxian (`galaxian`), Galaga (`galaga`
+   with built-in Namco 06xx/51xx/54xx HLE), Frogger (`frogger`), and Scramble
+   (`scramble`).
+2. **Classic mixed-CPU boards (done):** Donkey Kong (`dkong`), Centipede
+   (`centiped`), and Williams 1st-Gen (`williams`: Defender, Stargate, Joust,
+   Robotron, Bubbles with M6808 sound CPU).
+3. **Capcom CPS-1 and CPS-1.5 (done):** Full CPS-A/B renderer, YM2151 + OKI6295,
+   Kabuki Z80 decryption, built-in QSound HLE (no `qsound.zip` required), and
+   93C46/M48T35 persistence.
+4. **SNK Neo Geo MVS (done):** Built-in `forge-ng-bios` (no `neogeo.zip`
+   required), `forge-ng-video` LSPC2, `forge-ym2610`, and audited encrypted
+   cartridge ciphers (`CMC42`, `CMC50`, `SMA`, `PCM2`, `PVC`, `KOF2002`,
+   `fatfury2`, `kof98`, `mslugx`, `sbp`).
+5. **Launch gate (in progress):** Full `cabemu-lab` compatibility sweep,
+   registration in `emuforge/frontend`, and `./harness launch cabemu`.
 
 ## Wave 2: 16-bit arcade expansion
 
-- Capcom CPS-2 (with built-in open-source QSound HLE) and pre-CPS Capcom Z80
+- Capcom CPS-2 (reusing QSound HLE + CPS-2 decryption) and pre-CPS Capcom Z80
   boards.
 - Sega System 16A/B, Hang-On, Space Harrier, and OutRun.
 - Konami 1980s and 1990s 4-player custom ASIC boards.

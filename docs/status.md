@@ -8,11 +8,19 @@ emuforge.org, and never here.
 
 | Subsystem | State | Notes |
 |---|---|---|
-| Workspace scaffold and license (`GPL-3.0-or-later`) | done | Provenance policy and pinned MAME `mame0289` commit in `ATTRIBUTION.md` |
-| ROM set loader (`cab-rom`) | done | Split, merged, and non-merged `.zip` loader over `forge-zip`, CRC-32 + parent/BIOS fallback, byte-swap/interleave helpers, canonical parent ID |
-| Multi-CPU scheduler, blitter, rotation, audio mixer (`cab-sched`) | done | Event-driven catch-up scheduler, priority blitter, 0/90/180/270 + TATE transform, stereo mixer and zero-cost-when-off low-pass filter |
-| Board driver registry (`cab-drivers`) | done | Modular `ArcadeDriver` trait, registry, and built-in synthetic self-test board (`cabtest` / `cabtest_v`); Wave 1 commercial board families next |
-| Core (`cabemu-core`) | done | Pure stepped core, flat settings, 4-player + 6-button + pointer/analog inputs, DIPs, NVRAM/high-score hooks, versioned `forge-state` savestates |
+| ROM loader (`cab-rom`) | done | Split, merged, and non-merged `.zip` loader over `forge-zip`, CRC-32-first across `[self, parent, bios]` + filename fallback, optional PLD/BIOS skipping, canonical 40-hex parent ID |
+| Scheduler, video, audio (`cab-sched`) | done | Event-driven catch-up scheduler, priority blitter, 0/90/180/270 + TATE transform, stereo mixer and zero-cost-when-off low-pass filter |
+| Core (`cabemu-core`) | done | Stepped core, 15 flat settings, 4-player 6-button + pointer/analog inputs, DIP switches, NVRAM/EEPROM + high-score hooks, versioned `forge-state` savestates |
+| Space Invaders (`mw8080bw`) | done | Intel 8080, MB14241 shifter, cellophane color overlay, RST 1/2 interrupts, discrete SFX ([doc](hw/space-invaders.md)) |
+| Pac-Man / Ms. Pac-Man (`pacman`) | done | Z80, tilemap + 8 sprites + color PROMs, 3-voice Namco WSG, Ms. Pac-Man aux ROM banking ([doc](hw/pacman.md)) |
+| Galaxian / Galaga (`galaxian`, `galaga`) | done | Single-Z80 Galaxian and triple-Z80 Galaga, LFSR starfields, Namco WSG, built-in Namco 06xx/51xx/54xx HLE ([doc](hw/galaxian-galaga.md)) |
+| Frogger / Scramble (`frogger`, `scramble`) | done | Dual-Z80 Konami hardware, AY-3-8910 PSG sound, 8255 PPIs, Frogger bit/address descrambling ([doc](hw/frogger-scramble.md)) |
+| Donkey Kong (`dkong`) | done | Z80 + I8035 sound MCU, 8257 DMA sprites, color PROMs, DAC + discrete SFX ([doc](hw/donkey-kong.md)) |
+| Centipede (`centiped`) | done | 6502 + POKEY + ER2055 EAROM NVRAM, joystick + optical trackball input ([doc](hw/centipede.md)) |
+| Williams 1st-Gen (`williams`) | done | 6809 + 6821 PIAs + SC1 blitter + CMOS NVRAM + M6808/MC1408 DAC sound board ([doc](hw/williams.md)) |
+| Capcom CPS-1 / CPS-1.5 (`cps1`) | done | 68000 + Z80 + YM2151 + OKI6295, CPS-A/B layers & priority masks, Kabuki decryption, built-in QSound HLE, 93C46/M48T35 ([doc](hw/cps1.md)) |
+| SNK Neo Geo MVS (`neogeo`) | done | 68000 + Z80 + YM2610 + LSPC2, built-in `forge-ng-bios`, backup SRAM, RTC, and audited `CMC42`/`CMC50`/`SMA`/`PCM2`/`PVC` ciphers ([doc](hw/neogeo-mvs.md)) |
+| Wave 2-5 board families (CPS-2/3, Sega, Konami 90s, Cave, Toaplan, Taito, Irem, Psikyo, Midway) | planned | See [Roadmap](../ROADMAP.md) |
 
 ## The app
 
@@ -21,8 +29,8 @@ emuforge.org, and never here.
 | Standalone (`apps/cabemu`) | done | `forge-app` desktop/Android wrapper, 15 flat settings, 4-player 6-button + analog + pointer controls, `CompanionFiles` split-set bridge |
 | Dual-export core (`apps/cabemu-libretro`) | done | Exports both `retro_*` and `emuforge_*` (`forge-c` v0.2) with embedded controller SVG, layout TOML, PNG icon, and `identify` |
 | WebAssembly (`apps/cabemu-wasm`) | done | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
-| Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `identify`, `run`, `verify`, `core`, `reload`, and `--features firmware` (`firmware-id` / `--firmware`) |
-| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner tracking canonical parent sets |
+| Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `catalog`, `identify`, `run`, `verify`, `core`, `reload`, and `--features firmware` (`firmware-id` / `--firmware`) |
+| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with 213 Wave 1 parent sets in `games.tsv` |
 | Logo and controller artwork | done | `assets/logo/cabemu-{text,icon,mark}.svg`, `packaging/linux/cabemu.{png,desktop}`, and `assets/controller/cabemu-{controller.svg,layout.toml}` |
 
 ## Commandments not kept yet
@@ -32,12 +40,19 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1, 8 | Wave 1 commercial arcade board drivers (Golden Age, CPS-1, Neo Geo MVS) and initial `cabemu-lab` compatibility sweep |
-| 9 | optimization pass and `docs/performance.md` baseline once Wave 1 drivers run |
+| 1 | Wave 2-5 2D arcade board families are not implemented yet |
+| 8 | Initial published compatibility sweep batch in `cabemu-compatibility` and registration in `emuforge/frontend` |
+| 9 | Dedicated optimization pass and `docs/performance.md` baseline |
 
 ## Known gaps and guesses
 
-- Only the built-in synthetic self-test board (`cabtest` / `cabtest_v`) is
-  registered in `cab-drivers` in Wave 0. Wave 1 board families (Golden Age,
-  Capcom CPS-1, SNK Neo Geo MVS) plug into `crates/cab-drivers` next with
-  their dedicated `docs/hw/` pages.
+- Analog/discrete sound circuits on Space Invaders, Galaxian, and Donkey Kong
+  use analytical behavioral synthesis rather than full SPICE/netlist circuit
+  simulation (documented in each board's `docs/hw/` page).
+- Built-in HLE replacements for Namco 06xx/51xx/54xx (`galaga`) and Capcom
+  QSound DL-1425 (`cps1`) cover gameplay audio and I/O without external MCU/DSP
+  ROMs; minor filter and envelope differences versus original masked ROMs are
+  noted in [galaxian-galaga.md](hw/galaxian-galaga.md) and [cps1.md](hw/cps1.md).
+- On Neo Geo MVS, `forge-ng-bios` provides clean-room MVS BIOS/SFIX/SM1
+  routines; see [neogeo-mvs.md](hw/neogeo-mvs.md) for current BIOS coverage and
+  remaining edge cases.

@@ -194,7 +194,6 @@ dependencies = [
  "cab-rom",
  "cab-sched",
  "forge-6502",
- "forge-eeprom",
  "forge-i8080",
  "forge-m68000",
  "forge-m6809",
@@ -202,12 +201,10 @@ dependencies = [
  "forge-ng-bios",
  "forge-ng-video",
  "forge-oki6295",
- "forge-planar",
  "forge-pokey",
  "forge-state",
  "forge-ym2149",
  "forge-ym2151",
- "forge-ym2203",
  "forge-ym2610",
  "forge-z80",
 ]
@@ -775,13 +772,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-eeprom"
-version = "0.1.0"
-dependencies = [
- "forge-state",
-]
-
-[[package]]
 name = "forge-extra-autofire"
 version = "0.1.0"
 
@@ -869,10 +859,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-planar"
-version = "0.1.0"
-
-[[package]]
 name = "forge-pokey"
 version = "0.1.0"
 dependencies = [
@@ -922,14 +908,6 @@ name = "forge-ym2151"
 version = "0.1.0"
 dependencies = [
  "forge-state",
-]
-
-[[package]]
-name = "forge-ym2203"
-version = "0.1.0"
-dependencies = [
- "forge-state",
- "forge-ym2149",
 ]
 
 [[package]]

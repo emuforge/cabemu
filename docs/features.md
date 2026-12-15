@@ -37,10 +37,10 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Analog, trackball, spinner, and light-gun sensitivity via `Console::set_pointer` and `Console::axes` | done |
 | Arcade low-pass filter (`Off`, `On`, zero-cost when off) | done |
 | Fast Boot / skip power-on self-test (`Off`, `On`, zero-cost when off) | done |
-| Golden Age classics (Space Invaders, Pac-Man, Galaga, Frogger, Donkey Kong, Centipede, Williams) | planned |
-| Capcom CPS-1 (`m68000` + `z80` + `ym2151` + `oki6295`) | planned |
-| SNK Neo Geo MVS (with built-in open-source BIOS and audited cartridge decryption) | planned |
-| 16-bit and 1990s 2D families (CPS-2, CPS-3, Sega System 16/18/32, Konami, Cave, Toaplan, Taito, Irem, Psikyo, Midway) | planned |
+| Golden Age classics (Space Invaders, Pac-Man, Ms. Pac-Man, Galaxian, Galaga, Frogger, Scramble, Donkey Kong, Centipede, Williams 1st-Gen) | done |
+| Capcom CPS-1 and CPS-1.5 (`m68000` + `z80` + `ym2151` + `oki6295` + Kabuki + built-in QSound HLE) | done |
+| SNK Neo Geo MVS (built-in open-source `forge-ng-bios` + audited `CMC42`/`CMC50`/`SMA`/`PCM2`/`PVC` ciphers) | done |
+| 16-bit and 1990s 2D families (CPS-2, CPS-3, Sega System 16/18/32, Konami 90s, Cave, Toaplan, Taito, Irem, Psikyo, Midway) | planned |
 
 ## Extras
 

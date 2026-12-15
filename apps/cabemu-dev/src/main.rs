@@ -36,6 +36,7 @@ fn main() {
     }
     let res = match args[0].as_str() {
         "drivers" => cmd_drivers(),
+        "catalog" => cmd_catalog(&args[1..]),
         "identify" => cmd_identify(&args[1..]),
         "run" => cmd_run(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
@@ -64,6 +65,7 @@ fn print_usage() {
         "Usage: cabemu-dev <command> [options] [<rom.zip|@cabtest|@cabtest_v>]\n\
          Commands:\n\
          \x20 drivers\n\
+         \x20 catalog [--json]\n\
          \x20 identify <rom.zip>\n\
          \x20 run [--frames N] [--headless|--no-video] [--seed N] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
          \x20 verify [--frames N] [--seed N] [--out FILE] <game>\n\
@@ -332,6 +334,60 @@ fn cmd_drivers() -> Result<(), DevErr> {
             d.screen.orientation,
             d.description
         );
+    }
+    Ok(())
+}
+
+fn slug_from_shortname(shortname: &str) -> String {
+    let mut out = String::with_capacity(shortname.len());
+    for ch in shortname.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if ch == '_' || ch == '-' {
+            out.push('-');
+        }
+    }
+    out
+}
+
+fn cmd_catalog(args: &[String]) -> Result<(), DevErr> {
+    let as_json = args.iter().any(|a| a == "--json");
+    let mut parents: Vec<&'static cabemu_core::RomSetDesc> = cab_drivers::registry::all_rom_sets()
+        .into_iter()
+        .filter(|d| !d.is_clone() && d.driver_id != cab_drivers::test_board::DRIVER_ID)
+        .collect();
+    parents.sort_by_key(|d| slug_from_shortname(d.shortname));
+
+    if as_json {
+        println!("[");
+        for (i, d) in parents.iter().enumerate() {
+            let id = slug_from_shortname(d.shortname);
+            let name = d.description.replace('\\', "\\\\").replace('"', "\\\"");
+            let pub_name = d.manufacturer.replace('\\', "\\\\").replace('"', "\\\"");
+            let comma = if i + 1 < parents.len() { "," } else { "" };
+            if pub_name.is_empty() {
+                println!("  {{\"id\": \"{id}\", \"name\": \"{name}\"}}{comma}");
+            } else {
+                println!(
+                    "  {{\"id\": \"{id}\", \"name\": \"{name}\", \"publisher\": \"{pub_name}\"}}{comma}"
+                );
+            }
+        }
+        println!("]");
+        return Ok(());
+    }
+
+    println!("# cabemu compatibility lab parent-set catalog (tab-separated, 7 fields).");
+    println!("# Tracks parent sets only; cab-rom resolves clones and revisions at runtime.");
+    println!("# Fields: key(40-hex)\tid\trelease\tname\tpublisher\taliases\tpictures");
+    for d in parents {
+        let key = cabemu_core::canonical_parent_id(d.shortname);
+        let id = slug_from_shortname(d.shortname);
+        let drv = slug_from_shortname(d.driver_id);
+        let release = format!("{drv}-{}", &key[..8]);
+        let name = d.description.replace(['\t', '\n', '\r'], " ");
+        let publisher = d.manufacturer.replace(['\t', '\n', '\r'], " ");
+        println!("{key}\t{id}\t{release}\t{name}\t{publisher}\t\t");
     }
     Ok(())
 }

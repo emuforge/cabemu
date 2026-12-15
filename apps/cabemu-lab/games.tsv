@@ -1,3 +1,216 @@
 # cabemu compatibility lab parent-set catalog (tab-separated, 7 fields).
 # Tracks parent sets only; cab-rom resolves clones and revisions at runtime.
 # Fields: key(40-hex)	id	release	name	publisher	aliases	pictures
+d796eca1eacf994ad299987c0620df41338db8f4	1941	cps1-d796eca1	1941: Counter Attack (World 900227)	Capcom		
+122ea3896b110229c5fa487aba8d815356c1ddf4	2020bb	neogeo-122ea389	2020 Super Baseball (set 1)	SNK / Pallas		
+73daed7a7d9f41945b5b0fd1fc6ed18998f2d2ae	3countb	neogeo-73daed7a	3 Count Bout / Fire Suplex (NGM-043 ~ NGH-043)	SNK		
+d60126d33421696987fc2630efa16da9fef0f2ed	3wonders	cps1-d60126d3	Three Wonders (World 910520)	Capcom		
+f762ac1af0e8e815b5630f5a2f8943fdf1e8bbe3	alpham2	neogeo-f762ac1a	Alpha Mission II / ASO II - Last Guardian (NGM-007 ~ NGH-007)	SNK		
+97ac14dba77f218df1ab6912df0e1ade62a134a6	androdun	neogeo-97ac14db	Andro Dunos (NGM-049 ~ NGH-049)	Visco		
+ea1ffe913130e2c7806fe0e762023a5cd5324df1	aodk	neogeo-ea1ffe91	Aggressors of Dark Kombat / Tsuukai GANGAN Koushinkyoku (ADM-008 ~ ADH-008)	ADK / SNK		
+75ab934e663da901f0f412499f6d1d0bdd190fb4	aof	neogeo-75ab934e	Art of Fighting / Ryuuko no Ken (NGM-044 ~ NGH-044)	SNK		
+a282f073a89ab48faf26ec8387b75ae0a3dc2b08	aof2	neogeo-a282f073	Art of Fighting 2 / Ryuuko no Ken 2 (NGM-056)	SNK		
+298dfb01508b85340902c5af0ca2e10c81330f71	aof3	neogeo-298dfb01	Art of Fighting 3 - The Path of the Warrior / Art of Fighting - Ryuuko no Ken Gaiden	SNK		
+774192226511e195e5038c89732e95c50fcbab1b	b2b	neogeo-77419222	Bang Bang Busters (2010 NCI release)	Visco		
+de45564bcb021827ecc2cb74d1f374de5d31b489	bakatono	neogeo-de45564b	Bakatonosama Mahjong Manyuuki (MOM-002 ~ MOH-002)	Monolith Corp.		
+58167bc3b16386bdf09c784795190f21bfc60350	bangbead	neogeo-58167bc3	Bang Bead	Visco		
+227ced53b7a5c76783249a6d45df1bdd1fa1bdbb	bjourney	neogeo-227ced53	Blue's Journey / Raguy (ALM-001 ~ ALH-001)	Alpha Denshi Co.		
+497c55fab9eaa9991e503b83cdbb7fb0fd6b8f12	blazstar	neogeo-497c55fa	Blazing Star	Yumekobo		
+ce6ab3011a26fcc4a9479cdba69c6008a244cfba	breakers	neogeo-ce6ab301	Breakers	Visco		
+a331c86489763904b53d1217539f3289fad95681	breakrev	neogeo-a331c864	Breakers Revenge	Visco		
+5cde6350cff9daf7cbbb1b0aceed16b412d35968	bstars	neogeo-5cde6350	Baseball Stars Professional (NGM-002)	SNK		
+66f19bfdf35227bf0b4fe0b06c8a667c0e4debe4	bstars2	neogeo-66f19bfd	Baseball Stars 2	SNK		
+113b5eb16c9d8b5601801635052ec65f0a689e78	bubbles	williams-113b5eb1	Bubbles	Williams		
+482a423636b8a3a7a0bf14dd4db40b8ffdd76fa4	burningf	neogeo-482a4236	Burning Fight (NGM-018 ~ NGH-018)	SNK		
+74aa6b7b12713d5300ae5e3964bb3d7d0552ad4e	captcomm	cps1-74aa6b7b	Captain Commando (World 911202)	Capcom		
+3773ce91744e36235c033c7aad920847dcdf55a6	cawing	cps1-3773ce91	Carrier Air Wing (World 901012)	Capcom		
+346e75312e0c1197df8a04f6ba3c74c20f8b01ca	centiped	centiped-346e7531	Centipede (revision 4)	Atari		
+285cbd5456e9e6cf2922eb420c3da28406d15ded	crswd2bl	neogeo-285cbd54	Crossed Swords 2 (bootleg of CD version)	bootleg (Razoola)		
+f141ee8ce3db8b87cfbd2f67512bfff2c2180c75	crsword	neogeo-f141ee8c	Crossed Swords (ALM-002 ~ ALH-002)	Alpha Denshi Co.		
+587f85b231df88dee8c68da3a707f55da620a9b0	ctomaday	neogeo-587f85b2	Captain Tomaday	Visco		
+abfd9d04958e55c9c697f6d673b3aa5cfe6abbe2	cworld2j	cps1-abfd9d04	Adventure Quiz Capcom World 2 (Japan 920611)	Capcom		
+714ac2d92d0e3f41bbae71ab3be54518ac2b43c6	cyberlip	neogeo-714ac2d9	Cyber-Lip (NGM-010)	SNK		
+d42bd0070e335e5c22df0d7af4baadbe028e1e26	defender	williams-d42bd007	Defender (Red label)	Williams		
+aeed718baa0ea723c51bfb928601f940a6f1d5fc	diggerma	neogeo-aeed718b	Digger Man (prototype)	Kyle Hodgetts		
+770c9631fd007a7a40e01a361859ff4da0b67408	dino	cps1-770c9631	Cadillacs and Dinosaurs (World 930201)	Capcom		
+96a1abfa52d5a1dd6665a1980ae97ff3686b8437	dkong	dkong-96a1abfa	Donkey Kong (US set 1)	Nintendo of America		
+8681644f0bec20512282ddc10f19a6e7ad60da60	doubledr	neogeo-8681644f	Double Dragon (Neo-Geo)	Technos Japan		
+c714df4705b37b5536f312267e85fff1d38baedb	dragonsh	neogeo-c714df47	Dragon's Heaven (development board)	Face		
+644893f078ff48645d6f0941ff10dfae1a947ef3	dynwar	cps1-644893f0	Dynasty Wars (USA, B-Board 89624B-?)	Capcom		
+8a2b9f9010ad76db6f940078f0afd2298016a8de	eightman	neogeo-8a2b9f90	Eight Man (NGM-025 ~ NGH-025)	SNK / Pallas		
+eab8e53c3540aa6a305368b24fa9e503c12183a5	fatfursp	neogeo-eab8e53c	Fatal Fury Special / Garou Densetsu Special (NGM-058 ~ NGH-058, set 1)	SNK		
+c3ae54d6b2a389684cbe55082e65abc5faeef1b1	fatfury1	neogeo-c3ae54d6	Fatal Fury - King of Fighters / Garou Densetsu - Shukumei no Tatakai (NGM-033 ~ NGH-033)	SNK		
+eada91de24e2821f81886ecac6c4ba1211ee70ca	fatfury2	neogeo-eada91de	Fatal Fury 2 / Garou Densetsu 2 - Arata-naru Tatakai (NGM-047 ~ NGH-047)	SNK		
+96edda0d52dae518e7b93959b0c44e8e9eca87ea	fatfury3	neogeo-96edda0d	Fatal Fury 3 - Road to the Final Victory / Garou Densetsu 3 - Haruka-naru Tatakai (NGM-069 ~ NGH-069)	SNK		
+c544a3f7bb3b2b5ff0ea52e1363e498f7d908f85	fbfrenzy	neogeo-c544a3f7	Football Frenzy (NGM-034 ~ NGH-034)	SNK		
+a2341f8c8ce214499e471c17a039b3cb879be6bd	ffight	cps1-a2341f8c	Final Fight (World, set 1)	Capcom		
+ad44075aae6c4de31b6335b00b1b8b285a13a4d9	fightfev	neogeo-ad44075a	Fight Fever / Wang Jung Wang (set 1)	Viccom		
+74331cad57e59aed7bf0faa51127456ccce7769f	flipshot	neogeo-74331cad	Flip Shot	Visco		
+9aba75942b7e86647a8e33573ea291b89e1c9e4b	forgottn	cps1-9aba7594	Forgotten Worlds (World, newer)	Capcom		
+d4b4c97ec264299f2411857ac31b9fbc6f33fcf4	frogger	frogger-d4b4c97e	Frogger	Konami		
+121b566f9f66d538ab74250d5f88e8a43c17d0d9	froman2b	neogeo-121b566f	Idol Mahjong Final Romance 2 (Neo-Geo, bootleg of CD version)	bootleg		
+11b46d9341f239f58e0c9ac451f4c7a003d98474	galaga	galaga-11b46d93	Galaga (Namco rev. B)	Namco		
+0061889b97fbc3814aa18e6ad7698a6cdcb0a132	galaxian	galaxian-0061889b	Galaxian (Namco set 1)	Namco		
+6644f8c9d227adde39a917c779a1d1a135e9ab0e	galaxyfg	neogeo-6644f8c9	Galaxy Fight - Universal Warriors	Sunsoft		
+1449a15adbc54bc818612f7b8695178cf812e3b2	ganbare	cps1-1449a15a	Ganbare! Marine Kun (Japan 2K0411)	Capcom		
+cce65466a05f653fdabf9729de0da94286173e1c	ganryu	neogeo-cce65466	Ganryu / Musashi Ganryuki	Visco		
+17c750e84c17dba88d63b8c42ef16d7d6282b23a	garou	neogeo-17c750e8	Garou - Mark of the Wolves (NGM-2530)	SNK		
+220c8a21a43329919564bf58d172d872a4ac91ec	ghostlop	neogeo-220c8a21	Ghostlop (prototype)	Data East Corporation		
+43f697d73dd2fad140fc9e38d8e5103d1f286d42	ghouls	cps1-43f697d7	Ghouls'n Ghosts (World)	Capcom		
+f0fd4a8a141bf7b55b000a9a1803d2497156491c	goalx3	neogeo-f0fd4a8a	Goal! Goal! Goal!	Visco		
+be80c645984dcbb77b422e850d350727e6184e59	gowcaizr	neogeo-be80c645	Voltage Fighter - Gowcaizer / Choujin Gakuen Gowcaizer	Technos Japan		
+02fba4c0b391d7ddba47d22b663bce3f3d3ed417	gpilots	neogeo-02fba4c0	Ghost Pilots (NGM-020 ~ NGH-020)	SNK		
+92508e59380415772078bf32abeee16593db8773	gulunpa	cps1-92508e59	Gulun.Pa! (Japan 931220 L) (prototype)	Capcom		
+a6990fd48ba6bb7fe6a8e1b02136fb1a2e0f8ee6	gururin	neogeo-a6990fd4	Gururin	Face		
+ed62f323f2f58df600de962485b83ed6984a3227	invaders	mw8080bw-ed62f323	Space Invaders / Space Invaders M	Taito / Midway		
+45d087d736911c4a1697b7d5b8d03f36439218fa	ironclad	neogeo-45d087d7	Choutetsu Brikin'ger / Iron Clad (prototype)	Saurus		
+ea31c284bb8377995419035329709b13a4561270	irrmaze	neogeo-ea31c284	The Irritating Maze / Ultra Denryu Iraira Bou	SNK / Saurus		
+147995db8e9a718948e08c0051504e6281c2a7e7	janshin	neogeo-147995db	Janshin Densetsu - Quest of Jongmaster	Aicom		
+f32c51557959ee717a5c542b53ac3dbebdb6475a	jockeygp	neogeo-f32c5155	Jockey Grand Prix (set 1)	Sun Amusement / BrezzaSoft		
+9f2a44ec8e74081f1ed2cfdb9f9381215f9d1118	joust	williams-9f2a44ec	Joust (Green label)	Williams		
+c4376aa05619eb2581bae165f8a39f516be37cd8	joyjoy	neogeo-c4376aa0	Puzzled / Joy Joy Kid (NGM-021 ~ NGH-021)	SNK		
+b5012ab1489e2fc7569cd1083486c59c1a0289cb	kabukikl	neogeo-b5012ab1	Far East of Eden - Kabuki Klash / Tengai Makyou - Shin Den	Hudson Soft		
+35bb1b638629e30a5de16325a6f9d934278625db	karnovr	neogeo-35bb1b63	Karnov's Revenge / Fighter's History Dynamite	Data East Corporation		
+bf4fbd13984863eb9e23affd64053dd5e8804116	kf2k3pcb	neogeo-bf4fbd13	The King of Fighters 2003 (Japan, JAMMA PCB)	SNK Playmore		
+271ffe5dfa8eae589589134bbb8216e964fc61e7	kizuna	neogeo-271ffe5d	Kizuna Encounter - Super Tag Battle / Fu'un Super Tag Battle	SNK		
+c66bf6b5d5da1b9022300ecd34cf4f8f4848e2ef	knights	cps1-c66bf6b5	Knights of the Round (World 911127)	Capcom		
+ad891c7f2cab27a081a44043fc5695e68b939f5b	kod	cps1-ad891c7f	The King of Dragons (World 910805)	Capcom		
+dafdc9a18cd37860f696c706ec3b49824460b934	kof2000	neogeo-dafdc9a1	The King of Fighters 2000 (NGM-2570 ~ NGH-2570)	SNK		
+ba5ca15957ef72d9672d040d58e2668b3baf9f40	kof2001	neogeo-ba5ca159	The King of Fighters 2001 (NGM-262?)	Eolith / SNK		
+fe8cd91974d89d3bb66afaa5597f210c8a062590	kof2002	neogeo-fe8cd919	The King of Fighters 2002 (NGM-2650 ~ NGH-2650)	Eolith / Playmore		
+b26ae2550e7dd42f651d9a68c628f1fd41fff0c6	kof2003	neogeo-b26ae255	The King of Fighters 2003 (NGM-2710, Export)	SNK Playmore		
+286b18964eebaaf9c3780f76c24a5b5faabf1f1c	kof94	neogeo-286b1896	The King of Fighters '94 (NGM-055 ~ NGH-055)	SNK		
+ed6a6170c18dd91294ce023c63d92a49aec87137	kof95	neogeo-ed6a6170	The King of Fighters '95 (NGM-084)	SNK		
+f6c745a58ada17d2215da18d8056a3bbdbbfe0e8	kof96	neogeo-f6c745a5	The King of Fighters '96 (NGM-214)	SNK		
+87729338e4e35011aaec4fe2c3e6e27fb7035c41	kof97	neogeo-87729338	The King of Fighters '97 (NGM-2320)	SNK		
+6f5952d3540db9d66f5d04c497d4451a2fa77587	kof98	neogeo-6f5952d3	The King of Fighters '98 - The Slugfest / King of Fighters '98 - Dream Match Never Ends (NGM-2420)	SNK		
+3cfe2fe0897fb3a3804c16894bfb921a1d8e8723	kof99	neogeo-3cfe2fe0	The King of Fighters '99 - Millennium Battle (NGM-2510)	SNK		
+8067ba82caa9f071d81d0a72dcf3716482ea3a2c	kotm	neogeo-8067ba82	King of the Monsters (set 1)	SNK		
+18e2bc04c32173c6239b84527141fe81aaa0f687	kotm2	neogeo-18e2bc04	King of the Monsters 2 - The Next Thing (NGM-039 ~ NGH-039)	SNK		
+cd15700f7d3f93f7c93f6ce065951c651b842ec6	lastblad	neogeo-cd15700f	The Last Blade / Bakumatsu Roman - Gekka no Kenshi (NGM-2340)	SNK		
+bcebc0974b07ad6388598b72c0c596844f9719e7	lastbld2	neogeo-bcebc097	The Last Blade 2 / Bakumatsu Roman - Dai Ni Maku Gekka no Kenshi (NGM-2430 ~ NGH-2430)	SNK		
+e6218d0628bf73c1c8cf1e2d8bf0843a190eec1e	lasthope	neogeo-e6218d06	Last Hope (bootleg AES to MVS conversion, no coin support)	NG:DEV.TEAM		
+37f3e4d4bf1ea9a5dfc06575f1eab99f4e6a3435	lbowling	neogeo-37f3e4d4	League Bowling (NGM-019 ~ NGH-019)	SNK		
+86c9180edd67e8e7578644f43fdd94416f97f4e5	legendos	neogeo-86c9180e	Legend of Success Joe / Ashita no Joe Densetsu	SNK / Wave		
+ac4a1e15d489b9b620a6413047f0d2cc9ecf1e06	lresort	neogeo-ac4a1e15	Last Resort	SNK		
+063bf8706cdc5c1ebc39599b77e7118f41705f8f	magdrop2	neogeo-063bf870	Magical Drop II	Data East Corporation		
+73b833ca63b6500f7b9aee685a963aabd728eae0	magdrop3	neogeo-73b833ca	Magical Drop III	Data East Corporation		
+d5cfd8a14adbbce91917a401bae4c3078930afdb	maglord	neogeo-d5cfd8a1	Magician Lord (NGM-005)	Alpha Denshi Co.		
+6162446a8ecc842338b98e8dce0d924b5d296c9d	mahretsu	neogeo-6162446a	Mahjong Kyo Retsuden (NGM-004 ~ NGH-004)	SNK		
+ef79bb299cc3104aee9275988fcb86ddab18d1ff	marukodq	neogeo-ef79bb29	Chibi Maruko-chan: Maruko Deluxe Quiz	Takara		
+e192211c9065db2dbafef6a194e4dc2e8048699e	matrim	neogeo-e192211c	Matrimelee / Shin Gouketsuji Ichizoku Toukon (NGM-2660 ~ NGH-2660)	Noise Factory / Atlus		
+e26e9d193d7589a44616e19df6dd60feb4f8073a	mbombrd	cps1-e26e9d19	Muscle Bomber Duo: Ultimate Team Battle (World 931206)	Capcom		
+c944edd4418076931e5e0abf5cc7eb64fcf2d933	megaman	cps1-c944edd4	Mega Man: The Power Battle (CPS1, USA 951006)	Capcom		
+525d1fdc44842f01e83ee4c186e3231e7d5ac3a9	mercs	cps1-525d1fdc	Mercs (World 900302)	Capcom		
+d9a1225c5b65a53cace3c75272fe54166f16971e	miexchng	neogeo-d9a1225c	Money Puzzle Exchanger / Money Idol Exchanger	Face		
+b2213e8c1ab9c86be3c56f34afa4feec0cfe480c	minasan	neogeo-b2213e8c	Minasan no Okagesamadesu! Dai Sugoroku Taikai (MOM-001 ~ MOH-001)	Monolith Corp.		
+b6909b1e59e489bf1139ceefe7fce8948aa16cea	moshougi	neogeo-b6909b1e	Shougi no Tatsujin - Master of Shougi	ADK / SNK		
+fb41ef345f24c70cdbdb686ba815bf1de6d7caa1	mpumpkin	cps1-fb41ef34	Magical Pumpkin: Puroland de Daibouken (Japan 960712)	Capcom		
+65e97d6483cffbad31919877513a893a7b7dd281	ms5pcb	neogeo-65e97d64	Metal Slug 5 (JAMMA PCB)	SNK Playmore		
+db37db11d520f95dc21c70774d28519be3aff448	mslug	neogeo-db37db11	Metal Slug - Super Vehicle-001	Nazca		
+f6f17538b8d4921ade764ce4365d26f9b7463125	mslug2	neogeo-f6f17538	Metal Slug 2 - Super Vehicle-001/II (NGM-2410 ~ NGH-2410)	SNK		
+3aa2f2e15fc460dc299ac7950e7160615eff7fae	mslug3	neogeo-3aa2f2e1	Metal Slug 3 (NGM-2560)	SNK		
+17ad27b69edc0ef862b233cc0df5e05cad4289a5	mslug4	neogeo-17ad27b6	Metal Slug 4 (NGM-2630)	Mega / Noise Factory / Playmore		
+686fc427eb223757cc884afa28cb2dd340c105bc	mslug5	neogeo-686fc427	Metal Slug 5 (NGM-2680)	SNK Playmore		
+4721302e0056e6080cc3b29d411cf000637af79e	mslugx	neogeo-4721302e	Metal Slug X - Super Vehicle-001 (NGM-2500 ~ NGH-2500)	SNK		
+6686b219a677f8f2fd961ac5cfabd2195058c95f	mspacman	pacman-6686b219	Ms. Pac-Man	Midway / General Computer Corporation		
+408067a22a83daf606a0078499d4f7ac391d90a5	msword	cps1-408067a2	Magic Sword: Heroic Fantasy (World 900725)	Capcom		
+c0391c0440333d148d7c7d7b31400d82f6f672c3	mtwins	cps1-c0391c04	Mega Twins (World 900619)	Capcom		
+677a3abb9252acc892978ea2bbacc24984390fe7	mutnat	neogeo-677a3abb	Mutation Nation (NGM-014 ~ NGH-014)	SNK		
+6cdc44c2ebdce5d5d789cd42e997206715c56268	nam1975	neogeo-6cdc44c2	NAM-1975 (NGM-001 ~ NGH-001)	SNK		
+5624406eee46d195a3677c5c24d5f9288ceb927b	ncombat	neogeo-5624406e	Ninja Combat (NGM-009)	Alpha Denshi Co.		
+c9c18cab5c83e4b6cdf654df5a259bf05c71f23b	ncommand	neogeo-c9c18cab	Ninja Commando	Alpha Denshi Co.		
+f3925129d81d290fc40e96a7cc2b536fe4227836	nemo	cps1-f3925129	Nemo (World 901130)	Capcom		
+c825ee6698b04f72b9c8e8b4a2623e053ba546ed	neobombe	neogeo-c825ee66	Neo Bomberman	Hudson Soft		
+f7b8bc0a1e85858d59c24e10bd859dbacef46c12	neocup98	neogeo-f7b8bc0a	Neo-Geo Cup '98 - The Road to the Victory	SNK		
+5b603b129b76f9bf0c596b865f1bfa5da170e769	neodrift	neogeo-5b603b12	Neo Drift Out - New Technology	Visco		
+45993c98e619b39336851919014640976660ffe5	neomrdo	neogeo-45993c98	Neo Mr. Do!	Visco		
+9b49251e30f8ec6086c0ddd9507d898278f6c8d5	ninjamas	neogeo-9b49251e	Ninja Master's - Haoh-ninpo-cho	ADK / SNK		
+7ebf923a2e983041858605cfb6e991f8daeca3ab	nitd	neogeo-7ebf923a	Nightmare in the Dark	Eleven / Gavaking		
+c4ec7c70e5483f4e7f4d2361c8848be4f2eb9276	overtop	neogeo-c4ec7c70	Over Top	ADK		
+0484b0067e5a5aa63eda330c3fcde7b600b5a479	pang3	cps1-0484b006	Pang! 3 (Europe 950601)	Mitchell		
+648aba6a0a9f7f56b208344218e64e0c46664a93	panicbom	neogeo-648aba6a	Panic Bomber	Eighting / Hudson Soft		
+bf5aa2aec0df56c201ff817e1b99b1b67c5a7ede	pbobbl2n	neogeo-bf5aa2ae	Puzzle Bobble 2 / Bust-A-Move Again (Neo-Geo)	Taito (SNK license)		
+181ca551ae416be0f176e12465cab7ab889d1ac1	pbobblen	neogeo-181ca551	Puzzle Bobble / Bust-A-Move (Neo-Geo, NGM-083)	Taito		
+2761f0763dfe0703c23fd8f32900be89e288716c	pgoal	neogeo-2761f076	Pleasure Goal / Futsal - 5 on 5 Mini Soccer (NGM-219)	Saurus		
+0d99f91f901e9d3855a27d9acd54d9688c0b2b8d	pnickj	cps1-0d99f91f	Pnickies (Japan 940608)	Capcom		
+acd4e548dd9d7d9a577d710a5b474093b1ee97d7	pnyaa	neogeo-acd4e548	Pochi and Nyaa (Ver 2.02)	Aiky / Taito		
+d689d62f68ac45665d6f8603eb1546d25dcb9e0e	pokonyan	cps1-d689d62f	Pokonyan! Balloon (Japan 940322)	Capcom		
+83911b5105886ab2594551819e3bae6ca4947176	popbounc	neogeo-83911b51	Pop 'n Bounce / Gapporin	Video System Co.		
+5194dcd56c8b1dc52d4014eca0ba14686ebbe8fb	preisle2	neogeo-5194dcd5	Prehistoric Isle 2	Yumekobo / Saurus		
+cabbb12d350069ffaeddd5ff0f075a79bb69f4ab	pspikes2	neogeo-cabbb12d	Power Spikes II (NGM-068)	Video System Co.		
+94736cba4d1850c1218026cc88e6c176830380db	puckman	pacman-94736cba	Puck Man (Japan, set 1)	Namco		
+ee5bb9d0ab112e7f1b1115162eb4874bc0fc3017	pulstar	neogeo-ee5bb9d0	Pulstar	Aicom		
+9cc94d4f9099a8aa3c59c579d8442dea4fb9fa90	punisher	cps1-9cc94d4f	The Punisher (World 930422)	Capcom		
+3dc5df3251c180bc4f3d9c3c25cb9ea08de7a5c2	puzzldpr	neogeo-3dc5df32	Puzzle De Pon! R!	Visco		
+75298563a9f800e068bace805e572fce80fa04c1	puzzledp	neogeo-75298563	Puzzle De Pon!	Visco		
+083970130bb507d9e8361a149e4c46b463d475bb	qad	cps1-08397013	Quiz & Dragons: Capcom Quiz Game (USA 920701)	Capcom		
+8003b7658c16544d925c3b175a34588340022fc2	qtono2j	cps1-8003b765	Quiz Tonosama no Yabou 2: Zenkoku-ban (Japan 950123)	Capcom		
+4f7b9e1b24c285eb0b0cb36af360d226092076cd	quizdai2	neogeo-4f7b9e1b	Quiz Meitantei Neo & Geo - Quiz Daisousa Sen part 2 (NGM-042 ~ NGH-042)	SNK		
+164852ce2db524c2fee3461365c61a6ce07ba640	quizdais	neogeo-164852ce	Quiz Daisousa Sen - The Last Count Down (NGM-023 ~ NGH-023)	SNK		
+8e97bc2e638414dd7677479749b52c7289fbf795	quizkof	neogeo-8e97bc2e	Quiz King of Fighters (SAM-080 ~ SAH-080)	Saurus (SNK license)		
+bef4aa2f2eb1411313c6f4252aa11c1353e3dc49	ragnagrd	neogeo-bef4aa2f	Ragnagard / Shin-Oh-Ken	Saurus		
+a3253ee63d939f3c328bf6082962301b6ab071ab	rbff1	neogeo-a3253ee6	Real Bout Fatal Fury / Real Bout Garou Densetsu (NGM-095 ~ NGH-095)	SNK		
+0dfde12fd96d0a1571aeb5716e5a1186b7c1d5d5	rbff2	neogeo-0dfde12f	Real Bout Fatal Fury 2 - The Newcomers / Real Bout Garou Densetsu 2 - The Newcomers (NGM-2400)	SNK		
+45c56b7422e65234afd6a2c12447fb6b7cc953a7	rbffspec	neogeo-45c56b74	Real Bout Fatal Fury Special / Real Bout Garou Densetsu Special	SNK		
+d9535fe0abe080129506072ef44fbaacec3351d4	ridhero	neogeo-d9535fe0	Riding Hero (NGM-006 ~ NGH-006)	SNK		
+964575ef9906dc3507666183e450196db34c5f5b	roboarmy	neogeo-964575ef	Robo Army	SNK		
+82798f0a5e73bd3c0149150684f4dd6a833510d8	robotron	williams-82798f0a	Robotron: 2084 (Release 5, solid blue label)	Williams / Vid Kidz		
+d789a0f2bc97494de059b599fd0931c41eea023c	rotd	neogeo-d789a0f2	Rage of the Dragons (NGM-2640?)	Evoga / Playmore		
+3b0dddd9f56696ed782274b06fc133fe8c87f2ab	s1945p	neogeo-3b0dddd9	Strikers 1945 Plus	Psikyo		
+b6d7d31d178d010aa6e28acdc68cadb83671de6f	samsh5sp	neogeo-b6d7d31d	Samurai Shodown V Special / Samurai Spirits Zero Special (NGM-2720)	Yuki Enterprise / SNK Playmore		
+f102fac7612623cdeafee4254aed7576b0b2df49	samsho	neogeo-f102fac7	Samurai Shodown / Samurai Spirits (NGM-045)	SNK		
+c5b50aa3e013f767fa20e762a27efaf2c84d6bd4	samsho2	neogeo-c5b50aa3	Samurai Shodown II / Shin Samurai Spirits - Haohmaru Jigokuhen (NGM-063 ~ NGH-063)	SNK		
+e18660ea9ab0836cb4586457e56b9b799b2ead09	samsho3	neogeo-e18660ea	Samurai Shodown III / Samurai Spirits - Zankurou Musouken (NGM-087)	SNK		
+29bfdb0084bdfefade580e424e4c50c40b426667	samsho4	neogeo-29bfdb00	Samurai Shodown IV - Amakusa's Revenge / Samurai Spirits - Amakusa Kourin (NGM-222 ~ NGH-222)	SNK		
+98a300fe27d9e321f96a6f9313f837bb9c67079f	samsho5	neogeo-98a300fe	Samurai Shodown V / Samurai Spirits Zero (NGM-2700, set 1)	Yuki Enterprise / SNK Playmore		
+065f4636d9469c767447d24322b4eb046d93958c	savagere	neogeo-065f4636	Savage Reign / Fu'un Mokushiroku - Kakutou Sousei	SNK		
+c9270fc4afe69bfaef21ce6084e85814da4dbd98	sbp	neogeo-c9270fc4	Super Bubble Pop	Vektorlogic		
+53b0ac66bfda7954f82252d3fedbccf23826643d	scramble	scramble-53b0ac66	Scramble	Konami		
+f624ff927d2ea1abb2e34c72ae3e37dd2a4e46e6	sdodgeb	neogeo-f624ff92	Super Dodge Ball / Kunio no Nekketsu Toukyuu Densetsu	Technos Japan		
+f8fadd27fb48ada06ba7e1e36875c409efddf522	sengoku	neogeo-f8fadd27	Sengoku / Sengoku Denshou (NGM-017 ~ NGH-017)	SNK		
+16ffacd667125b8e34775a45b72234ccc7528f86	sengoku2	neogeo-16ffacd6	Sengoku 2 / Sengoku Denshou 2	SNK		
+c878ed476ab9e8d7c09c7f3c6a867f6f25b9ef30	sengoku3	neogeo-c878ed47	Sengoku 3 / Sengoku Densho 2001 (set 1)	Noise Factory / SNK		
+399b39cc46192e8c185c3044e9c2fd40eefdfbac	sf2	cps1-399b39cc	Street Fighter II: The World Warrior (World 910522)	Capcom		
+1e723610624c151b81a0f6d261aeff6b1a795627	sf2ce	cps1-1e723610	Street Fighter II': Champion Edition (World 920513)	Capcom		
+b7da784f5b34be1baf81a2df6ee758606edfd1fa	sf2hf	cps1-b7da784f	Street Fighter II': Hyper Fighting (World 921209)	Capcom		
+1e052188f9652b846ff1d644bc7ded4d02d3a827	shocktr2	neogeo-1e052188	Shock Troopers - 2nd Squad	Saurus		
+d3e8d0df24f8753d03874ccc6882b2a2e31c26bd	shocktro	neogeo-d3e8d0df	Shock Troopers (set 1)	Saurus		
+a360a812f94f713b903a00a60c74c9348439a23b	slammast	cps1-a360a812	Saturday Night Slam Masters (World 930713)	Capcom		
+858cf8ed335134f072a68b5770cce9d928eb1f36	socbrawl	neogeo-858cf8ed	Soccer Brawl (NGM-031)	SNK		
+a815774921c7d0185023a00d8a0ab707a175d32b	sonicwi2	neogeo-a8157749	Aero Fighters 2 / Sonic Wings 2	Video System Co.		
+f0e6db0d831fb389631fcd72d36608939f6fe515	sonicwi3	neogeo-f0e6db0d	Aero Fighters 3 / Sonic Wings 3	Video System Co.		
+38fccc4438e93c58154e19f5a351a82e25f65698	spinmast	neogeo-38fccc44	Spin Master / Miracle Adventure	Data East Corporation		
+70d2ad5eeedb4191c6f5a0c94259a7e85dd41036	ssideki	neogeo-70d2ad5e	Super Sidekicks / Tokuten Ou	SNK		
+3899203a1408070cc5b454a67cdcd656459ea3d1	ssideki2	neogeo-3899203a	Super Sidekicks 2 - The World Championship / Tokuten Ou 2 - Real Fight Football (NGM-061 ~ NGH-061)	SNK		
+8a18da34a78986ba5001cb83ab3b80254c39a01a	ssideki3	neogeo-8a18da34	Super Sidekicks 3 - The Next Glory / Tokuten Ou 3 - Eikou e no Chousen	SNK		
+dc53098fac5352e67a35c6db23d86a46db280bcc	ssideki4	neogeo-dc53098f	The Ultimate 11 - The SNK Football Championship / Tokuten Ou - Honoo no Libero	SNK		
+46a9fa69ba3320a4d216fbe87e345311dae252da	stakwin	neogeo-46a9fa69	Stakes Winner / Stakes Winner - GI Kinzen Seiha e no Michi	Saurus		
+74327be33aa358830d3fcb1e2b56d088a7fea427	stakwin2	neogeo-74327be3	Stakes Winner 2	Saurus		
+eeef7c6d4b75d0121186ac49e816c751a5965477	stargate	williams-eeef7c6d	Stargate	Williams / Vid Kidz		
+e8b43c3e596770584818ba7ef253c969d239cd36	strhoop	neogeo-e8b43c3e	Street Hoop / Street Slam / Dunk Dream (DEM-004 ~ DEH-004)	Data East Corporation		
+71c0dec740957a138ca1e02d562493d654a01890	strider	cps1-71c0dec7	Strider (USA, B-Board 89624B-2)	Capcom		
+38f5df9d06b283898173dac7e2ac8fde61e86079	superspy	neogeo-38f5df9d	The Super Spy (NGM-011 ~ NGH-011)	SNK		
+c1055bc1fe17dd6d4a6abde8ea2426b57e2e96ea	svc	neogeo-c1055bc1	SNK vs. Capcom - SVC Chaos (NGM-2690 ~ NGH-2690)	Playmore / Capcom		
+70169a420b439f5865e9567c5c89a6cc79b2f3ca	svcpcb	neogeo-70169a42	SNK vs. Capcom - SVC Chaos (JAMMA PCB, NEO-MVH MVO PCB)	Playmore / Capcom		
+74bafbb5ebce9754f08a8e3151e24f9c14fdbbe9	tophuntr	neogeo-74bafbb5	Top Hunter - Roddy & Cathy (NGM-046)	SNK		
+19a9a383da8a6ce9c41a5461ec1990e1ac667f60	tpgolf	neogeo-19a9a383	Top Player's Golf (NGM-003 ~ NGH-003)	SNK		
+882048c9c5ca69f521f0e0b7584b3670baa1fdcf	trally	neogeo-882048c9	Thrash Rally (ALM-003 ~ ALH-003)	Alpha Denshi Co.		
+03c116aa1b69346cde72bfc51ae3ee88edf4485b	turfmast	neogeo-03c116aa	Neo Turf Masters / Big Tournament Golf	Nazca		
+a4b67a13dee2db0f3af018519b7eff82e9d47438	twinspri	neogeo-a4b67a13	Twinkle Star Sprites	ADK / SNK		
+caee3343945704165e3b07996ebe3f6ae52ad868	twsoc96	neogeo-caee3343	Tecmo World Soccer '96	Tecmo		
+acdf39b155fcca8abc25e590cd0fdc652b28e019	unsquad	cps1-acdf39b1	U.N. Squadron (USA)	Capcom		
+6900c74e5b8cff9081702c0a8d0c36229949ee42	varth	cps1-6900c74e	Varth: Operation Thunderstorm (World 920714)	Capcom		
+943b59ce9a567e2c951562da0b62d7fc5fcf53b3	viewpoin	neogeo-943b59ce	Viewpoint	Sammy / Aicom		
+fef727875bac4b6400d6956f14b06e793fa1876f	vliner	neogeo-fef72787	V-Liner (v0.7a)	Dyna / BrezzaSoft		
+c9ca1ee4c58fad62191b8090140d4e7c8338d209	wakuwak7	neogeo-c9ca1ee4	Waku Waku 7	Sunsoft		
+682a77a27ff3b6c70a632d34b2f1eb36757b73aa	wh1	neogeo-682a77a2	World Heroes (ALM-005)	Alpha Denshi Co.		
+61ed143b0f5f8563aa3dec2f020f4e50e210937a	wh2	neogeo-61ed143b	World Heroes 2 (ALM-006 ~ ALH-006)	ADK		
+08c5225933cbbbbf940cdd225be45244f60c8e23	wh2j	neogeo-08c52259	World Heroes 2 Jet (ADM-007 ~ ADH-007)	ADK / SNK		
+c1704d2d81092b066b7f010b253d01acef54bee3	whp	neogeo-c1704d2d	World Heroes Perfect	ADK / SNK		
+f216496757d40e6197af813b6253d7d481640920	willow	cps1-f2164967	Willow (World)	Capcom		
+bca6ed5a3162b582b0edfae634ff85258f5e8c23	wjammers	neogeo-bca6ed5a	Windjammers / Flying Power Disc	Data East Corporation		
+8ef3387aa32ed8b9561434311d3c9719cebc4758	wof	cps1-8ef3387a	Warriors of Fate (World 921031)	Capcom		
+0ff6ad5b51bacc675567b2d40f68d646722e329c	zedblade	neogeo-0ff6ad5b	Zed Blade / Operation Ragnarok	NMK		
+181900d8ac69d08316c7e3e86d4137479abebb8c	zintrckb	neogeo-181900d8	Zintrick / Oshidashi Zentrix (bootleg of CD version)	bootleg		
+f09032dcc398276d8ff6ad91bf6ab1fb8ad1dfd9	zupapa	neogeo-f09032dc	Zupapa!	SNK		

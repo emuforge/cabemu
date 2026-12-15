@@ -8,10 +8,15 @@ cabemu across supported platforms.
 cabemu loads 2D arcade ROM sets packaged as `.zip` archives:
 
 - **Non-merged sets:** a single `.zip` containing all ROMs required by the board.
-- **Split sets:** a clone `.zip` placed alongside its parent `.zip` (and any
-  required BIOS archive, where no built-in replacement exists yet) in the same
-  folder. Sibling archives are resolved lazily through `CompanionFiles`.
-- **Merged sets:** a parent `.zip` containing the parent and clone ROM entries.
+- **Split sets:** a clone `.zip` placed alongside its parent `.zip` in the same
+  folder (for example `pacman.zip` alongside `puckman.zip`). Sibling archives
+  are resolved lazily through `CompanionFiles`, matching ROMs by CRC-32 and
+  size first across `[self.zip, parent.zip, bios.zip]` before falling back to
+  filename.
+- **Merged sets:** a parent `.zip` containing both parent and clone ROM entries.
+- **No separate BIOS archives needed for Wave 1 boards:** Neo Geo MVS uses
+  built-in open-source `forge-ng-bios`, CPS-1.5 QSound boards use built-in
+  QSound HLE, and Galaga uses built-in Namco 06xx/51xx/54xx HLE.
 
 Launch `cabemu` with no arguments to open the file picker, or pass a ROM archive
 on the command line:
@@ -27,7 +32,7 @@ failed to start, `2` invalid arguments, `3` runtime core error) apply.
 ## Controls
 
 cabemu supports up to 4 players on standard gamepads and keyboard, plus analog
-axes and pointer/mouse input for trackball, spinner, and light-gun boards.
+axes and pointer/mouse input for trackball, spinner, dial, and light-gun boards.
 
 - **Shared hotkeys:** `F1` or `Escape` toggles the menu, `F2` saves a state,
   `F4` loads a state, `F6` / `F7` cycles savestate slots, `F11` toggles

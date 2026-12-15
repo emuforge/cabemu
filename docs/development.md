@@ -31,11 +31,13 @@ and vertical `@cabtest_v`) headlessly:
 
 ```text
 cargo run --release -p cabemu-dev -- drivers
+cargo run --release -p cabemu-dev -- catalog
+cargo run --release -p cabemu-dev -- catalog --json
 cargo run --release -p cabemu-dev -- identify path/to/game.zip
-cargo run --release -p cabemu-dev -- run --frames 300 @cabtest
-cargo run --release -p cabemu-dev -- verify --frames 120 --seed 1 @cabtest
-cargo run --release -p cabemu-dev -- core --frames 120 --out /tmp/core.bin @cabtest
-cargo run --release -p cabemu-dev -- reload --frames 120 --seed 1 @cabtest
+cargo run --release -p cabemu-dev -- run --frames 300 path/to/game.zip
+cargo run --release -p cabemu-dev -- verify --frames 180 --seed 1 path/to/game.zip
+cargo run --release -p cabemu-dev -- core --frames 120 --out /tmp/core.bin path/to/game.zip
+cargo run --release -p cabemu-dev -- reload --frames 120 --seed 1 path/to/game.zip
 ```
 
 Supported flags for `run`, `verify`, `core`, and `reload`: `--frames N`,
