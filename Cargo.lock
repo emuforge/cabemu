@@ -194,6 +194,7 @@ dependencies = [
  "cab-rom",
  "cab-sched",
  "forge-6502",
+ "forge-arm7tdmi",
  "forge-deco16",
  "forge-eeprom",
  "forge-hc55516",
@@ -777,6 +778,13 @@ dependencies = [
  "sha1",
  "softbuffer",
  "winit",
+]
+
+[[package]]
+name = "forge-arm7tdmi"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
 ]
 
 [[package]]

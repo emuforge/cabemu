@@ -19,6 +19,7 @@ publish = false
 # Shared crates from local emuforge/forge workspace (switched to pinned git rev at launch).
 forge-6502 = { path = "../forge/crates/forge-6502" }
 forge-app = { path = "../forge/crates/forge-app" }
+forge-arm7tdmi = { path = "../forge/crates/forge-arm7tdmi" }
 forge-c = { path = "../forge/crates/forge-c" }
 forge-deco16 = { path = "../forge/crates/forge-deco16" }
 forge-eeprom = { path = "../forge/crates/forge-eeprom" }

@@ -16,6 +16,7 @@ workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
 forge-6502.workspace = true
+forge-arm7tdmi.workspace = true
 forge-deco16.workspace = true
 forge-eeprom.workspace = true
 forge-hc55516.workspace = true
