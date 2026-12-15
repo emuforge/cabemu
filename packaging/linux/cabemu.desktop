@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=cabemu
+Comment=2D arcade hardware emulator
+Exec=cabemu %f
+Icon=cabemu
+Terminal=false
+Categories=Game;Emulator;

@@ -1,0 +1,98 @@
+# cabemu: rules for agents and humans
+
+cabemu is a 2D arcade emulator core in Rust, part of
+[emuforge](https://emuforge.org). Start from the
+[harness](https://github.com/emuforge/harness): it has
+[the ten commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md)
+that every core keeps, the
+[spec](https://github.com/emuforge/harness/blob/main/guides/spec.md) every
+emulator meets, the
+[rules](https://github.com/emuforge/harness/blob/main/guides/rules.md), how an
+emulator is
+[ported](https://github.com/emuforge/harness/blob/main/guides/porting.md), how
+it is tested with
+[movies](https://github.com/emuforge/harness/blob/main/guides/movies.md), and how
+[cores and front ends](https://github.com/emuforge/harness/blob/main/guides/frontends.md)
+work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
+
+- `docs/status.md` says what works, `docs/features.md` which features there are,
+  `docs/using.md` how to run and configure it, `docs/releasing.md` what CI builds,
+  `docs/savestates.md` the savestate layout, `docs/releases.md` the release notes
+  for every version tag, and `ROADMAP.md` what comes next. Keep all of `docs/`
+  (including `architecture.md` and `hw/*.md`) in sync with the code in the same
+  piece of work, and update `docs/releases.md` on `main` before cutting any
+  release ([documentation](https://github.com/emuforge/harness/blob/main/guides/documentation.md)).
+- `ATTRIBUTION.md` names what this derives from. Nothing is ported before its
+  license was checked and it is there. Only audited post-March-2016 MAME files
+  (`BSD-3-Clause` or `GPL-2.0-or-later`, zero non-commercial clauses) may be
+  consulted for board drivers, ROM manifests, custom ASICs, and decryption.
+  Never read or port FinalBurn Neo (FBNeo), MAME 2003 / 2003-Plus / 2010, or
+  Raine source code. Standard CPUs and off-the-shelf sound chips live in
+  `emuforge/forge` under `MPL-2.0` and MUST be written clean-room from public
+  datasheets without consulting GPL sources.
+
+## Code
+
+- Every crate has `#![forbid(unsafe_code)]`. A crate that cannot is named here,
+  with the reason, and each `unsafe` block says why it is sound.
+- `crates/cabemu-core` is a core that others build on, through emuforge's own
+  interface. It has no code for libretro or any other front end. Its settings are
+  data in one flat list. A game can be unloaded and another loaded, and several
+  cores can run at once.
+- It is published with forge's standard modes: standalone (`apps/cabemu`),
+  dual-export libretro + `forge-c` v0.2 (`apps/cabemu-libretro`), WebAssembly
+  (`apps/cabemu-wasm`), developer CLI (`apps/cabemu-dev`), and compatibility lab
+  (`apps/cabemu-lab`). The menu overlay, wrapping, and button mapping are forge's,
+  and cabemu has none of its own.
+- The core has the
+  [base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base)
+  and stays pure. Optional enhancements (speed, autofire/macros, arcade low-pass
+  filter, fast boot, high-score RAM persistence) MUST default to hardware-accurate
+  zero-cost behavior when disabled.
+- There is one
+  [standard build](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-standard-build),
+  and its speed is measured automatically. No Cargo feature or environment
+  variable may change what the core does or how fast it is; the app's features for
+  extras only leave an extra out. **Switches that development or sweeps need are
+  kept.** They are off by default, documented with the tests, and in no build that
+  is published or measured.
+- The core is deterministic. It reads no clock, random source, file or
+  environment variable.
+- Savestates use forge's `forge-state`. Each section has a version, and older ones
+  are still read. A test records each layout.
+- Emulate the hardware. Never recognize a game to treat it specially beyond its
+  hardware board/ROM manifest.
+- **What the console itself runs is ours.** No BIOS, boot ROM or firmware is
+  needed, shipped or used in a test; our replacement is part of the core. The
+  original can be watched, never read: from a dump of a developer's own board,
+  in `cabemu-dev` behind the `firmware` feature, with forge's `forge-firmware`
+  ([how](https://github.com/emuforge/harness/blob/main/guides/firmware.md)). It is
+  never disassembled, none of its bytes are in the repository, and every change to
+  the replacement says what was seen.
+- No guessed behavior: a comment says what it rests on (an audited MAME file, a
+  hardware test, or a public datasheet).
+- `//!` on every module and `///` on every public item. Comments say what is true
+  now, not how it came to be.
+
+## Tests
+
+- Named as a sentence that must be true. A fix has a test that fails without it.
+  No test is weakened to make a check pass.
+- A ported driver is done when it agrees with hardware behavior and closed-box
+  reference runs, and passes determinism and savestate reload checks. Test
+  programs are in git only with a license that allows it, which goes beside them.
+- A test that needs a person's own game passes, with a printed note, when it is
+  not there.
+
+## Working
+
+- What knows no console and the next emulator needs is made in forge or the
+  harness, in the same piece of work, and not here.
+- Commit each milestone as it is built (scaffold and license, core infrastructure,
+  each board family driver with its `docs/hw/` page, BIOS or firmware replacement,
+  apps/lab/packages, playtest fixes, and each optimization pass) once its tests
+  pass. Never squash or bundle the build into a single commit.
+- `tools/check.sh` MUST pass before every push. Say which checks ran, and which
+  did not.
+- Documentation and comments describe what is there, without diaries.
+- No AI attribution lines in commits. No comparison with another project.
