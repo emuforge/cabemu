@@ -137,6 +137,8 @@ struct AudioSub {
     upd: Upd7759,
     upd_frac: u32,
     upd_clock_accum: u32,
+    upd_hpf_x: f64,
+    upd_hpf_y: f64,
     upd_buf: Vec<i16>,
     render_audio: bool,
 }
@@ -156,6 +158,8 @@ impl AudioSub {
             upd: Upd7759::new(UpdMode::Standalone),
             upd_frac: 0,
             upd_clock_accum: 0,
+            upd_hpf_x: 0.0,
+            upd_hpf_y: 0.0,
             upd_buf: Vec::with_capacity(1024),
             render_audio: false,
         }
@@ -172,6 +176,8 @@ impl AudioSub {
         self.upd = Upd7759::new(UpdMode::Standalone);
         self.upd_frac = 0;
         self.upd_clock_accum = 0;
+        self.upd_hpf_x = 0.0;
+        self.upd_hpf_y = 0.0;
         self.upd_buf.clear();
     }
 
@@ -203,9 +209,18 @@ impl AudioSub {
         self.upd_clock_accum += clocks;
         while self.upd_clock_accum >= UPD_STEP_CLOCKS {
             self.upd_clock_accum -= UPD_STEP_CLOCKS;
-            let sample = self.upd.step_clocks(UPD_STEP_CLOCKS, &self.upd_rom);
+            let raw = self.upd.step_clocks(UPD_STEP_CLOCKS, &self.upd_rom);
+            // Single-pole AC-coupling DC blocker (~25 Hz cutoff at 40 kHz) matching the board
+            // output capacitor and removing slow ADPCM DC drift / end-of-phrase pops.
+            let x = f64::from(raw);
+            let mut y = x - self.upd_hpf_x + 0.996 * self.upd_hpf_y;
+            if y.abs() < 1e-6 {
+                y = 0.0;
+            }
+            self.upd_hpf_x = x;
+            self.upd_hpf_y = y;
             if self.render_audio {
-                self.upd_buf.push(sample);
+                self.upd_buf.push(y.round().clamp(-32768.0, 32767.0) as i16);
             }
         }
     }
@@ -213,7 +228,7 @@ impl AudioSub {
 
 impl Stateful for AudioSub {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"PAUD", 1, |io, _| {
+        io.section(*b"PAUD", 2, |io, v| {
             self.ram.state(io);
             self.soundlatch.state(io);
             self.nmi_pending.state(io);
@@ -223,6 +238,13 @@ impl Stateful for AudioSub {
             self.upd.state(io);
             self.upd_frac.state(io);
             self.upd_clock_accum.state(io);
+            if v >= 2 {
+                self.upd_hpf_x.state(io);
+                self.upd_hpf_y.state(io);
+            } else if io.loading() {
+                self.upd_hpf_x = 0.0;
+                self.upd_hpf_y = 0.0;
+            }
         });
     }
 }
@@ -1095,5 +1117,33 @@ mod tests {
 
         board.step_frame(&FrameInput::default(), true, true);
         assert_eq!(board.video_frame().rgba, after_frame2.as_slice());
+    }
+
+    #[test]
+    fn prehisle_upd7759_plays_standalone_phrase_with_leading_dummy_byte() {
+        let mut upd_rom = vec![0u8; 0x100];
+        upd_rom[0] = 0x00;
+        upd_rom[1..5].copy_from_slice(&[0x5A, 0xA5, 0x69, 0x55]);
+        upd_rom[5..7].copy_from_slice(&0x0004u16.to_be_bytes());
+        upd_rom[0x08] = 0x00; // mandatory dummy byte at entry * 2
+        upd_rom[0x09] = 0x80 | 0x13;
+        upd_rom[0x0A] = 0x1F;
+        for b in &mut upd_rom[0x0B..0x1B] {
+            *b = 0x6E;
+        }
+        upd_rom[0x1B] = 0x00;
+
+        let mut audio = AudioSub::new(vec![0x76; 0x10000], upd_rom);
+        audio.render_audio = true;
+        let _ = audio.output(0x80, 0x00, 0);
+        let _ = audio.output(0x80, 0x80, 100);
+        let _ = audio.output(0x40, 0x00, 200);
+        assert!(audio.upd.busy());
+
+        for _ in 0..80 {
+            audio.step_upd_line();
+        }
+        let peak = audio.upd_buf.iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        assert!(peak > 2_000, "expected audible uPD7759 SFX output, got peak={peak}");
     }
 }
