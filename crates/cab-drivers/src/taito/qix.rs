@@ -1499,8 +1499,8 @@ impl ArcadeDriver for QixDriver {
             if self.hw.variant.is_slither() {
                 self.hw.sn[0].run_to(self.hw.sn_clock);
                 self.hw.sn[1].run_to(self.hw.sn_clock);
-                self.mixer.mix_resampled_mono(self.hw.sn[0].samples(), 160);
-                self.mixer.mix_resampled_mono(self.hw.sn[1].samples(), 160);
+                self.mixer.mix_resampled_stereo(self.hw.sn[0].samples(), 160);
+                self.mixer.mix_resampled_stereo(self.hw.sn[1].samples(), 160);
                 self.hw.sn[0].clear();
                 self.hw.sn[1].clear();
             } else {
