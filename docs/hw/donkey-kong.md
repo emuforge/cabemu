@@ -53,31 +53,52 @@ configured source address in work RAM into sprite RAM (`$7000-$73FF`).
 - **I8035 music and effects**: The Z80 writes 4-bit commands into `ls175.3d`
   (read by the MCU via `MOVX` / `INS A,BUS` when virtual Port 2 bit 6 is low)
   and triggers MCU `INT` via `$7D03` (`$7D80`). The MCU writes 8-bit unsigned
-  samples to Port 1 (MC1408-style DAC) with an RC decay envelope controlled by
-  Port 2 bit 7 and a Sallen-Key low-pass filter stage.
+  samples to Port 1 (MC1408-style DAC) into an exact 2nd-order pre-warped
+  bilinear Sallen-Key low-pass filter (`R1 = R2 = 5.6k`, `C1 = 22 nF`,
+  `C2 = 10 nF`, `fc = 1,916.2 Hz`, `Q = 0.7416`) and the Q7/R20/C32 exponential
+  decay envelope (`tau = 100 ms`) controlled by inverted Port 2 bit 7
+  (`DS_DISCHARGE_INV`).
 - **Virtual Port 2 (`vp2`)**: `ls259.6h` bit 3 drives `vp2` bit 5 (inverted),
   and MCU Port 2 bit 4 feeds back inverted into Z80 `IN2` bit 6 for command
   handshaking.
-- **Discrete SFX**: `ls259.6h` bits 0, 1, and 2 trigger deterministic digital
-  models of the board's analog Walk (footstep thud), Jump (rising pitch sweep),
-  and Stomp (low-frequency impact) circuits, mixed alongside the filtered DAC
-  output at 44.1 kHz.
+- **Discrete SFX (`dkong2b_discrete`)**: `ls259.6h` bits 0, 1, and 2 drive
+  inverted trigger latches (`DS_SOUND0_INV` Walk, `DS_SOUND1_INV` Jump,
+  `DS_SOUND2_INV` Stomp) feeding ported MAME `mame0289` discrete circuit models
+  at `44,100 Hz`:
+  - **Shared Noise (`DkongNoiseGen`)**: 24-bit LFSR clocked at `2VF = 4 kHz`
+    (taps `10` and `23`, inverted feedback) feeding an LS161 `/8` divider.
+  - **Walk (bit 0)**: `RCDISC_MODULATED` trigger (`47k/100k`, `10 uF`) ->
+    CD4049UB Type 2 inverter oscillator (`4.3k/43k/10 uF`) -> custom NE555 CV
+    RC network -> CV-modulated NE555 VCO (`47k/27k/33 nF`).
+  - **Jump (bit 1)**: `RCDISC_MODULATED` trigger -> CD4049UB Type 1 inverter
+    oscillator (`18k/3.3M/3.3 uF`) -> custom NE555 CV RC network ->
+    CV-modulated NE555 VCO (`47k/27k/47 nF`) gated by an `RCDISC2` + 1N5553
+    diode mixer (`0.8 V`) and Ebers-Moll NPN RC integrator (`TYPE1`).
+  - **Stomp (bit 2)**: `RCDISC_MODULATED` trigger modulating the 24-bit LFSR
+    noise through an `RCDISC2` + 1N5553 diode mixer (`0.4 V`) and Ebers-Moll
+    NPN RC integrator (`TYPE1`).
+  - **Output Stage**: Four-input `47k` resistor mixer (`rF = 10k`,
+    `C159 = 100 nF`, `C12 = 1 uF`, `VR2 = 0.90`) driving the Ebers-Moll class-A
+    amplifier (`TYPE3`) and dual CR output coupling stages (`50k / 33 uF` and
+    EZV20 `1k / 4.7 uF`). Quiescent DC operating points are pre-settled on
+    reset so attract mode has zero startup click or stray buzz.
 
 ## Controls, persistence, and savestates
 
 - **Controls**: 4-way digital joystick, single Jump action button (`BTN1`), Start
   1/2, Coin, and DIP switch bank `DSW0` (default `$80`: upright cabinet, 3
   lives, 7,000 bonus, 1 coin / 1 credit).
-- **Savestates**: Complete `forge-state` section (`DKNG` v1) covering Z80,
-  I8035, all RAM banks, 8257 DMA registers, audio latches, DAC filter and
-  discrete SFX phase state, and the `AudioMixer`.
+- **Savestates**: Complete `forge-state` section (`DKNG` v2, with backward-compatible
+  v1 load fallback) covering Z80, I8035, all RAM banks, 8257 DMA registers,
+  audio latches, Sallen-Key DAC filter, full `dkong2b_discrete` analog node
+  state, and the `AudioMixer`.
 
 ## Sources and simplifications
 
 - Hardware behavior and ROM layouts are derived from Nintendo TKG-04 schematics
   and audited BSD-3-Clause MAME `mame0289` sources (`src/mame/nintendo/dkong.h`,
-  `dkong.cpp`, `dkong_v.cpp`, `dkong_a.cpp`).
-- **Simplifications**: The discrete Walk, Jump, and Stomp circuits use
-  deterministic fixed-point resonant/sweep digital approximations rather than a
+  `dkong.cpp`, `dkong_v.cpp`, `dkong_a.cpp`, and `src/devices/sound/disc_*.hxx`).
+- **Simplifications**: The discrete audio circuits are solved sample-by-sample
+  at `44,100 Hz` using MAME's closed-form discrete node equations rather than a
   full SPICE netlist solver; the 8257 DMA transfer completes instantaneously on
   `$7D85` assertion rather than cycle-stealing per byte.

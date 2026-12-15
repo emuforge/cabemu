@@ -12,7 +12,7 @@ Namco's 1979 Galaxian board introduced RGB color tilemaps, per-column scrolling,
 | Frame Timing | `384 x 264` at `6.144 MHz` (`~60.606061 Hz`, `50,688` T-states/frame) |
 | Interrupts | VBLANK asserts `/NMI` when `0x7001` (`irq_enable`) is high |
 | Display | `256 x 224` native (`Orientation::Rotate90`), 32x32 column-scrolled tilemap, 8 16x16 sprites, 7 shells + 1 missile, 17-bit LFSR starfield |
-| Audio | Discrete analog sound circuits (3-tone LFO background hum, variable-pitch tone sweep, LFSR hit noise, shot pulse) |
+| Audio | Discrete analog sound circuits (4-bit R1 ladder DAC + 555 CC LFO sweeping three CV-modulated 555 background VCOs through a 477 Hz RC low-pass filter, 1.536 MHz pitch divider + 74LS393 QA/QC/QD mixer with VOL1/VOL2 gates, 17-bit LFSR latched at 2V into a 168 Hz resonant MFB op-amp bandpass explosion filter, and noise-modulated 555 VCO fire pulse with C26/R43 differentiation and C46 output AC coupling) |
 
 ### Galaxian Memory Map
 
@@ -28,6 +28,16 @@ Namco's 1979 Galaxian board introduced RGB color tilemaps, per-column scrolling,
 ### Galaxian Video and Starfield
 
 Graphics ROM `gfx1` stores 2bpp planar tiles and sprites (first half = bitplane 0, second half = bitplane 1) mapped through a 32-byte resistor-weighted color PROM (`1000 / 470 / 220` ohms with 470-ohm pulldown). The hardware starfield clocks a 17-bit LFSR (`period = 131,071`, feedback `bit12 ^ !bit0`) twice per 6 MHz pixel; stars appear when `(shiftreg & 0x1FE01) == 0x1FE00` and `(V1 ^ H8) == 1`, scrolling horizontally by one pixel each frame due to the period offset relative to `2^17`.
+
+### Galaxian Discrete Audio
+
+The Galaxian audio board is modeled from the discrete circuit equations in audited MAME `galaxian_a.cpp` (BSD-3-Clause):
+
+- **Background drone (`0x6004` - `0x6007`, `FS1` - `FS3`)**: The 4-bit LFO register feeds an R1 resistor ladder (`R15` - `R20`) into a PNP constant-current 555 sawtooth ramp (`R21 = 100k`, `C15 = 1 uF`), sweeping from `~0.80 Hz` (`0x0F`, wave start) up to `~5.66 Hz` (`0x00`, few aliens left). An op-amp scaler (`R31` - `R33`) maps the ramp to pin-5 Control Voltage (`1.31 V` - `3.69 V`) for three astable 555 VCOs (`FS1`: `238` - `121 Hz`, `FS2`: `328` - `165 Hz`, `FS3`: `489` - `231 Hz`), summed through `10k` resistors and low-pass filtered by `C20 = 0.1 uF` (`~477 Hz`).
+- **Pitch / dive / fanfare (`0x7800`, `VOL1`, `VOL2`)**: An 8-bit reload counter divides `1.536 MHz` by `(256 - pitch)` (halted when `pitch == 0xFF`) to clock a 4-bit 74LS393 counter. `QA` (`R51 = 33k`) and `QC` (`R50 = 22k`) are always connected so coin and quiet dive tones sound even when `VOL1 = VOL2 = 0`; `VOL1` switches `R49 = 10k` in parallel on `QC` and `VOL2` switches `R52 = 15k` on `QD`.
+- **Hit explosion (`0x6803`)**: A 17-bit LFSR (`bit4 ^ !bit16`) latched at the `2V` scanline clock (`7,920 Hz`) chops an RC discharge (`C21 = 2.2 uF`, `R35 + R36 = 172k`, diode-charged when `HIT` is high) feeding a resonant multiple-feedback op-amp bandpass filter (`f0 ~ 168 Hz`, `Q ~ 2.47`, `R35 = 150k`, `R36 = 22k`, `R37 = 470k`, `C22 = C23 = 0.01 uF`).
+- **Player fire (`0x6805`)**: Inverted `FIRE` drives an RC sweep (`R47 = 2.2k`, `C28 = 47 uF`) summed with `2V`-latched LFSR noise (`R46 = 10k`, `R48 = 2.2k`) into a 555 VCO (`R44 = 10k`, `R45 = 22k`, `C27 = 0.01 uF`), which chops the `C25 = 1 uF` / `R41 = 100k` envelope into a `C26 = 0.01 uF` / `R43 = 2.2k` high-pass differentiator.
+- **Final mix**: Resistor voltage divider (`R34 = 5.1k`, `R40 = 1.32k`, `R43 = 2.2k`, `R91 = 10k` shunt) followed by `C46 = 0.1 uF` output AC coupling, yielding exact zero output in idle attract mode.
 
 ## Galaga (`galaga`) Architecture
 

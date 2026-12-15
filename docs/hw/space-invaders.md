@@ -54,11 +54,21 @@ To replicate the original Taito / Midway upright cabinet's tinted cellophane str
 - `uy` in `240..256` with `ux` in `16..134`: Green (reserve lives icons)
 - All other lit pixels: White (scores, invaders, and credits)
 
-## Interrupts and Audio Synthesis
+## Interrupts and Discrete Audio Hardware
 
 The CRT timing chain generates two maskable interrupts per frame:
 
 1. `RST 1` (`0xCF`, vector `0x0008`) at scanline `96` (`12,288` cycles from frame start), allowing the game to update the bottom half of the display while the electron beam is in the upper half.
 2. `RST 2` (`0xD7`, vector `0x0010`) at scanline `224` (`28,672` cycles from frame start, VBLANK), allowing the game to update the upper half without tearing.
 
-Because Space Invaders uses dedicated discrete analog circuits (an SN76477 complex sound generator for the saucer plus RC oscillators and an LFSR noise generator) rather than a programmable sound CPU, `cab-drivers` synthesizes each of the 9 trigger channels deterministically at `44,100 Hz` gated by the amplifier enable bit (`port 3` bit 5).
+Space Invaders uses dedicated discrete analog sound circuits driven directly by I/O ports `3` and `5`. `cab-drivers` models the PCB's analog circuitry at `44,100 Hz` (with cycle-accurate catch-up on every port 3 and port 5 write), ported from audited BSD-3-Clause MAME `mame0289` (`mw8080bw_a.cpp`, `sn76477.cpp`, and `disc_*.hxx`):
+
+- **Mystery Saucer (TI SN76477, Port 3 bit 0)**: Active-low pin 9 inhibit, SLF triangle oscillator (`120k`, `1 uF`, `~7.23 Hz`, `0.33 V` to `2.37 V`) driving the SLF-modulated VCO (`8.2k`, `0.1 uF`, `~780 Hz` to `5.33 kHz`, 50% duty), mixer mode 0, amplifier resistors `Ra = 56k`, `Rf = 10k`, clipped to `0.715 V..3.51 V` around `2.57 V`.
+- **Shared Noise Generator (Midway 17-bit LFSR)**: Clocked at `7,515 Hz`, reset value `0x1FFFF`, XOR feedback taps on bits `4` and `16`, output tap on bit `12` (`0..12 V`).
+- **Player Missile Shot (Port 3 bit 1)**: LM3900 Norton one-shot (`B3`), RC integrator, high-pass noise injection (`C11`), voltage-controlled oscillator (`C1`), op-amp buffer (`A3`), and Norton TVCA envelope.
+- **Player Explosion (Port 3 bit 2)**: LM3900 one-shot (`D2`) gating the 17-bit LFSR noise through a Norton TVCA and two-stage RC low-pass filter (`5.6k / 0.1 uF` + `12.4k / 0.1 uF`).
+- **Invader Hit (Port 3 bit 3)**: LM3900 one-shot (`D3`) and integrator driving a fast-rise ramp LFO (`B4`), VCO, and Norton VCA.
+- **Bonus Missile Base / Extended Play (Port 3 bit 4)**: NE555 astable oscillator (`~7.4 Hz`) gating a `480 Hz` square wave.
+- **4-Step Invader Fleet March (Port 5 bits 0 - 3)**: Four parallel timing resistors (`40k`, `68k`, `82k`, `100k`) modulating an NE555 astable (`R2 = 75k`, `C = 0.1 uF`, `Vcharge = 4.4 V`) followed by a two-stage RC low-pass filter (`100 / 4.7 uF` + `200 / 10 uF`).
+- **Saucer Hit (Port 5 bit 4)**: LM3900 LFO (`B3`), VCO (`A4`), and VCA warble.
+- **Summing Mixer and Amplifier Enable (Port 3 bit 5)**: All six discrete channels sum through the LM3900 inverting op-amp mixer (`Rf = 100k`, `C11 = 0.001 uF` missile coupling, `C45 = 0.1 uF` output coupling) alongside the SN76477 saucer output. Port 3 bit 5 gates the final amplifier output so attract mode is completely silent with zero stray buzz while internal RC capacitors remain settled.

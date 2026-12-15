@@ -9,8 +9,13 @@
 //!   per-column vertical scroll and 3-bit color attributes, 8 hardware 16x16 sprites,
 //!   7 white shells + 1 yellow missile, 32-byte resistor-weighted color PROM, and
 //!   17-bit LFSR hardware starfield.
-//! - Audio: Synthesized discrete sound channels (3-tone background hum with 4-bit LFO,
-//!   variable-pitch tone generator, LFSR hit noise, and player fire pulse).
+//! - Audio: Discrete analog sound board modeled from hardware schematics and MAME's
+//!   BSD-3-Clause `galaxian_a.cpp` (4-bit R1 ladder DAC + constant-current 555 LFO
+//!   sweeping three CV-modulated 555 background oscillators through a 477 Hz RC low-pass
+//!   mixer, 1.536 MHz programmable pitch divider + 74LS393 QA/QC/QD resistor mixer with
+//!   VOL1/VOL2 gates, 17-bit LFSR latched at 2V into a 168 Hz resonant MFB op-amp
+//!   bandpass explosion filter, and noise-modulated 555 VCO fire pulse with C26/R43
+//!   differentiation and C46 output AC coupling).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
@@ -375,26 +380,221 @@ pub(crate) fn render_galaxian_frame(
     }
 }
 
-/// Deterministic discrete sound synthesizer for the Galaxian audio board.
+/// Serialize an `f64` deterministically through its IEEE-754 bit representation.
+#[inline]
+fn state_f64(value: &mut f64, io: &mut StateIo) {
+    let mut bits = value.to_bits();
+    bits.state(io);
+    *value = f64::from_bits(bits);
+}
+
+/// Exact sub-sample astable NE555 timer with pin-5 Control Voltage (`v_cv`).
+#[derive(Clone, Debug)]
+struct Timer555AstableCv {
+    r1: f64,
+    r2: f64,
+    c: f64,
+    v_high: f64,
+    v_cap: f64,
+    flip_flop: bool,
+}
+
+impl Timer555AstableCv {
+    const VCC: f64 = 5.0;
+
+    fn new(r1: f64, r2: f64, c: f64, v_high: f64) -> Self {
+        Self { r1, r2, c, v_high, v_cap: 0.0, flip_flop: false }
+    }
+
+    fn reset(&mut self) {
+        self.v_cap = 0.0;
+        self.flip_flop = false;
+    }
+
+    /// Steps the 555 over `dt` seconds and returns `(energy_avg_volts, final_logic_high)`.
+    fn step(&mut self, enable: bool, v_cv: f64, dt: f64) -> (f64, bool) {
+        if !enable {
+            self.v_cap = 0.0;
+            self.flip_flop = false;
+            return (0.0, false);
+        }
+
+        let v_th = v_cv.clamp(0.05, Self::VCC - 0.05);
+        let v_tr = 0.5 * v_th;
+        let tau_c = (self.r1 + self.r2) * self.c;
+        let tau_d = self.r2 * self.c;
+
+        let mut t_rem = dt;
+        let mut t_high = 0.0;
+        let mut guard = 0u32;
+
+        while t_rem > 1e-12 && guard < 32 {
+            guard += 1;
+            if self.flip_flop {
+                if self.v_cap >= v_th {
+                    self.flip_flop = false;
+                    continue;
+                }
+                let ratio = (Self::VCC - v_th) / (Self::VCC - self.v_cap).max(1e-9);
+                let t_hit = if ratio > 0.0 && ratio < 1.0 { -tau_c * ratio.ln() } else { 0.0 };
+                if t_hit <= t_rem {
+                    t_high += t_hit;
+                    t_rem -= t_hit;
+                    self.v_cap = v_th;
+                    self.flip_flop = false;
+                } else {
+                    self.v_cap = Self::VCC - (Self::VCC - self.v_cap) * (-t_rem / tau_c).exp();
+                    t_high += t_rem;
+                    t_rem = 0.0;
+                }
+            } else {
+                if self.v_cap <= v_tr {
+                    self.flip_flop = true;
+                    continue;
+                }
+                let ratio = v_tr / self.v_cap.max(1e-9);
+                let t_hit = if ratio > 0.0 && ratio < 1.0 { -tau_d * ratio.ln() } else { 0.0 };
+                if t_hit <= t_rem {
+                    t_rem -= t_hit;
+                    self.v_cap = v_tr;
+                    self.flip_flop = true;
+                } else {
+                    self.v_cap *= (-t_rem / tau_d).exp();
+                    t_rem = 0.0;
+                }
+            }
+        }
+
+        (self.v_high * (t_high / dt), self.flip_flop)
+    }
+
+    fn state(&mut self, io: &mut StateIo) {
+        state_f64(&mut self.v_cap, io);
+        self.flip_flop.state(io);
+    }
+}
+
+/// Discrete analog sound synthesizer for the Galaxian audio board, ported from
+/// audited MAME `mame0289` `galaxian_a.cpp` (BSD-3-Clause, Couriersud).
 #[derive(Clone, Debug)]
 struct GalaxianAudio {
+    // Latched register inputs
     lfo_bits: u8,
     fs_bits: u8,
     vol_bits: u8,
     pitch: u8,
     hit_enable: bool,
     fire_enable: bool,
-    lfo_phase: u32,
-    fs_phase: [u32; 3],
-    tone_phase: u32,
-    fire_timer: u32,
-    fire_phase: u32,
-    hit_timer: u32,
+
+    // 17-bit LFSR noise (NODE_150) latched at 2V scanline rate (NODE_152)
     lfsr: u32,
-    lp_noise: i32,
+    lfsr_out: bool,
+    lfsr_phase: f64,
+    v2_phase: f64,
+    noise_latched: bool,
+
+    // Background LFO 555 constant-current ramp (NODE_105) + 3x 555 VCOs + C20 LPF (NODE_120)
+    lfo_cap: f64,
+    fs_timers: [Timer555AstableCv; 3],
+    bck_cap: f64,
+
+    // Programmable 1.536 MHz pitch divider + 4-bit 74LS393 counter (NODE_132/133)
+    pitch_pos: f64,
+
+    // HIT explosion RC discharge (NODE_155) + resonant MFB op-amp bandpass (NODE_157)
+    hit_cap: f64,
+    bp_x1: f64,
+    bp_x2: f64,
+    bp_y1: f64,
+    bp_y2: f64,
+
+    // FIRE RC ramp (NODE_173) + 555 VCO (NODE_181) + RC discharge (NODE_182) + C26 HPF
+    fire_rc_cap: f64,
+    fire_timer: Timer555AstableCv,
+    fire_cap: f64,
+    c26_cap: f64,
+
+    // Output AC coupling capacitor C46 (NODE_280)
+    c46_cap: f64,
 }
 
 impl GalaxianAudio {
+    const MASTER_CLOCK: f64 = 18_432_000.0;
+    const SOUND_CLOCK: f64 = Self::MASTER_CLOCK / 6.0 / 2.0; // 1.536 MHz
+    const RNG_RATE: f64 = (Self::MASTER_CLOCK / 3.0 * 2.0) / 100.0; // 122.88 kHz (MAME RNG_RATE/100)
+    const V2_RATE: f64 = 60.0 * 264.0 / 2.0; // 7920 Hz 2V latch clock
+    const TTL_OUT: f64 = 4.0;
+    const DIODE_DROP: f64 = 0.5;
+
+    // Background DAC ladder & LFO 555 CC resistors/caps
+    const R15: f64 = 100_000.0;
+    const R16: f64 = 220_000.0;
+    const R17: f64 = 470_000.0;
+    const R18: f64 = 1_000_000.0;
+    const R19: f64 = 330_000.0;
+    const R20: f64 = 15_000.0;
+    const R21: f64 = 100_000.0;
+    const C15: f64 = 1e-6;
+
+    // Background 3x 555 VCOs + op-amp CV scaler + mixer C20
+    const R22: f64 = 100_000.0;
+    const R23: f64 = 470_000.0;
+    const R24: f64 = 10_000.0;
+    const R25: f64 = 100_000.0;
+    const R26: f64 = 330_000.0;
+    const R27: f64 = 10_000.0;
+    const R28: f64 = 100_000.0;
+    const R29: f64 = 220_000.0;
+    const R30: f64 = 10_000.0;
+    const R31: f64 = 47_000.0;
+    const R32: f64 = 47_000.0;
+    const R33: f64 = 10_000.0;
+    const C17: f64 = 0.01e-6;
+    const C18: f64 = 0.01e-6;
+    const C19: f64 = 0.01e-6;
+    const C20: f64 = 0.1e-6;
+
+    // HIT explosion RC discharge + MFB op-amp bandpass filter
+    const R35: f64 = 150_000.0;
+    const R36: f64 = 22_000.0;
+    const R37: f64 = 470_000.0;
+    const R38: f64 = 33_000.0;
+    const R39: f64 = 22_000.0;
+    const C21: f64 = 2.2e-6;
+    const C22: f64 = 0.01e-6;
+    const C23: f64 = 0.01e-6;
+    const HIT_VREF: f64 = 5.0 * Self::R39 / (Self::R38 + Self::R39); // 2.0 V
+
+    // FIRE ramp + 555 VCO + RC discharge + C26/R43 HPF
+    const R41: f64 = 100_000.0;
+    const R43: f64 = 2_200.0;
+    const R44: f64 = 10_000.0;
+    const R45: f64 = 22_000.0;
+    const R46: f64 = 10_000.0;
+    const R47: f64 = 2_200.0;
+    const R48: f64 = 2_200.0;
+    const C25: f64 = 1e-6;
+    const C26: f64 = 0.01e-6;
+    const C27: f64 = 0.01e-6;
+    const C28: f64 = 47e-6;
+
+    // Pre-mixer and final resistor mixer
+    const R34: f64 = 5_100.0;
+    const R40: f64 = 2_200.0 * 0.6; // 1.32k volume-adjusted hit mix resistor
+    const R49: f64 = 10_000.0; // VOL1 switched resistor on QC
+    const R50: f64 = 22_000.0; // fixed resistor on QC
+    const R51: f64 = 33_000.0; // fixed resistor on QA
+    const R52: f64 = 15_000.0; // VOL2 switched resistor on QD
+    const R91: f64 = 10_000.0; // shunt to GND
+    const C46: f64 = 0.1e-6; // output AC coupling cap
+    const AMP_INPUT_R: f64 = 100_000.0; // amplifier input impedance for C46 HPF
+
+    /// Idle DC voltage on `NODE_280` when all channels are silent (from `HIT_VREF` via `R40`).
+    fn idle_mix_dc() -> f64 {
+        let g_sum = 1.0 / Self::R34 + 1.0 / Self::R40 + 1.0 / Self::R43 + 1.0 / Self::R91;
+        (Self::HIT_VREF / Self::R40) / g_sum
+    }
+
     fn new() -> Self {
         Self {
             lfo_bits: 0,
@@ -403,14 +603,29 @@ impl GalaxianAudio {
             pitch: 0xFF,
             hit_enable: false,
             fire_enable: false,
-            lfo_phase: 0,
-            fs_phase: [0; 3],
-            tone_phase: 0,
-            fire_timer: 0,
-            fire_phase: 0,
-            hit_timer: 0,
-            lfsr: 0x1_FFFF,
-            lp_noise: 0,
+            lfsr: 0,
+            lfsr_out: false,
+            lfsr_phase: 0.0,
+            v2_phase: 0.0,
+            noise_latched: false,
+            lfo_cap: 5.0 / 3.0,
+            fs_timers: [
+                Timer555AstableCv::new(Self::R22, Self::R23, Self::C17, 4.5),
+                Timer555AstableCv::new(Self::R25, Self::R26, Self::C18, 4.5),
+                Timer555AstableCv::new(Self::R28, Self::R29, Self::C19, 4.5),
+            ],
+            bck_cap: 0.0,
+            pitch_pos: 0.0,
+            hit_cap: 0.0,
+            bp_x1: 0.0,
+            bp_x2: 0.0,
+            bp_y1: 0.0,
+            bp_y2: 0.0,
+            fire_rc_cap: Self::TTL_OUT,
+            fire_timer: Timer555AstableCv::new(Self::R44, Self::R45, Self::C27, 1.0),
+            fire_cap: 0.0,
+            c26_cap: 0.0,
+            c46_cap: Self::idle_mix_dc(),
         }
     }
 
@@ -434,18 +649,18 @@ impl GalaxianAudio {
                     self.fs_bits |= 1 << reg;
                 } else {
                     self.fs_bits &= !(1 << reg);
+                    self.fs_timers[reg].reset();
                 }
             }
             3 => {
                 if on && !self.hit_enable {
-                    self.hit_timer = DEFAULT_SAMPLE_RATE / 2;
+                    self.hit_cap = self.hit_cap.max(Self::TTL_OUT - Self::DIODE_DROP);
                 }
                 self.hit_enable = on;
             }
             5 => {
                 if on && !self.fire_enable {
-                    self.fire_timer = DEFAULT_SAMPLE_RATE / 4;
-                    self.fire_phase = 0;
+                    self.fire_cap = self.fire_cap.max(Self::TTL_OUT - Self::DIODE_DROP);
                 }
                 self.fire_enable = on;
             }
@@ -471,68 +686,226 @@ impl GalaxianAudio {
         self.pitch = data;
     }
 
+    /// Computes exact 4-bit R1 ladder DAC output voltage (`NODE_100`).
+    #[inline]
+    fn bck_dac_voltage(&self) -> f64 {
+        const G_BIAS: f64 = 1.0 / GalaxianAudio::R20;
+        const G_GND: f64 = 1.0 / GalaxianAudio::R19;
+        const G0: f64 = 1.0 / GalaxianAudio::R18;
+        const G1: f64 = 1.0 / GalaxianAudio::R17;
+        const G2: f64 = 1.0 / GalaxianAudio::R16;
+        const G3: f64 = 1.0 / GalaxianAudio::R15;
+        const G_TOTAL: f64 = G_BIAS + G_GND + G0 + G1 + G2 + G3;
+        const I_BIAS: f64 = 4.4 * G_BIAS;
+
+        let mut i = I_BIAS;
+        if (self.lfo_bits & 1) != 0 {
+            i += Self::TTL_OUT * G0;
+        }
+        if (self.lfo_bits & 2) != 0 {
+            i += Self::TTL_OUT * G1;
+        }
+        if (self.lfo_bits & 4) != 0 {
+            i += Self::TTL_OUT * G2;
+        }
+        if (self.lfo_bits & 8) != 0 {
+            i += Self::TTL_OUT * G3;
+        }
+        i / G_TOTAL
+    }
+
+    /// Advances the 17-bit LFSR (`NODE_150`) and 2V D-flip-flop (`NODE_152`) by `dt`.
+    #[inline]
+    fn step_noise(&mut self, dt: f64) {
+        self.lfsr_phase += Self::RNG_RATE * dt;
+        while self.lfsr_phase >= 1.0 {
+            self.lfsr_phase -= 1.0;
+            let in0 = (self.lfsr >> 4) & 1;
+            let in1 = ((self.lfsr >> 16) & 1) ^ 1;
+            let f0 = in0 ^ in1;
+            self.lfsr = ((self.lfsr << 1) | f0) & 0x1_FFFF;
+            self.lfsr_out = f0 != 0;
+        }
+
+        self.v2_phase += Self::V2_RATE * dt;
+        while self.v2_phase >= 1.0 {
+            self.v2_phase -= 1.0;
+            self.noise_latched = self.lfsr_out;
+        }
+    }
+
+    /// Exact box-filtered QA/QC/QD voltages from the 1.536 MHz divider + 74LS393 (`NODE_132/133`).
+    #[inline]
+    fn step_pitch(&mut self, dt: f64) -> (f64, f64, f64) {
+        if self.pitch == 0xFF {
+            let cnt = (self.pitch_pos as u8) & 0x0F;
+            let qa = if (cnt & 1) != 0 { Self::TTL_OUT } else { 0.0 };
+            let qc = if (cnt & 4) != 0 { Self::TTL_OUT } else { 0.0 };
+            let qd = if (cnt & 8) != 0 { Self::TTL_OUT } else { 0.0 };
+            return (qa, qc, qd);
+        }
+
+        let div = f64::from(256u16 - u16::from(self.pitch));
+        let ticks = (Self::SOUND_CLOCK / div) * dt;
+        let full_cycles = (ticks / 16.0).floor();
+        let mut rem = ticks - full_cycles * 16.0;
+
+        let mut hi_a = full_cycles * 8.0;
+        let mut hi_c = full_cycles * 8.0;
+        let mut hi_d = full_cycles * 8.0;
+
+        while rem > 1e-12 {
+            let state = (self.pitch_pos as u8) & 0x0F;
+            let next_edge = self.pitch_pos.floor() + 1.0;
+            let seg = rem.min(next_edge - self.pitch_pos);
+            if (state & 1) != 0 {
+                hi_a += seg;
+            }
+            if (state & 4) != 0 {
+                hi_c += seg;
+            }
+            if (state & 8) != 0 {
+                hi_d += seg;
+            }
+            self.pitch_pos += seg;
+            if self.pitch_pos >= 16.0 {
+                self.pitch_pos -= 16.0;
+            }
+            rem -= seg;
+        }
+
+        let inv = Self::TTL_OUT / ticks;
+        (hi_a * inv, hi_c * inv, hi_d * inv)
+    }
+
     fn render_mono(&mut self, dst: &mut [i16]) {
-        let sr = DEFAULT_SAMPLE_RATE;
-        const FS_BASE: [u32; 3] = [135, 180, 240];
+        let sr = f64::from(DEFAULT_SAMPLE_RATE);
+        let dt = 1.0 / sr;
+        let dt_sub = dt * 0.25;
+
+        // Precompute constants for this frame
+        let v_dac = self.bck_dac_voltage();
+        let lfo_dv_dt = ((5.0 - 0.7) - v_dac).max(0.0) / (Self::R21 * Self::C15);
+
+        let r_lfo_par = 1.0 / (1.0 / Self::R31 + 1.0 / Self::R32 + 1.0 / Self::R33);
+        let lfo_gain = Self::R33 / r_lfo_par;
+        let lfo_offset = -5.0 * Self::R33 / Self::R31;
+
+        let r_bck = 1.0 / (1.0 / Self::R24 + 1.0 / Self::R27 + 1.0 / Self::R30);
+        let alpha_bck = 1.0 - (-dt / (r_bck * Self::C20)).exp();
+
+        let hit_decay = (-dt / ((Self::R35 + Self::R36) * Self::C21)).exp();
+
+        // Bilinear transform coefficients for MFB op-amp bandpass (galaxian_bandpass_desc)
+        let r_bp_par = (Self::R35 * Self::R36) / (Self::R35 + Self::R36);
+        let bp_a = (Self::C22 + Self::C23) / (Self::R37 * Self::C22 * Self::C23);
+        let bp_b = 1.0 / (r_bp_par * Self::R37 * Self::C22 * Self::C23);
+        let bp_g = -1.0 / (Self::R35 * Self::C23);
+        let k = 2.0 * sr;
+        let d0 = k * k + bp_a * k + bp_b;
+        let bp_b0 = (bp_g * k) / d0;
+        let bp_a1 = (2.0 * (bp_b - k * k)) / d0;
+        let bp_a2 = (k * k - bp_a * k + bp_b) / d0;
+
+        // FIRE 4x oversampled 555/RC constants + 1x C26/R43 mixer coupling cap
+        let alpha_fire_rc = 1.0 - (-dt_sub / (Self::R47 * Self::C28)).exp();
+        let fire_decay = (-dt_sub / (Self::R41 * Self::C25)).exp();
+        let alpha_c26 = 1.0 - (-dt / (Self::R43 * Self::C26)).exp();
+        let r_fire_cv_par = 1.0 / (1.0 / Self::R46 + 1.0 / Self::R48);
+
+        // Mixer conductances and C46 output HPF
+        let g_r34 = 1.0 / Self::R34;
+        let g_r40 = 1.0 / Self::R40;
+        let g_r43 = 1.0 / Self::R43;
+        let g_r49 = 1.0 / Self::R49;
+        let g_r50 = 1.0 / Self::R50;
+        let g_r51 = 1.0 / Self::R51;
+        let g_r52 = 1.0 / Self::R52;
+        let g_r91 = 1.0 / Self::R91;
+
+        let vol1 = (self.vol_bits & 1) != 0;
+        let vol2 = (self.vol_bits & 2) != 0;
+        let g_pre_sum =
+            g_r51 + g_r50 + g_r34 + if vol1 { g_r49 } else { 0.0 } + if vol2 { g_r52 } else { 0.0 };
+        let g_mix_sum = g_r34 + g_r40 + g_r43 + g_r91;
+        let alpha_c46 = 1.0 - (-dt / (Self::AMP_INPUT_R * Self::C46)).exp();
+
+        let v_hit_charge = if self.hit_enable { Self::TTL_OUT - Self::DIODE_DROP } else { 0.0 };
+        let v_fire_charge = if self.fire_enable { Self::TTL_OUT - Self::DIODE_DROP } else { 0.0 };
+        let v_172 = if self.fire_enable { 0.0 } else { Self::TTL_OUT };
 
         for slot in dst.iter_mut() {
-            let fb = ((self.lfsr ^ (self.lfsr >> 3)) & 1) << 16;
-            self.lfsr = (self.lfsr >> 1) | fb;
-            if self.lfsr == 0 {
-                self.lfsr = 1;
+            // 1. LFSR noise latched at 2V (7920 Hz)
+            self.step_noise(dt);
+
+            // 2. Background LFO sawtooth (555 CC) + 3x 555 VCOs + C20 low-pass mixer
+            self.lfo_cap += lfo_dv_dt * dt;
+            while self.lfo_cap >= 10.0 / 3.0 {
+                self.lfo_cap -= 5.0 / 3.0;
             }
-            let noise = if (self.lfsr & 1) != 0 { 1 } else { -1 };
-            self.lp_noise = (self.lp_noise * 7 + noise * 4096) >> 3;
+            let v_cv = (self.lfo_cap * lfo_gain + lfo_offset).clamp(0.0, 5.0);
 
-            let mut acc = 0i32;
+            let (v_fs1, _) = self.fs_timers[0].step((self.fs_bits & 1) != 0, v_cv, dt);
+            let (v_fs2, _) = self.fs_timers[1].step((self.fs_bits & 2) != 0, v_cv, dt);
+            let (v_fs3, _) = self.fs_timers[2].step((self.fs_bits & 4) != 0, v_cv, dt);
+            let v_bck_in = (v_fs1 + v_fs2 + v_fs3) / 3.0;
+            self.bck_cap += (v_bck_in - self.bck_cap) * alpha_bck;
 
-            // Background 3-tone pulsing hum modulated by 4-bit LFO
-            let lfo_speed = 1 + u32::from(self.lfo_bits);
-            self.lfo_phase = self.lfo_phase.wrapping_add(lfo_speed);
-            let lfo_tri = ((self.lfo_phase / 120) & 0x3F) as i32;
-            let lfo_mod = if lfo_tri < 32 { lfo_tri } else { 63 - lfo_tri };
+            // 3. Programmable pitch divider + 4-bit 74LS393 counter (QA, QC, QD)
+            let (qa, qc, qd) = self.step_pitch(dt);
 
-            for (ch, &base_hz) in FS_BASE.iter().enumerate() {
-                if (self.fs_bits & (1 << ch)) != 0 {
-                    let freq = base_hz + (lfo_mod as u32) * 2;
-                    self.fs_phase[ch] = (self.fs_phase[ch] + freq) % sr;
-                    acc += if self.fs_phase[ch] < sr / 2 { 1100 } else { -1100 };
+            // 4. HIT explosion RC discharge (NODE_155) + resonant MFB bandpass (NODE_157)
+            if v_hit_charge > self.hit_cap {
+                self.hit_cap = v_hit_charge;
+            }
+            let v_hit_in = if self.noise_latched {
+                let v = self.hit_cap;
+                self.hit_cap *= hit_decay;
+                v
+            } else {
+                0.0
+            };
+            let bp_y = bp_b0 * (v_hit_in - self.bp_x2) - bp_a1 * self.bp_y1 - bp_a2 * self.bp_y2;
+            self.bp_x2 = self.bp_x1;
+            self.bp_x1 = v_hit_in;
+            self.bp_y2 = self.bp_y1;
+            self.bp_y1 = bp_y;
+            let v_hit_out = (bp_y + Self::HIT_VREF).clamp(0.0, 5.0);
+
+            // 5. FIRE shot circuit (4x oversampled 555 VCO + RCDISC5 into C26/R43 mixer HPF)
+            let noise_v = if self.noise_latched { Self::TTL_OUT } else { 0.0 };
+            let mut v_182_sum = 0.0;
+            for _ in 0..4 {
+                self.fire_rc_cap += (v_172 - self.fire_rc_cap) * alpha_fire_rc;
+                let v_178 = r_fire_cv_par * (noise_v / Self::R46 + self.fire_rc_cap / Self::R48);
+                let (_, fire_555_hi) = self.fire_timer.step(true, v_178, dt_sub);
+                if v_fire_charge > self.fire_cap {
+                    self.fire_cap = v_fire_charge;
+                }
+                if fire_555_hi {
+                    v_182_sum += self.fire_cap;
+                    self.fire_cap *= fire_decay;
                 }
             }
+            let v_182 = v_182_sum * 0.25;
+            self.c26_cap += (v_182 - self.c26_cap) * alpha_c26;
+            let v_fire_ac = v_182 - self.c26_cap;
 
-            // Variable-pitch diving / siren / jingle tone generator (`pitch != 0xFF`)
-            if self.pitch != 0xFF && self.vol_bits != 0 {
-                let divider = (256 - u32::from(self.pitch)).max(1);
-                let freq = (48_000 / divider).clamp(60, 4_000);
-                self.tone_phase = (self.tone_phase + freq) % sr;
-                let amp = i32::from(self.vol_bits) * 1400;
-                acc += if self.tone_phase < sr / 2 { amp } else { -amp };
+            // 6. Pre-mixer (NODE_279), final mixer (NODE_280), and C46 output AC coupling
+            let mut i_pre = qa * g_r51 + qc * g_r50 + self.bck_cap * g_r34;
+            if vol1 {
+                i_pre += qc * g_r49;
             }
-
-            // Player shot pulse
-            if self.fire_timer > 0 {
-                let env = ((self.fire_timer * 256) / (sr / 4)).min(256) as i32;
-                let freq = 400 + (self.fire_timer * 1500) / (sr / 4);
-                self.fire_phase = (self.fire_phase + freq) % sr;
-                let sq = if self.fire_phase < sr / 2 { 2200 } else { -2200 };
-                acc += ((sq + noise * 900) * env) >> 8;
-                self.fire_timer -= 1;
+            if vol2 {
+                i_pre += qd * g_r52;
             }
+            let v_pre = i_pre / g_pre_sum;
+            let v_mix = (v_pre * g_r34 + v_hit_out * g_r40 + v_fire_ac * g_r43) / g_mix_sum;
 
-            // Alien explosion noise
-            if self.hit_timer > 0 || self.hit_enable {
-                let env = if self.hit_enable {
-                    256
-                } else {
-                    ((self.hit_timer * 256) / (sr / 2)).min(256) as i32
-                };
-                acc += (self.lp_noise * env) >> 7;
-                if self.hit_timer > 0 {
-                    self.hit_timer -= 1;
-                }
-            }
+            self.c46_cap += (v_mix - self.c46_cap) * alpha_c46;
+            let v_out = v_mix - self.c46_cap;
 
-            *slot = acc.clamp(-32_768, 32_767) as i16;
+            *slot = (v_out * 32_767.0).round().clamp(-32_768.0, 32_767.0) as i16;
         }
     }
 }
@@ -545,14 +918,27 @@ impl Stateful for GalaxianAudio {
         self.pitch.state(io);
         self.hit_enable.state(io);
         self.fire_enable.state(io);
-        self.lfo_phase.state(io);
-        self.fs_phase.state(io);
-        self.tone_phase.state(io);
-        self.fire_timer.state(io);
-        self.fire_phase.state(io);
-        self.hit_timer.state(io);
         self.lfsr.state(io);
-        self.lp_noise.state(io);
+        self.lfsr_out.state(io);
+        state_f64(&mut self.lfsr_phase, io);
+        state_f64(&mut self.v2_phase, io);
+        self.noise_latched.state(io);
+        state_f64(&mut self.lfo_cap, io);
+        for timer in &mut self.fs_timers {
+            timer.state(io);
+        }
+        state_f64(&mut self.bck_cap, io);
+        state_f64(&mut self.pitch_pos, io);
+        state_f64(&mut self.hit_cap, io);
+        state_f64(&mut self.bp_x1, io);
+        state_f64(&mut self.bp_x2, io);
+        state_f64(&mut self.bp_y1, io);
+        state_f64(&mut self.bp_y2, io);
+        state_f64(&mut self.fire_rc_cap, io);
+        self.fire_timer.state(io);
+        state_f64(&mut self.fire_cap, io);
+        state_f64(&mut self.c26_cap, io);
+        state_f64(&mut self.c46_cap, io);
     }
 }
 
@@ -826,7 +1212,7 @@ impl ArcadeDriver for GalaxianDriver {
             self.audio.render_mono(&mut self.scratch_mono);
             self.mixer.begin_frame(GALAXIAN_SAMPLES_PER_FRAME);
             self.mixer.mix_mono(&self.scratch_mono, 256);
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.audio.render_mono(&mut self.scratch_mono);
             self.mixer.begin_frame(0);
@@ -880,5 +1266,162 @@ impl ArcadeDriver for GalaxianDriver {
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
         Some(&mut self.ram)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn galaxian_audio_attract_idle_is_silent() {
+        let mut audio = GalaxianAudio::new();
+        // Match Galaxian boot attract register init: LFO=0xF, FS=0, HIT=0, FIRE=0, VOL=0, PITCH=0xFF
+        for bit in 0..4 {
+            audio.write_lfo(bit, 1);
+        }
+        for reg in 0..8 {
+            audio.write_sound_reg(reg, 0);
+        }
+        audio.write_pitch(0xFF);
+
+        let mut buf = vec![0i16; DEFAULT_SAMPLE_RATE as usize];
+        audio.render_mono(&mut buf);
+        let peak = buf.iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        assert_eq!(peak, 0, "attract idle must be completely silent with zero buzz");
+    }
+
+    #[test]
+    fn galaxian_audio_lfo_rate_and_polarity() {
+        // Measure sawtooth wrap counts over 5 seconds at LFO=15 (slowest ~0.80 Hz) vs LFO=0 (fastest ~5.66 Hz)
+        let measure_wraps = |lfo_val: u8| -> usize {
+            let mut audio = GalaxianAudio::new();
+            for bit in 0..4 {
+                audio.write_lfo(bit, (lfo_val >> bit) & 1);
+            }
+            let mut wraps = 0usize;
+            let mut prev = audio.lfo_cap;
+            let mut buf = [0i16; 64];
+            for _ in 0..(DEFAULT_SAMPLE_RATE as usize * 5 / buf.len()) {
+                audio.render_mono(&mut buf);
+                if audio.lfo_cap < prev {
+                    wraps += 1;
+                }
+                prev = audio.lfo_cap;
+            }
+            wraps
+        };
+
+        let wraps_slow = measure_wraps(0x0F);
+        let wraps_fast = measure_wraps(0x00);
+        // 5s * 0.80 Hz = 4 wraps; 5s * 5.66 Hz = 28 wraps
+        assert!((3..=5).contains(&wraps_slow), "LFO=15 should be ~0.80 Hz, got {wraps_slow}/5s");
+        assert!((26..=30).contains(&wraps_fast), "LFO=0 should be ~5.66 Hz, got {wraps_fast}/5s");
+        assert!(wraps_fast > wraps_slow * 5, "lower LFO bits must run faster than higher bits");
+    }
+
+    #[test]
+    fn galaxian_audio_pitch_coin_and_fanfare_levels() {
+        let mut audio = GalaxianAudio::new();
+        // Coin sound: PITCH active with VOL1=0, VOL2=0 must still output QA (33k) + QC (22k)
+        audio.write_pitch(0x40);
+        let mut buf = vec![0i16; 4096];
+        audio.render_mono(&mut buf);
+        let peak_vol0 = buf[1024..].iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        assert!(
+            (1_800..=3_200).contains(&peak_vol0),
+            "PITCH with VOL=0 should output ~2374 peak (coin SFX), got {peak_vol0}"
+        );
+
+        // Start fanfare: VOL2=1 brings in QD (15k) for ~3585 peak
+        audio.write_sound_reg(7, 1);
+        audio.render_mono(&mut buf);
+        let peak_vol2 = buf[1024..].iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        assert!(
+            (3_000..=4_500).contains(&peak_vol2),
+            "PITCH with VOL2=1 should output ~3585 peak (fanfare), got {peak_vol2}"
+        );
+        assert!(peak_vol2 > peak_vol0);
+
+        // Returning PITCH=0xFF must settle back to silence
+        audio.write_pitch(0xFF);
+        let mut settle = vec![0i16; DEFAULT_SAMPLE_RATE as usize];
+        audio.render_mono(&mut settle);
+        let tail_peak =
+            settle[settle.len() - 1024..].iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        assert_eq!(tail_peak, 0, "PITCH=0xFF must settle cleanly to silence");
+    }
+
+    #[test]
+    fn galaxian_audio_fire_and_hit_envelopes() {
+        // Test FIRE pulse and decay
+        let mut audio = GalaxianAudio::new();
+        audio.write_sound_reg(5, 1);
+        let mut shot = vec![0i16; 5000];
+        audio.render_mono(&mut shot);
+        let fire_peak = shot.iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        assert!(fire_peak > 5_000, "FIRE shot should have crisp transient peak, got {fire_peak}");
+
+        audio.write_sound_reg(5, 0);
+        let mut decay = vec![0i16; DEFAULT_SAMPLE_RATE as usize * 2];
+        audio.render_mono(&mut decay);
+        let fire_tail =
+            decay[decay.len() - 2048..].iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        assert!(fire_tail <= 2, "FIRE should decay cleanly to silence, got {fire_tail}");
+
+        // Test HIT explosion peak and decay
+        audio.write_sound_reg(3, 1);
+        let mut boom = vec![0i16; 10_000];
+        audio.render_mono(&mut boom);
+        let hit_peak = boom.iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        assert!(
+            hit_peak > 12_000,
+            "HIT explosion should have strong resonant peak, got {hit_peak}"
+        );
+
+        audio.write_sound_reg(3, 0);
+        let mut hit_decay = vec![0i16; DEFAULT_SAMPLE_RATE as usize * 5];
+        audio.render_mono(&mut hit_decay);
+        let hit_tail = hit_decay[hit_decay.len() - 2048..]
+            .iter()
+            .map(|&s| i32::from(s).abs())
+            .max()
+            .unwrap_or(0);
+        // Effective discharge tau is 2 * (R35 + R36) * C21 ~= 0.757 s (~-57 dB after 5 s)
+        assert!(hit_tail <= 60, "HIT explosion should decay cleanly, got {hit_tail}");
+    }
+
+    #[test]
+    fn galaxian_audio_state_roundtrip_is_deterministic() {
+        let mut a = GalaxianAudio::new();
+        for bit in 0..4 {
+            a.write_lfo(bit, 1);
+        }
+        a.write_sound_reg(0, 1);
+        a.write_sound_reg(1, 1);
+        a.write_sound_reg(2, 1);
+        a.write_sound_reg(3, 1);
+        a.write_sound_reg(5, 1);
+        a.write_sound_reg(6, 1);
+        a.write_sound_reg(7, 1);
+        a.write_pitch(0x68);
+
+        let mut warmup = [0i16; 728];
+        a.render_mono(&mut warmup);
+
+        let mut writer = StateIo::save();
+        a.state(&mut writer);
+        let blob = writer.into_bytes();
+
+        let mut b = GalaxianAudio::new();
+        let mut reader = StateIo::load(blob);
+        b.state(&mut reader);
+        assert!(reader.failed().is_none());
+
+        let mut out_a = [0i16; 728 * 4];
+        let mut out_b = [0i16; 728 * 4];
+        a.render_mono(&mut out_a);
+        b.render_mono(&mut out_b);
+        assert_eq!(out_a, out_b, "savestate reload must produce bit-identical audio");
     }
 }

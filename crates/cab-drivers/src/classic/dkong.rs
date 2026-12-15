@@ -14,6 +14,8 @@
 //!   wraparound), and dual 256x4 inverted resistor-network palette PROMs
 //!   (`c-2k.bpr`, `c-2j.bpr`).
 
+use std::sync::OnceLock;
+
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_mcs48::{Bus as Mcs48Bus, Cpu as Mcs48Cpu, Model as Mcs48Model};
@@ -43,6 +45,462 @@ const MCU_CYCLES_PER_LINE: u64 = 25;
 const FRAME_PIXELS: u64 = 101_376;
 /// Pixel clock frequency in Hz (`61.44 MHz / 10`).
 const PIXEL_CLOCK_HZ: u64 = 6_144_000;
+/// Audio sample rate as `f64` for discrete circuit equations.
+const AUDIO_SR: f64 = DEFAULT_SAMPLE_RATE as f64;
+/// Audio sample period `dt = 1 / 44_100` in seconds.
+const AUDIO_DT: f64 = 1.0 / AUDIO_SR;
+/// TKG-04 discrete sound supply voltage (`+5V`).
+const DK_SUP_V: f64 = 5.0;
+/// 1N5553 diode forward voltage drop (`dkong_a.cpp`).
+const DK_1N5553_V: f64 = 0.4;
+/// TKG-04 `VR2` DAC volume pot default (`90%` in MAME `dkong.cpp`).
+const DK_VR2_GAIN: f64 = 0.90;
+/// `2VF` noise clock frequency (`61.44 MHz / 5 / 4 / 16 / 12 / 2 / 2 = 4000 Hz`).
+const CLOCK_2VF_HZ: f64 = 4_000.0;
+
+#[inline]
+fn res_parallel(r1: f64, r2: f64) -> f64 {
+    (r1 * r2) / (r1 + r2)
+}
+
+#[inline]
+fn res_divider(r1: f64, r2: f64) -> f64 {
+    r2 / (r1 + r2)
+}
+
+#[inline]
+fn rc_charge_exp(rc: f64) -> f64 {
+    1.0 - (-AUDIO_DT / rc).exp()
+}
+
+#[inline]
+fn rc_charge_exp_dt(rc: f64, dt: f64) -> f64 {
+    1.0 - (-dt / rc).exp()
+}
+
+#[inline]
+fn rc_discharge_exp(rc: f64) -> f64 {
+    (-AUDIO_DT / rc).exp()
+}
+
+/// Precomputed 500-entry CD4049UB inverter transfer lookup table for `vB = 5.0V`
+/// (ported from audited BSD-3-Clause MAME `mame0289` `disc_wav.hxx` `dss_inverter_osc`).
+fn cd40xx_5v_table() -> &'static [f64; 500] {
+    static TAB: OnceLock<[f64; 500]> = OnceLock::new();
+    TAB.get_or_init(|| {
+        let v_b = DK_SUP_V;
+        let v_out_low = v_b * 0.02;
+        let v_out_high = v_b * 0.98;
+        let v_in_fall = v_b / 5.0 * 1.5;
+        let v_in_rise = v_b / 5.0 * 3.5;
+        let tf_b = ((-(v_out_low / v_b).ln()).ln() - (-(v_out_high / v_b).ln()).ln())
+            / (v_in_rise / v_in_fall).ln();
+        let tf_a = ((-(v_out_low / v_b).ln()).ln() - tf_b * (v_in_rise / v_b).ln()).exp();
+        let mut tab = [0.0f64; 500];
+        for (i, slot) in tab.iter_mut().enumerate() {
+            let x = (i as f64) / 499.0;
+            *slot = if x > 0.0 { v_b * (-tf_a * x.powf(tf_b)).exp() } else { v_b };
+        }
+        tab
+    })
+}
+
+#[inline]
+fn cd40xx_5v_tf(x: f64) -> f64 {
+    let tab = cd40xx_5v_table();
+    if x < 0.0 {
+        DK_SUP_V
+    } else if x <= DK_SUP_V {
+        let idx = ((499.0 * x / DK_SUP_V) as usize).min(499);
+        tab[idx]
+    } else {
+        tab[499]
+    }
+}
+
+/// 24-bit LFSR noise generator (`3x 74LS164`, clocked at `2VF = 4 kHz`, taps at bits 10 and 23,
+/// inverted feedback, output taken after XOR) plus `74LS161` divide-by-8 counter (`dkong_a.cpp`).
+#[derive(Clone, Debug, Default)]
+struct DkongNoiseGen {
+    lfsr_reg: u32,
+    t_left: f64,
+    lfsr_out: bool,
+    last_clk: bool,
+    counter: u8,
+}
+
+impl DkongNoiseGen {
+    fn new() -> Self {
+        Self { lfsr_reg: 0, t_left: 0.0, lfsr_out: false, last_clk: false, counter: 0 }
+    }
+
+    /// Steps one 44.1 kHz sample and returns `NODE_13` (`0.0V` or `5.0V`).
+    fn step(&mut self) -> f64 {
+        let cycles = (self.t_left + AUDIO_DT) * CLOCK_2VF_HZ;
+        let inc = cycles as u32;
+        self.t_left = (cycles - f64::from(inc)) / CLOCK_2VF_HZ;
+        if inc > 0 {
+            let mut fb_new = 0u32;
+            for _ in 0..inc {
+                let fb_prev = (self.lfsr_reg >> 24) & 1;
+                let f1 = fb_prev ^ 1; // DISC_LFSR_NOT_IN0
+                self.lfsr_reg = ((self.lfsr_reg << 1) & 0x00FF_FFFF) | f1;
+                fb_new = ((self.lfsr_reg >> 10) ^ (self.lfsr_reg >> 23)) & 1;
+                self.lfsr_reg |= fb_new << 24;
+            }
+            self.lfsr_out = fb_new != 0;
+        }
+        // LS161 3-bit up counter (`0..=7`) clocked on rising edge of NODE_11.
+        if self.lfsr_out && !self.last_clk {
+            self.counter = (self.counter + 1) & 7;
+        }
+        self.last_clk = self.lfsr_out;
+        if self.counter > 3 { DK_SUP_V } else { 0.0 }
+    }
+}
+
+impl Stateful for DkongNoiseGen {
+    fn state(&mut self, io: &mut StateIo) {
+        self.lfsr_reg.state(io);
+        self.t_left.state(io);
+        self.lfsr_out.state(io);
+        self.last_clk.state(io);
+        self.counter.state(io);
+    }
+}
+
+/// CD4049UB CMOS inverter RC oscillator (`dss_inverter_osc` `IS_TYPE1` / `IS_TYPE2`).
+#[derive(Clone, Debug, Default)]
+struct DkongInverterOsc {
+    v_cap: f64,
+    v_g2_old: f64,
+}
+
+impl DkongInverterOsc {
+    fn step(&mut self, is_type2: bool, r1: f64, rp: f64, c: f64) -> f64 {
+        let mut v_i = self.v_cap + self.v_g2_old;
+        let (v_g2, v_g3) = if is_type2 {
+            let g3 = cd40xx_5v_tf(v_i);
+            let g2 = cd40xx_5v_tf(g3);
+            (g2, g3)
+        } else {
+            let g1 = cd40xx_5v_tf(v_i);
+            let g2 = cd40xx_5v_tf(g1);
+            let g3 = cd40xx_5v_tf(g2);
+            (g2, g3)
+        };
+
+        let clamp = 0.1;
+        let mut clamped = false;
+        if v_i < -clamp {
+            v_i = -clamp;
+            clamped = true;
+        } else if v_i > DK_SUP_V + clamp {
+            v_i = DK_SUP_V + clamp;
+            clamped = true;
+        }
+
+        let w = (-AUDIO_DT / (r1 * c)).exp();
+        let wc = (-AUDIO_DT / (res_parallel(r1, rp) * c)).exp();
+        let diff = if clamped {
+            let ratio = rp / (rp + r1);
+            let d = v_g3 * ratio - (self.v_cap + v_g2) + v_i * (1.0 - ratio);
+            d - d * wc
+        } else {
+            let d = v_g3 - (self.v_cap + v_g2);
+            d - d * w
+        };
+
+        self.v_cap += diff;
+        self.v_g2_old = v_g2;
+        v_g3
+    }
+}
+
+impl Stateful for DkongInverterOsc {
+    fn state(&mut self, io: &mut StateIo) {
+        self.v_cap.state(io);
+        self.v_g2_old.state(io);
+    }
+}
+
+/// Custom Donkey Kong NE555 CV mixing & RC charging network (`dkong_custom_mixer`).
+#[derive(Clone, Debug, Default)]
+struct DkongCvMixer {
+    out_v: f64,
+}
+
+impl DkongCvMixer {
+    #[allow(clippy::too_many_arguments)]
+    fn step(&mut self, in1_hi: bool, in2: f64, r1: f64, r2: f64, r3: f64, r4: f64, c: f64) -> f64 {
+        let ne555_cv_r = res_parallel(5_000.0, 10_000.0);
+        let (i_in1, r_in) = if in1_hi {
+            (0.0, res_parallel(r2, r3))
+        } else {
+            (DK_SUP_V / (r1 + r2), res_parallel(r1 + r2, r3))
+        };
+        let r_total = res_parallel(r_in + r4, ne555_cv_r);
+        let i_total = (DK_SUP_V / 5_000.0) + i_in1 + (in2 / r3);
+        self.out_v += (i_total * r_total - self.out_v) * rc_charge_exp(r_total * c);
+        self.out_v
+    }
+}
+
+impl Stateful for DkongCvMixer {
+    fn state(&mut self, io: &mut StateIo) {
+        self.out_v.state(io);
+    }
+}
+
+/// Voltage-controlled NE555 astable oscillator (`dsd_555_astbl`, `OUT_ENERGY | OUT_DC`).
+#[derive(Clone, Debug)]
+struct Dkong555Vco {
+    cap_v: f64,
+    flip_flop: bool,
+    last_out: f64,
+}
+
+impl Dkong555Vco {
+    fn new() -> Self {
+        Self { cap_v: 0.0, flip_flop: true, last_out: 0.0 }
+    }
+
+    fn step(&mut self, r1: f64, r2: f64, c: f64, ctrl_v: f64) -> f64 {
+        if ctrl_v < 0.25 {
+            return self.last_out;
+        }
+        let v_charge = DK_SUP_V;
+        let v_out_high = DK_SUP_V - 0.5;
+        let threshold = ctrl_v;
+        let trigger = ctrl_v * 0.5;
+        let t_rc_charge = (r1 + r2) * c;
+        let t_rc_discharge = r2 * c;
+
+        let mut v_cap = self.cap_v;
+        let mut flip_flop = self.flip_flop;
+        if v_cap >= threshold {
+            flip_flop = false;
+        } else if v_cap <= trigger {
+            flip_flop = true;
+        }
+
+        let mut dt = AUDIO_DT;
+        let mut x_time = 0.0;
+        for _ in 0..32 {
+            if dt <= 0.0 {
+                break;
+            }
+            if flip_flop {
+                let exp = rc_charge_exp_dt(t_rc_charge, dt);
+                let mut v_next = v_cap + (v_charge - v_cap) * exp;
+                dt = 0.0;
+                if v_next >= threshold {
+                    if v_charge > v_cap {
+                        let ratio =
+                            ((v_next - threshold) / (v_charge - v_cap)).clamp(0.0, 0.999999);
+                        dt = t_rc_charge * (1.0 / (1.0 - ratio)).ln();
+                    }
+                    x_time = dt;
+                    v_next = threshold;
+                    flip_flop = false;
+                }
+                v_cap = v_next;
+            } else {
+                let exp = rc_charge_exp_dt(t_rc_discharge, dt);
+                let mut v_next = v_cap - v_cap * exp;
+                dt = 0.0;
+                if v_next <= trigger {
+                    if v_next < trigger && v_cap > 0.0 {
+                        let ratio = ((trigger - v_next) / v_cap).clamp(0.0, 0.999999);
+                        dt = t_rc_discharge * (1.0 / (1.0 - ratio)).ln();
+                    }
+                    x_time = dt;
+                    v_next = trigger;
+                    flip_flop = true;
+                }
+                v_cap = v_next;
+            }
+        }
+
+        self.cap_v = v_cap;
+        self.flip_flop = flip_flop;
+        let mut xr = (x_time / AUDIO_DT).clamp(0.0, 1.0);
+        if xr == 0.0 {
+            xr = 1.0;
+        }
+        self.last_out = v_out_high * if flip_flop { xr } else { 1.0 - xr };
+        self.last_out
+    }
+}
+
+impl Stateful for Dkong555Vco {
+    fn state(&mut self, io: &mut StateIo) {
+        self.cap_v.state(io);
+        self.flip_flop.state(io);
+        self.last_out.state(io);
+    }
+}
+
+/// Modulated RC discharge trigger (`dst_rcdisc_mod` from `disc_flt.hxx`).
+#[derive(Clone, Debug, Default)]
+struct RcDiscMod {
+    v_cap: f64,
+}
+
+impl RcDiscMod {
+    #[allow(clippy::too_many_arguments)]
+    fn step(&mut self, in1_hi: bool, in2: f64, r1: f64, r2: f64, r3: f64, r4: f64, c: f64) -> f64 {
+        let mod2_hi = in2 > 0.6;
+        let rc_in = if in1_hi { r2.max(1.0) } else { (r1 + r2).max(1.0) };
+        let rc2 = if mod2_hi { if r3 > 0.0 { res_parallel(r3, r4) } else { 0.0 } } else { r4 };
+        let u = if in1_hi { 0.0 } else { DK_SUP_V };
+        let mut diff = u - self.v_cap;
+        let vd_gain = res_divider(rc_in, rc2);
+        let v_d = diff * vd_gain;
+        if v_d < -0.6 {
+            let mut d = u + 0.6 - self.v_cap;
+            d -= d * rc_discharge_exp(c * rc_in);
+            self.v_cap += d;
+            if mod2_hi { 0.0 } else { -0.6 }
+        } else {
+            let exp_h = rc_discharge_exp(c * (rc_in + rc2));
+            diff -= diff * exp_h;
+            self.v_cap += diff;
+            if mod2_hi { 0.0 } else { (u - self.v_cap) * res_divider(rc_in, r4) }
+        }
+    }
+}
+
+impl Stateful for RcDiscMod {
+    fn state(&mut self, io: &mut StateIo) {
+        self.v_cap.state(io);
+    }
+}
+
+/// NPN Ebers-Moll RC integrator / class-A amplifier (`dst_rcintegrate` from `disc_flt.hxx`).
+#[derive(Clone, Debug, Default)]
+struct RcIntegrate {
+    v_cap: f64,
+    v_ce: f64,
+}
+
+impl RcIntegrate {
+    const IES: f64 = 7.0e-15;
+    const ALPHAT: f64 = 0.99;
+    const KT: f64 = 0.026;
+
+    #[inline]
+    fn em_ic(v_be: f64) -> f64 {
+        Self::ALPHAT * Self::IES * ((v_be / Self::KT) - 1.0).exp()
+    }
+
+    fn step(&mut self, u: f64, r1: f64, r2: f64, r3: f64, c: f64, is_type3: bool) -> f64 {
+        let v_p = DK_SUP_V;
+        let gain_r1_r2 = res_divider(r1, r2);
+        let r_eff = (r1 / r2) * r3 + r1 + r3;
+        let f = res_divider(r3, r2);
+        let exponent0 = -r_eff * f * c;
+        let exponent1 = -(r1 + r2) * c;
+        let exp0 = (AUDIO_DT / exponent0).exp();
+        let exp1 = (AUDIO_DT / exponent1).exp();
+        let c_exp0 = c / exponent0 * exp0;
+        let c_exp1 = c / exponent1 * exp1;
+
+        let (i_q, rg, mut v_e) = if u - 0.7 < self.v_cap * gain_r1_r2 {
+            // Discharging
+            let mut diff = -self.v_cap;
+            let i_c = c_exp1 * diff;
+            diff -= diff * exp1;
+            self.v_cap += diff;
+            let v_e = self.v_cap * gain_r1_r2;
+            let rg = if i_c.abs() > 1.0e-18 { v_e / i_c } else { 1.0e12 };
+            (0.0, rg, v_e)
+        } else {
+            // Charging
+            let mut diff = (v_p - self.v_ce) * f - self.v_cap;
+            let i_c = -c_exp0 * diff;
+            diff -= diff * exp0;
+            self.v_cap += diff;
+            let i_q = i_c + (i_c * r1 + self.v_cap) / r2;
+            let rg = if i_q.abs() > 1.0e-18 { (v_p - self.v_ce) / i_q } else { 1.0e12 };
+            let v_e = ((rg - r3) / rg) * (v_p - self.v_ce);
+            (i_q, rg, v_e)
+        };
+
+        let i_qc = if u > 0.7 + v_e {
+            v_e = u - 0.7;
+            Self::em_ic(0.7)
+        } else {
+            Self::em_ic((u - v_e).clamp(-2.0, 0.7))
+        };
+
+        self.v_ce = (v_p - 0.1).min(v_p - rg * i_qc).max(0.1);
+        self.v_ce = 0.1 * self.v_ce + 0.9 * (v_p - v_e - i_q * r3);
+
+        if is_type3 { (v_p - i_q * r3).max(0.0) } else { self.v_cap }
+    }
+}
+
+impl Stateful for RcIntegrate {
+    fn state(&mut self, io: &mut StateIo) {
+        self.v_cap.state(io);
+        self.v_ce.state(io);
+    }
+}
+
+/// 2nd-order pre-warped bilinear Sallen-Key low-pass filter for the Donkey Kong
+/// MC1408 DAC (`R1=R2=5.6k`, `C1=22nF`, `C2=10nF` -> `fc = 1916.2 Hz`, `Q = 0.7416`).
+#[derive(Clone, Debug, Default)]
+struct SallenKeyLp {
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl SallenKeyLp {
+    fn coeffs() -> (f64, f64, f64, f64, f64) {
+        let r1: f64 = 5_600.0;
+        let r2: f64 = 5_600.0;
+        let c1: f64 = 22.0e-9;
+        let c2: f64 = 10.0e-9;
+        let rc_prod = (c1 * c2 * r1 * r2).sqrt();
+        let fc = 1.0 / (2.0 * std::f64::consts::PI * rc_prod);
+        let q = rc_prod / (c2 * (r1 + r2));
+        let d = 1.0 / q;
+
+        let two_over_t = 2.0 * AUDIO_SR;
+        let two_over_t2 = two_over_t * two_over_t;
+        let wc = two_over_t * (std::f64::consts::PI * fc / AUDIO_SR).tan();
+        let wc2 = wc * wc;
+        let den = two_over_t2 + d * wc * two_over_t + wc2;
+        let a1 = 2.0 * (-two_over_t2 + wc2) / den;
+        let a2 = (two_over_t2 - d * wc * two_over_t + wc2) / den;
+        let b0 = wc2 / den;
+        let b1 = 2.0 * b0;
+        let b2 = b0;
+        (a1, a2, b0, b1, b2)
+    }
+
+    fn step(&mut self, x: f64) -> f64 {
+        let (a1, a2, b0, b1, b2) = Self::coeffs();
+        let y = -a1 * self.y1 - a2 * self.y2 + b0 * x + b1 * self.x1 + b2 * self.x2;
+        self.x2 = self.x1;
+        self.x1 = x;
+        self.y2 = self.y1;
+        self.y1 = y;
+        y
+    }
+}
+
+impl Stateful for SallenKeyLp {
+    fn state(&mut self, io: &mut StateIo) {
+        self.x1.state(io);
+        self.x2.state(io);
+        self.y1.state(io);
+        self.y2.state(io);
+    }
+}
 
 /// Intel 8257 DMA controller state (minimal deterministic model for DK sprite DMA).
 #[derive(Clone, Debug, Default)]
@@ -108,59 +566,106 @@ impl Stateful for Dma8257 {
     }
 }
 
-/// Discrete analog SFX + I8035 DAC filter state (deterministic fixed-point / float-free).
+/// Discrete analog SFX + I8035 DAC filter state, ported from audited BSD-3-Clause
+/// MAME `mame0289` (`src/mame/nintendo/dkong_a.cpp`, `disc_flt.hxx`, `disc_wav.hxx`,
+/// `disc_dev.hxx`, `disc_mth.hxx`).
 #[derive(Clone, Debug)]
 struct DkongAudioState {
     /// Last 8-bit unsigned sample written to I8035 Port 1.
     dac_value: u8,
-    /// P2.7 discharge line (`true` = decay active, `false` = full amplitude).
-    decay_active: bool,
-    /// Q15 envelope level for the DAC decay circuit (`0..=32768`).
-    dac_env_q15: i32,
-    /// Single-pole low-pass filter state (~1.9 kHz Sallen-Key approximation) for DAC.
-    dac_lp: i32,
-    /// Discrete Walk (sound0) trigger latch and envelope/phase.
-    walk_prev: bool,
-    walk_env: i32,
-    walk_phase: u32,
-    walk_freq: u32,
-    /// Discrete Jump (sound1) trigger latch and VCO sweep state.
-    jump_prev: bool,
-    jump_env: i32,
-    jump_phase: u32,
-    jump_freq: u32,
-    /// Discrete Stomp/Boom (sound2) trigger latch, envelope, and 24-bit LFSR.
-    stomp_prev: bool,
-    stomp_env: i32,
-    lfsr: u32,
-    lfsr_div: u8,
-    stomp_lp: i32,
+    /// Inverted `vp2.7` discharge enable (`true` when `vp2.7 == 0` -> decay active).
+    discharge_inv: bool,
+    /// `dst_rcdisc` state and elapsed decay time for `Q7 / R20 (10k) / C32 (10uF)`.
+    dac_disc_active: bool,
+    dac_disc_t: f64,
+    /// 2nd-order Sallen-Key low-pass filter (`1916 Hz`, `Q = 0.74`) on DAC output.
+    dac_sk: SallenKeyLp,
+    /// Inverted `ls259.6h` discrete SFX triggers (`true` = idle / inactive).
+    sound0_inv: bool, // Walk
+    sound1_inv: bool, // Jump
+    sound2_inv: bool, // Stomp
+    /// Shared 24-bit LFSR + LS161 /8 noise source for Stomp (`CLOCK_2VF = 4 kHz`).
+    noise: DkongNoiseGen,
+    /// Stomp discrete stages (`NODE_15`, `NODE_17`, `NODE_22`).
+    stomp_mod: RcDiscMod,
+    stomp_env_v: f64,
+    stomp_int: RcIntegrate,
+    /// Jump discrete stages (`NODE_25`, `NODE_28`, `NODE_29`, `NODE_33`, `NODE_35`, `NODE_39`).
+    jump_osc: DkongInverterOsc,
+    jump_cv: DkongCvMixer,
+    jump_vco: Dkong555Vco,
+    jump_mod: RcDiscMod,
+    jump_env_v: f64,
+    jump_int: RcIntegrate,
+    /// Walk discrete stages (`NODE_51`, `NODE_54`, `NODE_55`, `NODE_60`, `NODE_61`).
+    walk_osc: DkongInverterOsc,
+    walk_cv: DkongCvMixer,
+    walk_vco: Dkong555Vco,
+    walk_mod: RcDiscMod,
+    walk_cr_v: f64,
+    /// Final 4-channel resistor mixer (`C159 = 100nF` LP, `C12 = 1uF` HP).
+    mix_cap_f: f64,
+    mix_cap_amp: f64,
+    /// Internal NPN amplifier + output EZV20 coupling filters (`NODE_294`, `NODE_295`, `NODE_296`).
+    amp_int: RcIntegrate,
+    amp_cr1_v: f64,
+    amp_cr2_v: f64,
     /// Fractional sample rate accumulator (exact `44_100 / 60.606` samples per frame).
     sample_frac: u64,
 }
 
 impl Default for DkongAudioState {
     fn default() -> Self {
-        Self {
-            dac_value: 0x80,
-            decay_active: false,
-            dac_env_q15: 32_768,
-            dac_lp: 0,
-            walk_prev: false,
-            walk_env: 0,
-            walk_phase: 0,
-            walk_freq: 140,
-            jump_prev: false,
-            jump_env: 0,
-            jump_phase: 0,
-            jump_freq: 260,
-            stomp_prev: false,
-            stomp_env: 0,
-            lfsr: 0x0055_AA55,
-            lfsr_div: 0,
-            stomp_lp: 0,
+        let mut s = Self {
+            dac_value: 0x00,
+            discharge_inv: false,
+            dac_disc_active: false,
+            dac_disc_t: 0.0,
+            dac_sk: SallenKeyLp::default(),
+            sound0_inv: true,
+            sound1_inv: true,
+            sound2_inv: true,
+            noise: DkongNoiseGen::new(),
+            stomp_mod: RcDiscMod::default(),
+            stomp_env_v: DK_SUP_V,
+            stomp_int: RcIntegrate { v_cap: 3.9, v_ce: 1.1 },
+            jump_osc: DkongInverterOsc::default(),
+            jump_cv: DkongCvMixer { out_v: 2.8 },
+            jump_vco: Dkong555Vco::new(),
+            jump_mod: RcDiscMod::default(),
+            jump_env_v: DK_SUP_V,
+            jump_int: RcIntegrate { v_cap: 3.9, v_ce: 1.1 },
+            walk_osc: DkongInverterOsc::default(),
+            walk_cv: DkongCvMixer { out_v: 2.8 },
+            walk_vco: Dkong555Vco::new(),
+            walk_mod: RcDiscMod::default(),
+            walk_cr_v: 0.0,
+            mix_cap_f: 0.0,
+            mix_cap_amp: 0.0,
+            amp_int: RcIntegrate { v_cap: 0.8, v_ce: 0.5 },
+            amp_cr1_v: 0.0,
+            amp_cr2_v: 0.0,
             sample_frac: 0,
+        };
+        // Settle the quiescent DC operating point of the Stomp/Jump integrators,
+        // resistor mixer, and class-A NPN amplifier so attract mode starts cleanly
+        // at zero without a power-on thump or slow 1.65s CR settling tail.
+        for _ in 0..4_096 {
+            let _ = s.step_analog_core();
         }
+        s.mix_cap_amp = s.mix_cap_f;
+        let mut q_amp = 0.0;
+        for _ in 0..8_192 {
+            let node288 = s.step_analog_core();
+            q_amp = s.step_amp_stage(node288);
+        }
+        s.mix_cap_amp = s.mix_cap_f;
+        s.amp_cr1_v = q_amp;
+        s.amp_cr2_v = 0.0;
+        for _ in 0..512 {
+            let _ = s.next_sample();
+        }
+        s
     }
 }
 
@@ -170,124 +675,158 @@ impl DkongAudioState {
     }
 
     fn update_triggers(&mut self, latch_6h: u8) {
-        let walk = (latch_6h & 0x01) != 0;
-        let jump = (latch_6h & 0x02) != 0;
-        let stomp = (latch_6h & 0x04) != 0;
+        // `ls259.6h` bits 0, 1, 2 feed `DISCRETE_INPUT_NOT` nodes `DS_SOUND0/1/2_INV`.
+        self.sound0_inv = (latch_6h & 0x01) == 0; // Walk
+        self.sound1_inv = (latch_6h & 0x02) == 0; // Jump
+        self.sound2_inv = (latch_6h & 0x04) == 0; // Stomp
+    }
 
-        if walk && !self.walk_prev {
-            self.walk_env = 22_000;
-            self.walk_freq = 165;
-            self.walk_phase = 0;
-        }
-        self.walk_prev = walk;
+    /// Steps the 4 sound sources and resistor mixer (`NODE_288`) without the output CR filters.
+    fn step_analog_core(&mut self) -> f64 {
+        // 1. Stomp (`DS_SOUND2_INV` -> `DS_OUT_SOUND0`).
+        let node13 = self.noise.step();
+        let node15 =
+            self.stomp_mod.step(self.sound2_inv, 0.0, 10_000.0, 0.0, 0.0, 10_000.0, 1.0e-6);
+        let node16 = node15 > 0.6;
+        let (st_target, st_exp) = if node16 {
+            (0.0, rc_discharge_exp(10_000.0 * 3.3e-6))
+        } else {
+            (DK_SUP_V, rc_discharge_exp(110_000.0 * 3.3e-6))
+        };
+        let st_diff = st_target - self.stomp_env_v;
+        self.stomp_env_v += st_diff - st_diff * st_exp;
+        let node20 = (self.stomp_env_v - DK_1N5553_V).max(node13 - 2.0 * DK_1N5553_V).max(0.0);
+        let node22 =
+            self.stomp_int.step(node20, 750.0, res_parallel(7_100.0, 4_700.0), 0.0, 1.0e-6, false);
+        let out_sound0 = node22 * (5_100.0 / 7_100.0);
 
-        if jump && !self.jump_prev {
-            self.jump_env = 28_000;
-            self.jump_freq = 240;
-            self.jump_phase = 0;
-        }
-        self.jump_prev = jump;
+        // 2. Jump (`DS_SOUND1_INV` -> `DS_OUT_SOUND1`).
+        let node25 = self.jump_osc.step(false, 18_000.0, 3_300_000.0, 3.3e-6);
+        let node28 = self.jump_cv.step(
+            self.sound1_inv,
+            node25,
+            10_000.0,
+            10_000.0,
+            10_000.0,
+            1_200.0,
+            10.0e-6,
+        );
+        let node29 = self.jump_vco.step(47_000.0, 27_000.0, 47.0e-9, node28);
+        let node33 = self.jump_mod.step(self.sound1_inv, 0.0, 10_000.0, 0.0, 0.0, 10_000.0, 1.0e-6);
+        let node34 = node33 > 0.6;
+        let (jp_target, jp_exp) = if node34 {
+            (0.0, rc_discharge_exp(10_000.0 * 4.7e-6))
+        } else {
+            (DK_SUP_V, rc_discharge_exp(110_000.0 * 4.7e-6))
+        };
+        let jp_diff = jp_target - self.jump_env_v;
+        self.jump_env_v += jp_diff - jp_diff * jp_exp;
+        let node38 = (self.jump_env_v - DK_1N5553_V).max(node29 - 2.0 * DK_1N5553_V).max(0.0);
+        let node39 =
+            self.jump_int.step(node38, 150.0, res_parallel(4_700.0, 7_100.0), 0.0, 1.0e-6, false);
+        let out_sound1 = node39 * (5_100.0 / 7_100.0);
 
-        if stomp && !self.stomp_prev {
-            self.stomp_env = 30_000;
-        }
-        self.stomp_prev = stomp;
+        // 3. Walk (`DS_SOUND0_INV` -> `DS_OUT_SOUND2`).
+        let node51 = self.walk_osc.step(true, 4_300.0, 43_000.0, 10.0e-6);
+        let node54 = self.walk_cv.step(
+            self.sound0_inv,
+            node51,
+            1_000.0,
+            10_000.0,
+            12_000.0,
+            1_200.0,
+            3.3e-6,
+        );
+        let node55 = self.walk_vco.step(47_000.0, 27_000.0, 33.0e-9, node54);
+        let node60 = self.walk_mod.step(
+            self.sound0_inv,
+            node55,
+            1_000.0,
+            4_700.0,
+            1_000.0,
+            10_000.0,
+            3.3e-6,
+        );
+        let node61 = node60 - self.walk_cr_v;
+        self.walk_cr_v += node61 * rc_charge_exp(11_200.0 * 4.7e-6);
+        let out_sound2 = node61 * 0.5;
+
+        // 4. I8035 8-bit DAC + Q7/R20/C32 decay + 2nd-order Sallen-Key low-pass + VR2.
+        let dac_env = if self.discharge_inv {
+            if !self.dac_disc_active {
+                self.dac_disc_active = true;
+                self.dac_disc_t = 0.0;
+                0.0
+            } else {
+                let env = (-self.dac_disc_t / (10_000.0 * 10.0e-6)).exp();
+                self.dac_disc_t += AUDIO_DT;
+                env
+            }
+        } else {
+            self.dac_disc_active = false;
+            1.0
+        };
+        let node71 = f64::from(self.dac_value) * (DK_SUP_V / 256.0) * dac_env;
+        let out_dac = self.dac_sk.step(node71) * DK_VR2_GAIN;
+
+        // 5. 4-channel resistor mixer (`R2=R24=R1=R14=47k`, `rF=10k`, `C159=100nF`, `C12=1uF`).
+        let r_total = 1.0 / (4.0 / 47_000.0 + 1.0 / 10_000.0);
+        let mix_v = ((out_sound0 + out_sound1 + out_dac + out_sound2) / 47_000.0) * r_total;
+        self.mix_cap_f += (mix_v - self.mix_cap_f) * rc_charge_exp(r_total * 100.0e-9);
+        self.mix_cap_amp += (self.mix_cap_f - self.mix_cap_amp) * rc_charge_exp(100_000.0 * 1.0e-6);
+        self.mix_cap_f - self.mix_cap_amp
+    }
+
+    fn step_amp_stage(&mut self, node288: f64) -> f64 {
+        let node289 = node288 + DK_SUP_V * (43.0 / 143.0);
+        self.amp_int.step(node289, 0.0, 150.0, 1_000.0, 33.0e-6, true)
     }
 
     /// Generates one mono 16-bit sample at `44_100` Hz.
     fn next_sample(&mut self) -> i16 {
-        // 1. I8035 8-bit DAC with P2.7 RC decay (R20=10k, C32=10uF -> tau = 100ms).
-        if self.decay_active {
-            // Decay ~0.023% per sample (~100ms time constant at 44.1 kHz).
-            self.dac_env_q15 = (self.dac_env_q15 * 4_409) / 4_410;
-        } else {
-            self.dac_env_q15 = 32_768;
-        }
-        let dac_centered = (i32::from(self.dac_value) - 128) * 140;
-        let dac_scaled = (dac_centered * self.dac_env_q15) >> 15;
-        // Single-pole low-pass (~1.9 kHz cutoff at 44.1 kHz: alpha ~= 0.24 = 61/256).
-        self.dac_lp += ((dac_scaled - self.dac_lp) * 61) >> 8;
+        let node288 = self.step_analog_core();
+        let node294 = self.step_amp_stage(node288);
+        // Coupling CR filters (`R=50k, C13=33uF` and EZV20 `R=1k, C=4.7uF`).
+        let node295 = node294 - self.amp_cr1_v;
+        self.amp_cr1_v += node295 * rc_charge_exp(50_000.0 * 33.0e-6);
+        let node296 = node295 - self.amp_cr2_v;
+        self.amp_cr2_v += node296 * rc_charge_exp(1_000.0 * 4.7e-6);
 
-        // 2. Walk discrete SFX (short low thud ~80ms).
-        let walk_out = if self.walk_env > 16 {
-            let step = ((u64::from(self.walk_freq) << 32) / u64::from(DEFAULT_SAMPLE_RATE)) as u32;
-            self.walk_phase = self.walk_phase.wrapping_add(step);
-            let sq = if (self.walk_phase & 0x8000_0000) != 0 {
-                self.walk_env >> 2
-            } else {
-                -(self.walk_env >> 2)
-            };
-            self.walk_env = (self.walk_env * 2_040) >> 11;
-            if self.walk_freq > 95 {
-                self.walk_freq -= 1;
-            }
-            sq
-        } else {
-            self.walk_env = 0;
-            0
-        };
-
-        // 3. Jump discrete SFX (rising 555 VCO sweep ~220ms).
-        let jump_out = if self.jump_env > 16 {
-            let step = ((u64::from(self.jump_freq) << 32) / u64::from(DEFAULT_SAMPLE_RATE)) as u32;
-            self.jump_phase = self.jump_phase.wrapping_add(step);
-            let sq = if (self.jump_phase & 0x8000_0000) != 0 {
-                self.jump_env >> 2
-            } else {
-                -(self.jump_env >> 2)
-            };
-            self.jump_env = (self.jump_env * 4_091) >> 12;
-            if self.jump_freq < 720 && (self.jump_phase & 0x03) == 0 {
-                self.jump_freq += 1;
-            }
-            sq
-        } else {
-            self.jump_env = 0;
-            0
-        };
-
-        // 4. Stomp discrete SFX (24-bit LFSR clocked at ~4 kHz through RC low-pass).
-        self.lfsr_div = self.lfsr_div.wrapping_add(1);
-        if self.lfsr_div >= 11 {
-            self.lfsr_div = 0;
-            let bit = ((self.lfsr >> 10) ^ (self.lfsr >> 23)) & 1;
-            self.lfsr = ((self.lfsr << 1) | (bit ^ 1)) & 0x00FF_FFFF;
-        }
-        let stomp_out = if self.stomp_env > 16 {
-            let noise =
-                if (self.lfsr & 1) != 0 { self.stomp_env >> 2 } else { -(self.stomp_env >> 2) };
-            self.stomp_lp += ((noise - self.stomp_lp) * 40) >> 8;
-            self.stomp_env = (self.stomp_env * 4_092) >> 12;
-            self.stomp_lp
-        } else {
-            self.stomp_env = 0;
-            self.stomp_lp = (self.stomp_lp * 240) >> 8;
-            self.stomp_lp
-        };
-
-        (self.dac_lp + walk_out + jump_out + stomp_out).clamp(-32_768, 32_767) as i16
+        let scaled = node296 * (32_767.0 / DK_SUP_V * 3.41 * 0.9);
+        scaled.round().clamp(-32_768.0, 32_767.0) as i16
     }
 }
 
 impl Stateful for DkongAudioState {
     fn state(&mut self, io: &mut StateIo) {
         self.dac_value.state(io);
-        self.decay_active.state(io);
-        self.dac_env_q15.state(io);
-        self.dac_lp.state(io);
-        self.walk_prev.state(io);
-        self.walk_env.state(io);
-        self.walk_phase.state(io);
-        self.walk_freq.state(io);
-        self.jump_prev.state(io);
-        self.jump_env.state(io);
-        self.jump_phase.state(io);
-        self.jump_freq.state(io);
-        self.stomp_prev.state(io);
-        self.stomp_env.state(io);
-        self.lfsr.state(io);
-        self.lfsr_div.state(io);
-        self.stomp_lp.state(io);
+        self.discharge_inv.state(io);
+        self.dac_disc_active.state(io);
+        self.dac_disc_t.state(io);
+        self.dac_sk.state(io);
+        self.sound0_inv.state(io);
+        self.sound1_inv.state(io);
+        self.sound2_inv.state(io);
+        self.noise.state(io);
+        self.stomp_mod.state(io);
+        self.stomp_env_v.state(io);
+        self.stomp_int.state(io);
+        self.jump_osc.state(io);
+        self.jump_cv.state(io);
+        self.jump_vco.state(io);
+        self.jump_mod.state(io);
+        self.jump_env_v.state(io);
+        self.jump_int.state(io);
+        self.walk_osc.state(io);
+        self.walk_cv.state(io);
+        self.walk_vco.state(io);
+        self.walk_mod.state(io);
+        self.walk_cr_v.state(io);
+        self.mix_cap_f.state(io);
+        self.mix_cap_amp.state(io);
+        self.amp_int.state(io);
+        self.amp_cr1_v.state(io);
+        self.amp_cr2_v.state(io);
         self.sample_frac.state(io);
     }
 }
@@ -497,7 +1036,7 @@ impl Mcs48Bus for DkongHw {
             self.audio.dac_value = value;
         } else if port == 2 {
             self.vp2 = value;
-            self.audio.decay_active = (value & 0x80) == 0;
+            self.audio.discharge_inv = (value & 0x80) == 0;
         }
     }
 
@@ -911,7 +1450,7 @@ impl ArcadeDriver for DkongBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"DKNG", 1, |io, _| {
+        io.section(*b"DKNG", 2, |io, ver| {
             self.z80.state(io);
             self.mcu.state(io);
             self.hw.work_ram.state(io);
@@ -926,12 +1465,55 @@ impl ArcadeDriver for DkongBoard {
             self.hw.flip_screen.state(io);
             self.hw.sprite_bank.state(io);
             self.hw.palette_bank.state(io);
-            self.hw.audio.state(io);
+            if ver >= 2 {
+                self.hw.audio.state(io);
+            } else {
+                // Legacy v1 fixed-point audio state: consume bytes and re-sync latches cleanly.
+                let mut skip = [0u8; 66];
+                io.bytes(&mut skip);
+                self.hw.audio.reset();
+                self.hw.audio.update_triggers(self.hw.latch_6h);
+                self.hw.audio.discharge_inv = (self.hw.vp2 & 0x80) == 0;
+            }
             self.mixer.state(io);
         });
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
         Some(&mut self.hw.work_ram)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dkong_discrete_audio_is_quiet_at_idle_and_active_for_walk_jump_stomp_and_dac() {
+        let mut audio = DkongAudioState::default();
+        let idle_peak = (0..2048).map(|_| audio.next_sample().unsigned_abs()).max().unwrap_or(0);
+        assert!(idle_peak < 32, "expected silent idle in attract, got peak={idle_peak}");
+
+        for &(name, latch) in &[("walk", 0x01u8), ("jump", 0x02u8), ("stomp", 0x04u8)] {
+            audio.reset();
+            audio.update_triggers(latch);
+            let mut peak = 0u16;
+            for i in 0..8_820 {
+                if i == 2_205 {
+                    audio.update_triggers(0);
+                }
+                peak = peak.max(audio.next_sample().unsigned_abs());
+            }
+            assert!(peak > 500, "discrete SFX {name} produced too little audio: peak={peak}");
+        }
+
+        // DAC tone + Sallen-Key low-pass + decay check.
+        audio.reset();
+        let mut dac_peak = 0u16;
+        for i in 0..2_048 {
+            audio.dac_value = if (i / 20) % 2 == 0 { 0xE0 } else { 0x20 };
+            dac_peak = dac_peak.max(audio.next_sample().unsigned_abs());
+        }
+        assert!(dac_peak > 2_000, "DAC path produced too little audio: peak={dac_peak}");
     }
 }

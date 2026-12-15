@@ -53,6 +53,7 @@ problems here, and not to them.
   - `src/mame/midw8080/mw8080bw.cpp`, `mw8080bw.h`, `mw8080bw_v.cpp`,
     `mw8080bw_a.cpp`, `mw8080bw_a.h` (`BSD-3-Clause`)
   - `src/devices/machine/mb14241.cpp` (`BSD-3-Clause`)
+  - `src/devices/sound/sn76477.h`, `sn76477.cpp` (`BSD-3-Clause`)
   - `src/mame/layout/invaders.lay` (`CC0-1.0`)
 - Pac-Man and Ms. Pac-Man (`pacman`):
   - `src/mame/pacman/pacman.cpp`, `pacman_m.cpp`, `pacman_v.cpp` (`BSD-3-Clause`)
@@ -61,9 +62,15 @@ problems here, and not to them.
   - `src/mame/galaxian/galaxian.cpp`, `galaxian.h`, `galaxian_v.cpp`,
     `galaxian_a.cpp` (`BSD-3-Clause`)
 - Galaga and Namco 06xx/51xx/54xx HLE (`galaga`):
-  - `src/mame/namco/galaga.cpp`, `galaga.h`, `galaga_v.cpp`, `namco06.cpp`,
-    `namco51.cpp`, `namco54.cpp`, `namcoio.cpp`, `starfield_05xx.cpp`
+  - `src/mame/namco/galaga.cpp`, `galaga.h`, `galaga_v.cpp`, `galaga_a.cpp`,
+    `namco06.cpp`, `namco51.cpp`, `namco54.cpp`, `namcoio.cpp`,
+    `starfield_05xx.cpp` (`BSD-3-Clause`)
+- Shared discrete analog audio circuit models (Space Invaders, Galaxian,
+  Galaga, Donkey Kong):
+  - `src/devices/sound/discrete.h`, `disc_cls.h`, `disc_wav.h`, `disc_wav.hxx`,
+    `disc_flt.hxx`, `disc_mth.hxx`, `disc_dev.hxx`, `disc_sys.hxx`
     (`BSD-3-Clause`)
+  - `src/devices/machine/rescap.h` (`BSD-3-Clause`)
 
 ### Classic mixed-CPU boards (`crates/cab-drivers/src/classic/`)
 

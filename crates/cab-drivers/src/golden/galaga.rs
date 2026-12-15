@@ -341,15 +341,144 @@ impl Stateful for Namco51xxHle {
     }
 }
 
-/// High-level emulation of the Namco 54xx 3-channel noise/explosion sound MCU.
+/// Galaga 54xx analog constants ported from audited BSD-3-Clause MAME
+/// `src/mame/namco/galaga_a.cpp` and `src/devices/sound/disc_flt.hxx`.
+const GALAGA_54XX_SAMPLE_RATE: f64 = DEFAULT_SAMPLE_RATE as f64;
+const GALAGA_54XX_VREF: f64 = 5.0 * (2_200.0 / (3_300.0 + 2_200.0)); // 2.0 V
+const GALAGA_54XX_VP: f64 = 5.0 - 1.5; // OP_AMP_VP_RAIL_OFFSET = 1.5 V
+const GALAGA_54XX_VN: f64 = 0.0;
+const GALAGA_54XX_DAC_VDATA: f64 = 4.0;
+const GALAGA_54XX_DAC_RES: [f64; 4] = [47_000.0, 22_000.0, 10_000.0, 4_700.0];
+const GALAGA_54XX_DAC_R: f64 =
+    1.0 / (1.0 / 47_000.0 + 1.0 / 22_000.0 + 1.0 / 10_000.0 + 1.0 / 4_700.0);
+
+/// 2nd-order Multiple-Feedback Bandpass Op-Amp Filter (`DISC_OP_AMP_FILTER_IS_BAND_PASS_1M`).
+#[derive(Clone, Debug)]
+struct GalagaBandpassFilter {
+    r1: f64,
+    r_total: f64,
+    a1: f64,
+    a2: f64,
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl GalagaBandpassFilter {
+    fn new(r1_ext: f64, r3: f64, rf: f64, c1: f64, c2: f64) -> Self {
+        let r1 = GALAGA_54XX_DAC_R + r1_ext;
+        let r_total = 1.0 / (1.0 / r1 + 1.0 / r3);
+        let fc = 1.0 / (2.0 * std::f64::consts::PI * (r_total * rf * c1 * c2).sqrt());
+        let d = (c1 + c2) / ((rf / r_total) * c1 * c2).sqrt();
+        let gain = -(rf / r_total) * (c2 / (c1 + c2));
+
+        let two_over_t = 2.0 * GALAGA_54XX_SAMPLE_RATE;
+        let two_over_t2 = two_over_t * two_over_t;
+        let wc = two_over_t * (std::f64::consts::PI * fc / GALAGA_54XX_SAMPLE_RATE).tan();
+        let wc2 = wc * wc;
+        let den = two_over_t2 + d * wc * two_over_t + wc2;
+
+        let a1 = 2.0 * (-two_over_t2 + wc2) / den;
+        let a2 = (two_over_t2 - d * wc * two_over_t + wc2) / den;
+        let b0_raw = d * wc * two_over_t / den;
+        let b0 = b0_raw * gain;
+        let b1 = 0.0;
+        let b2 = -b0;
+
+        // Idle Millman input when 4-bit DAC outputs 0 V: pre-settled so bandpass
+        // has zero startup transient and exact 0 AC output in attract mode.
+        let v_idle = ((0.0 - GALAGA_54XX_VREF) / r1) * r_total;
+        Self { r1, r_total, a1, a2, b0, b1, b2, x1: v_idle, x2: v_idle, y1: 0.0, y2: 0.0 }
+    }
+
+    fn reset(&mut self) {
+        let v_idle = ((0.0 - GALAGA_54XX_VREF) / self.r1) * self.r_total;
+        self.x1 = v_idle;
+        self.x2 = v_idle;
+        self.y1 = 0.0;
+        self.y2 = 0.0;
+    }
+
+    #[inline]
+    fn step(&mut self, v_dac: f64) -> f64 {
+        let v = ((v_dac - GALAGA_54XX_VREF) / self.r1) * self.r_total;
+        let mut v_out = -self.a1 * self.y1 - self.a2 * self.y2
+            + self.b0 * v
+            + self.b1 * self.x1
+            + self.b2 * self.x2
+            + GALAGA_54XX_VREF;
+        self.x2 = self.x1;
+        self.x1 = v;
+        self.y2 = self.y1;
+        v_out = v_out.clamp(GALAGA_54XX_VN, GALAGA_54XX_VP);
+        self.y1 = v_out - GALAGA_54XX_VREF;
+        v_out
+    }
+
+    #[inline]
+    fn is_settled(&self) -> bool {
+        let v_idle = ((0.0 - GALAGA_54XX_VREF) / self.r1) * self.r_total;
+        (self.x1 - v_idle).abs() < 1e-12
+            && (self.x2 - v_idle).abs() < 1e-12
+            && self.y1.abs() < 1e-12
+            && self.y2.abs() < 1e-12
+    }
+}
+
+impl Stateful for GalagaBandpassFilter {
+    fn state(&mut self, io: &mut StateIo) {
+        self.x1.state(io);
+        self.x2.state(io);
+        self.y1.state(io);
+        self.y2.state(io);
+    }
+}
+
+/// Evaluates the 4-bit R1 ladder DAC (`47k`, `22k`, `10k`, `4.7k` at `4.0 V`).
+#[inline]
+fn galaga_dac_r1(nibble: u8) -> f64 {
+    let mut g_active = 0.0;
+    for (bit, &r) in GALAGA_54XX_DAC_RES.iter().enumerate() {
+        if ((nibble >> bit) & 1) != 0 {
+            g_active += 1.0 / r;
+        }
+    }
+    GALAGA_54XX_DAC_VDATA * GALAGA_54XX_DAC_R * g_active
+}
+
+/// High-level emulation of the Namco 54xx 3-channel noise/explosion sound MCU
+/// coupled to Galaga's exact 3-channel R1 DAC, 2nd-order MFB bandpass op-amp
+/// filters (`167.4 Hz`, `450.5 Hz`, `2521.4 Hz`), and op-amp summing mixer.
 #[derive(Clone, Debug)]
 pub struct Namco54xxHle {
+    /// Active multi-byte parameter command (`0` = none, `3` = Type A, `4` = Type B, `6` = Type C).
+    param_cmd: u8,
+    param_idx: u8,
     args_left: u8,
+    /// Latched command parameters (`3x` -> 4 bytes, `4x` -> 4 bytes, `6x` -> 5 bytes).
+    params_a: [u8; 4],
+    params_b: [u8; 4],
+    params_c: [u8; 5],
+    /// Remaining sample countdown per channel (`0` = Type A / OUT0, `1` = Type B / OUT1, `2` = Type C / OUT2).
     ch_timer: [u32; 3],
     ch_dur: [u32; 3],
     ch_vol: [u8; 3],
+    /// Per-channel LFSR clock accumulators so each channel steps its noise DAC at its configured rate.
+    ch_phase: [u32; 3],
+    ch_step: [u32; 3],
+    ch_dac: [u8; 3],
     lfsr: u32,
-    lp_state: [i32; 3],
+    /// Three PCB bandpass filters:
+    /// - `filters[0]`: OUT0 (Type A) -> `GALAGA_CHANL3_SND` (`167.4 Hz`, `R37 = 10k`, deep explosion)
+    /// - `filters[1]`: OUT1 (Type B) -> `GALAGA_CHANL2_SND` (`450.5 Hz`, `R36 = 33k`, mid explosion)
+    /// - `filters[2]`: OUT2 (Type C) -> `GALAGA_CHANL1_SND` (`2521.4 Hz`, `R21 = 33k`, high hit/noise)
+    filters: [GalagaBandpassFilter; 3],
+    /// Output coupling capacitor (`C_amp = 0.1 uF` into `100k` load, `tau = 10 ms`).
+    v_cap_amp: f64,
 }
 
 impl Default for Namco54xxHle {
@@ -359,96 +488,242 @@ impl Default for Namco54xxHle {
 }
 
 impl Namco54xxHle {
-    /// Creates a freshly reset Namco 54xx HLE synthesizer.
+    /// Creates a freshly reset Namco 54xx HLE synthesizer with exact Galaga PCB filters.
     #[must_use]
     pub fn new() -> Self {
         Self {
+            param_cmd: 0,
+            param_idx: 0,
             args_left: 0,
+            params_a: [0x10, 0x0F, 0x20, 0x08],
+            params_b: [0x0C, 0x0F, 0x18, 0x0C],
+            params_c: [0x06, 0x0F, 0x10, 0x08, 0x04],
             ch_timer: [0; 3],
-            ch_dur: [DEFAULT_SAMPLE_RATE / 3, DEFAULT_SAMPLE_RATE / 2, DEFAULT_SAMPLE_RATE / 4],
-            ch_vol: [12, 14, 10],
+            ch_dur: [
+                DEFAULT_SAMPLE_RATE / 2,
+                (DEFAULT_SAMPLE_RATE * 2) / 3,
+                DEFAULT_SAMPLE_RATE / 4,
+            ],
+            ch_vol: [15, 15, 12],
+            ch_phase: [0; 3],
+            // Default LFSR step rates in 16.16 fixed point (steps per 44.1 kHz sample).
+            // Type A ~4 kHz, Type B ~6 kHz, Type C ~12 kHz for crisp energy across each filter band.
+            ch_step: [6_000, 9_000, 18_000],
+            ch_dac: [0; 3],
             lfsr: 0x1_FFFF,
-            lp_state: [0; 3],
+            filters: [
+                // OUT0 -> GALAGA_CHANL3_SND: r1 = R_dac + 150k, r3 = 22k, rF = 470k, c1 = c2 = 0.01uF
+                GalagaBandpassFilter::new(150_000.0, 22_000.0, 470_000.0, 0.01e-6, 0.01e-6),
+                // OUT1 -> GALAGA_CHANL2_SND: r1 = R_dac + 47k, r3 = 10k, rF = 150k, c1 = c2 = 0.01uF
+                GalagaBandpassFilter::new(47_000.0, 10_000.0, 150_000.0, 0.01e-6, 0.01e-6),
+                // OUT2 -> GALAGA_CHANL1_SND: r1 = R_dac + 100k, r3 = 22k, rF = 220k, c1 = c2 = 0.001uF
+                GalagaBandpassFilter::new(100_000.0, 22_000.0, 220_000.0, 0.001e-6, 0.001e-6),
+            ],
+            v_cap_amp: 0.0,
         }
     }
 
-    /// Resets the 54xx sound state.
+    /// Resets the 54xx sound state and analog filter capacitors.
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    fn apply_type_a_params(&mut self) {
+        // Use latched 4-byte command 0x3x parameters to shape rate and decay within valid bounds.
+        let p0 = u32::from(self.params_a[0].max(1));
+        let p2 = u32::from(self.params_a[2].max(1));
+        self.ch_step[0] = (48_000 / p0.clamp(2, 24)).clamp(2_000, 24_000);
+        self.ch_dur[0] = ((DEFAULT_SAMPLE_RATE / 4) + p2 * 420)
+            .clamp(DEFAULT_SAMPLE_RATE / 5, DEFAULT_SAMPLE_RATE);
+    }
+
+    fn apply_type_b_params(&mut self) {
+        let p0 = u32::from(self.params_b[0].max(1));
+        let p2 = u32::from(self.params_b[2].max(1));
+        self.ch_step[1] = (64_000 / p0.clamp(2, 24)).clamp(3_000, 32_000);
+        self.ch_dur[1] = ((DEFAULT_SAMPLE_RATE / 3) + p2 * 520)
+            .clamp(DEFAULT_SAMPLE_RATE / 4, (DEFAULT_SAMPLE_RATE * 5) / 4);
+    }
+
+    fn apply_type_c_params(&mut self) {
+        let p0 = u32::from(self.params_c[0].max(1));
+        let p2 = u32::from(self.params_c[2].max(1));
+        self.ch_step[2] = (96_000 / p0.clamp(1, 20)).clamp(6_000, 48_000);
+        self.ch_dur[2] = ((DEFAULT_SAMPLE_RATE / 8) + p2 * 260)
+            .clamp(DEFAULT_SAMPLE_RATE / 10, (DEFAULT_SAMPLE_RATE * 3) / 4);
     }
 
     /// Processes a command or parameter byte written through Namco 06xx.
     pub fn write(&mut self, data: u8) {
         if self.args_left > 0 {
+            let idx = usize::from(self.param_idx);
+            match self.param_cmd {
+                0x3 if idx < self.params_a.len() => self.params_a[idx] = data,
+                0x4 if idx < self.params_b.len() => self.params_b[idx] = data,
+                0x6 if idx < self.params_c.len() => self.params_c[idx] = data,
+                _ => {}
+            }
+            self.param_idx = self.param_idx.saturating_add(1);
             self.args_left -= 1;
+            if self.args_left == 0 {
+                match self.param_cmd {
+                    0x3 => self.apply_type_a_params(),
+                    0x4 => self.apply_type_b_params(),
+                    0x6 => self.apply_type_c_params(),
+                    _ => {}
+                }
+                self.param_cmd = 0;
+                self.param_idx = 0;
+            }
             return;
         }
         match data >> 4 {
             0x1 => {
-                // Trigger sound type A (ship / enemy explosion)
-                self.ch_dur[0] = DEFAULT_SAMPLE_RATE / 3;
+                // Trigger sound type A (OUT0 -> 167.4 Hz deep explosion)
+                let vol_hint = data & 0x0F;
+                self.ch_vol[0] = if vol_hint == 0 { 15 } else { vol_hint.max(6) };
                 self.ch_timer[0] = self.ch_dur[0];
             }
             0x2 => {
-                // Trigger sound type B (deep explosion)
-                self.ch_dur[1] = (DEFAULT_SAMPLE_RATE * 2) / 3;
+                // Trigger sound type B (OUT1 -> 450.5 Hz mid explosion)
+                let vol_hint = data & 0x0F;
+                self.ch_vol[1] = if vol_hint == 0 { 15 } else { vol_hint.max(6) };
                 self.ch_timer[1] = self.ch_dur[1];
             }
-            0x3 | 0x4 => {
+            0x3 => {
+                self.param_cmd = 0x3;
+                self.param_idx = 0;
+                self.args_left = 4;
+            }
+            0x4 => {
+                self.param_cmd = 0x4;
+                self.param_idx = 0;
                 self.args_left = 4;
             }
             0x5 => {
-                // Trigger sound type C (secondary noise burst)
-                self.ch_dur[2] = DEFAULT_SAMPLE_RATE / 4;
+                // Trigger sound type C (OUT2 -> 2521.4 Hz high noise/hit burst)
+                if self.ch_vol[2] == 0 {
+                    self.ch_vol[2] = 12;
+                }
                 self.ch_timer[2] = self.ch_dur[2];
             }
             0x6 => {
+                self.param_cmd = 0x6;
+                self.param_idx = 0;
                 self.args_left = 5;
             }
             0x7 => {
                 self.ch_vol[2] = data & 0x0F;
+                if self.ch_vol[2] == 0 {
+                    self.ch_timer[2] = 0;
+                }
             }
             _ => {}
         }
     }
 
+    #[inline]
+    fn clock_lfsr(&mut self) -> u8 {
+        let fb = ((self.lfsr ^ (self.lfsr >> 3)) & 1) << 16;
+        self.lfsr = (self.lfsr >> 1) | fb;
+        if self.lfsr == 0 {
+            self.lfsr = 1;
+        }
+        (self.lfsr & 1) as u8
+    }
+
     /// Adds synthesized 54xx explosion/noise samples into `dst`.
     pub fn mix_mono(&mut self, dst: &mut [i16]) {
-        for slot in dst.iter_mut() {
-            let fb = ((self.lfsr ^ (self.lfsr >> 3)) & 1) << 16;
-            self.lfsr = (self.lfsr >> 1) | fb;
-            if self.lfsr == 0 {
-                self.lfsr = 1;
-            }
-            let raw = if (self.lfsr & 1) != 0 { 4096 } else { -4096 };
-            // Three different filter slopes matching the 3 discrete RC channels on Galaga's PCB
-            self.lp_state[0] = (self.lp_state[0] * 3 + raw) >> 2;
-            self.lp_state[1] = (self.lp_state[1] * 11 + raw) >> 4;
-            self.lp_state[2] = (self.lp_state[2] * 7 + raw) >> 3;
+        // Fast path: when all 3 channels are idle and analog filters + coupling cap
+        // are completely settled, produce exact zero with zero attract-mode noise.
+        if self.ch_timer == [0, 0, 0]
+            && self.v_cap_amp.abs() < 1e-12
+            && self.filters.iter().all(GalagaBandpassFilter::is_settled)
+        {
+            return;
+        }
 
-            let mut acc = i32::from(*slot);
+        // `cAmp = 0.1 uF` into `100k` load (`dst_mixer` in MAME `disc_mth.hxx`).
+        let exp_c_amp = 1.0 - (-1.0 / (100_000.0 * 0.1e-6 * GALAGA_54XX_SAMPLE_RATE)).exp();
+        // MAME `galaga_final_mixer`: gain = 40800, routed at 0.90 to speaker (`galaga.cpp`).
+        let out_gain = 40_800.0 * 0.90;
+
+        for slot in dst.iter_mut() {
             for ch in 0..3 {
                 if self.ch_timer[ch] > 0 {
-                    let dur = self.ch_dur[ch].max(1);
-                    let env = ((self.ch_timer[ch] * 256) / dur).min(256) as i32;
-                    let vol = i32::from(self.ch_vol[ch]);
-                    acc += (self.lp_state[ch] * env * vol) >> 12;
+                    self.ch_phase[ch] = self.ch_phase[ch].wrapping_add(self.ch_step[ch]);
+                    if self.ch_phase[ch] >= 65_536 {
+                        self.ch_phase[ch] &= 0xFFFF;
+                        let bit = self.clock_lfsr();
+                        let dur = self.ch_dur[ch].max(1) as f64;
+                        let rem = self.ch_timer[ch] as f64 / dur;
+                        // Smooth exponential-like amplitude decay across the 4-bit DAC (`0..=15`)
+                        let env = rem * rem;
+                        let level =
+                            ((f64::from(self.ch_vol[ch]) * env).round() as i32).clamp(0, 15) as u8;
+                        self.ch_dac[ch] = if bit != 0 { level } else { 0 };
+                    }
                     self.ch_timer[ch] -= 1;
+                    if self.ch_timer[ch] == 0 {
+                        self.ch_dac[ch] = 0;
+                    }
+                } else {
+                    self.ch_dac[ch] = 0;
                 }
             }
-            *slot = acc.clamp(-32_768, 32_767) as i16;
+
+            // Drive the three exact 4-bit R1 ladder DACs into the three MFB bandpass filters:
+            // filters[0] = GALAGA_CHANL3_SND (OUT0, R37 = 10k)
+            // filters[1] = GALAGA_CHANL2_SND (OUT1, R36 = 33k)
+            // filters[2] = GALAGA_CHANL1_SND (OUT2, R21 = 33k)
+            let v_ch3 = self.filters[0].step(galaga_dac_r1(self.ch_dac[0]));
+            let v_ch2 = self.filters[1].step(galaga_dac_r1(self.ch_dac[1]));
+            let v_ch1 = self.filters[2].step(galaga_dac_r1(self.ch_dac[2]));
+
+            // `galaga_final_mixer`: DISC_MIXER_IS_OP_AMP (`r = {33k, 33k, 10k}`, `rF = 3.3k`)
+            let i_sum = (GALAGA_54XX_VREF - v_ch1) / 33_000.0
+                + (GALAGA_54XX_VREF - v_ch2) / 33_000.0
+                + (GALAGA_54XX_VREF - v_ch3) / 10_000.0;
+            let mut v = i_sum * 3_300.0;
+            self.v_cap_amp += (v - self.v_cap_amp) * exp_c_amp;
+            v -= self.v_cap_amp;
+
+            let sample = (v * out_gain).round().clamp(-32_768.0, 32_767.0) as i32;
+            let mixed = (i32::from(*slot) + sample).clamp(-32_768, 32_767) as i16;
+            *slot = mixed;
+        }
+
+        if self.ch_timer == [0, 0, 0]
+            && self.v_cap_amp.abs() < 1e-12
+            && self.filters.iter().all(GalagaBandpassFilter::is_settled)
+        {
+            self.v_cap_amp = 0.0;
+            for f in &mut self.filters {
+                f.reset();
+            }
         }
     }
 }
 
 impl Stateful for Namco54xxHle {
     fn state(&mut self, io: &mut StateIo) {
+        self.param_cmd.state(io);
+        self.param_idx.state(io);
         self.args_left.state(io);
+        self.params_a.state(io);
+        self.params_b.state(io);
+        self.params_c.state(io);
         self.ch_timer.state(io);
         self.ch_dur.state(io);
         self.ch_vol.state(io);
+        self.ch_phase.state(io);
+        self.ch_step.state(io);
+        self.ch_dac.state(io);
         self.lfsr.state(io);
-        self.lp_state.state(io);
+        self.filters[0].state(io);
+        self.filters[1].state(io);
+        self.filters[2].state(io);
+        self.v_cap_amp.state(io);
     }
 }
 
@@ -1181,5 +1456,53 @@ impl ArcadeDriver for GalagaDriver {
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
         Some(&mut self.shared.ram1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn namco_54xx_bandpass_filters_are_silent_at_idle_and_active_per_channel() {
+        let mut n54 = Namco54xxHle::new();
+        let mut idle = [0i16; 1024];
+        n54.mix_mono(&mut idle);
+        assert!(idle.iter().all(|&s| s == 0), "idle 54xx must produce exact silence");
+
+        for (cmd, label) in
+            [(0x10u8, "type A (167 Hz)"), (0x20, "type B (450 Hz)"), (0x50, "type C (2521 Hz)")]
+        {
+            let mut ch = Namco54xxHle::new();
+            ch.write(cmd);
+            let mut buf = [0i16; 4096];
+            ch.mix_mono(&mut buf);
+            let peak = buf.iter().map(|&s| s.unsigned_abs()).max().unwrap_or(0);
+            assert!(peak > 500, "54xx {label} expected audible bandpass output, got peak {peak}");
+        }
+
+        // Verify deterministic savestate roundtrip mid-explosion
+        let mut a = Namco54xxHle::new();
+        a.write(0x30);
+        for b in [0x08, 0x0F, 0x18, 0x08] {
+            a.write(b);
+        }
+        a.write(0x10);
+        let mut warmup = [0i16; 512];
+        a.mix_mono(&mut warmup);
+
+        let mut writer = StateIo::save();
+        a.state(&mut writer);
+        let snap = writer.into_bytes();
+
+        let mut b = Namco54xxHle::new();
+        let mut reader = StateIo::load(snap);
+        b.state(&mut reader);
+
+        let mut out_a = [0i16; 1024];
+        let mut out_b = [0i16; 1024];
+        a.mix_mono(&mut out_a);
+        b.mix_mono(&mut out_b);
+        assert_eq!(out_a, out_b, "54xx savestate reload must reproduce bit-exact samples");
     }
 }
