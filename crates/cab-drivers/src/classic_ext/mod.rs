@@ -7,6 +7,7 @@
 pub mod bally;
 pub mod nintendo_ext;
 pub mod nintendo_ext_roms;
+pub mod phoenix_audio;
 pub mod phoenix_cclimber;
 pub mod phoenix_cclimber_roms;
 pub mod sega_classic;

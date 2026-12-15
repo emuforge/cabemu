@@ -16,6 +16,7 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use super::phoenix_audio::{PhoenixSound, PleiadsAudioVariant, PleiadsSound};
 use super::phoenix_cclimber_roms::{
     CcDecrypt, PhxCcVariant, cc_decrypt_for, rom_chunk_map, variant_for,
 };
@@ -66,309 +67,96 @@ fn bitswap8(v: u8, b7: u8, b6: u8, b5: u8, b4: u8, b3: u8, b2: u8, b1: u8, b0: u
 }
 
 // ============================================================================
-// Audited MM6221AA / TMS3615 Melody & Organ Synthesizer (MAME `tms36xx.cpp`)
+// Driver 1: Phoenix / Pleiads / Survival (`phoenix/phoenix.cpp`)
 // ============================================================================
 
-/// Semi-tone frequency ratios relative to A (`FSCALE = 1024`, `tms36xx.cpp`).
-const NOTE_FREQS_HZ: [f64; 16] = [
-    0.0, 261.63, 277.18, 293.66, 311.13, 329.63, 349.23, 369.99, 392.00, 415.30, 440.00, 466.16,
-    493.88, 523.25, 554.37, 587.33,
-];
-
-/// Phoenix MM6221AA melody 2 (Beethoven Fur Elise motif, opening notes in Hz).
-const FUR_ELISE_NOTES: &[f64] = &[
-    659.25, 622.25, 659.25, 622.25, 659.25, 493.88, 587.33, 523.25, 440.00, 261.63, 329.63, 440.00,
-    493.88, 329.63, 415.30, 493.88, 523.25, 329.63, 659.25, 622.25, 659.25, 622.25, 659.25, 493.88,
-    587.33, 523.25, 440.00, 0.0, 329.63, 440.00, 493.88, 329.63,
-];
-
-/// Phoenix MM6221AA melody 3 (Romance de Amor motif, opening notes in Hz).
-const ROMANCE_NOTES: &[f64] = &[
-    329.63, 329.63, 329.63, 329.63, 293.66, 261.63, 261.63, 246.94, 220.00, 220.00, 261.63, 329.63,
-    440.00, 440.00, 440.00, 392.00, 349.23, 329.63, 329.63, 349.23, 392.00, 349.23, 329.63, 293.66,
-];
-
-/// MM6221AA / TMS3615 multi-harmonic sound generator (`devices/sound/tms36xx.cpp`).
-#[derive(Clone, Debug, Default)]
-struct Tms36xxSynth {
-    is_mm6221: bool,
-    tune_num: u8,
-    tune_ofs: usize,
-    tune_timer: f64,
-    voice_freq: [f64; 4],
-    voice_phase: [f64; 4],
-    voice_env: [f64; 4],
-    decay_tau: f64,
+/// Computes the 4 normalized RGB channel output levels for the Phoenix / Pleiads / Survival
+/// open-collector resistor network (`phoenix_v.cpp`: pullup 100 ohm, pulldown 270 ohm,
+/// PROM 0 low bit `r_low` ohm, PROM 1 high bit 1 ohm, normalized to `0..=255`).
+fn phoenix_res_net_levels(r_low: f64) -> [u8; 4] {
+    let mut raw = [0u8; 4];
+    for (inputs, slot) in raw.iter_mut().enumerate() {
+        let mut r_total = 1.0 / 100.0 + 1.0 / 270.0;
+        let mut v = 5.0 / 100.0;
+        if (inputs & 1) == 0 {
+            r_total += 1.0 / r_low;
+            v += 0.05 / r_low;
+        }
+        if (inputs & 2) == 0 {
+            r_total += 1.0;
+            v += 0.05;
+        }
+        let v_out = v / r_total;
+        *slot = (v_out * 255.0 / 5.0 + 0.4) as u8;
+    }
+    let min_v = raw.iter().copied().min().unwrap_or(0);
+    let max_v = raw.iter().copied().max().unwrap_or(255);
+    let span = f64::from(max_v.saturating_sub(min_v)).max(1.0);
+    let mut norm = [0u8; 4];
+    for i in 0..4 {
+        norm[i] = ((f64::from(raw[i] - min_v) * 255.0) / span).round().clamp(0.0, 255.0) as u8;
+    }
+    norm
 }
 
-impl Tms36xxSynth {
-    fn new(is_mm6221: bool, decay_tau: f64) -> Self {
-        Self { is_mm6221, decay_tau: decay_tau.max(0.05), ..Self::default() }
-    }
-
-    fn mm6221_tune_w(&mut self, tune: u8) {
-        let t = tune & 3;
-        if t == self.tune_num {
-            return;
-        }
-        self.tune_num = t;
-        self.tune_ofs = 0;
-        self.tune_timer = 0.0;
-        if t == 0 {
-            self.voice_env = [0.0; 4];
-        }
-    }
-
-    fn tms3615_note_w(&mut self, octave_pitch: usize, note: u8) {
-        let n = usize::from(note & 0x0F);
-        let slot = octave_pitch.min(3);
-        if n == 0 {
-            self.voice_freq[slot] = 0.0;
-        } else {
-            let mult = match slot {
-                0 => 0.5,
-                1 => 1.0,
-                _ => 2.0,
-            };
-            self.voice_freq[slot] = NOTE_FREQS_HZ[n] * mult;
-            self.voice_env[slot] = 1.0;
-        }
-    }
-
-    fn step_sample(&mut self) -> f64 {
-        if self.is_mm6221 && self.tune_num != 0 {
-            self.tune_timer -= AUDIO_DT;
-            if self.tune_timer <= 0.0 {
-                self.tune_timer = 0.19;
-                let note_hz = match self.tune_num {
-                    1 => {
-                        if (self.tune_ofs & 1) == 0 {
-                            523.25
-                        } else {
-                            783.99
-                        }
-                    }
-                    2 => FUR_ELISE_NOTES[self.tune_ofs % FUR_ELISE_NOTES.len()],
-                    _ => ROMANCE_NOTES[self.tune_ofs % ROMANCE_NOTES.len()],
-                };
-                self.tune_ofs = self.tune_ofs.wrapping_add(1);
-                if note_hz > 0.0 {
-                    self.voice_freq[0] = note_hz;
-                    self.voice_freq[1] = note_hz * 0.5;
-                    self.voice_env[0] = 1.0;
-                    self.voice_env[1] = 0.55;
-                }
-            }
-        }
-
-        let decay = (-AUDIO_DT / self.decay_tau).exp();
-        let mut out = 0.0f64;
-        for i in 0..4 {
-            if self.voice_env[i] > 0.001 && self.voice_freq[i] > 1.0 {
-                self.voice_phase[i] = (self.voice_phase[i] + self.voice_freq[i] * AUDIO_DT) % 1.0;
-                let sq = if self.voice_phase[i] < 0.5 { 1.0 } else { -1.0 };
-                out += sq * self.voice_env[i];
-                self.voice_env[i] *= decay;
-            }
-        }
-        out * 0.28
-    }
-}
-
-impl Stateful for Tms36xxSynth {
-    fn state(&mut self, io: &mut StateIo) {
-        self.is_mm6221.state(io);
-        self.tune_num.state(io);
-        let mut ofs = self.tune_ofs as u32;
-        ofs.state(io);
-        if io.loading() {
-            self.tune_ofs = ofs as usize;
-        }
-        self.tune_timer.state(io);
-        self.voice_freq.state(io);
-        self.voice_phase.state(io);
-        self.voice_env.state(io);
-        self.decay_tau.state(io);
-    }
-}
-
-/// Phoenix / Pleiads / Naughty Boy 18-bit polynomial noise & dual-oscillator discrete audio
-/// (ported from audited MAME `phoenix_a.cpp` and `pleiads.cpp`).
 #[derive(Clone, Debug)]
-struct PhoenixDiscreteAudio {
-    latch_a: u8,
-    latch_b: u8,
-    latch_c: u8,
-    // C24 / C25 RC capacitor levels (0.0..=1.0)
-    c24_level: f64,
-    c25_level: f64,
-    // 18-bit polynomial shift register (CD4006 EXNOR taps 16 & 17)
-    poly_reg: u32,
-    poly_phase: f64,
-    poly_bit: bool,
-    lp_phase: f64,
-    lp_bit: bool,
-    // Effect 1 & Effect 2 555 oscillators
-    eff1_phase: f64,
-    eff1_sweep: f64,
-    eff2_phase: f64,
-    eff2_sweep: f64,
-    tms: Tms36xxSynth,
+enum PhoenixAudioBackend {
+    Phoenix(Box<PhoenixSound>),
+    Pleiads(Box<PleiadsSound>),
+    Survival,
 }
 
-impl PhoenixDiscreteAudio {
-    fn new(is_mm6221: bool, decay_tau: f64) -> Self {
-        Self {
-            latch_a: 0,
-            latch_b: 0,
-            latch_c: 0,
-            c24_level: 0.0,
-            c25_level: 0.0,
-            poly_reg: 0,
-            poly_phase: 0.0,
-            poly_bit: false,
-            lp_phase: 0.0,
-            lp_bit: false,
-            eff1_phase: 0.0,
-            eff1_sweep: 0.0,
-            eff2_phase: 0.0,
-            eff2_sweep: 0.0,
-            tms: Tms36xxSynth::new(is_mm6221, decay_tau),
+impl PhoenixAudioBackend {
+    fn for_variant(variant: PhxCcVariant) -> Self {
+        match variant {
+            PhxCcVariant::Pleiads => {
+                Self::Pleiads(Box::new(PleiadsSound::new(PleiadsAudioVariant::Pleiads)))
+            }
+            PhxCcVariant::Survival => Self::Survival,
+            _ => Self::Phoenix(Box::default()),
         }
     }
 
     fn control_a_w(&mut self, data: u8) {
-        self.latch_a = data;
+        match self {
+            Self::Phoenix(s) => s.control_a_w(data),
+            Self::Pleiads(s) => s.control_a_w(data),
+            Self::Survival => {}
+        }
     }
 
     fn control_b_w(&mut self, data: u8) {
-        self.latch_b = data;
-        if self.tms.is_mm6221 {
-            self.tms.mm6221_tune_w(data >> 6);
-        } else {
-            let note = data & 0x0F;
-            let mut pitch = usize::from((data >> 6) & 3);
-            if pitch == 3 {
-                pitch = 2;
-            }
-            self.tms.tms3615_note_w(pitch, note);
+        match self {
+            Self::Phoenix(s) => s.control_b_w(data),
+            Self::Pleiads(s) => s.control_b_w(data),
+            Self::Survival => {}
         }
     }
 
     fn control_c_w(&mut self, data: u8) {
-        self.latch_c = data;
+        if let Self::Pleiads(s) = self {
+            s.control_c_w(data);
+        }
     }
 
-    fn step_sample(&mut self) -> i16 {
-        // C24 RC charge/discharge (6.8uF, R51+R49=1.33k charge, R52=20k discharge).
-        if (self.latch_a & 0x40) != 0 {
-            self.c24_level *= (-AUDIO_DT / (20_000.0 * 6.8e-6)).exp();
-        } else {
-            self.c24_level +=
-                (1.0 - self.c24_level) * (1.0 - (-AUDIO_DT / (1330.0 * 6.8e-6)).exp());
+    fn tms_sample_rate(&self) -> u32 {
+        match self {
+            Self::Phoenix(s) => s.tms_sample_rate(),
+            Self::Pleiads(s) => s.tms_sample_rate(),
+            Self::Survival => 0,
         }
-        // C25 explosion RC charge/discharge (47uF, R50=470 charge, R53=10k discharge).
-        if (self.latch_a & 0x80) != 0 {
-            self.c25_level +=
-                (1.0 - self.c25_level) * (1.0 - (-AUDIO_DT / (470.0 * 47.0e-6)).exp());
-        } else {
-            self.c25_level *= (-AUDIO_DT / (10_000.0 * 47.0e-6)).exp();
-        }
-
-        // Advance 18-bit CD4006 EXNOR shift register at C24-modulated frequency (1000..16000 Hz).
-        let noise_hz = 800.0 + 14_000.0 * self.c24_level;
-        self.poly_phase += noise_hz * AUDIO_DT;
-        while self.poly_phase >= 1.0 {
-            self.poly_phase -= 1.0;
-            let b16 = (self.poly_reg >> 16) & 1;
-            let b17 = (self.poly_reg >> 17) & 1;
-            let fb = u32::from(b16 == b17);
-            self.poly_reg = ((self.poly_reg << 1) | fb) & 0x3_FFFF;
-            self.poly_bit = (self.poly_reg & 1) != 0;
-        }
-        self.lp_phase += 400.0 * AUDIO_DT;
-        if self.lp_phase >= 1.0 {
-            self.lp_phase -= 1.0;
-            self.lp_bit = self.poly_bit;
-        }
-
-        let mut noise_out = 0.0;
-        if !self.poly_bit {
-            noise_out += self.c24_level * 0.25;
-        }
-        if !self.lp_bit {
-            noise_out += self.c25_level * 0.35;
-        }
-        noise_out -= (self.c24_level * 0.125) + (self.c25_level * 0.175);
-
-        // Effect 1 (control_b bits 0..3 = divider, bit 4 = freq mod, bit 5 = filter).
-        let eff1_data = self.latch_b & 0x0F;
-        let eff1_out = if eff1_data != 0x0F {
-            let sweep_hz = if (self.latch_b & 0x10) != 0 { 6.5 } else { 2.2 };
-            self.eff1_sweep = (self.eff1_sweep + sweep_hz * AUDIO_DT) % 1.0;
-            let tri = if self.eff1_sweep < 0.5 {
-                self.eff1_sweep * 2.0
-            } else {
-                2.0 - self.eff1_sweep * 2.0
-            };
-            let base_hz = 12_000.0 / f64::from(16 - eff1_data);
-            let freq = base_hz * (0.55 + 0.45 * tri);
-            self.eff1_phase = (self.eff1_phase + freq * AUDIO_DT) % 1.0;
-            let sq = if self.eff1_phase < 0.5 { 1.0 } else { -1.0 };
-            sq * if (self.latch_b & 0x20) != 0 { 0.16 } else { 0.24 }
-        } else {
-            0.0
-        };
-
-        // Effect 2 (control_a bits 0..3 = divider, bits 4..5 = sweep cap select).
-        let eff2_data = self.latch_a & 0x0F;
-        let eff2_out = if eff2_data != 0x0F {
-            let cap_sel = (self.latch_a >> 4) & 3;
-            let sweep_hz = match cap_sel {
-                0 => 18.0,
-                1 => 8.0,
-                2 => 4.5,
-                _ => 2.5,
-            };
-            self.eff2_sweep = (self.eff2_sweep + sweep_hz * AUDIO_DT) % 1.0;
-            let base_hz = 10_000.0 / f64::from(16 - eff2_data);
-            let freq = base_hz * (0.5 + 0.6 * self.eff2_sweep);
-            self.eff2_phase = (self.eff2_phase + freq * AUDIO_DT) % 1.0;
-            let sq = if self.eff2_phase < 0.5 { 1.0 } else { -1.0 };
-            sq * 0.22
-        } else {
-            0.0
-        };
-
-        let tms_out = self.tms.step_sample();
-        let total = (noise_out + eff1_out + eff2_out + tms_out) * 24000.0;
-        total.clamp(-32768.0, 32767.0) as i16
     }
 }
 
-impl Stateful for PhoenixDiscreteAudio {
+impl Stateful for PhoenixAudioBackend {
     fn state(&mut self, io: &mut StateIo) {
-        self.latch_a.state(io);
-        self.latch_b.state(io);
-        self.latch_c.state(io);
-        self.c24_level.state(io);
-        self.c25_level.state(io);
-        self.poly_reg.state(io);
-        self.poly_phase.state(io);
-        self.poly_bit.state(io);
-        self.lp_phase.state(io);
-        self.lp_bit.state(io);
-        self.eff1_phase.state(io);
-        self.eff1_sweep.state(io);
-        self.eff2_phase.state(io);
-        self.eff2_sweep.state(io);
-        self.tms.state(io);
+        match self {
+            Self::Phoenix(s) => s.state(io),
+            Self::Pleiads(s) => s.state(io),
+            Self::Survival => {}
+        }
     }
 }
-
-// ============================================================================
-// Driver 1: Phoenix / Pleiads / Survival (`phoenix/phoenix.cpp`)
-// ============================================================================
 
 struct PhoenixBoard {
     desc: &'static RomSetDesc,
@@ -388,13 +176,15 @@ struct PhoenixBoard {
     ctrl_p2: u8,
     dsw0: u8,
     pleiads_prot: u8,
-    discrete: PhoenixDiscreteAudio,
+    sound: PhoenixAudioBackend,
     ay: Ym2149,
     ay_addr: u8,
     config: DriverConfig,
     fb: Framebuffer,
     mixer: AudioMixer,
     audio_buf: Vec<i16>,
+    disc_buf: Vec<i16>,
+    tms_buf: Vec<i16>,
 }
 
 impl PhoenixBoard {
@@ -405,17 +195,20 @@ impl PhoenixBoard {
         let fgtiles = load_unpacked_region(rom_set, "fgtiles", 0x1000);
         let proms = rom_set.region("proms").unwrap_or(&[]);
 
-        // Decode Phoenix / Pleiads 256-entry resistor palette PROM (`phoenix_v.cpp`).
+        // Decode Phoenix / Pleiads / Survival 256-entry resistor palette PROM (`phoenix_v.cpp`):
+        // PROM 0 (`0x000..0x100`) = low bits, PROM 1 (`0x100..0x200`) = high bits;
+        // bit 0 = RED, bit 1 = BLUE, bit 2 = GREEN.
+        let r_low = if variant == PhxCcVariant::Survival { 180.0 } else { 270.0 };
+        let levels = phoenix_res_net_levels(r_low);
         let mut palette = Palette::new(256);
         let mut raw_rgb = [[0u8; 3]; 256];
         for (i, slot) in raw_rgb.iter_mut().enumerate() {
             let p0 = proms.get(i).copied().unwrap_or(0);
             let p1 = proms.get(0x100 + i).copied().unwrap_or(0);
-            // Phoenix decode: bit 0=B, bit 1=R, bit 2=G across PROM 0 (high) & PROM 1 (low).
-            let r = (u16::from((p0 >> 1) & 1) * 170 + u16::from((p1 >> 1) & 1) * 85).min(255) as u8;
-            let g = (u16::from((p0 >> 2) & 1) * 170 + u16::from((p1 >> 2) & 1) * 85).min(255) as u8;
-            let b = (u16::from(p0 & 1) * 170 + u16::from(p1 & 1) * 85).min(255) as u8;
-            *slot = [r, g, b];
+            let r_idx = usize::from((p0 & 1) | ((p1 & 1) << 1));
+            let g_idx = usize::from(((p0 >> 2) & 1) | (((p1 >> 2) & 1) << 1));
+            let b_idx = usize::from(((p0 >> 1) & 1) | (((p1 >> 1) & 1) << 1));
+            *slot = [levels[r_idx], levels[g_idx], levels[b_idx]];
         }
         for i in 0..256usize {
             let col = if variant == PhxCcVariant::Pleiads {
@@ -427,7 +220,6 @@ impl PhoenixBoard {
             palette.set_rgb(i, r, g, b);
         }
 
-        let is_mm6221 = variant == PhxCcVariant::Phoenix;
         let mut board = Self {
             desc: rom_set.desc,
             variant,
@@ -444,15 +236,17 @@ impl PhoenixBoard {
             in0_low: 0x0F,
             ctrl_p1: 0x0F,
             ctrl_p2: 0x0F,
-            dsw0: 0x00,
+            dsw0: 0x60,
             pleiads_prot: 0,
-            discrete: PhoenixDiscreteAudio::new(is_mm6221, if is_mm6221 { 0.50 } else { 0.33 }),
+            sound: PhoenixAudioBackend::for_variant(variant),
             ay: Ym2149::ay38910(),
             ay_addr: 0,
             config: *config,
             fb: Framebuffer::new(256, 208),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_buf: Vec::with_capacity(1024),
+            disc_buf: Vec::with_capacity(1024),
+            tms_buf: Vec::with_capacity(512),
         };
         board.apply_config(config);
         board.reset();
@@ -601,20 +395,20 @@ impl I8080Bus for PhoenixBus<'_> {
                 if self.board.variant == PhxCcVariant::Pleiads {
                     self.board.palette_bank = (value >> 1) & 3;
                     self.board.pleiads_prot = value & 0xFC;
-                    self.board.discrete.control_c_w(value);
+                    self.board.sound.control_c_w(value);
                 } else {
                     self.board.palette_bank = (value >> 1) & 1;
                 }
             }
             0x5800..=0x5BFF => self.board.scroll_x = value,
-            0x6000..=0x63FF => self.board.discrete.control_a_w(value),
+            0x6000..=0x63FF => self.board.sound.control_a_w(value),
             0x6800..=0x68FF if self.board.variant == PhxCcVariant::Survival => {
                 self.board.ay_addr = value & 0x0F;
             }
             0x6900..=0x69FF if self.board.variant == PhxCcVariant::Survival => {
                 self.board.ay.write(self.board.ay_addr, value);
             }
-            0x6800..=0x6BFF => self.board.discrete.control_b_w(value),
+            0x6800..=0x6BFF => self.board.sound.control_b_w(value),
             _ => {}
         }
     }
@@ -642,7 +436,15 @@ impl ArcadeDriver for PhoenixBoard {
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
+        let tms_sr = self.sound.tms_sample_rate();
+        let tms_samples = if tms_sr > 0 {
+            ((f64::from(tms_sr) / self.desc.screen.refresh_hz).round() as usize).max(1)
+        } else {
+            0
+        };
         self.audio_buf.clear();
+        self.disc_buf.clear();
+        self.tms_buf.clear();
 
         for line in 0..260usize {
             self.in_vblank = line >= 208;
@@ -655,14 +457,34 @@ impl ArcadeDriver for PhoenixBoard {
             if render_audio {
                 let s_start = (line * out_samples) / 260;
                 let s_end = ((line + 1) * out_samples) / 260;
-                for _ in s_start..s_end {
-                    let s = if self.variant == PhxCcVariant::Survival {
-                        self.ay.clock_many(34);
-                        (self.ay.output() * 26000.0).clamp(-32768.0, 32767.0) as i16
-                    } else {
-                        self.discrete.step_sample()
-                    };
-                    self.audio_buf.push(s);
+                let t_start = (line * tms_samples) / 260;
+                let t_end = ((line + 1) * tms_samples) / 260;
+                match &mut self.sound {
+                    PhoenixAudioBackend::Phoenix(snd) => {
+                        for _ in s_start..s_end {
+                            let (noise, disc) = snd.step_analog_samples(DEFAULT_SAMPLE_RATE);
+                            self.audio_buf.push(noise);
+                            self.disc_buf.push(disc);
+                        }
+                        for _ in t_start..t_end {
+                            self.tms_buf.push(snd.step_tms_sample());
+                        }
+                    }
+                    PhoenixAudioBackend::Pleiads(snd) => {
+                        for _ in s_start..s_end {
+                            self.audio_buf.push(snd.step_custom_sample(DEFAULT_SAMPLE_RATE));
+                        }
+                        for _ in t_start..t_end {
+                            self.tms_buf.push(snd.step_tms_sample());
+                        }
+                    }
+                    PhoenixAudioBackend::Survival => {
+                        for _ in s_start..s_end {
+                            self.ay.clock_many(34);
+                            let s = (self.ay.output() * 26000.0).clamp(-32768.0, 32767.0) as i16;
+                            self.audio_buf.push(s);
+                        }
+                    }
                 }
             }
         }
@@ -672,7 +494,22 @@ impl ArcadeDriver for PhoenixBoard {
         }
         if render_audio {
             self.mixer.begin_frame(out_samples);
-            self.mixer.mix_mono(&self.audio_buf, 256);
+            match &self.sound {
+                PhoenixAudioBackend::Phoenix(_) => {
+                    // MAME `phoenix.cpp`: cust 0.4, discrete 0.6, tms 0.5
+                    self.mixer.mix_mono(&self.audio_buf, 102);
+                    self.mixer.mix_mono(&self.disc_buf, 154);
+                    self.mixer.mix_resampled_mono(&self.tms_buf, 128);
+                }
+                PhoenixAudioBackend::Pleiads(snd) => {
+                    // MAME `phoenix.cpp`: pleiads_custom 0.40, tms 0.75
+                    self.mixer.mix_mono(&self.audio_buf, snd.custom_gain_q8());
+                    self.mixer.mix_resampled_mono(&self.tms_buf, snd.tms_gain_q8());
+                }
+                PhoenixAudioBackend::Survival => {
+                    self.mixer.mix_mono(&self.audio_buf, 256);
+                }
+            }
             let _ = self.mixer.finish_frame(false);
         }
     }
@@ -685,8 +522,7 @@ impl ArcadeDriver for PhoenixBoard {
         self.scroll_x = 0;
         self.in_vblank = false;
         self.pleiads_prot = 0;
-        let is_mm6221 = self.variant == PhxCcVariant::Phoenix;
-        self.discrete = PhoenixDiscreteAudio::new(is_mm6221, if is_mm6221 { 0.50 } else { 0.33 });
+        self.sound = PhoenixAudioBackend::for_variant(self.variant);
         self.ay = Ym2149::ay38910();
         self.ay_addr = 0;
         self.mixer.reset();
@@ -699,10 +535,10 @@ impl ArcadeDriver for PhoenixBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        self.dsw0 = 0x00;
+        self.dsw0 = 0x60;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"PHNX", 1, |io, _| {
+        io.section(*b"PHNX", 2, |io, _| {
             self.cpu.state(io);
             self.vram_pg[0].state(io);
             self.vram_pg[1].state(io);
@@ -715,7 +551,7 @@ impl ArcadeDriver for PhoenixBoard {
             self.scroll_x.state(io);
             self.in_vblank.state(io);
             self.pleiads_prot.state(io);
-            self.discrete.state(io);
+            self.sound.state(io);
             self.ay.state(io);
             self.ay_addr.state(io);
             self.mixer.state(io);
@@ -751,17 +587,23 @@ struct NaughtyBoyBoard {
     prot_seed: u8,
     in0: u8,
     dsw0: u8,
-    discrete: PhoenixDiscreteAudio,
+    sound: PleiadsSound,
     config: DriverConfig,
     tmp_buf: Vec<[u8; 4]>,
     fb: Framebuffer,
     mixer: AudioMixer,
     audio_buf: Vec<i16>,
+    tms_buf: Vec<i16>,
 }
 
 impl NaughtyBoyBoard {
     fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let is_popflame = variant_for(rom_set.desc.shortname) == PhxCcVariant::PopFlame;
+        let audio_variant = if is_popflame {
+            PleiadsAudioVariant::PopFlamer
+        } else {
+            PleiadsAudioVariant::NaughtyBoy
+        };
         let main_rom = load_unpacked_region(rom_set, "maincpu", 0x4000);
         let gfx1 = load_unpacked_region(rom_set, "gfx1", 0x2000);
         let gfx2 = load_unpacked_region(rom_set, "gfx2", 0x2000);
@@ -799,12 +641,13 @@ impl NaughtyBoyBoard {
             prot_seed: 0,
             in0: 0xFF,
             dsw0: 0x15,
-            discrete: PhoenixDiscreteAudio::new(false, 0.20),
+            sound: PleiadsSound::new(audio_variant),
             config: *config,
             tmp_buf: vec![[0, 0, 0, 255]; 68 * 8 * 28 * 8],
             fb: Framebuffer::new(288, 224),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_buf: Vec::with_capacity(1024),
+            tms_buf: Vec::with_capacity(512),
         };
         board.apply_config(config);
         board.reset();
@@ -944,14 +787,14 @@ impl Z80Bus for NaughtyBoyBus<'_> {
             0x8000..=0x87FF => self.board.vram[usize::from(address - 0x8000)] = value,
             0x8800..=0x8FFF => self.board.vram2[usize::from(address - 0x8800)] = value,
             0x9000..=0x97FF => {
-                self.board.discrete.control_c_w(value);
+                self.board.sound.control_c_w(value);
                 self.board.pal_reg = (value >> 1) & 3;
                 self.board.bank_reg =
                     if self.board.is_popflame { (value >> 3) & 1 } else { (value >> 2) & 1 };
             }
             0x9800..=0x9FFF => self.board.scroll_reg = value,
-            0xA000..=0xA7FF => self.board.discrete.control_a_w(value),
-            0xA800..=0xAFFF => self.board.discrete.control_b_w(value),
+            0xA000..=0xA7FF => self.board.sound.control_a_w(value),
+            0xA800..=0xAFFF => self.board.sound.control_b_w(value),
             0xB000..=0xB7FF if self.board.is_popflame => {
                 self.board.prot_seed = value;
                 self.board.prot_count = 0;
@@ -993,7 +836,11 @@ impl ArcadeDriver for NaughtyBoyBoard {
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
+        let tms_samples = ((f64::from(self.sound.tms_sample_rate()) / self.desc.screen.refresh_hz)
+            .round() as usize)
+            .max(1);
         self.audio_buf.clear();
+        self.tms_buf.clear();
 
         for line in 0..256usize {
             self.in_vblank = line >= 224;
@@ -1007,7 +854,12 @@ impl ArcadeDriver for NaughtyBoyBoard {
                 let s_start = (line * out_samples) / 256;
                 let s_end = ((line + 1) * out_samples) / 256;
                 for _ in s_start..s_end {
-                    self.audio_buf.push(self.discrete.step_sample());
+                    self.audio_buf.push(self.sound.step_custom_sample(DEFAULT_SAMPLE_RATE));
+                }
+                let t_start = (line * tms_samples) / 256;
+                let t_end = ((line + 1) * tms_samples) / 256;
+                for _ in t_start..t_end {
+                    self.tms_buf.push(self.sound.step_tms_sample());
                 }
             }
         }
@@ -1017,7 +869,8 @@ impl ArcadeDriver for NaughtyBoyBoard {
         }
         if render_audio {
             self.mixer.begin_frame(out_samples);
-            self.mixer.mix_mono(&self.audio_buf, 256);
+            self.mixer.mix_mono(&self.audio_buf, self.sound.custom_gain_q8());
+            self.mixer.mix_resampled_mono(&self.tms_buf, self.sound.tms_gain_q8());
             let _ = self.mixer.finish_frame(false);
         }
     }
@@ -1034,7 +887,12 @@ impl ArcadeDriver for NaughtyBoyBoard {
         self.nmi_pending = false;
         self.prot_count = 0;
         self.prot_seed = 0;
-        self.discrete = PhoenixDiscreteAudio::new(false, 0.20);
+        let audio_variant = if self.is_popflame {
+            PleiadsAudioVariant::PopFlamer
+        } else {
+            PleiadsAudioVariant::NaughtyBoy
+        };
+        self.sound = PleiadsSound::new(audio_variant);
         self.mixer.reset();
     }
     fn video_frame(&self) -> VideoFrame<'_> {
@@ -1048,7 +906,7 @@ impl ArcadeDriver for NaughtyBoyBoard {
         self.dsw0 = 0x15; // 3 lives, 30k bonus, 1C/1C, easy, upright
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"NBOY", 1, |io, _| {
+        io.section(*b"NBOY", 2, |io, _| {
             self.z80.state(io);
             self.ram.state(io);
             self.vram.state(io);
@@ -1061,7 +919,7 @@ impl ArcadeDriver for NaughtyBoyBoard {
             self.nmi_pending.state(io);
             self.prot_count.state(io);
             self.prot_seed.state(io);
-            self.discrete.state(io);
+            self.sound.state(io);
             self.mixer.state(io);
         });
     }
@@ -1071,13 +929,48 @@ impl ArcadeDriver for NaughtyBoyBoard {
 }
 
 // ============================================================================
-// Driver 3: Nichibutsu Crazy Climber / Crazy Kong / River Patrol (`cclimber.cpp`)
+// Driver 3: Nichibutsu Crazy Climber / Crazy Kong / River Patrol / Swimmer (`cclimber.cpp`)
 // ============================================================================
+
+/// Exact resistor-weighted 3-bit RG channel LUT (`{1000, 470, 220}` ohm, `cclimber.cpp`).
+const CCLIMBER_RG_LUT: [u8; 8] = [0, 33, 71, 104, 151, 184, 222, 255];
+
+/// Exact resistor-weighted 2-bit B channel LUT (`{470, 220}` ohm, `cclimber.cpp`).
+const CCLIMBER_B_LUT: [u8; 4] = [0, 81, 174, 255];
+
+/// Single-pole DC blocker for unipolar AY-3-8910 audio streams.
+#[derive(Clone, Debug, Default)]
+struct CcDcBlocker {
+    prev_in: f32,
+    prev_out: f32,
+}
+
+impl CcDcBlocker {
+    #[inline]
+    fn process(&mut self, x: f32) -> f32 {
+        let y = x - self.prev_in + 0.995 * self.prev_out;
+        self.prev_in = x;
+        self.prev_out = y;
+        y
+    }
+
+    fn reset(&mut self) {
+        self.prev_in = 0.0;
+        self.prev_out = 0.0;
+    }
+}
+
+impl Stateful for CcDcBlocker {
+    fn state(&mut self, io: &mut StateIo) {
+        self.prev_in.state(io);
+        self.prev_out.state(io);
+    }
+}
 
 /// Crazy Climber TTL 4-bit voice sample ROM playback (`shared/cclimber_a.cpp`).
 #[derive(Clone, Debug, Default)]
 struct CClimberSamplePlayer {
-    address: u32,
+    address: u16,
     start_address: u8,
     loop_address: u8,
     sample_rate: u8,
@@ -1090,7 +983,7 @@ struct CClimberSamplePlayer {
 impl CClimberSamplePlayer {
     fn set_trigger(&mut self, high: bool) {
         if high && !self.trigger {
-            self.address = u32::from(self.start_address) * 64;
+            self.address = u16::from(self.start_address).wrapping_mul(64);
         }
         self.trigger = high;
     }
@@ -1100,22 +993,22 @@ impl CClimberSamplePlayer {
             return 0.0;
         }
         // Sample clock = 18.432 MHz / 12 / 2 = 768_000 Hz, divider = (256 - sample_rate).
-        let div = f64::from(256u32.saturating_sub(u32::from(self.sample_rate)).max(1));
+        let div = f64::from(256u32 - u32::from(self.sample_rate));
         let rate_hz = 768_000.0 / div;
         self.tick_accum += rate_hz * AUDIO_DT;
         while self.tick_accum >= 1.0 {
             self.tick_accum -= 1.0;
-            let byte = rom[((self.address >> 1) as usize) % rom.len()];
+            let byte = rom[(usize::from(self.address >> 1) & 0x1FFF) % rom.len()];
             self.dac_nibble = if (self.address & 1) != 0 { byte & 0x0F } else { byte >> 4 };
             if self.trigger {
                 self.address = self.address.wrapping_add(1);
             }
             if byte == 0x70 {
-                self.address = u32::from(self.loop_address) * 64;
+                self.address = u16::from(self.loop_address).wrapping_mul(64);
             }
         }
         let gain = f32::from(self.sample_volume & 0x1F) / 31.0;
-        ((f32::from(self.dac_nibble) - 8.0) / 8.0) * gain
+        ((f32::from(self.dac_nibble) - 7.5) / 7.5) * gain
     }
 }
 
@@ -1132,35 +1025,66 @@ impl Stateful for CClimberSamplePlayer {
     }
 }
 
+/// Hardware sub-architecture within the Crazy Climber family (`cclimber.cpp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CcHwKind {
+    /// Standard 2bpp single-CPU Crazy Climber / Crazy Kong / River Patrol.
+    Standard,
+    /// Cannon Ball bootleg on Crazy Kong hardware (sprites at tile offset 0x1000).
+    CannonBall,
+    /// Tehkan Swimmer / Guzzler (3bpp tiles, dual Z80, dual AY-3-8910, sidebg + bgcolor).
+    Swimmer,
+    /// Tehkan Au (Swimmer hardware with dynamic xBGR_333 palette RAM).
+    Au,
+}
+
 struct CClimberBoard {
     desc: &'static RomSetDesc,
     variant: PhxCcVariant,
+    hw_kind: CcHwKind,
+    is_guzzler: bool,
+    is_ckongb: bool,
     z80: Z80Cpu,
+    audio_z80: Z80Cpu,
     ay: Ym2149,
     ay_addr: u8,
+    ay2: Ym2149,
+    ay2_addr: u8,
+    ay_dc: CcDcBlocker,
     sampler: CClimberSamplePlayer,
     main_rom: Vec<u8>,
     decrypted_opcodes: Option<Vec<u8>>,
+    audio_rom: Vec<u8>,
     samples_rom: Vec<u8>,
     gfx1: Vec<u8>,
     gfx2: Vec<u8>,
     palette: Palette,
     ckong_ram: Vec<u8>,
     ram: Vec<u8>,
+    guzzler_ram: Vec<u8>,
+    audio_ram: Vec<u8>,
     bigsprite_ram: Vec<u8>,
     video_ram: Vec<u8>,
-    column_scroll: [u8; 32],
-    sprite_ram: [u8; 32],
-    bigsprite_ctrl: [u8; 4],
+    attr_ram: Vec<u8>,
     color_ram: Vec<u8>,
+    au_pal_ram: Vec<u8>,
     nmi_mask: bool,
     nmi_pending: bool,
     flip_x: bool,
     flip_y: bool,
+    sidebg_enabled: bool,
+    palette_bank: bool,
+    bgcolor: u8,
+    sound_latch: u8,
+    audio_int_pending: bool,
+    audio_nmi_line: bool,
+    audio_nmi_pending: bool,
+    audio_nmi_accum: u32,
     in_p1: u8,
     in_p2: u8,
     in_sys: u8,
     dsw: u8,
+    dsw2: u8,
     config: DriverConfig,
     fb: Framebuffer,
     mixer: AudioMixer,
@@ -1170,8 +1094,18 @@ struct CClimberBoard {
 
 impl CClimberBoard {
     fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
-        let variant = variant_for(rom_set.desc.shortname);
-        let decrypt = cc_decrypt_for(rom_set.desc.shortname);
+        let shortname = rom_set.desc.shortname;
+        let variant = variant_for(shortname);
+        let decrypt = cc_decrypt_for(shortname);
+        let hw_kind = match shortname {
+            "cannonb" | "cannonb2" | "cannonb3" => CcHwKind::CannonBall,
+            "swimmer" | "swimmera" | "swimmerb" | "guzzler" | "guzzlers" => CcHwKind::Swimmer,
+            "au" => CcHwKind::Au,
+            _ => CcHwKind::Standard,
+        };
+        let is_guzzler = matches!(shortname, "guzzler" | "guzzlers");
+        let is_ckongb = shortname == "ckongpt2b";
+
         let mut main_rom = load_unpacked_region(rom_set, "maincpu", 0x8000);
         let mut decrypted_opcodes = None;
 
@@ -1227,63 +1161,79 @@ impl CClimberBoard {
             CcDecrypt::None => {}
         }
 
+        // Cannon Ball set 1 decrypts the first 4 KB from offset 0x10000 (`init_cannonb`).
+        if shortname == "cannonb" && main_rom.len() >= 0x11000 {
+            const XOR_TAB: [u8; 4] = [0x92, 0x82, 0x12, 0x10];
+            for a in 0..0x1000 {
+                let src = main_rom[a + 0x10000];
+                let idx = ((a & 0x200) >> 8) | ((a & 0x80) >> 7);
+                main_rom[a] = src ^ XOR_TAB[idx];
+            }
+        }
+
+        let audio_rom = rom_set.region("audiocpu").unwrap_or(&[]).to_vec();
         let samples_rom = rom_set.region("cclimber_audio:samples").unwrap_or(&[]).to_vec();
         let gfx1 = if rom_set.region("tile").is_some() {
-            load_unpacked_region(rom_set, "tile", 0x4000)
+            load_unpacked_region(rom_set, "tile", 0)
         } else {
-            load_unpacked_region(rom_set, "gfx1", 0x4000)
+            load_unpacked_region(rom_set, "gfx1", 0)
         };
         let gfx2 = if rom_set.region("bigsprite").is_some() {
-            load_unpacked_region(rom_set, "bigsprite", 0x1000)
+            load_unpacked_region(rom_set, "bigsprite", 0)
         } else {
-            load_unpacked_region(rom_set, "gfx2", 0x1000)
+            load_unpacked_region(rom_set, "gfx2", 0)
         };
         let proms = rom_set.region("proms").unwrap_or(&[]);
 
-        let mut palette = Palette::new(256);
-        for (i, &v) in proms.iter().take(256).enumerate() {
-            let r = (u16::from(v & 1) * 0x21
-                + u16::from((v >> 1) & 1) * 0x47
-                + u16::from((v >> 2) & 1) * 0x97)
-                .min(255) as u8;
-            let g = (u16::from((v >> 3) & 1) * 0x21
-                + u16::from((v >> 4) & 1) * 0x47
-                + u16::from((v >> 5) & 1) * 0x97)
-                .min(255) as u8;
-            let b =
-                (u16::from((v >> 6) & 1) * 0x47 + u16::from((v >> 7) & 1) * 0x97).min(255) as u8;
-            palette.set_rgb(i, r, g, b);
-        }
+        let palette = Self::build_palette(hw_kind, proms);
 
         let mut board = Self {
             desc: rom_set.desc,
             variant,
+            hw_kind,
+            is_guzzler,
+            is_ckongb,
             z80: Z80Cpu::new(),
+            audio_z80: Z80Cpu::new(),
             ay: Ym2149::ay38910(),
             ay_addr: 0,
+            ay2: Ym2149::ay38910(),
+            ay2_addr: 0,
+            ay_dc: CcDcBlocker::default(),
             sampler: CClimberSamplePlayer::default(),
             main_rom,
             decrypted_opcodes,
+            audio_rom,
             samples_rom,
             gfx1,
             gfx2,
             palette,
             ckong_ram: vec![0u8; 0xC00],
             ram: vec![0u8; 0x800],
-            bigsprite_ram: vec![0u8; 0x100],
+            guzzler_ram: vec![0u8; 0x800],
+            audio_ram: vec![0u8; 0x400],
+            bigsprite_ram: vec![0u8; 0x400],
             video_ram: vec![0u8; 0x400],
-            column_scroll: [0; 32],
-            sprite_ram: [0; 32],
-            bigsprite_ctrl: [0; 4],
+            attr_ram: vec![0u8; 0x400],
             color_ram: vec![0u8; 0x400],
+            au_pal_ram: vec![0u8; 0x80],
             nmi_mask: false,
             nmi_pending: false,
             flip_x: false,
             flip_y: false,
+            sidebg_enabled: false,
+            palette_bank: false,
+            bgcolor: 0,
+            sound_latch: 0,
+            audio_int_pending: false,
+            audio_nmi_line: false,
+            audio_nmi_pending: false,
+            audio_nmi_accum: 0,
             in_p1: 0,
             in_p2: 0,
             in_sys: 0x10,
             dsw: 0x00,
+            dsw2: 0x30,
             config: *config,
             fb: Framebuffer::new(256, 224),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -1295,10 +1245,119 @@ impl CClimberBoard {
         Ok(board)
     }
 
+    /// Decodes Crazy Climber / Swimmer PROM palettes (`cclimber.cpp:623-762`).
+    fn build_palette(hw_kind: CcHwKind, proms: &[u8]) -> Palette {
+        match hw_kind {
+            CcHwKind::Swimmer => {
+                let mut palette = Palette::new(0x121);
+                for i in 0..0x100usize {
+                    let p0 = proms.get(i).copied().unwrap_or(0);
+                    let p1 = proms.get(i + 0x100).copied().unwrap_or(0);
+                    let r = 0x20 * (p0 & 1) + 0x40 * ((p0 >> 1) & 1) + 0x80 * ((p0 >> 2) & 1);
+                    let g = 0x20 * ((p0 >> 3) & 1) + 0x40 * (p1 & 1) + 0x80 * ((p1 >> 1) & 1);
+                    let b = 0x40 * ((p1 >> 2) & 1) + 0x80 * ((p1 >> 3) & 1);
+                    palette.set_rgb(i, r, g, b);
+                }
+                for i in 0..0x20usize {
+                    let v = proms.get(i + 0x200).copied().unwrap_or(0);
+                    let r = 0x20 * (v & 1) + 0x40 * ((v >> 1) & 1) + 0x80 * ((v >> 2) & 1);
+                    let g = 0x20 * ((v >> 3) & 1) + 0x40 * ((v >> 4) & 1) + 0x80 * ((v >> 5) & 1);
+                    let b = 0x40 * ((v >> 6) & 1) + 0x80 * ((v >> 7) & 1);
+                    palette.set_rgb(0x100 + i, r, g, b);
+                }
+                // Side panel background pen (`swimmer_palette`, `cclimber.cpp:760`).
+                palette.set_rgb(0x120, 0x20, 0x98, 0x79);
+                palette
+            }
+            CcHwKind::Au => Palette::new(0x100),
+            CcHwKind::Standard | CcHwKind::CannonBall => {
+                let mut palette = Palette::new(256);
+                for (i, &v) in proms.iter().take(0x60).enumerate() {
+                    let r = CCLIMBER_RG_LUT[usize::from(v & 0x07)];
+                    let g = CCLIMBER_RG_LUT[usize::from((v >> 3) & 0x07)];
+                    let b = CCLIMBER_B_LUT[usize::from((v >> 6) & 0x03)];
+                    palette.set_rgb(i, r, g, b);
+                }
+                palette
+            }
+        }
+    }
+
+    fn update_swimmer_bgcolor(&mut self) {
+        let bg = self.bgcolor;
+        let r = 0x40 * ((bg >> 6) & 1) + 0x80 * ((bg >> 7) & 1);
+        let g = 0x20 * ((bg >> 3) & 1) + 0x40 * ((bg >> 4) & 1) + 0x80 * ((bg >> 5) & 1);
+        let b = 0x20 * (bg & 1) + 0x40 * ((bg >> 1) & 1) + 0x80 * ((bg >> 2) & 1);
+        self.palette.set_rgb(0, r, g, b);
+    }
+
+    fn update_au_palette_byte(&mut self, off: usize, value: u8) {
+        if off < self.au_pal_ram.len() {
+            self.au_pal_ram[off] = value;
+            let entry = off >> 1;
+            let hi = self.au_pal_ram[entry * 2];
+            let lo = self.au_pal_ram[entry * 2 + 1];
+            let r = ((lo & 0x07) << 5) | ((lo & 0x07) << 2) | ((lo & 0x07) >> 1);
+            let g =
+                (((lo >> 4) & 0x07) << 5) | (((lo >> 4) & 0x07) << 2) | (((lo >> 4) & 0x07) >> 1);
+            let b = ((hi & 0x07) << 5) | ((hi & 0x07) << 2) | ((hi & 0x07) >> 1);
+            self.palette.set_rgb(entry, r, g, b);
+        }
+    }
+
     fn update_inputs(&mut self, input: &FrameInput) {
         let p1 = input.pads[0];
         let p2 = input.pads[1];
         let ax = input.axes[0];
+
+        match self.hw_kind {
+            CcHwKind::Swimmer | CcHwKind::Au => {
+                // Swimmer / Guzzler / Au: 0=RIGHT, 1=LEFT, 2=UP, 3=DOWN, 4=BTN1 (`cclimber.cpp:2053`).
+                let encode_pad = |pad: ArcadePad, axis_x: i16, axis_y: i16| -> u8 {
+                    let mut r = 0u8;
+                    if pad.has(ArcadePad::RIGHT) || axis_x > 10_000 {
+                        r |= 0x01;
+                    }
+                    if pad.has(ArcadePad::LEFT) || axis_x < -10_000 {
+                        r |= 0x02;
+                    }
+                    if pad.has(ArcadePad::UP) || axis_y > 10_000 {
+                        r |= 0x04;
+                    }
+                    if pad.has(ArcadePad::DOWN) || axis_y < -10_000 {
+                        r |= 0x08;
+                    }
+                    if pad.has(ArcadePad::BTN1) {
+                        r |= 0x10;
+                    }
+                    r
+                };
+                self.in_p1 = encode_pad(p1, ax[0], ax[1]);
+                self.in_p2 = encode_pad(p2, input.axes[1][0], input.axes[1][1]);
+                let mut d2 = if self.hw_kind == CcHwKind::Au {
+                    0x80u8 // Upright
+                } else if self.is_guzzler {
+                    0x10u8 // Upright
+                } else {
+                    0x30u8 // Upright + Demo Sounds On
+                };
+                if p1.has(ArcadePad::COIN) {
+                    d2 |= 0x01;
+                }
+                if p2.has(ArcadePad::COIN) {
+                    d2 |= 0x02;
+                }
+                if p1.has(ArcadePad::START) {
+                    d2 |= 0x04;
+                }
+                if p2.has(ArcadePad::START) {
+                    d2 |= 0x08;
+                }
+                self.dsw2 = d2;
+                return;
+            }
+            CcHwKind::Standard | CcHwKind::CannonBall => {}
+        }
 
         if self.variant == PhxCcVariant::CClimber {
             // Twin-stick arcade layout: Left Stick/D-pad = bits 0..3, Right Stick/face diamond = bits 4..7.
@@ -1315,7 +1374,7 @@ impl CClimberBoard {
             if p1.has(ArcadePad::RIGHT) || ax[0] > 10_000 {
                 r1 |= 0x08;
             }
-            // Right stick + face diamond (BTN4=Up, BTN1=Down, BTN3=Left, BTN2=Right)
+            // Right stick + face diamond (BTN4=Up, BTN1=Down, BTN3=Left, BTN2=Right).
             if p1.has(ArcadePad::BTN4) || ax[3] > 10_000 {
                 r1 |= 0x10;
             }
@@ -1330,23 +1389,50 @@ impl CClimberBoard {
             }
             self.in_p1 = r1;
             self.in_p2 = r1;
+        } else if self.variant == PhxCcVariant::RPatrol {
+            // River Patrol: P2 tag (0xA800) is P1 (`0x01=BTN1, 0x40=LEFT, 0x80=RIGHT`, `cclimber.cpp:1921`).
+            let encode_rp = |pad: ArcadePad, axis_x: i16| -> u8 {
+                let mut r = 0u8;
+                if pad.has(ArcadePad::BTN1) {
+                    r |= 0x01;
+                }
+                if pad.has(ArcadePad::LEFT) || axis_x < -10_000 {
+                    r |= 0x40;
+                }
+                if pad.has(ArcadePad::RIGHT) || axis_x > 10_000 {
+                    r |= 0x80;
+                }
+                r
+            };
+            self.in_p2 = encode_rp(p1, ax[0]);
+            self.in_p1 = encode_rp(p2, input.axes[1][0]);
         } else {
-            // Crazy Kong / River Patrol / Swimmer: P1/P2 bits 3=BTN1, 4=UP, 5=DOWN, 6=LEFT, 7=RIGHT.
+            // Crazy Kong / Cannon Ball: P1/P2 bits 3=BTN1, 4=UP, 5=DOWN, 6=LEFT, 7=RIGHT.
             let mut r1 = 0u8;
             if p1.has(ArcadePad::BTN1) {
                 r1 |= 0x08;
             }
-            if p1.has(ArcadePad::UP) {
+            if p1.has(ArcadePad::UP) || ax[1] > 10_000 {
                 r1 |= 0x10;
             }
-            if p1.has(ArcadePad::DOWN) {
+            if p1.has(ArcadePad::DOWN) || ax[1] < -10_000 {
                 r1 |= 0x20;
             }
-            if p1.has(ArcadePad::LEFT) {
-                r1 |= 0x40;
-            }
-            if p1.has(ArcadePad::RIGHT) {
-                r1 |= 0x80;
+            if self.hw_kind == CcHwKind::CannonBall {
+                // Cannon Ball swaps P1 left/right (`cclimber.cpp:1891`).
+                if p1.has(ArcadePad::RIGHT) || ax[0] > 10_000 {
+                    r1 |= 0x40;
+                }
+                if p1.has(ArcadePad::LEFT) || ax[0] < -10_000 {
+                    r1 |= 0x80;
+                }
+            } else {
+                if p1.has(ArcadePad::LEFT) || ax[0] < -10_000 {
+                    r1 |= 0x40;
+                }
+                if p1.has(ArcadePad::RIGHT) || ax[0] > 10_000 {
+                    r1 |= 0x80;
+                }
             }
             let mut r2 = 0u8;
             if p2.has(ArcadePad::BTN1) {
@@ -1369,8 +1455,8 @@ impl CClimberBoard {
         }
 
         if self.variant == PhxCcVariant::CKong {
-            // Crazy Kong SYSTEM bits 0..3 are active-low.
-            let mut sys = 0x0Fu8;
+            // Crazy Kong SYSTEM bits 0..7 are active-low (`cclimber.cpp:1828`).
+            let mut sys = 0xFFu8;
             if p1.has(ArcadePad::COIN) {
                 sys &= !0x01;
             }
@@ -1382,6 +1468,19 @@ impl CClimberBoard {
             }
             if p2.has(ArcadePad::START) {
                 sys &= !0x08;
+            }
+            self.in_sys = sys;
+        } else if self.variant == PhxCcVariant::RPatrol {
+            // River Patrol SYSTEM: COIN1 active-low (bit 0), START1/2 active-high (bits 2,3) (`cclimber.cpp:1958`).
+            let mut sys = 0xF3u8;
+            if p1.has(ArcadePad::COIN) || p2.has(ArcadePad::COIN) {
+                sys &= !0x01;
+            }
+            if p1.has(ArcadePad::START) {
+                sys |= 0x04;
+            }
+            if p2.has(ArcadePad::START) {
+                sys |= 0x08;
             }
             self.in_sys = sys;
         } else {
@@ -1402,119 +1501,272 @@ impl CClimberBoard {
         }
     }
 
-    fn render_frame(&mut self) {
-        self.fb.clear(self.palette.get(0));
-        let half1 = self.gfx1.len() / 2;
-        let num_chars = (half1 / 8).max(1);
+    fn draw_playfield(&mut self) {
+        let is_3bpp = matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
+        let plane_stride = if is_3bpp { self.gfx1.len() / 3 } else { self.gfx1.len() / 2 };
+        let num_chars = (plane_stride / 8).max(1);
+        let colors_per_pal = if is_3bpp { 8usize } else { 4usize };
+        let pal_bank = if is_3bpp && self.palette_bank { 16usize } else { 0usize };
 
-        // 1. 32x32 2bpp column-scrolled playfield (visible rows y = 16..240 -> fy = 0..224).
-        for tx in 0..32usize {
-            let col_scroll = usize::from(self.column_scroll[tx]);
-            for fy in 0..224usize {
-                let my = (fy + 16 + col_scroll) & 0xFF;
-                let ty = my >> 3;
-                let py = my & 7;
+        // 32x32 column-scrolled playfield, visible rows my = 16..240 -> fy = 0..224.
+        // MAME `cclimber_charlayout` / `swimmer_charlayout` order planes MSB-first (`plane 0` = MSB).
+        for fy in 0..224usize {
+            let my = fy + 16;
+            for fx in 0..256usize {
+                let sx = if self.flip_x { 255 - fx } else { fx };
+                let tx = sx >> 3;
+                let px = sx & 7;
+                let col_scroll = usize::from(self.attr_ram[tx]);
+                let sy = if self.flip_y {
+                    (255 - my + col_scroll) & 0xFF
+                } else {
+                    (my + col_scroll) & 0xFF
+                };
+                let ty = sy >> 3;
+                let py = sy & 7;
                 let raw_idx = ty * 32 + tx;
                 let attr0 = self.color_ram[raw_idx];
-                let flip_x = (attr0 & 0x40) != 0;
-                let flip_y = (attr0 & 0x80) != 0;
-                let idx = if flip_y { raw_idx ^ 0x20 } else { raw_idx };
+                let tile_flip_x = (attr0 & 0x40) != 0;
+                let tile_flip_y = (attr0 & 0x80) != 0;
+                // Vertical flip swaps two adjacent character rows (`cclimber_get_pf_tile_info`).
+                let idx = if tile_flip_y { raw_idx ^ 0x20 } else { raw_idx };
                 let attr = self.color_ram[idx];
-                let code = ((usize::from(attr & 0x10) << 5)
-                    | (usize::from(attr & 0x20) << 3)
-                    | usize::from(self.video_ram[idx]))
-                    % num_chars;
-                let color = usize::from(attr & 0x0F);
-                let row = if flip_y { 7 - py } else { py };
-                let b0 = self.gfx1.get(code * 8 + row).copied().unwrap_or(0);
-                let b1 = self.gfx1.get(half1 + code * 8 + row).copied().unwrap_or(0);
-                for px in 0..8usize {
-                    let bit = if flip_x { px } else { 7 - px };
-                    let pix = ((b0 >> bit) & 1) | (((b1 >> bit) & 1) << 1);
-                    let pen = (color * 4 + usize::from(pix)) & 0xFF;
-                    self.fb.put_pixel_prio(
-                        (tx * 8 + px) as i32,
-                        fy as i32,
-                        self.palette.get(pen),
-                        0,
-                    );
+                let code = if is_3bpp {
+                    ((usize::from(attr & 0x30) << 4) | usize::from(self.video_ram[idx])) % num_chars
+                } else {
+                    ((usize::from(attr & 0x10) << 5)
+                        | (usize::from(attr & 0x20) << 3)
+                        | usize::from(self.video_ram[idx]))
+                        % num_chars
+                };
+                let color = pal_bank | usize::from(attr & 0x0F);
+                let row = if tile_flip_y { 7 - py } else { py };
+                let bit = if tile_flip_x { px } else { 7 - px };
+                let pix = if is_3bpp {
+                    let b0 = self.gfx1.get(code * 8 + row).copied().unwrap_or(0);
+                    let b1 = self.gfx1.get(plane_stride + code * 8 + row).copied().unwrap_or(0);
+                    let b2 = self.gfx1.get(plane_stride * 2 + code * 8 + row).copied().unwrap_or(0);
+                    (((b0 >> bit) & 1) << 2) | (((b1 >> bit) & 1) << 1) | ((b2 >> bit) & 1)
+                } else {
+                    let b0 = self.gfx1.get(code * 8 + row).copied().unwrap_or(0);
+                    let b1 = self.gfx1.get(plane_stride + code * 8 + row).copied().unwrap_or(0);
+                    (((b0 >> bit) & 1) << 1) | ((b1 >> bit) & 1)
+                };
+                if pix == 0 {
+                    continue;
                 }
+                let pen = color * colors_per_pal + usize::from(pix);
+                self.fb.put_pixel_prio(fx as i32, fy as i32, self.palette.get(pen), 0);
             }
         }
+    }
 
-        // 2. Big sprite (16x16 tiles = 128x128px, priority determined by bigsprite_ctrl[0] bit 0).
-        let bs_prio = if (self.bigsprite_ctrl[0] & 1) != 0 { 1u8 } else { 2u8 };
-        let half2 = self.gfx2.len() / 2;
-        let num_bs = (half2 / 8).max(1);
-        let bs_sx_off = i32::from(self.bigsprite_ctrl[3].wrapping_sub(8));
-        let bs_sy_off = i32::from(self.bigsprite_ctrl[2]);
-        let bs_color = usize::from(self.bigsprite_ctrl[1] & 0x07);
-        let bs_bank = usize::from(self.bigsprite_ctrl[1] & 0x08) << 5;
-        for by in 0..16usize {
-            for bx in 0..16usize {
+    fn bigsprite_ctrl(&self) -> [u8; 4] {
+        let base =
+            if matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au) { 0xFC } else { 0xDC };
+        [
+            self.attr_ram[base],
+            self.attr_ram[base + 1],
+            self.attr_ram[base + 2],
+            self.attr_ram[base + 3],
+        ]
+    }
+
+    fn draw_bigsprite(&mut self) {
+        // 32x32 tilemap where only the lower-right 16x16 quadrant (sx >= 128 && sy >= 128)
+        // is visible (`cclimber_get_bs_tile_info`, `cclimber_draw_bigsprite`, `cclimber.cpp:950`).
+        let is_3bpp = matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
+        let plane_stride = if is_3bpp { self.gfx2.len() / 3 } else { self.gfx2.len() / 2 };
+        let num_bs = (plane_stride / 8).max(1);
+
+        let ctrl = self.bigsprite_ctrl();
+        let bs_flip_x = (ctrl[1] & 0x10) != 0;
+        let bs_flip_y = (ctrl[1] & 0x20) != 0;
+        let mut scroll_x = ctrl[3].wrapping_sub(8);
+        let mut scroll_y = ctrl[2];
+        if bs_flip_x {
+            scroll_x = 0x80u8.wrapping_sub(scroll_x);
+        }
+        if bs_flip_y {
+            scroll_y = 0x80u8.wrapping_sub(scroll_y);
+        }
+        let tm_flip_x = bs_flip_x;
+        let tm_flip_y = self.flip_y ^ bs_flip_y;
+
+        let bs_color = usize::from(ctrl[1] & 0x07);
+        let bs_bank = usize::from(ctrl[1] & 0x08) << 5;
+        let (pal_base, colors_per_pal) = match self.hw_kind {
+            CcHwKind::Swimmer => (0x100 + (bs_color & 0x03) * 8, 8usize),
+            CcHwKind::Au => (bs_color * 8, 8usize),
+            CcHwKind::Standard | CcHwKind::CannonBall => (64 + bs_color * 4, 4usize),
+        };
+        let _ = colors_per_pal;
+
+        for fy in 0..224usize {
+            let my = fy + 16;
+            let sy = if tm_flip_y {
+                (255 - my + usize::from(scroll_y)) & 0xFF
+            } else {
+                (my + usize::from(scroll_y)) & 0xFF
+            };
+            if sy < 128 {
+                continue;
+            }
+            let by = (sy >> 3) & 0x0F;
+            let py = sy & 7;
+            for fx in 0..256usize {
+                let sx = if tm_flip_x {
+                    (255 - fx + usize::from(scroll_x)) & 0xFF
+                } else {
+                    (fx + usize::from(scroll_x)) & 0xFF
+                };
+                if sx < 128 {
+                    continue;
+                }
+                let bx = (sx >> 3) & 0x0F;
+                let px = sx & 7;
                 let code = (bs_bank | usize::from(self.bigsprite_ram[by * 16 + bx])) % num_bs;
-                for py in 0..8usize {
+                let bit = 7 - px;
+                let pix = if is_3bpp {
                     let b0 = self.gfx2.get(code * 8 + py).copied().unwrap_or(0);
-                    let b1 = self.gfx2.get(half2 + code * 8 + py).copied().unwrap_or(0);
-                    if (b0 | b1) == 0 {
-                        continue;
-                    }
-                    let y = ((by * 8 + py) as i32 - bs_sy_off).rem_euclid(256) - 16;
-                    if !(0..224).contains(&y) {
-                        continue;
-                    }
-                    for px in 0..8usize {
-                        let bit = 7 - px;
-                        let pix = ((b0 >> bit) & 1) | (((b1 >> bit) & 1) << 1);
-                        if pix == 0 {
-                            continue;
-                        }
-                        let x = ((bx * 8 + px) as i32 - bs_sx_off).rem_euclid(256);
-                        let pen = (64 + bs_color * 4 + usize::from(pix)) & 0xFF;
-                        self.fb.put_pixel_prio(x, y, self.palette.get(pen), bs_prio);
-                    }
+                    let b1 = self.gfx2.get(plane_stride + code * 8 + py).copied().unwrap_or(0);
+                    let b2 = self.gfx2.get(plane_stride * 2 + code * 8 + py).copied().unwrap_or(0);
+                    (((b0 >> bit) & 1) << 2) | (((b1 >> bit) & 1) << 1) | ((b2 >> bit) & 1)
+                } else {
+                    let b0 = self.gfx2.get(code * 8 + py).copied().unwrap_or(0);
+                    let b1 = self.gfx2.get(plane_stride + code * 8 + py).copied().unwrap_or(0);
+                    (((b0 >> bit) & 1) << 1) | ((b1 >> bit) & 1)
+                };
+                if pix == 0 {
+                    continue;
                 }
+                let pen = pal_base + usize::from(pix);
+                self.fb.put_pixel_prio(fx as i32, fy as i32, self.palette.get(pen), 0);
             }
         }
+    }
 
-        // 3. Normal 16x16 sprites (8 sprites at 0x9880..0x989F, drawn back-to-front).
-        let num_spr = (half1 / 32).max(1);
+    fn draw_sprites(&mut self) {
+        // 8 regular 16x16 sprites at 0x9880..0x989F, drawn back-to-front (`cclimber.cpp:1102`).
+        let is_3bpp = matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
+        let (spr_base, plane_stride, num_spr) = match self.hw_kind {
+            CcHwKind::CannonBall => (0x1000usize, 0x2000usize, 64usize),
+            CcHwKind::Swimmer | CcHwKind::Au => {
+                let third = self.gfx1.len() / 3;
+                (0usize, third, (third / 32).max(1))
+            }
+            CcHwKind::Standard => {
+                let half = self.gfx1.len() / 2;
+                (0usize, half, (half / 32).max(1))
+            }
+        };
+        let colors_per_pal = if is_3bpp { 8usize } else { 4usize };
+        let pal_bank = if is_3bpp && self.palette_bank { 16usize } else { 0usize };
+
         for offs in (0..32usize).step_by(4).rev() {
-            let b0 = self.sprite_ram[offs];
-            let b1 = self.sprite_ram[offs + 1];
-            let sy = i32::from(self.sprite_ram[offs + 2]) - 16;
-            let sx = i32::from(self.sprite_ram[offs + 3]) + 1;
-            let code = ((usize::from(b1 & 0x10) << 3)
-                | (usize::from(b1 & 0x20) << 1)
-                | usize::from(b0 & 0x3F))
-                % num_spr;
-            let color = usize::from(b1 & 0x0F);
-            let flipx = (b0 & 0x40) != 0;
-            let flipy = (b0 & 0x80) != 0;
+            let b0 = self.attr_ram[0x80 + offs];
+            let b1 = self.attr_ram[0x80 + offs + 1];
+            let raw_y = self.attr_ram[0x80 + offs + 2];
+            let raw_x = self.attr_ram[0x80 + offs + 3];
+
+            let mut sx = if is_3bpp { i32::from(raw_x) } else { i32::from(raw_x) + 1 };
+            let mut sy = 240 - i32::from(raw_y);
+            let mut flipx = (b0 & 0x40) != 0;
+            let mut flipy = (b0 & 0x80) != 0;
+
+            if self.flip_x {
+                sx = if is_3bpp { 240 - sx } else { 242 - sx };
+                flipx = !flipx;
+            }
+            if self.flip_y {
+                sy = 240 - sy;
+                flipy = !flipy;
+            }
+
+            let code = if is_3bpp {
+                ((usize::from(b1 & 0x30) << 2) | usize::from(b0 & 0x3F)) % num_spr
+            } else {
+                ((usize::from(b1 & 0x10) << 3)
+                    | (usize::from(b1 & 0x20) << 1)
+                    | usize::from(b0 & 0x3F))
+                    % num_spr
+            };
+            let color = pal_bank | usize::from(b1 & 0x0F);
+
             for py in 0..16usize {
-                let row = if flipy { 15 - py } else { py };
-                let dy = sy + py as i32;
+                let dy = sy + py as i32 - 16;
                 if !(0..224).contains(&dy) {
                     continue;
                 }
+                let row = if flipy { 15 - py } else { py };
                 let qy = if row < 8 { row } else { 16 + (row - 8) };
-                let p0_l = self.gfx1.get(code * 32 + qy).copied().unwrap_or(0);
-                let p0_r = self.gfx1.get(code * 32 + qy + 8).copied().unwrap_or(0);
-                let p1_l = self.gfx1.get(half1 + code * 32 + qy).copied().unwrap_or(0);
-                let p1_r = self.gfx1.get(half1 + code * 32 + qy + 8).copied().unwrap_or(0);
+                let off0 = spr_base + code * 32 + qy;
+                let p0_l = self.gfx1.get(off0).copied().unwrap_or(0);
+                let p0_r = self.gfx1.get(off0 + 8).copied().unwrap_or(0);
+                let p1_l = self.gfx1.get(off0 + plane_stride).copied().unwrap_or(0);
+                let p1_r = self.gfx1.get(off0 + plane_stride + 8).copied().unwrap_or(0);
+                let (p2_l, p2_r) = if is_3bpp {
+                    (
+                        self.gfx1.get(off0 + plane_stride * 2).copied().unwrap_or(0),
+                        self.gfx1.get(off0 + plane_stride * 2 + 8).copied().unwrap_or(0),
+                    )
+                } else {
+                    (0, 0)
+                };
                 for px in 0..16usize {
+                    let dx = sx + px as i32;
+                    if !(0..256).contains(&dx) {
+                        continue;
+                    }
                     let col = if flipx { 15 - px } else { px };
-                    let (s0, s1, bit) =
-                        if col < 8 { (p0_l, p1_l, 7 - col) } else { (p0_r, p1_r, 15 - col) };
-                    let pix = ((s0 >> bit) & 1) | (((s1 >> bit) & 1) << 1);
+                    let (s0, s1, s2, bit) = if col < 8 {
+                        (p0_l, p1_l, p2_l, 7 - col)
+                    } else {
+                        (p0_r, p1_r, p2_r, 15 - col)
+                    };
+                    let pix = if is_3bpp {
+                        (((s0 >> bit) & 1) << 2) | (((s1 >> bit) & 1) << 1) | ((s2 >> bit) & 1)
+                    } else {
+                        (((s0 >> bit) & 1) << 1) | ((s1 >> bit) & 1)
+                    };
                     if pix == 0 {
                         continue;
                     }
-                    let dx = (sx + px as i32) & 0xFF;
-                    let pen = (color * 4 + usize::from(pix)) & 0xFF;
-                    self.fb.put_pixel_prio(dx, dy, self.palette.get(pen), 2);
+                    let pen = color * colors_per_pal + usize::from(pix);
+                    self.fb.put_pixel_prio(dx, dy, self.palette.get(pen), 0);
                 }
             }
+        }
+    }
+
+    fn render_frame(&mut self) {
+        if self.hw_kind == CcHwKind::Swimmer {
+            self.update_swimmer_bgcolor();
+        }
+
+        // Fill background (plus Swimmer side panel when enabled, `cclimber.cpp:1299`).
+        let bg_color = self.palette.get(0);
+        self.fb.clear(bg_color);
+        if self.hw_kind == CcHwKind::Swimmer && self.sidebg_enabled {
+            let side_color = self.palette.get(0x120);
+            let (x_start, x_end) =
+                if self.flip_x { (0usize, 64usize) } else { (192usize, 256usize) };
+            for fy in 0..224usize {
+                for fx in x_start..x_end {
+                    self.fb.put_pixel_prio(fx as i32, fy as i32, side_color, 0);
+                }
+            }
+        }
+
+        self.draw_playfield();
+
+        // Exact hardware draw order (`cclimber.cpp:1215-1226`).
+        if (self.bigsprite_ctrl()[0] & 0x01) != 0 {
+            self.draw_bigsprite();
+            self.draw_sprites();
+        } else {
+            self.draw_sprites();
+            self.draw_bigsprite();
         }
     }
 }
@@ -1534,37 +1786,80 @@ impl Z80Bus for CClimberZ80Bus<'_> {
     }
 
     fn read(&mut self, address: u16, _at: u64) -> u8 {
+        let is_swimmer = matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
         match address {
             0x0000..=0x5FFF => {
                 self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
             }
+            0x6000..=0x7FFF if is_swimmer => {
+                self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+            }
             0x6000..=0x6BFF => self.board.ckong_ram[usize::from(address - 0x6000)],
             0x8000..=0x87FF => self.board.ram[usize::from(address - 0x8000)],
-            0x8800..=0x88FF => self.board.bigsprite_ram[usize::from(address - 0x8800)],
+            0x8800..=0x8BFF => {
+                if self.board.hw_kind == CcHwKind::CannonBall && address < 0x8900 {
+                    0x00
+                } else if is_swimmer {
+                    self.board.bigsprite_ram[usize::from(address & 0xFF)]
+                } else {
+                    self.board.bigsprite_ram[usize::from(address - 0x8800)]
+                }
+            }
+            0x8C00..=0x8FFF if is_swimmer => self.board.bigsprite_ram[usize::from(address & 0xFF)],
             0x9000..=0x97FF => self.board.video_ram[usize::from(address & 0x3FF)],
-            0x9800..=0x981F => self.board.column_scroll[usize::from(address - 0x9800)],
-            0x9880..=0x989F => self.board.sprite_ram[usize::from(address - 0x9880)],
-            0x98DC..=0x98DF => self.board.bigsprite_ctrl[usize::from(address - 0x98DC)],
+            0x9800..=0x9BFF => self.board.attr_ram[usize::from(address - 0x9800)],
             0x9C00..=0x9FFF => self.board.color_ram[usize::from(address - 0x9C00)],
-            0xA000..=0xA7FF => self.board.in_p1,
-            0xA800..=0xAFFF => self.board.in_p2,
+            0xA000..=0xA7FF => {
+                if is_swimmer {
+                    self.board.in_p2
+                } else {
+                    self.board.in_p1
+                }
+            }
+            0xA800..=0xAFFF => {
+                if is_swimmer {
+                    self.board.in_p1
+                } else {
+                    self.board.in_p2
+                }
+            }
             0xB000..=0xB7FF => self.board.dsw,
-            0xB800..=0xBFFF => self.board.in_sys,
+            0xB800..=0xBFFF => {
+                if is_swimmer {
+                    self.board.dsw2
+                } else {
+                    self.board.in_sys
+                }
+            }
+            0xC000..=0xC7FF if self.board.is_guzzler || self.board.hw_kind == CcHwKind::Au => {
+                self.board.guzzler_ram[usize::from(address - 0xC000)]
+            }
+            0xE000..=0xFFFF if self.board.is_guzzler => {
+                self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+            }
             _ => 0xFF,
         }
     }
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
+        let is_swimmer = matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
         match address {
-            0x6000..=0x6BFF => self.board.ckong_ram[usize::from(address - 0x6000)] = value,
-            0x8000..=0x87FF => self.board.ram[usize::from(address - 0x8000)] = value,
-            0x8800..=0x88FF => self.board.bigsprite_ram[usize::from(address - 0x8800)] = value,
-            0x9000..=0x97FF => self.board.video_ram[usize::from(address & 0x3FF)] = value,
-            0x9800..=0x981F => self.board.column_scroll[usize::from(address - 0x9800)] = value,
-            0x9880..=0x989F => self.board.sprite_ram[usize::from(address - 0x9880)] = value,
-            0x98DC..=0x98DF | 0x98FC..=0x98FF => {
-                self.board.bigsprite_ctrl[usize::from(address & 3)] = value;
+            0x6000..=0x6BFF if !is_swimmer => {
+                self.board.ckong_ram[usize::from(address - 0x6000)] = value;
             }
+            0x8000..=0x87FF => self.board.ram[usize::from(address - 0x8000)] = value,
+            0x8800..=0x8BFF => {
+                if is_swimmer {
+                    self.board.bigsprite_ram[usize::from(address & 0xFF)] = value;
+                } else {
+                    self.board.bigsprite_ram[usize::from(address - 0x8800)] = value;
+                }
+            }
+            0x8C00..=0x8FFF if is_swimmer => {
+                self.board.bigsprite_ram[usize::from(address & 0xFF)] = value;
+            }
+            0x9000..=0x97FF => self.board.video_ram[usize::from(address & 0x3FF)] = value,
+            0x9800..=0x9BFF => self.board.attr_ram[usize::from(address - 0x9800)] = value,
             0x9C00..=0x9FFF => {
                 // A5 not connected on color RAM (`cclimber_colorram_w`).
                 let off = usize::from(address - 0x9C00);
@@ -1575,34 +1870,76 @@ impl Z80Bus for CClimberZ80Bus<'_> {
                 let high = (value & 1) != 0;
                 match address & 7 {
                     0 => self.board.nmi_mask = high,
-                    1 => self.board.flip_x = high,
-                    2 => self.board.flip_y = high,
-                    4 => self.board.sampler.set_trigger(high),
+                    1 => {
+                        self.board.flip_x = high;
+                        if self.board.hw_kind == CcHwKind::CannonBall {
+                            self.board.flip_y = high;
+                        }
+                    }
+                    2 => {
+                        if self.board.hw_kind != CcHwKind::CannonBall {
+                            self.board.flip_y = high;
+                        }
+                    }
+                    3 => {
+                        if self.board.hw_kind == CcHwKind::Swimmer {
+                            self.board.sidebg_enabled = high;
+                        } else if self.board.is_ckongb {
+                            self.board.nmi_mask = high;
+                        }
+                    }
+                    4 => {
+                        if self.board.hw_kind == CcHwKind::Swimmer {
+                            self.board.palette_bank = high;
+                        } else if !is_swimmer {
+                            self.board.sampler.set_trigger(high);
+                        }
+                    }
                     _ => {}
                 }
             }
+            0xA800..=0xAFFF if is_swimmer => {
+                self.board.sound_latch = value;
+                self.board.audio_int_pending = true;
+            }
             0xA800 => self.board.sampler.sample_rate = value,
             0xB000 => self.board.sampler.sample_volume = value,
+            0xB800..=0xBFFF if self.board.hw_kind == CcHwKind::Swimmer => {
+                self.board.bgcolor = value;
+            }
+            0xB800..=0xBFFF if self.board.hw_kind == CcHwKind::Au => {
+                self.board.update_au_palette_byte(usize::from(address & 0x7F), value);
+            }
+            0xC000..=0xC7FF if self.board.is_guzzler || self.board.hw_kind == CcHwKind::Au => {
+                self.board.guzzler_ram[usize::from(address - 0xC000)] = value;
+            }
             _ => {}
         }
     }
 
     fn input(&mut self, port: u16, _at: u64) -> u8 {
-        if (port & 0xFF) == 0x0C { self.board.ay.read(self.board.ay_addr) } else { 0xFF }
+        if !matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au) && (port & 0xFF) == 0x0C
+        {
+            self.board.ay.read(self.board.ay_addr)
+        } else {
+            0xFF
+        }
     }
 
     fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
-        match port & 0xFF {
-            0x08 => self.board.ay_addr = value & 0x0F,
-            0x09 => {
-                self.board.ay.write(self.board.ay_addr, value);
-                if self.board.ay_addr == 14 {
-                    self.board.sampler.start_address = value;
-                } else if self.board.ay_addr == 15 {
-                    self.board.sampler.loop_address = value;
+        if !matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au) {
+            match port & 0xFF {
+                0x08 => self.board.ay_addr = value & 0x0F,
+                0x09 => {
+                    self.board.ay.write(self.board.ay_addr, value);
+                    if self.board.ay_addr == 14 {
+                        self.board.sampler.start_address = value;
+                    } else if self.board.ay_addr == 15 {
+                        self.board.sampler.loop_address = value;
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
         0
     }
@@ -1618,48 +1955,168 @@ impl Z80Bus for CClimberZ80Bus<'_> {
     }
 }
 
+struct SwimmerAudioBus<'a> {
+    board: &'a mut CClimberBoard,
+}
+
+impl Z80Bus for SwimmerAudioBus<'_> {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        match address {
+            0x0000..=0x0FFF => {
+                self.board.audio_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+            }
+            0x2000..=0x2FFF => self.board.audio_ram[usize::from(address & 0x3FF)],
+            0x3000..=0x3FFF => {
+                self.board.audio_int_pending = false;
+                self.board.sound_latch
+            }
+            0x4000..=0x4FFF => {
+                self.board.audio_nmi_line = false;
+                self.board.audio_nmi_pending = false;
+                0xFF
+            }
+            _ => 0xFF,
+        }
+    }
+
+    fn write(&mut self, address: u16, value: u8, _at: u64) {
+        match address {
+            0x2000..=0x2FFF => self.board.audio_ram[usize::from(address & 0x3FF)] = value,
+            0x4000..=0x4FFF => {
+                self.board.audio_nmi_line = false;
+                self.board.audio_nmi_pending = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn input(&mut self, _port: u16, _at: u64) -> u8 {
+        0xFF
+    }
+
+    fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
+        // Swimmer audio portmap uses `data_address_w` (even=data, odd=address, `cclimber.cpp:1694`).
+        match port & 0xFF {
+            0x00 => self.board.ay.write(self.board.ay_addr, value),
+            0x01 => self.board.ay_addr = value & 0x0F,
+            0x80 => self.board.ay2.write(self.board.ay2_addr, value),
+            0x81 => self.board.ay2_addr = value & 0x0F,
+            _ => {}
+        }
+        0
+    }
+
+    fn int(&mut self, _at: u64) -> bool {
+        self.board.audio_int_pending
+    }
+
+    fn nmi(&mut self, _at: u64) -> bool {
+        let p = self.board.audio_nmi_pending;
+        self.board.audio_nmi_pending = false;
+        p
+    }
+}
+
 impl ArcadeDriver for CClimberBoard {
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
     fn hardware_summary(&self) -> String {
-        "Nichibutsu Crazy Climber (Z80 3.072 MHz + AY-3-8910 + 4-bit Voice Samples)".to_owned()
+        if matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au) {
+            "Tehkan Swimmer / Guzzler (Dual Z80 + Dual AY-3-8910 + 3bpp Video)".to_owned()
+        } else {
+            "Nichibutsu Crazy Climber (Z80 3.072 MHz + AY-3-8910 + 4-bit Voice Samples)".to_owned()
+        }
     }
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.update_inputs(input);
+        let is_swimmer = matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let cycles_per_line = (194 * speed_pct) / 100; // 3.072 MHz / 60 Hz / 264 lines
+        let main_frame_cycles = (51_200 * speed_pct) / 100; // 3.072 MHz / 60 Hz
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
         self.ay_buf.clear();
         self.sample_buf.clear();
 
+        // AY-3-8910 clock per frame:
+        // - Standard: 1.536 MHz / 60 Hz = 25_600 clocks -> 800 blocks of 4 x 8 clocks (48_000 Hz exact).
+        // - Swimmer:  2.000 MHz / 60 Hz = 33_333 clocks -> 1042 blocks of 4 x 8 clocks.
+        let ay_blocks_total: usize = if is_swimmer { 1042 } else { 800 };
+        let audio_frame_cycles: u64 = if self.hw_kind == CcHwKind::Au { 51_200 } else { 33_333 };
+
         for line in 0..264usize {
-            if line == 240 && self.nmi_mask {
-                self.nmi_pending = true;
+            if line == 240 {
+                if self.nmi_mask {
+                    self.nmi_pending = true;
+                }
+                if self.hw_kind == CcHwKind::Au && !self.audio_nmi_line {
+                    self.audio_nmi_line = true;
+                    self.audio_nmi_pending = true;
+                }
             }
-            let target = self.z80.cycles() + cycles_per_line;
+            let c0 = (line as u64 * main_frame_cycles) / 264;
+            let c1 = ((line + 1) as u64 * main_frame_cycles) / 264;
+            let target = self.z80.cycles() + (c1 - c0);
             let mut z80 = self.z80;
             let mut bus = CClimberZ80Bus { board: self };
             z80.run(&mut bus, target);
             self.z80 = z80;
 
-            if render_audio {
-                // AY-3-8910 at 1.536 MHz: ~97 clocks/line -> 3 averaged blocks of 4x8 clocks.
-                for _ in 0..3 {
-                    let mut sum = 0.0f32;
-                    for _ in 0..4 {
-                        self.ay.clock_many(8);
-                        sum += self.ay.output();
+            if is_swimmer {
+                let a0 = (line as u64 * audio_frame_cycles) / 264;
+                let a1 = ((line + 1) as u64 * audio_frame_cycles) / 264;
+                let step_a = a1 - a0;
+                if self.hw_kind == CcHwKind::Swimmer {
+                    self.audio_nmi_accum += step_a as u32;
+                    // Periodic NMI every 0x4000 / 2 = 8192 audio Z80 cycles (`4 MHz / 0x4000` = 244.14 Hz).
+                    if self.audio_nmi_accum >= 8192 {
+                        self.audio_nmi_accum -= 8192;
+                        if !self.audio_nmi_line {
+                            self.audio_nmi_line = true;
+                            self.audio_nmi_pending = true;
+                        }
                     }
-                    self.ay_buf.push(((sum * 0.25) * 24000.0).clamp(-32768.0, 32767.0) as i16);
                 }
-                let s_start = (line * out_samples) / 264;
-                let s_end = ((line + 1) * out_samples) / 264;
-                for _ in s_start..s_end {
-                    let pcm = self.sampler.step_sample(&self.samples_rom);
-                    self.sample_buf.push((pcm * 18000.0).clamp(-32768.0, 32767.0) as i16);
+                let atarget = self.audio_z80.cycles() + step_a;
+                let mut az80 = self.audio_z80;
+                let mut abus = SwimmerAudioBus { board: self };
+                az80.run(&mut abus, atarget);
+                self.audio_z80 = az80;
+            }
+
+            if render_audio {
+                let b_start = (line * ay_blocks_total) / 264;
+                let b_end = ((line + 1) * ay_blocks_total) / 264;
+                for _ in b_start..b_end {
+                    let mut sum = 0.0f32;
+                    if is_swimmer {
+                        for _ in 0..4 {
+                            self.ay.clock_many(8);
+                            self.ay2.clock_many(8);
+                            sum += self.ay.output() + self.ay2.output();
+                        }
+                        // Dual AY-3-8910 at 0.25 speaker route each (`cclimber.cpp:2698`).
+                        let centered = self.ay_dc.process((sum * 0.25) * 2_730.0);
+                        self.ay_buf.push(centered.clamp(-32_768.0, 32_767.0) as i16);
+                    } else {
+                        for _ in 0..4 {
+                            self.ay.clock_many(8);
+                            sum += self.ay.output();
+                        }
+                        // Single AY-3-8910 at 0.5 speaker route (`cclimber_a.cpp:73`): 3ch max = 16_380.
+                        let centered = self.ay_dc.process((sum * 0.25) * 5_460.0);
+                        self.ay_buf.push(centered.clamp(-32_768.0, 32_767.0) as i16);
+                    }
+                }
+                if !is_swimmer {
+                    let s_start = (line * out_samples) / 264;
+                    let s_end = ((line + 1) * out_samples) / 264;
+                    for _ in s_start..s_end {
+                        let pcm = self.sampler.step_sample(&self.samples_rom);
+                        // 4-bit R2R DAC at 0.5 speaker route (`cclimber_a.cpp:75`).
+                        self.sample_buf.push((pcm * 14_000.0).clamp(-32_768.0, 32_767.0) as i16);
+                    }
                 }
             }
         }
@@ -1669,28 +2126,43 @@ impl ArcadeDriver for CClimberBoard {
         }
         if render_audio {
             self.mixer.begin_frame(out_samples);
-            self.mixer.mix_resampled_mono(&self.ay_buf, 220);
-            self.mixer.mix_mono(&self.sample_buf, 200);
+            self.mixer.mix_resampled_mono(&self.ay_buf, 256);
+            if !is_swimmer {
+                self.mixer.mix_mono(&self.sample_buf, 256);
+            }
             let _ = self.mixer.finish_frame(false);
         }
     }
     fn reset(&mut self) {
         self.z80 = Z80Cpu::new();
+        self.audio_z80 = Z80Cpu::new();
         self.ay = Ym2149::ay38910();
         self.ay_addr = 0;
+        self.ay2 = Ym2149::ay38910();
+        self.ay2_addr = 0;
+        self.ay_dc.reset();
         self.sampler = CClimberSamplePlayer::default();
         self.ckong_ram.fill(0);
         self.ram.fill(0);
+        self.guzzler_ram.fill(0);
+        self.audio_ram.fill(0);
         self.bigsprite_ram.fill(0);
         self.video_ram.fill(0);
-        self.column_scroll = [0; 32];
-        self.sprite_ram = [0; 32];
-        self.bigsprite_ctrl = [0; 4];
+        self.attr_ram.fill(0);
         self.color_ram.fill(0);
+        self.au_pal_ram.fill(0);
         self.nmi_mask = false;
         self.nmi_pending = false;
         self.flip_x = false;
         self.flip_y = false;
+        self.sidebg_enabled = false;
+        self.palette_bank = false;
+        self.bgcolor = 0;
+        self.sound_latch = 0;
+        self.audio_int_pending = false;
+        self.audio_nmi_line = false;
+        self.audio_nmi_pending = false;
+        self.audio_nmi_accum = 0;
         self.mixer.reset();
     }
     fn video_frame(&self) -> VideoFrame<'_> {
@@ -1701,33 +2173,60 @@ impl ArcadeDriver for CClimberBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        self.dsw = if self.variant == PhxCcVariant::CKong {
-            0x80 // Upright cabinet, 3 lives, 1C/1C
-        } else if config.free_play {
-            0xC0
-        } else {
-            0x00
+        self.dsw = match self.hw_kind {
+            CcHwKind::Swimmer | CcHwKind::Au => 0x00,
+            CcHwKind::CannonBall => 0x07, // Scores + Progression Bars + Upright (`cclimber.cpp:1899`)
+            CcHwKind::Standard => {
+                if self.variant == PhxCcVariant::CKong {
+                    0x80 // Upright cabinet, 3 lives, 1C/1C
+                } else if self.variant == PhxCcVariant::RPatrol {
+                    if config.free_play { 0x93 } else { 0x90 } // Upright + Stop on Error
+                } else if config.free_play {
+                    0xC0
+                } else {
+                    0x00
+                }
+            }
         };
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CCLM", 1, |io, _| {
+        io.section(*b"CCLM", 2, |io, _| {
             self.z80.state(io);
+            self.audio_z80.state(io);
             self.ay.state(io);
             self.ay_addr.state(io);
+            self.ay2.state(io);
+            self.ay2_addr.state(io);
+            self.ay_dc.state(io);
             self.sampler.state(io);
             self.ckong_ram.state(io);
             self.ram.state(io);
+            self.guzzler_ram.state(io);
+            self.audio_ram.state(io);
             self.bigsprite_ram.state(io);
             self.video_ram.state(io);
-            self.column_scroll.state(io);
-            self.sprite_ram.state(io);
-            self.bigsprite_ctrl.state(io);
+            self.attr_ram.state(io);
             self.color_ram.state(io);
+            self.au_pal_ram.state(io);
             self.nmi_mask.state(io);
             self.nmi_pending.state(io);
             self.flip_x.state(io);
             self.flip_y.state(io);
+            self.sidebg_enabled.state(io);
+            self.palette_bank.state(io);
+            self.bgcolor.state(io);
+            self.sound_latch.state(io);
+            self.audio_int_pending.state(io);
+            self.audio_nmi_line.state(io);
+            self.audio_nmi_pending.state(io);
+            self.audio_nmi_accum.state(io);
             self.mixer.state(io);
+            if io.loading() && self.hw_kind == CcHwKind::Au {
+                let snapshot = self.au_pal_ram.clone();
+                for (i, &b) in snapshot.iter().enumerate() {
+                    self.update_au_palette_byte(i, b);
+                }
+            }
         });
     }
     fn system_ram(&mut self) -> Option<&mut [u8]> {
@@ -1751,10 +2250,165 @@ pub fn create_naughtyb(
     Ok(Box::new(NaughtyBoyBoard::new(rom_set, config)?))
 }
 
-/// Instantiates a Crazy Climber / Crazy Kong / River Patrol board driver.
+/// Instantiates a Crazy Climber / Crazy Kong / River Patrol / Swimmer board driver.
 pub fn create_cclimber(
     rom_set: &LoadedRomSet,
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(CClimberBoard::new(rom_set, config)?))
+}
+
+#[cfg(test)]
+mod cclimber_tests {
+    use super::*;
+    use cab_rom::{Orientation, ScreenSpec};
+
+    static SYNTH_DESC: RomSetDesc = RomSetDesc {
+        shortname: "cclimber",
+        parent: None,
+        bios: None,
+        description: "Crazy Climber synthetic test",
+        year: "1980",
+        manufacturer: "Nichibutsu",
+        driver_id: "cclimber",
+        screen: ScreenSpec {
+            width: 256,
+            height: 224,
+            refresh_hz: 60.0,
+            orientation: Orientation::Horizontal,
+        },
+        players: 2,
+        buttons: 2,
+        uses_pointer: false,
+        uses_analog: false,
+        regions: &[],
+    };
+
+    fn make_test_board() -> CClimberBoard {
+        let mut proms = vec![0u8; 0x60];
+        // Pen 0 = black; pen 1 = blue (0xC0); pen 2 = red (0x07); pen 3 = white (0xFF).
+        proms[0] = 0x00;
+        proms[1] = 0xC0;
+        proms[2] = 0x07;
+        proms[3] = 0xFF;
+        // Color 1 pen 0 is bright green (0x38) to confirm pix==0 stays transparent.
+        proms[4] = 0x38;
+        proms[5] = 0xC0;
+        proms[6] = 0x07;
+        proms[7] = 0xFF;
+        // Big sprite palette 0 (entries 64..68): pen 1 = blue, pen 2 = red, pen 3 = white.
+        proms[64] = 0x38;
+        proms[65] = 0xC0;
+        proms[66] = 0x07;
+        proms[67] = 0xFF;
+
+        let mut gfx1 = vec![0u8; 0x4000];
+        // Tile 1: plane 0 (MSB) = 0x80 (pixel 0 -> pix 2 = red), plane 1 (LSB) = 0x40 (pixel 1 -> pix 1 = blue).
+        gfx1[8] = 0x80;
+        gfx1[0x2000 + 8] = 0x40;
+        // Sprite 1 (offset 32): top-left pixel plane 0 = 0x80 -> pix 2 = red.
+        gfx1[32] = 0x80;
+
+        let mut gfx2 = vec![0u8; 0x1000];
+        // Big sprite tile 1: top-left pixel plane 0 = 0x80 -> pix 2 = red.
+        gfx2[8] = 0x80;
+
+        let palette = CClimberBoard::build_palette(CcHwKind::Standard, &proms);
+        CClimberBoard {
+            desc: &SYNTH_DESC,
+            variant: PhxCcVariant::CClimber,
+            hw_kind: CcHwKind::Standard,
+            is_guzzler: false,
+            is_ckongb: false,
+            z80: Z80Cpu::new(),
+            audio_z80: Z80Cpu::new(),
+            ay: Ym2149::ay38910(),
+            ay_addr: 0,
+            ay2: Ym2149::ay38910(),
+            ay2_addr: 0,
+            ay_dc: CcDcBlocker::default(),
+            sampler: CClimberSamplePlayer::default(),
+            main_rom: vec![0u8; 0x6000],
+            decrypted_opcodes: None,
+            audio_rom: Vec::new(),
+            samples_rom: Vec::new(),
+            gfx1,
+            gfx2,
+            palette,
+            ckong_ram: vec![0u8; 0xC00],
+            ram: vec![0u8; 0x800],
+            guzzler_ram: vec![0u8; 0x800],
+            audio_ram: vec![0u8; 0x400],
+            bigsprite_ram: vec![0u8; 0x400],
+            video_ram: vec![0u8; 0x400],
+            attr_ram: vec![0u8; 0x400],
+            color_ram: vec![0u8; 0x400],
+            au_pal_ram: vec![0u8; 0x80],
+            nmi_mask: false,
+            nmi_pending: false,
+            flip_x: false,
+            flip_y: false,
+            sidebg_enabled: false,
+            palette_bank: false,
+            bgcolor: 0,
+            sound_latch: 0,
+            audio_int_pending: false,
+            audio_nmi_line: false,
+            audio_nmi_pending: false,
+            audio_nmi_accum: 0,
+            in_p1: 0,
+            in_p2: 0,
+            in_sys: 0x10,
+            dsw: 0,
+            dsw2: 0,
+            config: DriverConfig::default(),
+            fb: Framebuffer::new(256, 224),
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            ay_buf: Vec::new(),
+            sample_buf: Vec::new(),
+        }
+    }
+
+    fn pixel_at(board: &CClimberBoard, x: usize, y: usize) -> [u8; 3] {
+        let off = (y * 256 + x) * 4;
+        let rgba = board.fb.rgba();
+        [rgba[off], rgba[off + 1], rgba[off + 2]]
+    }
+
+    #[test]
+    fn cclimber_playfield_pen0_is_transparent_and_bitplanes_are_msb_first() {
+        let mut board = make_test_board();
+        // Row ty=2 (visible fy=0), col tx=0: tile 1, color 1 (whose pen 0 is green in PROM).
+        board.video_ram[2 * 32] = 1;
+        board.color_ram[2 * 32] = 1;
+        board.render_frame();
+        // Plane 0 (bit 1) -> pen 2 = red (255, 0, 0).
+        assert_eq!(pixel_at(&board, 0, 0), [255, 0, 0]);
+        // Plane 1 (bit 0) -> pen 1 = blue (0, 0, 255), verifying resistor-weighted full blue 255.
+        assert_eq!(pixel_at(&board, 1, 0), [0, 0, 255]);
+        // Pixel 2 has pix==0 -> transparent over background pen 0 = black (NOT color 1 pen 0 green).
+        assert_eq!(pixel_at(&board, 2, 0), [0, 0, 0]);
+    }
+
+    #[test]
+    fn cclimber_bigsprite_uses_lower_right_quadrant_and_sprites_invert_y() {
+        let mut board = make_test_board();
+        // Place big sprite tile 1 at (bx=0, by=0) with scroll_x = 128-20 -> ctrl[3] = 116, scroll_y = 128-24 -> ctrl[2] = 104.
+        // Visible at mx = (128 - 108) = 20, my = (128 - 104) = 24 -> fy = 24 - 16 = 8.
+        board.bigsprite_ram[0] = 1;
+        board.attr_ram[0xDC] = 0; // bigsprite over sprites
+        board.attr_ram[0xDD] = 0; // color 0, no flip
+        board.attr_ram[0xDE] = 104; // y scroll
+        board.attr_ram[0xDF] = 116; // x scroll + 8
+
+        // Sprite 0: code=1, raw_x=49 (sx=50), raw_y=200 -> y = 240-200 = 40 -> fy = 40-16 = 24.
+        board.attr_ram[0x80] = 1;
+        board.attr_ram[0x81] = 0;
+        board.attr_ram[0x82] = 200;
+        board.attr_ram[0x83] = 49;
+
+        board.render_frame();
+        assert_eq!(pixel_at(&board, 20, 8), [255, 0, 0]);
+        assert_eq!(pixel_at(&board, 50, 24), [255, 0, 0]);
+    }
 }
