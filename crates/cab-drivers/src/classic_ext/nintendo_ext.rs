@@ -77,17 +77,25 @@ fn eval_nintendo_dac(bits: u8, weights: &[f64], inverted: bool) -> u8 {
     ((sum_g / max_g) * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// Decodes a standard 256-entry Donkey Kong / DKJr inverted dual-4-bit PROM palette.
+/// Decodes a standard 256-entry Donkey Kong / DKJr / Radar Scope inverted dual-4-bit PROM palette.
+///
+/// `proms[0..0x100]` is the low nibble PROM (`2e`/`2k`: G low 2 bits + B 2 bits), and
+/// `proms[0x100..0x200]` is the high nibble PROM (`2f`/`2j`: R 3 bits + G high 1 bit).
 fn decode_dkong_palette(proms: &[u8], invert_prom: bool) -> Palette {
     let mut pal = Palette::new(256);
     let rg_w = [1000.0, 470.0, 220.0];
     let b_w = [470.0, 220.0];
     for i in 0..256 {
-        let p0 = proms.get(i).copied().unwrap_or(0) ^ if invert_prom { 0xFF } else { 0 };
-        let p1 = proms.get(0x100 + i).copied().unwrap_or(0) ^ if invert_prom { 0xFF } else { 0 };
-        let r_bits = (p0 >> 1) & 0x07;
-        let g_bits = ((p0 & 0x01) << 2) | ((p1 >> 2) & 0x03);
-        let b_bits = p1 & 0x03;
+        if (i & 0x03) == 0 {
+            // Hardware NOR gate tri-states PROM outputs for pen 0 -> pure black background.
+            pal.set_rgb(i, 0, 0, 0);
+            continue;
+        }
+        let lo = proms.get(i).copied().unwrap_or(0) ^ if invert_prom { 0xFF } else { 0 };
+        let hi = proms.get(0x100 + i).copied().unwrap_or(0) ^ if invert_prom { 0xFF } else { 0 };
+        let r_bits = (hi >> 1) & 0x07;
+        let g_bits = ((hi & 0x01) << 2) | ((lo >> 2) & 0x03);
+        let b_bits = lo & 0x03;
         let r = eval_nintendo_dac(r_bits, &rg_w, true);
         let g = eval_nintendo_dac(g_bits, &rg_w, true);
         let b = eval_nintendo_dac(b_bits, &b_w, true);
@@ -101,6 +109,10 @@ fn decode_dkong3_palette(proms: &[u8]) -> Palette {
     let mut pal = Palette::new(256);
     let w = [2200.0, 1000.0, 470.0, 220.0];
     for i in 0..256 {
+        if (i & 0x03) == 0 {
+            pal.set_rgb(i, 0, 0, 0);
+            continue;
+        }
         let rg = proms.get(i).copied().unwrap_or(0);
         let b_byte = proms.get(0x200 + i).copied().unwrap_or(0);
         let r = eval_nintendo_dac((rg >> 4) & 0x0F, &w, true);
@@ -1148,6 +1160,7 @@ struct NintendoDiscreteSfx {
     dac_discharge_en: bool,
     dac_env: f64,
     dac_lp: f64,
+    dac_hp: f64,
     // DKJr discrete inputs (active-high logic state)
     sound0: bool, // walk
     sound1: bool, // jump
@@ -1171,7 +1184,7 @@ struct NintendoDiscreteSfx {
 
 impl NintendoDiscreteSfx {
     fn new() -> Self {
-        Self { dac_byte: 0x80, dac_env: 1.0, lfsr: 0x1_5555, ..Self::default() }
+        Self { dac_byte: 0x00, dac_env: 1.0, lfsr: 0x1_5555, ..Self::default() }
     }
 
     fn set_dkjr_line(&mut self, bit: u8, high: bool) {
@@ -1226,14 +1239,17 @@ impl NintendoDiscreteSfx {
         self.lfsr = ((self.lfsr << 1) | bit) & 0x1FFFF;
         let noise = if (self.lfsr & 1) != 0 { 1.0 } else { -1.0 };
 
-        // DAC with RC decay (P2.7 discharge control on TKG-04 / DKJr) + 1-pole LPF
+        // DAC with RC decay (P2.7 discharge control on TKG-04 / DKJr), 1-pole LPF,
+        // and AC-coupling DC-blocking HPF so silent idle DAC produces zero DC offset.
         if self.dac_discharge_en {
             self.dac_env *= (-AUDIO_DT / 0.045).exp();
         } else {
             self.dac_env += (1.0 - self.dac_env) * (1.0 - (-AUDIO_DT / 0.002).exp());
         }
-        let dac_in = ((f64::from(self.dac_byte) - 128.0) / 128.0) * self.dac_env;
+        let dac_in = (f64::from(self.dac_byte) / 255.0) * self.dac_env;
         self.dac_lp += (dac_in - self.dac_lp) * (1.0 - (-AUDIO_DT / 0.00018).exp());
+        let dac_ac = self.dac_lp - self.dac_hp;
+        self.dac_hp += dac_ac * (1.0 - (-AUDIO_DT / 0.015).exp());
 
         let mut sfx = 0.0f64;
 
@@ -1280,7 +1296,7 @@ impl NintendoDiscreteSfx {
             }
         }
 
-        let mixed = (self.dac_lp * 0.72 + sfx) * 26000.0;
+        let mixed = (dac_ac * 1.44 + sfx) * 26000.0;
         mixed.clamp(-32768.0, 32767.0) as i16
     }
 }
@@ -1569,6 +1585,12 @@ impl DkongExtBoard {
             0x7D00 => {
                 if self.variant == NintendoVariant::Dkong3 {
                     self.dsw0
+                } else if matches!(
+                    self.variant,
+                    NintendoVariant::RadarScp | NintendoVariant::DkongBase
+                ) {
+                    let mcu_status = if (self.mcu_p2_out & 0x10) == 0 { 0x40 } else { 0x00 };
+                    (self.in2 & !0x40) | mcu_status
                 } else {
                     self.in2
                 }
@@ -1601,6 +1623,7 @@ impl DkongExtBoard {
                         | NintendoVariant::PestPlce
                         | NintendoVariant::Dkong3Bootleg
                 ) {
+                    // `dkong_a.cpp`: `ls174.3d` has maskout 0xE0 -> bits 0..4 active.
                     self.ls174_3d = val & 0x1F;
                 } else {
                     self.ls174_3d = (val & 0x0F) ^ 0x0F;
@@ -1655,7 +1678,7 @@ impl DkongExtBoard {
                         self.ls259_5h &= !(1 << bit);
                     }
                     match bit {
-                        0 => self.mcu_irq = high,
+                        0 => self.mcu_irq = val != 0,
                         1 => self.discrete.set_dkjr_line(9, high),
                         2 => self.flip_screen = high,
                         3 => self.sprite_bank = u8::from(high),
@@ -1746,79 +1769,115 @@ impl DkongExtBoard {
     }
 
     fn render_frame(&mut self) {
-        self.fb.clear(self.palette.get(0));
+        let flip = self.flip_screen;
+        let pal_bank = usize::from(self.palette_bank & 0x03) * 16;
+        let spr_base = usize::from(self.sprite_bank & 1) << 9;
         let num_tiles = (self.gfx1.len() / 16).max(1);
         let plane_off_tile = self.gfx1.len() / 2;
-
-        // 32x32 2bpp tilemap, visible rows 2..30 (y = 16..240 -> framebuffer y = 0..224).
-        for ty in 2..30usize {
-            for tx in 0..32usize {
-                let idx = ty * 32 + tx;
-                let code = (usize::from(self.video_ram[idx]) + 256 * usize::from(self.gfx_bank))
-                    % num_tiles;
-                let cc_idx = (tx + 32 * (ty / 4)) & 0xFF;
-                let color = (usize::from(self.color_codes[cc_idx] & 0x0F))
-                    + 16 * usize::from(self.palette_bank & 3);
-                let base = code * 8;
-                for py in 0..8usize {
-                    let b0 = self.gfx1.get(base + py).copied().unwrap_or(0);
-                    let b1 = self.gfx1.get(plane_off_tile + base + py).copied().unwrap_or(0);
-                    let sy = (ty - 2) * 8 + py;
-                    for px in 0..8usize {
-                        let shift = 7 - px;
-                        let pix = ((b0 >> shift) & 1) | (((b1 >> shift) & 1) << 1);
-                        let pen = (color * 4 + usize::from(pix)) & 0xFF;
-                        let sx = tx * 8 + px;
-                        self.fb.put_pixel_prio(sx as i32, sy as i32, self.palette.get(pen), 0);
-                    }
-                }
-            }
-        }
-
-        // 16x16 2bpp sprites (split into 4 banks in gfx2: 4 quarters for planes & halves).
         let quarter = self.gfx2.len() / 4;
         let num_sprites = (quarter / 16).max(1);
-        let base_offs = if self.sprite_bank != 0 { 0x200 } else { 0x000 };
-        for offs in (0..0x200).step_by(4) {
-            let i = base_offs + offs;
-            let raw_y = self.sprite_ram[i];
-            if raw_y == 0 {
-                continue;
-            }
-            let raw_x = self.sprite_ram[i + 3];
-            let attr = self.sprite_ram[i + 2];
-            let raw_code = self.sprite_ram[i + 1];
-            let code = (usize::from(raw_code & 0x7F)
-                | (if self.gfx2.len() >= 0x4000 && (attr & 0x10) != 0 { 0x80 } else { 0 }))
-                % num_sprites;
-            let flipx = (attr & 0x80) != 0;
-            let flipy = (raw_code & 0x80) != 0;
-            let color = usize::from(attr & 0x0F) + 16 * usize::from(self.palette_bank & 3);
-            let sy_base = 240i32 - i32::from(raw_y) - 15 - 16;
-            let sx_base = i32::from(raw_x) - 8;
+        let has_256_sprites = self.gfx2.len() >= 0x4000;
+        let rgba = self.fb.rgba_mut();
 
-            for py in 0..16usize {
-                let row = if flipy { 15 - py } else { py };
-                let sy = sy_base + py as i32;
-                if !(0..224).contains(&sy) {
+        // Hardware scanline renderer matching Nintendo TKG-04 / DKJr / DK3 / Radar Scope
+        // (`dkong_v.cpp`), honoring `flip_screen` on both tilemap and 16-per-line sprites.
+        for vis_y in 0..224usize {
+            let scanline = vis_y + 16;
+            let row_out = vis_y * 256 * 4;
+
+            // 1. Background 32x32 2bpp tilemap row.
+            let tile_y_src = if flip { 255 - scanline } else { scanline };
+            let ty = tile_y_src >> 3;
+            let py = tile_y_src & 7;
+            for tx in 0..32usize {
+                let col_src = if flip { 31 - tx } else { tx };
+                let tile_idx = ty * 32 + col_src;
+                let code = (usize::from(self.video_ram[tile_idx])
+                    + 256 * usize::from(self.gfx_bank))
+                    % num_tiles;
+                let cc_idx = (col_src + 32 * (ty / 4)) & 0xFF;
+                let color = usize::from(self.color_codes[cc_idx] & 0x0F) + pal_bank;
+                let base = code * 8 + py;
+                let b0 = self.gfx1.get(base).copied().unwrap_or(0);
+                let b1 = self.gfx1.get(plane_off_tile + base).copied().unwrap_or(0);
+                let base_x = tx * 8;
+                for px in 0..8usize {
+                    let sx = if flip { 7 - px } else { px };
+                    let shift = 7 - sx;
+                    let pen = usize::from(((b0 >> shift) & 1) | (((b1 >> shift) & 1) << 1));
+                    let c = self.palette.get((color * 4 + pen) & 0xFF);
+                    let off = row_out + (base_x + px) * 4;
+                    rgba[off..off + 4].copy_from_slice(&c);
+                }
+            }
+
+            // 2. 16x16 2bpp sprites on this scanline (up to 16 active sprites, wrapping X).
+            let scanline_vf =
+                if flip { ((scanline - 1) & 0xFF) ^ 0xFF } else { (scanline - 1) & 0xFF };
+            let add_y: usize = if flip { 0xF7 } else { 0xF9 };
+            let add_x: usize = 0xF7;
+            let mut count = 0usize;
+
+            for i in 0..128usize {
+                if count >= 16 {
+                    break;
+                }
+                let offs = spr_base + i * 4;
+                let spr_y = usize::from(self.sprite_ram[offs]);
+                let sum_y = spr_y.wrapping_add(add_y).wrapping_add(1).wrapping_add(scanline_vf);
+                if (sum_y & 0xF0) != 0xF0 {
                     continue;
                 }
-                let p0_l = self.gfx2.get(code * 16 + row).copied().unwrap_or(0);
-                let p0_r = self.gfx2.get(quarter + code * 16 + row).copied().unwrap_or(0);
-                let p1_l = self.gfx2.get(2 * quarter + code * 16 + row).copied().unwrap_or(0);
-                let p1_r = self.gfx2.get(3 * quarter + code * 16 + row).copied().unwrap_or(0);
-                for px in 0..16usize {
-                    let col = if flipx { 15 - px } else { px };
+
+                let attr1 = self.sprite_ram[offs + 1];
+                let attr2 = self.sprite_ram[offs + 2];
+                let raw_x = usize::from(self.sprite_ram[offs + 3]);
+
+                // `dkong_v.cpp`: standard `screen_update_dkong` uses `(attr2 & 0x40) << 1`
+                // (DK3 256 sprites); `spclforc` uses `(attr2 & 0x10) << 3`.
+                let bank_bit = if has_256_sprites {
+                    if matches!(self.desc.shortname, "spclforc" | "spcfrcii") {
+                        usize::from(attr2 & 0x10) << 3
+                    } else {
+                        usize::from(attr2 & 0x40) << 1
+                    }
+                } else {
+                    0
+                };
+                let code = (usize::from(attr1 & 0x7F) | bank_bit) % num_sprites;
+                let color = usize::from(attr2 & 0x0F) + pal_bank;
+                let mut flipx = (attr2 & 0x80) != 0;
+                let flipy = (attr1 & 0x80) != 0;
+
+                let mut x = (raw_x.wrapping_add(add_x).wrapping_add(1) & 0xFF) as i32;
+                if flip {
+                    x = (x ^ 0xFF) - 15;
+                    flipx = !flipx;
+                }
+
+                let mut spr_row = sum_y & 0x0F;
+                if flipy {
+                    spr_row = 15 - spr_row;
+                }
+                let p0_l = self.gfx2.get(code * 16 + spr_row).copied().unwrap_or(0);
+                let p0_r = self.gfx2.get(quarter + code * 16 + spr_row).copied().unwrap_or(0);
+                let p1_l = self.gfx2.get(2 * quarter + code * 16 + spr_row).copied().unwrap_or(0);
+                let p1_r = self.gfx2.get(3 * quarter + code * 16 + spr_row).copied().unwrap_or(0);
+
+                for px in 0..16i32 {
+                    let col = if flipx { 15 - px } else { px } as usize;
                     let (b0, b1, bit) =
                         if col < 8 { (p0_l, p1_l, 7 - col) } else { (p0_r, p1_r, 15 - col) };
-                    let pix = ((b0 >> bit) & 1) | (((b1 >> bit) & 1) << 1);
-                    if pix == 0 {
+                    let pen = usize::from(((b0 >> bit) & 1) | (((b1 >> bit) & 1) << 1));
+                    if pen == 0 {
                         continue;
                     }
-                    let sx = (sx_base + px as i32) & 0xFF;
-                    let pen = (color * 4 + usize::from(pix)) & 0xFF;
-                    self.fb.put_pixel_prio(sx, sy, self.palette.get(pen), 1);
+                    let dst_x = (x + px).rem_euclid(256) as usize;
+                    let c = self.palette.get((color * 4 + pen) & 0xFF);
+                    let off = row_out + dst_x * 4;
+                    rgba[off..off + 4].copy_from_slice(&c);
                 }
+                count += 1;
             }
         }
     }
@@ -1875,27 +1934,52 @@ struct DkongExtMcuBus<'a> {
     board: &'a mut DkongExtBoard,
 }
 
+impl DkongExtMcuBus<'_> {
+    fn read_tune_or_latch(&self, address: u8) -> u8 {
+        if matches!(self.board.variant, NintendoVariant::RadarScp | NintendoVariant::DkongBase) {
+            let page = self.board.mcu_p2_out & 0x47;
+            if (page & 0x40) != 0 {
+                self.board.ls174_3d
+            } else {
+                let idx = 0x1000 + usize::from(page & 7) * 256 + usize::from(address);
+                self.board.sound_rom.get(idx).copied().unwrap_or(0xFF)
+            }
+        } else {
+            self.board.ls174_3d
+        }
+    }
+}
+
 impl Mcs48Bus for DkongExtMcuBus<'_> {
     fn program(&mut self, address: u16, _at: u64) -> u8 {
-        let len = self.board.sound_rom.len();
+        let len = self.board.sound_rom.len().min(0x1000);
         if len == 0 {
             return 0;
         }
         self.board.sound_rom[usize::from(address) % len]
     }
-    fn read_external(&mut self, _address: u8, _at: u64) -> u8 {
-        self.board.ls174_3d
+    fn read_external(&mut self, address: u8, _at: u64) -> u8 {
+        self.read_tune_or_latch(address)
+    }
+    fn bus_input(&mut self, _at: u64) -> u8 {
+        self.read_tune_or_latch(0)
     }
     fn write_external(&mut self, _address: u8, value: u8, _at: u64) {
         self.board.discrete.dac_byte = value;
     }
     fn input(&mut self, port: u8, latch: u8, _at: u64) -> u8 {
         if port == 2 {
-            // DKJr virtual P2 latch (inverted bits 4..6 from ls259_4h[1], dev_6h[3], dev_6h[6]).
-            let b6 = u8::from((self.board.ls259_4h & 0x02) == 0) << 6;
-            let b5 = u8::from((self.board.dev_6h & 0x08) == 0) << 5;
-            let b4 = u8::from((self.board.dev_6h & 0x40) == 0) << 4;
-            (latch & 0x8F) | b6 | b5 | b4
+            if matches!(self.board.variant, NintendoVariant::RadarScp | NintendoVariant::DkongBase)
+            {
+                let b5 = u8::from((self.board.dev_6h & 0x08) == 0) << 5;
+                (self.board.mcu_p2_out & !0x20) | b5
+            } else {
+                // DKJr virtual P2 latch (inverted bits 4..6 from ls259_4h[1], dev_6h[3], dev_6h[6]).
+                let b6 = u8::from((self.board.ls259_4h & 0x02) == 0) << 6;
+                let b5 = u8::from((self.board.dev_6h & 0x08) == 0) << 5;
+                let b4 = u8::from((self.board.dev_6h & 0x40) == 0) << 4;
+                (latch & 0x8F) | b6 | b5 | b4
+            }
         } else {
             latch
         }
@@ -1909,10 +1993,12 @@ impl Mcs48Bus for DkongExtMcuBus<'_> {
         }
     }
     fn t0(&mut self, _at: u64) -> bool {
-        (self.board.dev_6h & 0x20) != 0
+        // `dkong_a.cpp`: both `dkong2b_audio` and `dkongjr_audio` wire `m_dev_6h::bit5_q_r` (inverted).
+        (self.board.dev_6h & 0x20) == 0
     }
     fn t1(&mut self, _at: u64) -> bool {
-        (self.board.dev_6h & 0x10) != 0
+        // `dkong_a.cpp`: both `dkong2b_audio` and `dkongjr_audio` wire `m_dev_6h::bit4_q_r` (inverted).
+        (self.board.dev_6h & 0x10) == 0
     }
     fn int(&mut self, _at: u64) -> bool {
         self.board.mcu_irq
@@ -2049,7 +2135,7 @@ impl ArcadeDriver for DkongExtBoard {
         self.dsw1 = 0x00;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"DKEX", 1, |io, _| {
+        io.section(*b"DKEX", 2, |io, ver| {
             self.z80.state(io);
             self.s2650.state(io);
             self.mcu.state(io);
@@ -2058,6 +2144,9 @@ impl ArcadeDriver for DkongExtBoard {
             self.dma8257.state(io);
             self.z80dma.state(io);
             self.discrete.state(io);
+            if ver >= 2 {
+                self.discrete.dac_hp.state(io);
+            }
             self.ram.state(io);
             self.sprite_ram.state(io);
             self.video_ram.state(io);
@@ -2217,10 +2306,10 @@ impl MarioBoard {
             in1 |= 0x10;
         }
         if p1.has(ArcadePad::COIN) {
-            in1 |= 0x20;
+            in1 |= 0x40;
         }
         if p2.has(ArcadePad::COIN) {
-            in1 |= 0x40;
+            in1 |= 0x20;
         }
         self.in0 = in0;
         self.in1 = in1;
@@ -2395,6 +2484,18 @@ impl MarioBoard {
                 }
             }
         }
+
+        if self.flip_screen {
+            let rgba = self.fb.rgba_mut();
+            let pixels = rgba.len() / 4;
+            for i in 0..(pixels / 2) {
+                let a = i * 4;
+                let b = (pixels - 1 - i) * 4;
+                for c in 0..4 {
+                    rgba.swap(a + c, b + c);
+                }
+            }
+        }
     }
 }
 
@@ -2453,6 +2554,9 @@ impl Mcs48Bus for MarioMcuBus<'_> {
             let idx = (usize::from(p2 & 0x0F) << 8) | usize::from(address);
             self.board.sound_rom.get(idx).copied().unwrap_or(0)
         }
+    }
+    fn bus_input(&mut self, _at: u64) -> u8 {
+        self.read_external(0, 0)
     }
     fn write_external(&mut self, _address: u8, value: u8, _at: u64) {
         self.board.discrete.dac_byte = value;
@@ -2631,13 +2735,16 @@ impl ArcadeDriver for MarioBoard {
         self.dsw = 0x00;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"MRIO", 1, |io, _| {
+        io.section(*b"MRIO", 2, |io, ver| {
             self.z80.state(io);
             self.mcu.state(io);
             self.masao_z80.state(io);
             self.ay.state(io);
             self.z80dma.state(io);
             self.discrete.state(io);
+            if ver >= 2 {
+                self.discrete.dac_hp.state(io);
+            }
             self.ram.state(io);
             self.masao_ram.state(io);
             self.sprite_ram.state(io);
@@ -2757,6 +2864,8 @@ struct PopeyeBoard {
     fb: Framebuffer,
     mixer: AudioMixer,
     ay_buf: Vec<i16>,
+    hp_prev_in: f32,
+    hp_prev_out: f32,
 }
 
 impl PopeyeBoard {
@@ -2858,6 +2967,8 @@ impl PopeyeBoard {
             fb: Framebuffer::new(512, 448),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             ay_buf: Vec::with_capacity(4096),
+            hp_prev_in: 0.0,
+            hp_prev_out: 0.0,
         };
         board.apply_config(config);
         board.rebuild_palettes();
@@ -3048,7 +3159,9 @@ impl PopeyeBoard {
                     let col = if flipx { 15 - px } else { px };
                     let (b0, b1, bit) =
                         if col < 8 { (p0_l, p1_l, col) } else { (p0_r, p1_r, col - 8) };
-                    let pix = ((b0 >> bit) & 1) | (((b1 >> bit) & 1) << 1);
+                    // `popeye_v.cpp` spritelayout has `planes = { 0, RGN_FRAC(1,2) }`:
+                    // first half (b0) is MSB (bit 1), second half (b1) is LSB (bit 0).
+                    let pix = ((b1 >> bit) & 1) | (((b0 >> bit) & 1) << 1);
                     if pix == 0 {
                         continue;
                     }
@@ -3084,6 +3197,18 @@ impl PopeyeBoard {
                             self.fb.put_pixel_prio(fx0 + 1, fy0 + 1, rgba, 2);
                         }
                     }
+                }
+            }
+        }
+
+        if self.flip_screen {
+            let rgba = self.fb.rgba_mut();
+            let pixels = rgba.len() / 4;
+            for i in 0..(pixels / 2) {
+                let a = i * 4;
+                let b = (pixels - 1 - i) * 4;
+                for c in 0..4 {
+                    rgba.swap(a + c, b + c);
                 }
             }
         }
@@ -3252,7 +3377,11 @@ impl ArcadeDriver for PopeyeBoard {
                         self.ay.clock_many(8);
                         sum += self.ay.output();
                     }
-                    let s = ((sum * 0.25) * 26000.0).clamp(-32768.0, 32767.0) as i16;
+                    let raw = sum * 0.25;
+                    let hp = raw - self.hp_prev_in + 0.996 * self.hp_prev_out;
+                    self.hp_prev_in = raw;
+                    self.hp_prev_out = hp;
+                    let s = (hp * 22000.0).clamp(-32768.0, 32767.0) as i16;
                     self.ay_buf.push(s);
                 }
             }
@@ -3287,6 +3416,8 @@ impl ArcadeDriver for PopeyeBoard {
         self.prot1 = 0;
         self.prot_shift = 0;
         self.nmi_pending = false;
+        self.hp_prev_in = 0.0;
+        self.hp_prev_out = 0.0;
         self.mixer.reset();
     }
     fn video_frame(&self) -> VideoFrame<'_> {
@@ -3301,7 +3432,7 @@ impl ArcadeDriver for PopeyeBoard {
         self.dsw1 = 0x3D; // 3 lives, easy, bonus 40k, demo sounds ON, upright
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"POPE", 1, |io, _| {
+        io.section(*b"POPE", 2, |io, ver| {
             self.z80.state(io);
             self.ay.state(io);
             self.ay_addr.state(io);
@@ -3321,6 +3452,10 @@ impl ArcadeDriver for PopeyeBoard {
             self.prot1.state(io);
             self.prot_shift.state(io);
             self.nmi_pending.state(io);
+            if ver >= 2 {
+                self.hp_prev_in.state(io);
+                self.hp_prev_out.state(io);
+            }
             self.mixer.state(io);
         });
     }
@@ -3352,6 +3487,7 @@ struct SpaceFbBoard {
     irq_vector: u8,
     // Discrete sound triggers from port_1 + 8035 8-bit DAC
     dac_byte: u8,
+    dac_hp: f64,
     fire_env: f64,
     fire_phase: f64,
     kill_env: f64,
@@ -3395,7 +3531,8 @@ impl SpaceFbBoard {
             star_shift_reg: 0,
             irq_pending: false,
             irq_vector: 0xCF,
-            dac_byte: 0x80,
+            dac_byte: 0x00,
+            dac_hp: 0.0,
             fire_env: 0.0,
             fire_phase: 0.0,
             kill_env: 0.0,
@@ -3429,10 +3566,10 @@ impl SpaceFbBoard {
             r1 |= 0x02;
         }
         if p1.has(ArcadePad::BTN1) {
-            r1 |= 0x20;
+            r1 |= 0x80;
         }
         if p1.has(ArcadePad::BTN2) {
-            r1 |= 0x80;
+            r1 |= 0x10;
         }
         let mut r2 = 0u8;
         if p2.has(ArcadePad::RIGHT) {
@@ -3442,16 +3579,19 @@ impl SpaceFbBoard {
             r2 |= 0x02;
         }
         if p2.has(ArcadePad::BTN1) {
-            r2 |= 0x20;
+            r2 |= 0x80;
         }
         if p2.has(ArcadePad::BTN2) {
-            r2 |= 0x80;
+            r2 |= 0x10;
         }
         let mut sys = 0u8;
         if p1.has(ArcadePad::START) {
-            sys |= 0x20;
+            sys |= 0x04;
         }
         if p2.has(ArcadePad::START) {
+            sys |= 0x08;
+        }
+        if input.service_active || p1.has(ArcadePad::SERVICE) {
             sys |= 0x40;
         }
         if p1.has(ArcadePad::COIN) || p2.has(ArcadePad::COIN) {
@@ -3467,7 +3607,9 @@ impl SpaceFbBoard {
         self.lfsr = ((self.lfsr << 1) | bit) & 0x1FFFF;
         let noise = if (self.lfsr & 1) != 0 { 1.0 } else { -1.0 };
 
-        let dac = (f64::from(self.dac_byte) - 128.0) / 128.0;
+        let dac_raw = f64::from(self.dac_byte) / 128.0;
+        let dac = dac_raw - self.dac_hp;
+        self.dac_hp += dac * (1.0 - (-AUDIO_DT / 0.015).exp());
         let mut sfx = 0.0f64;
 
         if self.fire_env > 0.002 {
@@ -3782,7 +3924,8 @@ impl ArcadeDriver for SpaceFbBoard {
         self.port_2 = 0;
         self.star_shift_reg = 0;
         self.irq_pending = false;
-        self.dac_byte = 0x80;
+        self.dac_byte = 0x00;
+        self.dac_hp = 0.0;
         self.fire_env = 0.0;
         self.kill_env = 0.0;
         self.expl_env = 0.0;
@@ -3797,10 +3940,10 @@ impl ArcadeDriver for SpaceFbBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        self.dsw = 0x00;
+        self.dsw = 0x20; // Upright cabinet (`spacefb.cpp` default)
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SPFB", 1, |io, _| {
+        io.section(*b"SPFB", 2, |io, ver| {
             self.z80.state(io);
             self.mcu.state(io);
             self.ram.state(io);
@@ -3812,6 +3955,9 @@ impl ArcadeDriver for SpaceFbBoard {
             self.irq_pending.state(io);
             self.irq_vector.state(io);
             self.dac_byte.state(io);
+            if ver >= 2 {
+                self.dac_hp.state(io);
+            }
             self.fire_env.state(io);
             self.fire_phase.state(io);
             self.kill_env.state(io);
@@ -3857,4 +4003,167 @@ pub fn create_spacefb(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(SpaceFbBoard::new(rom_set, config)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classic_ext::nintendo_ext_roms::ROM_SETS;
+
+    fn rom_desc(name: &str) -> &'static RomSetDesc {
+        ROM_SETS.iter().copied().find(|d| d.shortname == name).expect("registered Nintendo ROM set")
+    }
+
+    #[test]
+    fn decode_dkong_palette_maps_high_prom_to_red_low_prom_to_blue_and_blacks_pen_zero() {
+        // Inverted PROMs: 0x0F means all outputs off (black), 0x00 means all outputs on.
+        // Pen 0 (index 0) must always decode to black even if PROM bytes are 0x00.
+        let mut proms = vec![0x0Fu8; 0x300];
+        proms[0] = 0x00;
+        proms[0x100] = 0x00;
+        // Pen 1 (index 1): lo=0x0F (B=0, G_lo=0), hi=0x01 (R=0b000 -> inverted 0b111 = full red, G_hi=1 -> inverted 0).
+        proms[1] = 0x0F;
+        proms[0x101] = 0x01;
+        // Pen 2 (index 2): lo=0x0C (B=0b00 -> inverted 0b11 = full blue, G_lo=0b11 -> inverted 0), hi=0x0F (R=0, G_hi=0).
+        proms[2] = 0x0C;
+        proms[0x102] = 0x0F;
+
+        let pal = decode_dkong_palette(&proms, false);
+        assert_eq!(pal.get(0), [0, 0, 0, 255], "pen 0 must be tri-stated to pure black");
+        assert_eq!(pal.get(1), [255, 0, 0, 255], "high PROM bits 1..3 must drive red");
+        assert_eq!(pal.get(2), [0, 0, 255, 255], "low PROM bits 0..1 must drive blue");
+    }
+
+    #[test]
+    fn nintendo_discrete_sfx_blocks_constant_dac_dc_offset() {
+        let mut sfx = NintendoDiscreteSfx::new();
+        sfx.dac_byte = 0x00;
+        for _ in 0..4410 {
+            let _ = sfx.step_sample();
+        }
+        assert_eq!(sfx.step_sample(), 0, "idle DAC at 0x00 must settle to 0");
+
+        sfx.dac_byte = 0xFF;
+        let first = sfx.step_sample();
+        assert!(first.abs() > 100, "DAC step transition must produce audible AC transient");
+        for _ in 0..8820 {
+            let _ = sfx.step_sample();
+        }
+        assert!(sfx.step_sample().abs() <= 2, "constant DAC at 0xFF must settle back near 0");
+    }
+
+    #[test]
+    fn dkong_ext_flip_screen_inverts_tilemap_coordinates() {
+        let desc = rom_desc("dkongjr");
+        let mut board = DkongExtBoard {
+            desc,
+            variant: NintendoVariant::DkongJr,
+            z80: Z80Cpu::new(),
+            s2650: S2650Cpu::new(),
+            mcu: Mcs48Cpu::new(Mcs48Model::I8048),
+            rp2a03a: Rp2a03Unit::new(&[]),
+            rp2a03b: Rp2a03Unit::new(&[]),
+            dma8257: Dma8257::default(),
+            z80dma: Z80Dma::default(),
+            discrete: NintendoDiscreteSfx::new(),
+            main_rom: vec![0; 0x6000],
+            sound_rom: vec![0; 0x1000],
+            gfx1: vec![0; 0x2000],
+            gfx2: vec![0; 0x2000],
+            color_codes: vec![0; 256],
+            palette: Palette::new(256),
+            ram: vec![0; 0x1000],
+            sprite_ram: vec![0; 0x400],
+            video_ram: vec![0; 0x400],
+            gfx_bank: 0,
+            palette_bank: 0,
+            sprite_bank: 0,
+            flip_screen: false,
+            nmi_mask: false,
+            nmi_pending: false,
+            ls174_3d: 0,
+            ls259_4h: 0,
+            dev_6h: 0,
+            ls259_5h: 0,
+            mcu_irq: false,
+            mcu_p2_out: 0xFF,
+            grid_on: false,
+            grid_col: 0,
+            in0: 0,
+            in1: 0,
+            in2: 0,
+            dsw0: 0x80,
+            dsw1: 0,
+            config: DriverConfig::default(),
+            fb: Framebuffer::new(256, 224),
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            audio_a: Vec::new(),
+            audio_b: Vec::new(),
+            discrete_buf: Vec::new(),
+        };
+        // Set pen 1 to white and draw a solid 8x8 tile at tile (tx=0, ty=2) -> unflipped (0..8, 0..8).
+        board.palette.set_rgb(1, 255, 255, 255);
+        for row in 0..8 {
+            board.gfx1[8 + row] = 0xFF;
+        }
+        board.video_ram[2 * 32] = 1;
+
+        board.flip_screen = false;
+        board.render_frame();
+        assert_eq!(&board.fb.rgba()[0..4], &[255, 255, 255, 255]);
+        let br = (223 * 256 + 255) * 4;
+        assert_eq!(&board.fb.rgba()[br..br + 4], &[0, 0, 0, 255]);
+
+        board.flip_screen = true;
+        board.render_frame();
+        assert_eq!(&board.fb.rgba()[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&board.fb.rgba()[br..br + 4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn spacefb_inputs_map_start_fire_and_hyper_to_hardware_bits() {
+        let desc = rom_desc("spacefb");
+        let mut board = SpaceFbBoard {
+            desc,
+            z80: Z80Cpu::new(),
+            mcu: Mcs48Cpu::new(Mcs48Model::I8048),
+            main_rom: vec![0; 0x4000],
+            audio_rom: vec![0; 0x400],
+            sprites_rom: vec![0; 0x1000],
+            bullets_rom: vec![0; 0x100],
+            proms: vec![0; 0x20],
+            ram: vec![0; 0x800],
+            vram: vec![0; 0x400],
+            port_0: 0,
+            port_1: 0,
+            port_2: 0,
+            star_shift_reg: 0,
+            irq_pending: false,
+            irq_vector: 0xCF,
+            dac_byte: 0,
+            dac_hp: 0.0,
+            fire_env: 0.0,
+            fire_phase: 0.0,
+            kill_env: 0.0,
+            kill_phase: 0.0,
+            expl_env: 0.0,
+            expl_loop: false,
+            lfsr: 1,
+            in_p1: 0,
+            in_p2: 0,
+            in_sys: 0,
+            dsw: 0x20,
+            config: DriverConfig::default(),
+            fb: Framebuffer::new(512, 224),
+            obj_present: vec![0; 512 * 224],
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            audio_buf: Vec::new(),
+        };
+        let mut input = FrameInput::default();
+        input.pads[0] =
+            ArcadePad(ArcadePad::START | ArcadePad::BTN1 | ArcadePad::BTN2 | ArcadePad::COIN);
+        board.update_inputs(&input);
+        assert_eq!(board.in_p1, 0x90, "BTN1=0x80 and BTN2=0x10 on Space Firebird");
+        assert_eq!(board.in_sys, 0x84, "P1 START=0x04 and COIN=0x80 on Space Firebird");
+    }
 }
