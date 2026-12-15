@@ -1,0 +1,64 @@
+# Space Invaders (`mw8080bw`) Hardware
+
+Midway's 8080 black-and-white raster platform (Taito / Midway, 1978) pairs an Intel 8080A CPU with a 1-bit-per-pixel raster framebuffer, a Fujitsu MB14241 hardware barrel shifter, and a discrete analog sound board.
+
+## System Overview
+
+| Subsystem | Specification |
+|---|---|
+| Driver ID | `mw8080bw` |
+| Master Clock | `19.968 MHz` crystal |
+| CPU | Intel 8080A (`forge-i8080`) at `1.9968 MHz` (`19.968 MHz / 10`) |
+| Frame Timing | `320 x 262` at `4.992 MHz` pixel clock (`~59.541985 Hz`, `33,536` CPU cycles/frame) |
+| Interrupts | Mid-screen `RST 1` (`0x0008`) at scanline 96; VBLANK `RST 2` (`0x0010`) at scanline 224 |
+| Display | `256 x 224` native 1bpp bitmap rotated `270` degrees (`224 x 256` portrait) with cellophane overlay |
+| Hardware Assist | Fujitsu MB14241 16-bit barrel shifter on I/O ports 2, 3, and 4 |
+| Audio | Discrete analog circuit channels driven by output ports 3 and 5 |
+
+## Memory Map
+
+Address line `A15` is not decoded on the standard Midway 8080 PCB, wrapping the 64 KB CPU address space into a 32 KB window (`address & 0x7FFF`):
+
+| Address Range | Size | Mapping |
+|---|---|---|
+| `0x0000` - `0x1FFF` | 8 KB | Program ROM (four 2 KB ROMs `H`, `G`, `F`, `E`) |
+| `0x2000` - `0x23FF` | 1 KB | Work RAM |
+| `0x2400` - `0x3FFF` | 7 KB | 1bpp Video RAM (`224` scanlines x `32` bytes/line) |
+| `0x4000` - `0x5FFF` | 8 KB | Optional upper ROM space (`0xFF` when unpopulated) |
+| `0x6000` - `0x7FFF` | 8 KB | Mirror of RAM (`0x2000` - `0x3FFF`) |
+
+## I/O Ports and MB14241 Shifter
+
+The Intel 8080 lacks multi-bit shift instructions, so the board exposes a Fujitsu MB14241 barrel shifter on I/O ports `2`, `3`, and `4`. Port decoding masks `port & 0x07`:
+
+- **Reads (`IN`)**:
+  - Port `0` (`IN0`): Hardware DIP/upright input port (bit 3 high; bits 4 - 6 mirror Player 1 fire, left, and right).
+  - Port `1` (`IN1`): Bit 0 = Coin 1 (active-low), bit 1 = 2P Start, bit 2 = 1P Start, bit 3 = high, bits 4 - 6 = Player 1 fire, left, and right.
+  - Port `2` (`IN2`): Bits 0 - 1 = lives DIP (`0` = 3 lives), bit 3 = bonus life DIP (`0` = 1500), bits 4 - 6 = Player 2 controls (or mirrored Player 1 controls in upright cabinets), bit 7 = display coinage.
+  - Port `3`: Shifted 8-bit result `((shift_data >> shift_count) & 0xFF)`.
+- **Writes (`OUT`)**:
+  - Port `2`: Latches the inverted 3-bit shift count `shift_count = !data & 0x07`.
+  - Port `3`: Sound control port 1 (bit 0 = saucer loop, bit 1 = player shot, bit 2 = player explosion, bit 3 = invader hit, bit 4 = extended play tone, bit 5 = audio amplifier enable).
+  - Port `4`: Shifts a new byte into the 15-bit register `shift_data = (shift_data >> 8) | ((data as u16) << 7)`.
+  - Port `5`: Sound control port 2 (bits 0 - 3 = 4-note fleet march triggers, bit 4 = saucer hit, bit 5 = cocktail screen flip).
+  - Port `6`: Watchdog timer reset.
+
+## Video and Cellophane Overlay
+
+Each byte in `0x2400` - `0x3FFF` encodes 8 horizontal pixels LSB-first (`bit 0` is the leftmost pixel of the 8-pixel group in native horizontal scan order). The monitor is mounted `270` degrees clockwise (`90` degrees counter-clockwise) so native `(x, y)` maps to upright portrait `(ux = y, uy = 255 - x)`.
+
+To replicate the original Taito / Midway upright cabinet's tinted cellophane strips placed over the monochrome CRT, lit pixels are tinted by upright screen region:
+
+- `uy` in `32..62`: Red (mystery saucer band)
+- `uy` in `184..240`: Green (bunkers and player laser base)
+- `uy` in `240..256` with `ux` in `16..134`: Green (reserve lives icons)
+- All other lit pixels: White (scores, invaders, and credits)
+
+## Interrupts and Audio Synthesis
+
+The CRT timing chain generates two maskable interrupts per frame:
+
+1. `RST 1` (`0xCF`, vector `0x0008`) at scanline `96` (`12,288` cycles from frame start), allowing the game to update the bottom half of the display while the electron beam is in the upper half.
+2. `RST 2` (`0xD7`, vector `0x0010`) at scanline `224` (`28,672` cycles from frame start, VBLANK), allowing the game to update the upper half without tearing.
+
+Because Space Invaders uses dedicated discrete analog circuits (an SN76477 complex sound generator for the saucer plus RC oscillators and an LFSR noise generator) rather than a programmable sound CPU, `cab-drivers` synthesizes each of the 9 trigger channels deterministically at `44,100 Hz` gated by the amplifier enable bit (`port 3` bit 5).
