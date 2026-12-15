@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
-use cab_sched::DEFAULT_SAMPLE_RATE;
+use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_ng_bios::{build_mvs_aes_bios, build_sfix, build_sm1, cd_svc};
 use forge_ng_video::palette::neo_color_to_rgba;
@@ -24,7 +24,7 @@ use forge_ng_video::{
     SCREEN_WIDTH, pack_sprite_tiles,
 };
 use forge_state::{StateIo, Stateful};
-use forge_ym2610::{NATIVE_SAMPLE_RATE, Ym2610};
+use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::neogeo::crypto::decrypt_cartridge;
@@ -33,6 +33,8 @@ use crate::neogeo::prot::CartProt;
 use crate::neogeo::rtc::Upd4990a;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, Region, VideoFrame};
 
+/// Stock MC68000 master clock in Hz (`12 MHz`).
+const M68K_CLOCK_HZ: u64 = 12_000_000;
 /// Stock MC68000 cycles per LSPC2 scanline (`12 MHz / 15.625 kHz = 768`).
 const M68K_CYCLES_PER_LINE: u64 = 768;
 /// Stock Z80 cycles per LSPC2 scanline (`4 MHz / 15.625 kHz = 256`).
@@ -104,9 +106,10 @@ pub struct NeoGeoBoard {
     m68k_cycles_per_line: u64,
     frame_m68k_start: u64,
     next_line_cycle: u64,
-    audio_phase: f64,
     ym_cycle_rem: u64,
-    audio_out: Vec<i16>,
+    audio_sample_rem: u64,
+    ym_buf: Vec<i16>,
+    audio_mixer: AudioMixer,
 
     // Dedicated composited framebuffer used when fix-layer banking is active
     banked_fb: Vec<u8>,
@@ -191,9 +194,10 @@ impl NeoGeoBoard {
             m68k_cycles_per_line: scaled_cycles_per_line(config.cpu_speed_percent),
             frame_m68k_start: 0,
             next_line_cycle: M68K_CYCLES_PER_LINE,
-            audio_phase: 0.0,
             ym_cycle_rem: 0,
-            audio_out: Vec::with_capacity(2048),
+            audio_sample_rem: 0,
+            ym_buf: Vec::with_capacity(2048),
+            audio_mixer: AudioMixer::new(AUDIO_SAMPLE_RATE),
             banked_fb: if side.fix_bank_type != 0 {
                 vec![0u8; SCREEN_WIDTH * SCREEN_HEIGHT * 4]
             } else {
@@ -468,30 +472,16 @@ impl NeoGeoBoard {
             self.m68k.invalidate_irq_cache();
         }
 
-        // 3. Advance YM2610 (216 68k cycles per FM sample at 55,555.56 Hz) and resample to 44,100 Hz.
+        // 3. Advance YM2610 at its exact native 55,555.56 Hz rate (216 12 MHz cycles/sample).
         self.ym_cycle_rem += M68K_CYCLES_PER_LINE;
         let fm_samples = (self.ym_cycle_rem / 216) as u32;
         self.ym_cycle_rem %= 216;
 
         if render_audio {
-            const STEP_RATIO: f64 = (AUDIO_SAMPLE_RATE as f64) / NATIVE_SAMPLE_RATE;
-            let mut ssg_clocks: u32 = 0;
             for _ in 0..fm_samples {
-                self.audio_phase += STEP_RATIO;
-                ssg_clocks += 36;
-                if self.audio_phase >= 1.0 {
-                    self.audio_phase -= 1.0;
-                    let (yl, yr) =
-                        self.ym.step_sample_opts(&self.v_rom_a, &self.v_rom_b, true, ssg_clocks);
-                    ssg_clocks = 0;
-                    self.audio_out.push(yl);
-                    self.audio_out.push(yr);
-                } else {
-                    let _ = self.ym.step_sample_opts(&self.v_rom_a, &self.v_rom_b, false, 0);
-                }
-            }
-            if ssg_clocks > 0 {
-                self.ym.ssg.clock_many(ssg_clocks);
+                let (yl, yr) = self.ym.step_sample(&self.v_rom_a, &self.v_rom_b);
+                self.ym_buf.push(yl);
+                self.ym_buf.push(yr);
             }
         } else {
             self.ym.step_timers_only(fm_samples);
@@ -900,7 +890,7 @@ impl ArcadeDriver for NeoGeoBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.input = *input;
-        self.audio_out.clear();
+        self.ym_buf.clear();
         self.frame_m68k_start = self.m68k.cycles();
         self.next_line_cycle = self.frame_m68k_start + self.m68k_cycles_per_line;
         let frame_end =
@@ -941,6 +931,20 @@ impl ArcadeDriver for NeoGeoBoard {
             }
         }
 
+        // Linearly resample native 55,555.56 Hz YM2610 stereo buffer to 44,100 Hz.
+        let frame_m68k_cycles = M68K_CYCLES_PER_LINE * u64::from(SCANLINES_PER_FRAME);
+        self.audio_sample_rem += frame_m68k_cycles * u64::from(AUDIO_SAMPLE_RATE);
+        let out_frames = (self.audio_sample_rem / M68K_CLOCK_HZ) as usize;
+        self.audio_sample_rem %= M68K_CLOCK_HZ;
+        if render_audio {
+            self.audio_mixer.begin_frame(out_frames);
+            self.audio_mixer.mix_resampled_stereo(&self.ym_buf, 256);
+            let _ = self.audio_mixer.finish_frame(false);
+        } else {
+            self.audio_mixer.begin_frame(0);
+            let _ = self.audio_mixer.finish_frame(false);
+        }
+
         self.rtc.step_frame();
     }
 
@@ -964,9 +968,10 @@ impl ArcadeDriver for NeoGeoBoard {
         self.cold_boot_irq = false;
         self.watchdog_cycles = 0;
         self.watchdog_armed = false;
-        self.audio_phase = 0.0;
         self.ym_cycle_rem = 0;
-        self.audio_out.clear();
+        self.audio_sample_rem = 0;
+        self.ym_buf.clear();
+        self.audio_mixer.reset();
         self.banked_fb.fill(0);
 
         self.z80 = Z80Cpu::new();
@@ -991,7 +996,7 @@ impl ArcadeDriver for NeoGeoBoard {
     }
 
     fn audio_samples(&self) -> &[i16] {
-        &self.audio_out
+        self.audio_mixer.samples()
     }
 
     fn apply_config(&mut self, config: &DriverConfig) {
@@ -1008,7 +1013,7 @@ impl ArcadeDriver for NeoGeoBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"NGMV", 1, |io, _| {
+        io.section(*b"NGMV", 2, |io, v| {
             self.m68k.state(io);
             self.z80.state(io);
             self.lspc.state(io);
@@ -1039,14 +1044,23 @@ impl ArcadeDriver for NeoGeoBoard {
             self.watchdog_armed.state(io);
             self.frame_m68k_start.state(io);
             self.next_line_cycle.state(io);
-            self.audio_phase.state(io);
+            if v < 2 {
+                let mut legacy_audio_phase: f64 = 0.0;
+                legacy_audio_phase.state(io);
+                self.audio_sample_rem = 0;
+                self.audio_mixer.reset();
+            }
             self.ym_cycle_rem.state(io);
+            if v >= 2 {
+                self.audio_sample_rem.state(io);
+                self.audio_mixer.state(io);
+            }
             if matches!(self.scheme, CartScheme::Boot(BootVariant::Kof10th)) {
                 self.s_rom.state(io);
             }
             if io.loading() {
                 self.m68k.invalidate_irq_cache();
-                self.audio_out.clear();
+                self.ym_buf.clear();
             }
         });
     }
@@ -1625,5 +1639,88 @@ impl Z80Bus for Z80View<'_> {
 
     fn next_nmi(&mut self, at: u64) -> u64 {
         if self.board.z80_nmi_pending { at } else { u64::MAX }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cab_rom::{
+        EmptyRomSource, Orientation, RomEntry, RomFlags, RomRegionDesc, ScreenSpec,
+        build_stored_zip, load_rom_set,
+    };
+
+    static SYNTH_NG_REGIONS: &[RomRegionDesc] = &[RomRegionDesc {
+        name: "maincpu",
+        total_size: 0x10_0000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "p1.bin",
+            size: 0x8000,
+            crc32: 0,
+            offset: 0,
+            flags: RomFlags::NONE,
+        }],
+    }];
+
+    static SYNTH_NG_DESC: RomSetDesc = RomSetDesc {
+        shortname: "ngsynth",
+        parent: None,
+        bios: None,
+        description: "Synthetic Neo Geo Test",
+        year: "1990",
+        manufacturer: "SNK",
+        driver_id: "neogeo",
+        screen: ScreenSpec {
+            width: 320,
+            height: 224,
+            refresh_hz: 59.1856,
+            orientation: Orientation::Horizontal,
+        },
+        players: 2,
+        buttons: 4,
+        uses_pointer: false,
+        uses_analog: false,
+        regions: SYNTH_NG_REGIONS,
+    };
+
+    #[test]
+    fn ym2610_native_stereo_buffer_resamples_deterministically_via_audio_mixer() {
+        let zip = build_stored_zip(&[("p1.bin", &vec![0u8; 0x8000])]);
+        let loaded = load_rom_set(&SYNTH_NG_DESC, &zip, &EmptyRomSource).expect("synthetic ng");
+
+        let mut board = NeoGeoBoard::new(&loaded, &DriverConfig::default()).expect("neogeo board");
+        // Program YM2610 SSG channel A tone directly to verify non-zero resampled stereo output.
+        board.ym.write_port(0, 0x07);
+        board.ym.write_port(1, 0x3E);
+        board.ym.write_port(0, 0x00);
+        board.ym.write_port(1, 0x40);
+        board.ym.write_port(0, 0x08);
+        board.ym.write_port(1, 0x0F);
+
+        let input = FrameInput::default();
+        board.step_frame(&input, false, true);
+
+        // One Neo Geo frame = 264 * 768 = 202,752 12 MHz cycles:
+        // YM2610 native samples = floor(202,752 / 216) = 938 stereo pairs (1,876 i16),
+        // linearly resampled to floor(202,752 * 44,100 / 12,000,000) = 745 stereo frames (1,490 i16).
+        assert_eq!(board.ym_buf.len(), 938 * 2);
+        assert_eq!(board.audio_samples().len(), 745 * 2);
+        let peak = board.audio_samples().iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        assert!(peak > 0, "expected active resampled YM2610 stereo audio");
+
+        // Verify NGMV v2 savestate round-trip reproduces identical resampled audio.
+        let mut save_io = StateIo::save();
+        board.state(&mut save_io);
+        let blob = save_io.into_bytes();
+
+        board.step_frame(&input, false, true);
+        let expected = board.audio_samples().to_vec();
+
+        let mut load_io = StateIo::load(blob);
+        board.state(&mut load_io);
+        assert!(load_io.failed().is_none());
+        board.step_frame(&input, false, true);
+        assert_eq!(board.audio_samples(), expected.as_slice());
     }
 }
