@@ -35,3 +35,6 @@
 - [Sega System 1/2, System C/C2, and System E](hw/sega-system1-c2.md)
 - [Taito 68000 Systems (F2, B, Z, Asuka, Early 68000)](hw/taito-68k.md)
 - [Taito Classic Z80 and 6809 Boards](hw/taito-z80.md)
+- [Cave, Kaneko, Toaplan, Video System, Dooyong, and Alpha68k](hw/cave-toaplan-kaneko.md)
+- [Namco System 1/86, Classics, and SNK Pre-NeoGeo](hw/namco-snk-classics.md)
+- [Expanded Golden Age, Bally MCR/Astrocade, and Classic 80s](hw/golden-age-expanded.md)

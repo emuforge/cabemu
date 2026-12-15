@@ -26,7 +26,10 @@ emuforge.org, and never here.
 | Sega System 1/2, C/C2 & E (`sega_sys1`, `sega_c2`, `sega_syse`) | done | Z80 encryption tables, MC-8123, clean-room `315-5313` and dual `315-5124` VDPs, SN76489, YM3438, uPD7759, EPM5032 protection ([doc](hw/sega-system1-c2.md)) |
 | Taito 68000 Systems (`taito_f2`, `taito_b`, `taito_z`, `taito_asuka`, `taito_rastan`, `taito_x`, `taito_h`, `taito_rbisland`, `taito_opwolf`, `taito_othunder`, `taito_volfied`, `taito_darius`, `taito_ninjaw`, `taito_warriorb`) | done | Single/dual 68000 + Z80/Z180, `TC0100SCN`/`TC0480SCP`/`TC0180VCU`/`TC0150ROD`, built-in C-Chip HLE (no `cchip.zip`), triple-screen Darius/Ninja Warriors, YM2610/YM2203/YM2151/OKI6295 ([doc](hw/taito-68k.md)) |
 | Taito Classic Z80 & 6809 (`taito_l`, `tnzs`, `taitosj`, `arkanoid`, `bublbobl`, `qix`, `taito_roundup`, `tsamurai`, `superqix`, `lkage`) | done | Z80/6809/6802 boards with authentic MC68705/MC6801U4/i8751/i8742 MCUs, SETA X1-001, YM2203/YM3526/AY-3-8910, Vaus spinner and analog controls ([doc](hw/taito-z80.md)) |
-| Wave 3-5 board families (Konami 90s, Cave, Toaplan, Irem, Psikyo, CPS-3, Midway, Namco System 1/2) | planned | See [Roadmap](../ROADMAP.md) |
+| Cave 68k, Kaneko 16, Toaplan 1/Raizing, Video System, Dooyong & Alpha68k (`cave68k`, `atlus_*`, `kaneko16`, `snowbros`, `expro02`, `toaplan1`, `raizing`, `batrider`, `slapfght`, `twincobr`, `vsystem_*`, `dooyong_*`, `alpha68k*` - 38 drivers) | done | 68000/Z80/HD647180/TMS32010 + dumped MCS-51/i8748 MCUs, NEC 038/013, VIEW2/CALC3/Toybox, BCU/FCU/GP9001, YMZ280B/OKI6295/YM2151/YM2203/YM3812, rotary gamepad support ([doc](hw/cave-toaplan-kaneko.md)) |
+| Namco System 1/86, Namco Classics & SNK Pre-NeoGeo (`namcos1`, `namcos86`, `mappy`, `rallyx`, `gaplus`, `pacland`, `skykid`, `baraduke`, `warpwarp`, `snk`, `snk68`, `bbusters`, `prehisle`, `lasso` - 14 drivers) | done | Multi-6809E/Z80/8080/6502/68000 + real HD63701V0 MCU, CUS116/117/123/42/43, YM2151/YM2610/YM3812/uPD7759/CUS30 WSG, rotary sticks and lightgun ADC ([doc](hw/namco-snk-classics.md)) |
+| Expanded Golden Age, Bally MCR/Astrocade, Nintendo, Phoenix & Sega Classic (`galaxian_ext`, `scramble_ext`, `scobra_ext`, `fastfred`, `pacman_ext`, `pengo`, `jrpacman`, `williams_ext`, `digdug`, `xevious`, `bosco`, `galaga_ext`, `mw8080bw_ext`, `centiped_ext`, `bally_mcr`, `bally_mcr68`, `bally_astrocde`, `dkong_ext`, `mario`, `popeye`, `spacefb`, `phoenix`, `naughtyb`, `cclimber`, `vicdual`, `zaxxon`, `turbo` - 27 drivers) | done | Wave 1 family completers + Bally MCR/68k/Astrocade (SSIO, S11BG, clean-room Votrax SC-01), Nintendo DK Jr./DK3 (dual RP2A03)/Mario/Popeye/Space Firebird, Phoenix/Naughty Boy/Crazy Climber, and Sega Vic Dual/Zaxxon/Turbo ([doc](hw/golden-age-expanded.md)) |
+| Wave 3-5 board families (Konami 80s/90s, Irem M72/M92, Data East DECO16, Psikyo, CPS-3, Taito F3, Midway TMS34010, Sega System 32, Namco System 2) | planned | See [Roadmap](../ROADMAP.md) |
 
 ## The app
 
@@ -36,7 +39,7 @@ emuforge.org, and never here.
 | Dual-export core (`apps/cabemu-libretro`) | done | Exports both `retro_*` and `emuforge_*` (`forge-c` v0.2) with embedded controller SVG, layout TOML, PNG icon, and `identify` |
 | WebAssembly (`apps/cabemu-wasm`) | done | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
 | Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `catalog`, `identify`, `run`, `verify`, `core`, `reload`, and `--features firmware` (`firmware-id` / `--firmware`) |
-| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with Wave 1 and Wave 2 parent sets in `games.tsv` |
+| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with all 1,054 Wave 1 and Wave 2 parent sets in `games.tsv` |
 | Logo and controller artwork | done | `assets/logo/cabemu-{text,icon,mark}.svg`, `packaging/linux/cabemu.{png,desktop}`, and `assets/controller/cabemu-{controller.svg,layout.toml}` |
 
 ## Commandments not kept yet
@@ -55,13 +58,15 @@ and what is missing here. Take a row out when a test shows that it is kept.
 - Analog/discrete sound circuits on Space Invaders, Galaxian, and Donkey Kong
   use analytical behavioral synthesis rather than full SPICE/netlist circuit
   simulation (documented in each board's `docs/hw/` page).
-- Built-in HLE replacements for Namco 06xx/51xx/54xx (`galaga`), Capcom
-  QSound DL-1425 (`cps1`, `cps2`), and Taito C-Chip (`taito_f2`, `taito_asuka`,
-  `taito_x`, `taito_rbisland`, `taito_opwolf`, `taito_volfied`) cover gameplay
-  audio and I/O without external MCU/DSP ROMs; minor filter and envelope
-  differences versus original masked ROMs are noted in
+- Built-in HLE replacements for Namco 06xx/51xx/54xx (`galaga`, `digdug`,
+  `xevious`, `bosco`), Capcom QSound DL-1425 (`cps1`, `cps2`), Taito C-Chip
+  (`taito_f2`, `taito_asuka`, `taito_x`, `taito_rbisland`, `taito_opwolf`,
+  `taito_volfied`), Bally Midway SSIO (`bally_mcr`), and Votrax SC-01
+  (`bally_astrocde`) cover gameplay audio and I/O without external MCU/DSP ROMs;
+  minor filter and envelope differences versus original masked ROMs are noted in
   [galaxian-galaga.md](hw/galaxian-galaga.md), [cps1.md](hw/cps1.md),
-  [cps2.md](hw/cps2.md), and [taito-68k.md](hw/taito-68k.md).
+  [cps2.md](hw/cps2.md), [taito-68k.md](hw/taito-68k.md), and
+  [golden-age-expanded.md](hw/golden-age-expanded.md).
 - On Neo Geo MVS, `forge-ng-bios` provides clean-room MVS BIOS/SFIX/SM1
   routines; see [neogeo-mvs.md](hw/neogeo-mvs.md) for current BIOS coverage and
   remaining edge cases.

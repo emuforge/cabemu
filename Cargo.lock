@@ -209,7 +209,6 @@ dependencies = [
  "forge-ng-video",
  "forge-oki6295",
  "forge-opl",
- "forge-planar",
  "forge-pokey",
  "forge-qsound",
  "forge-rf5c68",
@@ -217,7 +216,6 @@ dependencies = [
  "forge-segapcm",
  "forge-sn76489",
  "forge-state",
- "forge-tms9918",
  "forge-upd7759",
  "forge-ym2149",
  "forge-ym2151",
@@ -935,10 +933,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-planar"
-version = "0.1.0"
-
-[[package]]
 name = "forge-pokey"
 version = "0.1.0"
 dependencies = [
@@ -1000,14 +994,6 @@ dependencies = [
  "jpeg-encoder",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "forge-tms9918"
-version = "0.1.0"
-dependencies = [
- "forge-planar",
- "forge-state",
 ]
 
 [[package]]

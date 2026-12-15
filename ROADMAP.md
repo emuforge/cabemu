@@ -35,7 +35,7 @@ polygon arcade boards are out of scope.
 5. **Launch gate (in progress):** Full `cabemu-lab` compatibility sweep,
    registration in `emuforge/frontend`, and `./harness launch cabemu`.
 
-## Wave 2: Capcom, Sega, and Taito 2D expansion (done)
+## Wave 2: Broad 1980s and 1990s 2D expansion (done)
 
 1. **Wave 2 shared chips (`emuforge/forge`, done):** Added clean-room `MPL-2.0`
    `forge-m6800`, `forge-qsound`, `forge-namco-wsg`, `forge-opl`,
@@ -55,18 +55,32 @@ polygon arcade boards are out of scope.
    Volfied, Darius, Ninja Warriors, Warrior Blade, L, TNZS, SJ, Arkanoid,
    Bubble Bobble, Qix, Round-Up, Samurai, Super Qix, and Legend of Kage with
    built-in C-Chip HLE and authentic MC68705/MC6801U4/i8751/i8742 MCUs.
+5. **Track 2D: Cave, Kaneko, Toaplan, Video System, Dooyong, and Alpha68k (done):**
+   38 drivers covering 131 parents and 402 ROM sets: Cave 1st-Gen 68000 and
+   Atlus siblings, Kaneko 16 / Snow Bros / EXPRO-02 and siblings, Toaplan 1 /
+   Raizing / GP9001 / early Toaplan, Video System, Dooyong, and Alpha68k.
+6. **Track 2E-1: Namco System 1/86, Classics, and SNK Pre-NeoGeo (done):**
+   14 drivers covering 83 parents and 218 ROM sets: Namco System 1, System 86,
+   Mappy, Rally-X, Gaplus, Pac-Land, Sky Kid, Baraduke, Warp & Warp, plus SNK
+   triple-Z80, SNK68, Beast Busters, Prehistoric Isle, and Lasso.
+7. **Track 2E-2: Expanded Golden Age, Bally MCR/Astrocade, and Classic 80s (done):**
+   27 drivers covering 244 parents and 826 ROM sets: Wave 1 board-family
+   completers (Galaxian / Scramble / Super Cobra / Fast Freddie, Pac-Man / Pengo /
+   Jr. Pac-Man, Williams extended, Dig Dug / Xevious / Bosconian, Midway 8080
+   B&W, Millipede / Warlords), Bally MCR 1/2/3/68k and Astrocade, Nintendo
+   DK Jr. / DK3 / Mario Bros. / Popeye / Space Firebird, Phoenix / Naughty Boy /
+   Crazy Climber, and Sega Vic Dual / Zaxxon / Turbo.
 
-## Wave 3: 1990s 68000 and shmup hardware
+## Wave 3: 1990s custom ASIC and mid-era 68000 hardware
 
-- Konami 1980s and 1990s 4-player custom ASIC boards, Cave 1st-Gen 68000,
-  Toaplan 1/2 and Raizing, Irem M72/M92, Data East DECO16, Technos, Tecmo, and
-  Seibu boards.
+- Konami 1980s and 1990s 4-player custom ASIC boards, Irem M72/M92, Data East
+  DECO16, Technos, Tecmo, and Seibu boards.
 
 ## Wave 4: Late-1990s 2D 32-bit and specialty CPUs
 
 - Capcom CPS-3 (clean-room `MPL-2.0` `forge-sh2`), IGS PGM, Psikyo 68020/SH-2,
-  Taito F3, Midway/Williams TMS34010, Sega System 32, Namco System 1/2, and
-  Atari classics.
+  Taito F3, Midway/Williams TMS34010, Sega System 32, Namco System 2, and
+  remaining Atari classics.
 
 ## Wave 5: Long tail and optimization
 

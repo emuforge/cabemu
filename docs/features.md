@@ -43,7 +43,10 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Capcom CPS-2 (`forge-m68000` split Program/Data Space Feistel decryption + `forge-qsound` HLE) and Pre-CPS / Mitchell boards | done |
 | Sega System 1/2, System 16A/B, System 18, System 24, System C/C2, System E, and Super Scalers (Hang-On, OutRun, X-Board, Y-Board) | done |
 | Taito 68000 (F2, B, Z, Asuka, X, H, Rastan, Darius, Operation Wolf, Rainbow Islands, Volfied) and Classic Z80/6809 (L, TNZS, SJ, Arkanoid, Bubble Bobble, Qix) | done |
-| Wave 3-5 2D families (Konami 90s, Cave, Toaplan, Irem, Psikyo, CPS-3, Midway, Namco System 1/2) | planned |
+| Cave 1st-Gen 68000, Kaneko 16 / Snow Bros / EXPRO-02, Toaplan 1 / Raizing / GP9001, Video System, Dooyong, and Alpha68k (38 drivers) | done |
+| Namco System 1/86, Namco 6809/Z80/8080 classics (Mappy, Rally-X, Gaplus, Pac-Land, Sky Kid, Baraduke, Warp & Warp), and SNK Pre-NeoGeo / SNK68 / Beast Busters / Prehistoric Isle / Lasso (14 drivers) | done |
+| Expanded Golden Age completers, Bally Midway MCR 1/2/3/68k and Astrocade, Nintendo (DK Jr., DK3, Mario Bros., Popeye, Space Firebird), Phoenix / Naughty Boy / Crazy Climber, and Sega Vic Dual / Zaxxon / Turbo (27 drivers) | done |
+| Wave 3-5 2D families (Konami 80s/90s, Irem M72/M92, Data East DECO16, Psikyo, CPS-3, Taito F3, Midway TMS34010, Sega System 32, Namco System 2) | planned |
 
 ## Extras
 

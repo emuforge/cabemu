@@ -24,14 +24,15 @@ problems here, and not to them.
    Their source code is never read, referenced, or ported.
 3. **Clean-room shared chips (`MPL-2.0` in `emuforge/forge`):** Standard CPUs
    (`forge-z80` including Z180/HD64180 mode, `forge-6502`, `forge-i8080`,
-   `forge-mcs48`, `forge-mcs51`, `forge-m6800`, `forge-m6805`, `forge-m6809`,
-   `forge-m68000`) and off-the-shelf sound/support chips (`forge-ym2149`,
-   `forge-sn76489`, `forge-ym2413`, `forge-pokey`, `forge-ym2151`,
-   `forge-oki6295`, `forge-ym2203`, `forge-ym2610`, `forge-ym2612`, `forge-opl`,
-   `forge-qsound`, `forge-msm5205`, `forge-upd7759`, `forge-segapcm`,
-   `forge-rf5c68`, `forge-ng-video`, `forge-ng-bios`) are
-   written clean-room from public datasheets under `MPL-2.0` inside
-   `emuforge/forge`.
+   `forge-s2650`, `forge-mcs48`, `forge-mcs51`, `forge-m6800`, `forge-m6805`,
+   `forge-m6809`, `forge-m68000`) and off-the-shelf sound/support chips
+   (`forge-ym2149`, `forge-sn76489`, `forge-ym2413`, `forge-pokey`,
+   `forge-ym2151`, `forge-oki6295`, `forge-ym2203`, `forge-ym2610`,
+   `forge-ym2612`, `forge-opl`, `forge-qsound`, `forge-msm5205`,
+   `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-ymz280b`,
+   `forge-namco-wsg`, `forge-hc55516`, `forge-eeprom`, `forge-ng-video`,
+   `forge-ng-bios`) are written clean-room from public datasheets under
+   `MPL-2.0` inside `emuforge/forge`.
 
 ## The base (audited MAME reference)
 
@@ -169,15 +170,142 @@ problems here, and not to them.
 - `src/devices/cpu/mcs48/mcs48.cpp` (`BSD-3-Clause`)
 - `src/emu/emupal.h`, `emupal.cpp`, `tilemap.h`, `tilemap.cpp` (`BSD-3-Clause`)
 
+### Cave, Kaneko, Toaplan, Video System, Dooyong, and Alpha68k (`crates/cab-drivers/src/shmup16/`)
+
+- Cave 1st-Gen and Atlus 68000 siblings:
+  - `src/mame/atlus/cave.cpp`, `cave.h`, `cave_v.cpp`, `ohmygod.cpp`,
+    `patapata.cpp` (`BSD-3-Clause`)
+- Kaneko 16, Snow Bros, EXPRO-02, and siblings:
+  - `src/mame/kaneko/hvyunit.cpp` (`LGPL-2.1-or-later`)
+  - `src/mame/kaneko/kaneko16.cpp`, `kaneko16.h`, `kaneko16_v.cpp`,
+    `kaneko_spr.cpp`, `kaneko_spr.h`, `kaneko_tmap.cpp`, `kaneko_tmap.h`,
+    `kaneko_calc3.cpp`, `kaneko_calc3.h`, `kaneko_hit.cpp`, `kaneko_hit.h`,
+    `kan_pand.cpp`, `kan_pand.h`, `kaneko_toybox.cpp`, `kaneko_toybox.h`,
+    `kaneko_grap2.cpp`, `kaneko_grap2.h`, `kaneko_rlespr.cpp`,
+    `kaneko_rlespr.h`, `expro02.cpp`, `galpanic.cpp`, `galpani3.cpp`,
+    `snowbros.cpp`, `snowbros.h`, `snowbros_v.cpp`, `airbustr.cpp`,
+    `sandscrp.cpp`, `djboy.cpp` (`BSD-3-Clause`)
+- Toaplan 1, Raizing, and Early Toaplan:
+  - `src/mame/toaplan/toaplan1.cpp`, `toaplan1.h`, `rallybik.cpp`,
+    `rallybik.h`, `fireshrk.cpp`, `fireshrk.h`, `pipibibi.cpp`, `pipibibi.h`,
+    `raizing.cpp`, `raizing.h`, `raizing_batrider.cpp`, `raizing_batrider.h`,
+    `snowbro2.cpp`, `snowbro2.h`, `truxton2.cpp`, `truxton2.h`,
+    `enmadaio.cpp`, `enmadaio.h`, `slapfght.cpp`, `slapfght.h`,
+    `slapfght_m.cpp`, `slapfght_v.cpp`, `twincobr.cpp`, `twincobr.h`,
+    `twincobr_m.cpp`, `twincobr_v.cpp`, `wardner.cpp`, `wardner.h`,
+    `gp9001.cpp`, `gp9001.h`, `toaplan_bcu.cpp`, `toaplan_bcu.h`,
+    `toaplan_fcu.cpp`, `toaplan_fcu.h`, `toaplan_scu.cpp`, `toaplan_scu.h`,
+    `toaplan_dsp.cpp`, `toaplan_dsp.h`, `toaplan_video_controller.cpp`,
+    `toaplan_video_controller.h`, `toaplan_txtilemap.cpp`,
+    `toaplan_txtilemap.h`, `toaplan_coincounter.cpp`, `toaplan_coincounter.h`,
+    `toaplipt.h` (`BSD-3-Clause`)
+  - `src/mame/shared/taito68705.cpp`, `taito68705.h` (`BSD-3-Clause`)
+  - `src/devices/cpu/z180/hd647180x.cpp`,
+    `src/devices/cpu/tms320c1x/tms320c1x.cpp`, `tms320c1x.h` (`BSD-3-Clause`)
+- Video System, Dooyong, and Alpha68k:
+  - `src/mame/vsystem/pspikes.cpp`, `aerofgt.cpp`, `rpunch.cpp`, `f1gp.cpp`,
+    `crshrace.cpp`, `taotaido.cpp`, `welltris.cpp`, `inufuku.cpp`,
+    `vsystem_spr.cpp`, `vsystem_spr.h`, `vsystem_spr2.cpp`, `vsystem_spr2.h`,
+    `vs920a.cpp`, `vs920a.h`, `vs9209.cpp`, `vs9209.h`, `vsystem_gga.cpp`,
+    `vsystem_gga.h`, `mb60553.cpp`, `mb60553.h` (`BSD-3-Clause`)
+  - `src/devices/video/k053936.cpp` (`BSD-3-Clause`)
+  - `src/mame/dooyong/dooyong.cpp`, `dooyong_tilemap.cpp`, `dooyong_tilemap.h`
+    (`BSD-3-Clause`)
+  - `src/mame/alpha/alpha68k.cpp`, `alpha68k.h`, `alpha68k_v.cpp`,
+    `alpha68k_i.cpp`, `alpha68k_n.cpp`, `meijinsn.cpp`, `ad_sound.cpp`,
+    `ad_sound.h`, `alpha8201.cpp`, `alpha8201.h` (`BSD-3-Clause`)
+  - `src/mame/shared/alpha68k_palette.cpp`, `alpha68k_palette.h`,
+    `alpha68k_spr.cpp`, `alpha68k_spr.h` (`BSD-3-Clause`)
+
+### Namco System 1/86, Namco Classics, and SNK Pre-NeoGeo (`crates/cab-drivers/src/namco_snk/`)
+
+- Namco System 1, System 86, and 6809/Z80/8080 classics:
+  - `src/mame/namco/nl_rallyx.cpp` (`CC0-1.0`)
+  - `src/mame/namco/warpwarp_a.cpp`, `geebee.cpp` (`GPL-2.0-or-later`)
+  - `src/mame/namco/namcos1.h`, `namcos1.cpp`, `namcos1_m.cpp`,
+    `namcos1_v.cpp`, `c117.h`, `c117.cpp`, `namco_c116.h`, `namco_c116.cpp`,
+    `namco_c123tmap.h`, `namco_c123tmap.cpp`, `namcos1_sprite.h`,
+    `namcos1_sprite.cpp`, `namcos86.h`, `namcos86.cpp`, `namcos86_v.cpp`,
+    `namco_cus4xtmap.h`, `namco_cus4xtmap.cpp`, `mappy.cpp`, `mappy_v.cpp`,
+    `namcoio.cpp`, `rallyx.cpp`, `rallyx_v.cpp`, `gaplus.h`, `gaplus.cpp`,
+    `gaplus_m.cpp`, `gaplus_v.cpp`, `pacland.cpp`, `skykid.cpp`,
+    `baraduke.cpp`, `warpwarp.cpp`, `warpwarp_v.cpp` (`BSD-3-Clause`)
+  - `src/mame/shared/timeplt_a.cpp` (`BSD-3-Clause`)
+- SNK and Jaleco Pre-NeoGeo:
+  - `src/mame/snk/snk.h`, `snk.cpp`, `snk_v.cpp`, `snk68.cpp`, `prehisle.cpp`,
+    `bbusters.cpp`, `snk_bbusters_spr.h`, `snk_bbusters_spr.cpp`, `lasso.cpp`
+    (`BSD-3-Clause`)
+  - `src/mame/shared/alpha68k_spr.h`, `alpha68k_spr.cpp`, `alpha68k_palette.h`,
+    `alpha68k_palette.cpp` (`BSD-3-Clause`)
+- Shared Namco / SNK sound, machine, and core helpers:
+  - `src/devices/sound/namco.cpp`, `n63701x.h`, `n63701x.cpp`, `snkwave.h`,
+    `snkwave.cpp`, `sn76496.cpp`, `upd7759.h`, `upd7759.cpp` (`BSD-3-Clause`)
+  - `src/devices/machine/74157.cpp`, `upd7004.h`, `upd7004.cpp` (`BSD-3-Clause`)
+  - `src/emu/tilemap.h`, `tilemap.cpp`, `drawgfx.cpp`, `drawgfxt.ipp`,
+    `video/generic.cpp`, `emupal.h`, `emupal.cpp`, `digfx.cpp` (`BSD-3-Clause`)
+
+### Expanded Golden Age, Bally MCR/Astrocade, Nintendo, Phoenix, and Sega Classic (`crates/cab-drivers/src/classic_ext/`)
+
+- Nintendo Extended (`dkong_ext`, `mario`, `popeye`, `spacefb`):
+  - `src/mame/nintendo/dkong.h`, `dkong.cpp`, `dkong_v.cpp`, `dkong_a.cpp`,
+    `mario.cpp`, `popeye.h`, `popeye.cpp`, `popeye_v.cpp`, `spacefb.cpp`
+    (`BSD-3-Clause`)
+- Phoenix, Pleiads, Naughty Boy, and Crazy Climber:
+  - `src/mame/phoenix/pleiads.h`, `pleiads.cpp` (`GPL-2.0-or-later`)
+  - `src/mame/phoenix/phoenix.h`, `phoenix.cpp`, `phoenix_v.cpp`,
+    `phoenix_a.cpp`, `naughtyb.h`, `naughtyb.cpp`, `naughtyb_v.cpp`
+    (`BSD-3-Clause`)
+  - `src/devices/sound/tms36xx.cpp` (`BSD-3-Clause`)
+  - `src/mame/nichibutsu/cclimber.cpp`, `src/mame/shared/cclimber_a.cpp`
+    (`BSD-3-Clause`)
+- Sega Classic (`vicdual`, `zaxxon`, `turbo`):
+  - `src/mame/sega/vicdual.h`, `vicdual.cpp`, `vicdual_v.cpp`, `vicdual_a.cpp`,
+    `zaxxon.h`, `zaxxon.cpp`, `zaxxon_v.cpp`, `zaxxon_a.cpp`, `turbo.h`,
+    `turbo.cpp`, `turbo_v.cpp`, `turbo_a.cpp` (`BSD-3-Clause`)
+- Bally Midway MCR 1/2/3/68k and Astrocade:
+  - `src/mame/bally/mcr.cpp`, `mcr.h`, `mcr_m.cpp`, `mcr_v.cpp`, `mcr3.cpp`,
+    `mcr3.h`, `mcr3_v.cpp`, `mcr68.cpp`, `mcr68.h`, `zwackery.cpp`,
+    `astrocde.cpp`, `astrocde.h`, `astrocde_v.cpp`, `midway_sound.cpp`,
+    `midway_sound.h`, `csd.cpp`, `csd.h` (`BSD-3-Clause`)
+  - `src/mame/shared/ballysound.cpp`, `ballysound.h`, `s11c_bg.cpp`,
+    `s11c_bg.h` (`BSD-3-Clause`)
+  - `src/devices/sound/astrocde.cpp`, `astrocde.h`, `votrax.h` (`BSD-3-Clause`)
+  - `src/devices/machine/6840ptm.cpp`, `6821pia.h`, `74259.cpp`,
+    `src/emu/emumem_heu.cpp` (`BSD-3-Clause`)
+- Wave 1 Family Completers (Galaxian/Scramble/Fast Freddie, Pac-Man/Pengo/Jr.
+  Pac-Man, Williams Extended, Namco Dig Dug/Xevious/Bosconian, Midway 8080 B&W,
+  Atari Millipede/Warlords):
+  - `src/mame/galaxian/galaxian.cpp`, `galaxian_v.cpp`, `galaxian_a.cpp`,
+    `scramble.cpp`, `scramble_m.cpp`, `scobra.cpp`, `fastfred.cpp`,
+    `fastfred_v.cpp`, `galaxold_m.cpp` (`BSD-3-Clause`)
+  - `src/mame/pacman/pacman.h`, `pacman.cpp`, `pacman_m.cpp`, `pacman_v.cpp`,
+    `pacplus.cpp`, `jumpshot.cpp`, `pengo.cpp`, `jrpacman.cpp` (`BSD-3-Clause`)
+  - `src/devices/machine/segacrpt_device.cpp`, `segacrpt_device.h`
+    (`BSD-3-Clause`)
+  - `src/mame/williams/williams.cpp`, `williams.h`, `williams_m.cpp`,
+    `williams_v.cpp`, `williamsblitter.cpp`, `williamsblitter.h`,
+    `src/mame/shared/williamssound.cpp`, `williamssound.h` (`BSD-3-Clause`)
+  - `src/mame/namco/galaga.cpp`, `galaga.h`, `galaga_v.cpp`, `galaga_a.cpp`,
+    `digdug.cpp`, `digdug.h`, `xevious.cpp`, `xevious.h`, `xevious_m.cpp`,
+    `bosco.cpp`, `bosco.h`, `namco06.cpp`, `namco06.h`, `namco50.cpp`,
+    `namco50.h`, `namco51.cpp`, `namco51.h`, `namco52.cpp`, `namco52.h`,
+    `namco53.cpp`, `namco53.h`, `starfield_05xx.cpp`, `starfield_05xx.h`
+    (`BSD-3-Clause`)
+  - `src/mame/midw8080/8080bw.cpp`, `8080bw.h`, `8080bw_v.cpp`, `8080bw_a.cpp`,
+    `mw8080bw.cpp`, `mw8080bw.h`, `mw8080bw_a.cpp` (`BSD-3-Clause`)
+  - `src/mame/atari/centiped.cpp`, `centiped.h`, `centiped_v.cpp`
+    (`BSD-3-Clause`)
+
 ## Others
 
 - **emuforge/forge** (<https://github.com/emuforge/forge>): `MPL-2.0` shared
-  CPUs (`forge-i8080`, `forge-z80`, `forge-6502`, `forge-mcs48`, `forge-mcs51`,
-  `forge-m6800`, `forge-m6805`, `forge-m6809`, `forge-m68000`), sound chips
-  (`forge-ym2149`, `forge-sn76489`, `forge-ym2151`, `forge-ym2203`,
-  `forge-ym2413`, `forge-ym2610`, `forge-ym2612`, `forge-opl`, `forge-oki6295`,
-  `forge-msm5205`, `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`,
-  `forge-qsound`, `forge-pokey`), `forge-ng-video`,
+  CPUs (`forge-i8080`, `forge-z80`, `forge-6502`, `forge-s2650`, `forge-mcs48`,
+  `forge-mcs51`, `forge-m6800`, `forge-m6805`, `forge-m6809`, `forge-m68000`),
+  sound and support chips (`forge-ym2149`, `forge-sn76489`, `forge-ym2151`,
+  `forge-ym2203`, `forge-ym2413`, `forge-ym2610`, `forge-ym2612`, `forge-opl`,
+  `forge-oki6295`, `forge-msm5205`, `forge-upd7759`, `forge-segapcm`,
+  `forge-rf5c68`, `forge-qsound`, `forge-pokey`, `forge-ymz280b`,
+  `forge-namco-wsg`, `forge-hc55516`, `forge-eeprom`), `forge-ng-video`,
   `forge-ng-bios`, `forge-zip`, `forge-state`, `forge-app`, `forge-c`,
   `forge-libretro`, `forge-wasm`, `forge-sweep`, `forge-extra-speed`, and
   `forge-extra-autofire`.

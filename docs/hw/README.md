@@ -58,3 +58,22 @@ facts come from, and what is simplified or missing.
   Story (SETA X1-001 + i8742), Taito SJ, Arkanoid, Bubble Bobble (MC6801U4 +
   YM2203 + YM3526), Qix (dual 6809E + 6802), Round-Up, Samurai, Super Qix, and
   Legend of Kage with authentic MC68705/i8751 MCUs.
+- **[Cave, Kaneko, Toaplan, Video System, Dooyong, and Alpha68k](cave-toaplan-kaneko.md)**:
+  Cave 1st-Gen 68000 and Atlus siblings, Kaneko 16 / Snow Bros / EXPRO-02 and
+  siblings (with CALC3, Toybox, VIEW2, and dumped MCS-51 MCUs), Toaplan 1 /
+  Raizing / GP9001 / early Toaplan (with TMS32010 DSP and HD647180X), and
+  Video System, Dooyong, and Alpha68k boards with YMZ280B, OKI6295, YM2151,
+  YM2203, YM3812, and rotary-stick gamepad controls.
+- **[Namco System 1/86, Classics, and SNK Pre-NeoGeo](namco-snk-classics.md)**:
+  Namco System 1 and System 86 (multi-6809E + real HD63701V0 MCU, CUS116/117/123,
+  YM2151, CUS30 WSG), Namco Mappy, Rally-X, Gaplus, Pac-Land, Sky Kid, Baraduke,
+  and Warp & Warp classics, plus SNK triple-Z80, SNK68, Beast Busters (lightgun),
+  Prehistoric Isle, and Lasso boards.
+- **[Expanded Golden Age, Bally MCR/Astrocade, and Classic 80s](golden-age-expanded.md)**:
+  Wave 1 board-family completers (Galaxian / Scramble / Super Cobra / Fast
+  Freddie, Pac-Man / Pengo / Jr. Pac-Man, Williams extended with HC55516 CVSD,
+  Dig Dug / Xevious / Bosconian, Midway 8080 B&W, and Millipede / Warlords),
+  Bally Midway MCR 1/2/3/68k and Astrocade (SSIO, S11BG, clean-room Votrax SC-01
+  with no `midssio.zip`/`votrax.zip`), Nintendo Donkey Kong Jr. / DK3 (dual
+  RP2A03) / Mario Bros. / Popeye / Space Firebird, Phoenix / Pleiads / Naughty
+  Boy / Crazy Climber, and Sega Vic Dual / Zaxxon / Turbo.

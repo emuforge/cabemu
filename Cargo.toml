@@ -39,7 +39,6 @@ forge-ng-bios = { path = "../forge/crates/forge-ng-bios" }
 forge-ng-video = { path = "../forge/crates/forge-ng-video" }
 forge-oki6295 = { path = "../forge/crates/forge-oki6295" }
 forge-opl = { path = "../forge/crates/forge-opl" }
-forge-planar = { path = "../forge/crates/forge-planar" }
 forge-pokey = { path = "../forge/crates/forge-pokey" }
 forge-qsound = { path = "../forge/crates/forge-qsound" }
 forge-rf5c68 = { path = "../forge/crates/forge-rf5c68" }
@@ -48,7 +47,6 @@ forge-segapcm = { path = "../forge/crates/forge-segapcm" }
 forge-sn76489 = { path = "../forge/crates/forge-sn76489" }
 forge-state = { path = "../forge/crates/forge-state" }
 forge-sweep = { path = "../forge/crates/forge-sweep" }
-forge-tms9918 = { path = "../forge/crates/forge-tms9918" }
 forge-upd7759 = { path = "../forge/crates/forge-upd7759" }
 forge-wasm = { path = "../forge/crates/forge-wasm" }
 forge-ym2149 = { path = "../forge/crates/forge-ym2149" }
