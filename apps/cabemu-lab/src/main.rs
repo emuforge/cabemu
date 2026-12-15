@@ -35,7 +35,11 @@ fn identify(path: &Path) -> Result<String, String> {
 }
 
 fn start(path: &Path) -> Result<Box<dyn Machine>, NotStarted> {
-    let settings = CoreSettings { save_nvram: false, ..CoreSettings::default() };
+    // Enable deterministic fast_boot in the headless lab so boards with long
+    // authentic power-on RAM/ROM self-tests (13s-48s, e.g. bgaregga, batrider,
+    // mappy, rallyx, pow) finish POST before the 15s sweep window while
+    // keeping CoreSettings::default().fast_boot == false for normal play.
+    let settings = CoreSettings { save_nvram: false, fast_boot: true, ..CoreSettings::default() };
     let console = ArcadeConsole::load_file(path, settings).map_err(NotStarted::Game)?;
     Ok(Box::new(LabMachine::new(console)))
 }
@@ -233,7 +237,8 @@ mod tests {
         let zip =
             build_stored_zip(&[("test.rom", b"CABEMU_TEST_ROM_V1\0\0\0\0\0\0\0\0\0\0\0\0\0\0")]);
         let start_fn = move || -> Result<Box<dyn Machine>, String> {
-            let settings = CoreSettings { save_nvram: false, ..CoreSettings::default() };
+            let settings =
+                CoreSettings { save_nvram: false, fast_boot: true, ..CoreSettings::default() };
             let console =
                 ArcadeConsole::load(&zip, Some("cabtest.zip"), &EmptyRomSource, settings)?;
             Ok(Box::new(LabMachine::new(console)))
