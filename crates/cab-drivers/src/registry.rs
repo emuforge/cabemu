@@ -8,7 +8,8 @@
 use cab_rom::{LoadedRomSet, RomSetDesc};
 
 use crate::{
-    ArcadeDriver, DriverConfig, capcom, classic, cps1, golden, neogeo, sega16, taito, test_board,
+    ArcadeDriver, DriverConfig, capcom, classic, classic_ext, cps1, golden, namco_snk, neogeo,
+    sega16, shmup16, taito, test_board,
 };
 
 /// Constructor function signature for an arcade board driver family.
@@ -45,6 +46,9 @@ pub fn all_drivers() -> Vec<DriverFactory> {
     out.extend_from_slice(capcom::drivers());
     out.extend_from_slice(sega16::drivers());
     out.extend_from_slice(taito::drivers());
+    out.extend_from_slice(shmup16::drivers());
+    out.extend_from_slice(namco_snk::drivers());
+    out.extend_from_slice(classic_ext::drivers());
     out
 }
 
@@ -60,6 +64,9 @@ pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend(capcom::rom_sets());
     out.extend(sega16::rom_sets());
     out.extend(taito::rom_sets());
+    out.extend(shmup16::rom_sets());
+    out.extend(namco_snk::rom_sets());
+    out.extend(classic_ext::rom_sets());
     out
 }
 

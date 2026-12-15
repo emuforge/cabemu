@@ -7,11 +7,14 @@
 
 pub mod capcom;
 pub mod classic;
+pub mod classic_ext;
 pub mod cps1;
 pub mod golden;
+pub mod namco_snk;
 pub mod neogeo;
 pub mod registry;
 pub mod sega16;
+pub mod shmup16;
 pub mod taito;
 pub mod test_board;
 
