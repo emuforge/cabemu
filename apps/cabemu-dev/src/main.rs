@@ -1,7 +1,8 @@
-//! Developer CLI for `cabemu`: headless stepping, screenshots/WAV export,
-//! determinism and savestate reload checks (`verify`, `core`, `reload`),
-//! driver registry inspection (`drivers`, `identify`), and opt-in
-//! `--features firmware` boundary hooks.
+//! Developer CLI for `cabemu`: headless stepping, arcade coin/start/audio
+//! playability probing (`probe`), screenshots/WAV export, determinism and
+//! savestate reload checks (`verify`, `core`, `reload`), driver registry
+//! inspection (`drivers`, `identify`), and opt-in `--features firmware`
+//! boundary hooks.
 #![forbid(unsafe_code)]
 
 use std::fs;
@@ -10,6 +11,22 @@ use std::time::Instant;
 
 use cabemu_core::{Console, CoreSettings, EmptyRomSource, RawInput, RotationMode, identify_file};
 use forge_state::{StateIo, Stateful};
+
+/// Raw P1 input bit positions matching `cabemu-core` / `ArcadePad`.
+const BIT_UP: u32 = 1 << 0;
+const BIT_DOWN: u32 = 1 << 1;
+const BIT_LEFT: u32 = 1 << 2;
+const BIT_RIGHT: u32 = 1 << 3;
+const BIT_BTN1: u32 = 1 << 4;
+const BIT_BTN2: u32 = 1 << 5;
+const BIT_BTN3: u32 = 1 << 6;
+const BIT_START: u32 = 1 << 10;
+const BIT_COIN: u32 = 1 << 11;
+
+const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
+const DEFAULT_RUN_FRAMES: usize = 300;
+const DEFAULT_PROBE_FRAMES: usize = 720;
+const MIN_PROBE_FRAMES: usize = 40;
 
 enum DevErr {
     Refused(String),
@@ -39,6 +56,7 @@ fn main() {
         "catalog" => cmd_catalog(&args[1..]),
         "identify" => cmd_identify(&args[1..]),
         "run" => cmd_run(&args[1..]),
+        "probe" => cmd_probe(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
         "core" => cmd_core(&args[1..]),
         "reload" => cmd_reload(&args[1..]),
@@ -67,7 +85,8 @@ fn print_usage() {
          \x20 drivers\n\
          \x20 catalog [--json]\n\
          \x20 identify <rom.zip>\n\
-         \x20 run [--frames N] [--headless|--no-video] [--seed N] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 probe [--frames N] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
          \x20 verify [--frames N] [--seed N] [--out FILE] <game>\n\
          \x20 core [--frames N] [--seed N] [--headless] --out FILE <game>\n\
          \x20 reload [--frames N] [--seed N] <game>\n\
@@ -82,6 +101,8 @@ struct CommonOpts {
     wav: Option<String>,
     render_video: bool,
     render_audio: bool,
+    coin_start: bool,
+    require_audio: bool,
     firmware: Option<String>,
     game: String,
     state: Option<String>,
@@ -90,13 +111,22 @@ struct CommonOpts {
 }
 
 fn parse_opts(args: &[String]) -> Result<CommonOpts, DevErr> {
+    parse_opts_with_default_frames(args, DEFAULT_RUN_FRAMES)
+}
+
+fn parse_opts_with_default_frames(
+    args: &[String],
+    default_frames: usize,
+) -> Result<CommonOpts, DevErr> {
     let mut opts = CommonOpts {
-        frames: 300,
+        frames: default_frames,
         settings: CoreSettings { save_nvram: false, ..CoreSettings::default() },
         screenshot: None,
         wav: None,
         render_video: true,
         render_audio: true,
+        coin_start: false,
+        require_audio: false,
         firmware: None,
         game: String::new(),
         state: None,
@@ -140,6 +170,12 @@ fn parse_opts(args: &[String]) -> Result<CommonOpts, DevErr> {
             "--no-video" | "--headless" => {
                 opts.render_video = false;
                 opts.render_audio = false;
+            }
+            "--coin-start" => {
+                opts.coin_start = true;
+            }
+            "--require-audio" => {
+                opts.require_audio = true;
             }
             "--out" => {
                 i += 1;
@@ -221,7 +257,156 @@ fn fnv1a_update(mut h: u64, bytes: &[u8]) -> u64 {
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
-    fnv1a_update(0xCBF2_9CE4_8422_2325u64, bytes)
+    fnv1a_update(FNV_OFFSET, bytes)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AudioStats {
+    peak: i32,
+    sq_sum: f64,
+    total_samples: u64,
+    nonzero_samples: u64,
+    hash: u64,
+}
+
+impl AudioStats {
+    const fn new() -> Self {
+        Self { peak: 0, sq_sum: 0.0, total_samples: 0, nonzero_samples: 0, hash: FNV_OFFSET }
+    }
+
+    fn push(&mut self, samples: &[i16]) {
+        for &s in samples {
+            let v = i32::from(s);
+            self.peak = self.peak.max(v.abs());
+            self.sq_sum += f64::from(v) * f64::from(v);
+            if s != 0 {
+                self.nonzero_samples += 1;
+            }
+            self.hash = fnv1a_update(self.hash, &s.to_le_bytes());
+        }
+        self.total_samples += samples.len() as u64;
+    }
+
+    fn rms(self) -> f64 {
+        if self.total_samples > 0 { (self.sq_sum / self.total_samples as f64).sqrt() } else { 0.0 }
+    }
+
+    fn nonzero_ratio(self) -> f64 {
+        if self.total_samples > 0 {
+            self.nonzero_samples as f64 / self.total_samples as f64
+        } else {
+            0.0
+        }
+    }
+}
+
+fn count_non_black(rgba: &[u8]) -> usize {
+    rgba.as_chunks::<4>().0.iter().filter(|p| p[0] > 4 || p[1] > 4 || p[2] > 4).count()
+}
+
+fn frame_delta_pixels(a: &[u8], b: &[u8]) -> (usize, usize) {
+    let pa = a.as_chunks::<4>().0;
+    let pb = b.as_chunks::<4>().0;
+    let total = pa.len().max(pb.len());
+    if pa.len() != pb.len() {
+        return (total, total);
+    }
+    let changed = pa
+        .iter()
+        .zip(pb.iter())
+        .filter(|(x, y)| {
+            x[0].abs_diff(y[0]) > 4 || x[1].abs_diff(y[1]) > 4 || x[2].abs_diff(y[2]) > 4
+        })
+        .count();
+    (changed, total)
+}
+
+/// Number of initial idle boot/attract frames before injecting coins and gameplay inputs.
+fn coin_start_attract_frames(total_frames: usize) -> usize {
+    if total_frames >= 480 { 240 } else { (total_frames * 2 / 5).clamp(1, 240) }
+}
+
+/// Realistic timed arcade coin-up (2x `COIN`), `START`, and active gameplay inputs
+/// (`UP`/`DOWN`/`LEFT`/`RIGHT`, `BTN1`, `BTN2`, `BTN3`) after an initial boot/attract phase.
+fn coin_start_input_for_frame(frame: usize, total_frames: usize) -> RawInput {
+    let attract = coin_start_attract_frames(total_frames);
+    let Some(t) = frame.checked_sub(attract) else {
+        return RawInput::default();
+    };
+    let post = total_frames.saturating_sub(attract);
+    let mut p1 = 0u32;
+
+    if post >= 240 {
+        // Full arcade schedule: two spaced coin-up/start waves (t=0..92 for fast-booting
+        // boards, and t=140..228 for boards with 5-6s hardware POST such as Pac-Man/Neo Geo),
+        // interleaved with sustained directional movement and BTN1/BTN2/BTN3 gameplay taps.
+        match t {
+            0..8 | 28..36 | 140..148 | 168..176 => p1 |= BIT_COIN,
+            56..64 | 196..204 => p1 |= BIT_START,
+            84..92 | 220..228 => p1 |= BIT_BTN1,
+            g if (96..136).contains(&g) || g >= 232 => {
+                let step = if g >= 232 { g - 232 } else { g - 96 };
+                p1 |= match (step / 24) % 4 {
+                    0 => BIT_RIGHT,
+                    1 => BIT_LEFT,
+                    2 => BIT_UP,
+                    _ => BIT_DOWN,
+                };
+                match step % 36 {
+                    4..12 => p1 |= BIT_BTN1,
+                    16..24 => p1 |= BIT_BTN2,
+                    28..36 => p1 |= BIT_BTN3,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    } else if post >= 96 {
+        // Medium schedule (e.g., 180-479 total frames).
+        match t {
+            0..6 | 18..24 => p1 |= BIT_COIN,
+            36..42 => p1 |= BIT_START,
+            g if g >= 54 => {
+                let step = g - 54;
+                p1 |= match (step / 12) % 4 {
+                    0 => BIT_RIGHT,
+                    1 => BIT_LEFT,
+                    2 => BIT_UP,
+                    _ => BIT_DOWN,
+                };
+                match step % 24 {
+                    2..8 => p1 |= BIT_BTN1,
+                    10..16 => p1 |= BIT_BTN2,
+                    18..24 => p1 |= BIT_BTN3,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    } else {
+        // Compact schedule for very short test runs (40-159 total frames).
+        match t {
+            0..3 | 6..9 => p1 |= BIT_COIN,
+            12..15 => p1 |= BIT_START,
+            g if g >= 18 => {
+                let step = g - 18;
+                p1 |= match (step / 4) % 4 {
+                    0 => BIT_RIGHT,
+                    1 => BIT_LEFT,
+                    2 => BIT_UP,
+                    _ => BIT_DOWN,
+                };
+                match step % 6 {
+                    0..2 => p1 |= BIT_BTN1,
+                    2..4 => p1 |= BIT_BTN2,
+                    _ => p1 |= BIT_BTN3,
+                }
+            }
+            _ => {}
+        }
+    }
+
+    RawInput { buttons: [p1, 0, 0, 0], axes: [[0; 4]; 4] }
 }
 
 fn ram_hash(console: &mut Console) -> u64 {
@@ -404,30 +589,30 @@ fn cmd_identify(args: &[String]) -> Result<(), DevErr> {
 
 fn cmd_run(args: &[String]) -> Result<(), DevErr> {
     let opts = parse_opts(args)?;
+    if opts.require_audio && !opts.render_audio {
+        return Err(DevErr::Fatal(
+            "--require-audio cannot be combined with --headless or --no-video".into(),
+        ));
+    }
     let mut console = load_console(&opts)?;
     let mut wav_buf: Vec<i16> =
         if opts.wav.is_some() { Vec::with_capacity(opts.frames * 1500) } else { Vec::new() };
-    let mut audio_peak: i32 = 0;
-    let mut audio_sq_sum: f64 = 0.0;
-    let mut audio_count: u64 = 0;
-    let mut audio_stream_hash: u64 = 0xCBF2_9CE4_8422_2325;
+    let mut audio = AudioStats::new();
 
     let t0 = Instant::now();
     for f in 0..opts.frames {
-        let input = input_for_frame(f, opts.seed);
+        let input = if opts.coin_start {
+            coin_start_input_for_frame(f, opts.frames)
+        } else {
+            input_for_frame(f, opts.seed)
+        };
         console.step_frame_opts(&input, opts.render_video, opts.render_audio);
         if opts.render_audio {
             let samples = console.audio_samples();
             if opts.wav.is_some() {
                 wav_buf.extend_from_slice(samples);
             }
-            for &s in samples {
-                let v = i32::from(s);
-                audio_peak = audio_peak.max(v.abs());
-                audio_sq_sum += f64::from(v) * f64::from(v);
-                audio_stream_hash = fnv1a_update(audio_stream_hash, &s.to_le_bytes());
-            }
-            audio_count += samples.len() as u64;
+            audio.push(samples);
         }
     }
     let total_us = t0.elapsed().as_micros();
@@ -436,14 +621,14 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
     let shortname = console.rom_set().shortname;
     let (w, h, fb_hash, non_black, shot_copy) = {
         let (w, h, fb) = console.video_output();
-        let non_black =
-            fb.as_chunks::<4>().0.iter().filter(|p| p[0] > 4 || p[1] > 4 || p[2] > 4).count();
+        let non_black = count_non_black(fb);
         let fb_hash = fnv1a(fb);
         let copy = if opts.screenshot.is_some() { Some(fb.to_vec()) } else { None };
         (w, h, fb_hash, non_black, copy)
     };
     let ram = ram_hash(&mut console);
-    let audio_rms = if audio_count > 0 { (audio_sq_sum / audio_count as f64).sqrt() } else { 0.0 };
+    let audio_rms = audio.rms();
+    let audio_nonzero_ratio = audio.nonzero_ratio();
 
     if let (Some(shot), Some(fb)) = (&opts.screenshot, shot_copy.as_deref()) {
         write_ppm(shot, w, h, fb)?;
@@ -453,7 +638,7 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
     }
 
     println!(
-        "set={} frames={} size={}x{} non_black={}/{} fb={:016x} ram={:016x} snd={:016x} peak={} rms={:.1} us={}",
+        "set={} frames={} size={}x{} non_black={}/{} fb={:016x} ram={:016x} snd={:016x} peak={} rms={:.1} nonzero={:.1}% us={}",
         shortname,
         opts.frames,
         w,
@@ -462,14 +647,209 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
         (w as usize) * (h as usize),
         fb_hash,
         ram,
-        audio_stream_hash,
-        audio_peak,
+        audio.hash,
+        audio.peak,
         audio_rms,
+        audio_nonzero_ratio * 100.0,
         total_us
     );
     println!(
-        "{{\"us\":{per_frame_us:.2},\"ram\":\"{ram:016x}\",\"fb\":\"{fb_hash:016x}\",\"snd\":\"{audio_stream_hash:016x}\",\"peak\":{audio_peak},\"rms\":{audio_rms:.1}}}"
+        "{{\"us\":{per_frame_us:.2},\"ram\":\"{ram:016x}\",\"fb\":\"{fb_hash:016x}\",\"snd\":\"{:016x}\",\"peak\":{},\"rms\":{audio_rms:.1},\"nonzero_ratio\":{audio_nonzero_ratio:.4}}}",
+        audio.hash, audio.peak
     );
+    if opts.require_audio && audio.peak == 0 {
+        return Err(DevErr::Fatal(format!("run failed for {shortname}: audio is silent (peak=0)")));
+    }
+    Ok(())
+}
+
+struct ProbeReport {
+    shortname: &'static str,
+    frames: usize,
+    attract_frames: usize,
+    ingame_frames: usize,
+    width: u32,
+    height: u32,
+    total_pixels: usize,
+    attract_non_black: usize,
+    attract_fb_hash: u64,
+    ingame_non_black: usize,
+    ingame_fb_hash: u64,
+    phase_delta_pixels: usize,
+    input_delta_pixels: usize,
+    attract_audio: AudioStats,
+    ingame_audio: AudioStats,
+    total_us: u128,
+}
+
+fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
+    if !opts.render_video || !opts.render_audio {
+        return Err(DevErr::Fatal(
+            "probe requires video and audio rendering (cannot use --headless or --no-video)".into(),
+        ));
+    }
+    if opts.frames < MIN_PROBE_FRAMES {
+        return Err(DevErr::Fatal(format!(
+            "probe requires at least {MIN_PROBE_FRAMES} frames (got {})",
+            opts.frames
+        )));
+    }
+    let mut console = load_console(opts)?;
+    let attract_frames = coin_start_attract_frames(opts.frames);
+    let ingame_frames = opts.frames - attract_frames;
+    let compare_len = ingame_frames.min(360);
+    let compare_frame = attract_frames + compare_len - 1;
+
+    let mut wav_buf: Vec<i16> =
+        if opts.wav.is_some() { Vec::with_capacity(opts.frames * 1500) } else { Vec::new() };
+    let mut attract_audio = AudioStats::new();
+    let mut ingame_audio = AudioStats::new();
+
+    let t0 = Instant::now();
+    for _ in 0..attract_frames {
+        console.step_frame_opts(&RawInput::default(), true, true);
+        let samples = console.audio_samples();
+        if opts.wav.is_some() {
+            wav_buf.extend_from_slice(samples);
+        }
+        attract_audio.push(samples);
+    }
+
+    let (attract_fb, attract_non_black, attract_fb_hash) = {
+        let (_w, _h, fb) = console.video_output();
+        (fb.to_vec(), count_non_black(fb), fnv1a(fb))
+    };
+    let attract_state = console.save_state();
+
+    let mut fb_with_input = Vec::new();
+    for f in attract_frames..opts.frames {
+        let input = coin_start_input_for_frame(f, opts.frames);
+        console.step_frame_opts(&input, true, true);
+        let samples = console.audio_samples();
+        if opts.wav.is_some() {
+            wav_buf.extend_from_slice(samples);
+        }
+        ingame_audio.push(samples);
+        if f == compare_frame {
+            fb_with_input = console.video_output().2.to_vec();
+        }
+    }
+
+    let sample_rate = console.audio_sample_rate();
+    let shortname = console.rom_set().shortname;
+    let (width, height, ingame_fb, ingame_non_black, ingame_fb_hash) = {
+        let (w, h, fb) = console.video_output();
+        (w, h, fb.to_vec(), count_non_black(fb), fnv1a(fb))
+    };
+
+    if let Some(shot) = &opts.screenshot {
+        write_ppm(shot, width, height, &ingame_fb)?;
+    }
+    if let Some(wav_path) = &opts.wav {
+        write_wav(wav_path, &wav_buf, sample_rate)?;
+    }
+
+    // Measure counterfactual input response by re-running the comparison window with no input.
+    let (input_delta_pixels, _) = if console.load_state(&attract_state).is_ok() {
+        for _ in 0..compare_len {
+            console.step_frame_opts(&RawInput::default(), true, false);
+        }
+        let fb_idle = console.video_output().2;
+        frame_delta_pixels(fb_idle, &fb_with_input)
+    } else {
+        (0, (width as usize) * (height as usize))
+    };
+    let total_us = t0.elapsed().as_micros();
+
+    let (phase_delta_pixels, _) = frame_delta_pixels(&attract_fb, &ingame_fb);
+    let total_pixels = (width as usize) * (height as usize);
+
+    Ok(ProbeReport {
+        shortname,
+        frames: opts.frames,
+        attract_frames,
+        ingame_frames,
+        width,
+        height,
+        total_pixels,
+        attract_non_black,
+        attract_fb_hash,
+        ingame_non_black,
+        ingame_fb_hash,
+        phase_delta_pixels,
+        input_delta_pixels,
+        attract_audio,
+        ingame_audio,
+        total_us,
+    })
+}
+
+fn cmd_probe(args: &[String]) -> Result<(), DevErr> {
+    let opts = parse_opts_with_default_frames(args, DEFAULT_PROBE_FRAMES)?;
+    let r = run_probe(&opts)?;
+    let pct = |n: usize| {
+        if r.total_pixels > 0 { (n as f64 * 100.0) / r.total_pixels as f64 } else { 0.0 }
+    };
+    let attract_rms = r.attract_audio.rms();
+    let attract_nz = r.attract_audio.nonzero_ratio();
+    let ingame_rms = r.ingame_audio.rms();
+    let ingame_nz = r.ingame_audio.nonzero_ratio();
+    let audio_ok = r.ingame_audio.peak > 0;
+    let video_ok = r.ingame_non_black > 0;
+    let responded = r.input_delta_pixels > 0;
+
+    println!(
+        "probe set={} frames={} attract={} ingame={} size={}x{} us={}",
+        r.shortname, r.frames, r.attract_frames, r.ingame_frames, r.width, r.height, r.total_us
+    );
+    println!(
+        "  attract: non_black={}/{} fb={:016x} audio_peak={} rms={:.1} nonzero={:.1}%",
+        r.attract_non_black,
+        r.total_pixels,
+        r.attract_fb_hash,
+        r.attract_audio.peak,
+        attract_rms,
+        attract_nz * 100.0
+    );
+    println!(
+        "  ingame:  non_black={}/{} fb={:016x} audio_peak={} rms={:.1} nonzero={:.1}%",
+        r.ingame_non_black,
+        r.total_pixels,
+        r.ingame_fb_hash,
+        r.ingame_audio.peak,
+        ingame_rms,
+        ingame_nz * 100.0
+    );
+    println!(
+        "  delta:   phase_changed={}/{} ({:.1}%) input_response={}/{} ({:.1}%)",
+        r.phase_delta_pixels,
+        r.total_pixels,
+        pct(r.phase_delta_pixels),
+        r.input_delta_pixels,
+        r.total_pixels,
+        pct(r.input_delta_pixels)
+    );
+    println!(
+        "{{\"set\":\"{}\",\"frames\":{},\"attract_frames\":{},\"ingame_frames\":{},\"attract_non_black\":{},\"ingame_non_black\":{},\"total_pixels\":{},\"phase_delta_pixels\":{},\"input_delta_pixels\":{},\"attract_peak\":{},\"attract_rms\":{attract_rms:.1},\"attract_nonzero_ratio\":{attract_nz:.4},\"ingame_peak\":{},\"ingame_rms\":{ingame_rms:.1},\"ingame_nonzero_ratio\":{ingame_nz:.4},\"audio_ok\":{audio_ok},\"video_ok\":{video_ok},\"responded\":{responded}}}",
+        r.shortname,
+        r.frames,
+        r.attract_frames,
+        r.ingame_frames,
+        r.attract_non_black,
+        r.ingame_non_black,
+        r.total_pixels,
+        r.phase_delta_pixels,
+        r.input_delta_pixels,
+        r.attract_audio.peak,
+        r.ingame_audio.peak
+    );
+
+    if !audio_ok {
+        return Err(DevErr::Fatal(format!(
+            "probe failed for {}: post-coin/in-game audio is silent (peak=0, attract_peak={})",
+            r.shortname, r.attract_audio.peak
+        )));
+    }
     Ok(())
 }
 
@@ -558,4 +938,82 @@ fn cmd_firmware_id(args: &[String]) -> Result<(), DevErr> {
         Err(sha1) => println!("firmware: sha1={sha1} ({} bytes)", bytes.len()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coin_start_schedule_injects_two_coins_start_and_all_gameplay_inputs() {
+        for total in [720usize, 600, 300, 180, 80] {
+            let attract = coin_start_attract_frames(total);
+            for f in 0..attract {
+                assert_eq!(coin_start_input_for_frame(f, total), RawInput::default());
+            }
+            let mut coin_edges = 0usize;
+            let mut prev_coin = false;
+            let mut seen = 0u32;
+            for f in attract..total {
+                let bits = coin_start_input_for_frame(f, total).buttons[0];
+                let coin = (bits & BIT_COIN) != 0;
+                let start = (bits & BIT_START) != 0;
+                assert!(!(coin && start), "coin and start overlapped at frame {f} (total={total})");
+                if coin && !prev_coin {
+                    coin_edges += 1;
+                }
+                prev_coin = coin;
+                seen |= bits;
+            }
+            assert!(coin_edges >= 2, "expected at least 2 coin pulses for total={total}");
+            for required in [
+                BIT_COIN, BIT_START, BIT_UP, BIT_DOWN, BIT_LEFT, BIT_RIGHT, BIT_BTN1, BIT_BTN2,
+                BIT_BTN3,
+            ] {
+                assert_ne!(
+                    seen & required,
+                    0,
+                    "missing required bit {required:#x} for total={total}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn probe_reports_attract_silence_ingame_audio_and_input_delta_on_cabtest() {
+        let args: Vec<String> = ["--frames", "180", "--require-audio", "@cabtest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let opts = parse_opts_with_default_frames(&args, DEFAULT_PROBE_FRAMES)
+            .unwrap_or_else(|_| panic!("failed to parse probe args"));
+        let report = run_probe(&opts).unwrap_or_else(|_| panic!("probe failed on @cabtest"));
+
+        assert_eq!(report.attract_audio.peak, 0, "@cabtest is silent during idle attract");
+        assert!(report.ingame_audio.peak > 0, "@cabtest should play tone during gameplay BTN1");
+        assert!(report.ingame_audio.nonzero_ratio() > 0.0);
+        assert!(report.attract_non_black > 0);
+        assert!(report.ingame_non_black > 0);
+        assert!(report.input_delta_pixels > 0, "directional inputs must move @cabtest cursor");
+        assert!(cmd_probe(&args).is_ok());
+    }
+
+    #[test]
+    fn run_require_audio_catches_silence_and_passes_with_coin_start() {
+        let silent_args: Vec<String> = ["--frames", "180", "--require-audio", "@cabtest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(cmd_run(&silent_args).is_err(), "silent attract run must fail --require-audio");
+
+        let coin_start_args: Vec<String> =
+            ["--frames", "180", "--coin-start", "--require-audio", "@cabtest"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        assert!(
+            cmd_run(&coin_start_args).is_ok(),
+            "--coin-start run on @cabtest must pass --require-audio"
+        );
+    }
 }

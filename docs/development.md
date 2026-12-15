@@ -35,15 +35,28 @@ cargo run --release -p cabemu-dev -- catalog
 cargo run --release -p cabemu-dev -- catalog --json
 cargo run --release -p cabemu-dev -- identify path/to/game.zip
 cargo run --release -p cabemu-dev -- run --frames 300 path/to/game.zip
+cargo run --release -p cabemu-dev -- run --frames 300 --coin-start --require-audio path/to/game.zip
+cargo run --release -p cabemu-dev -- probe path/to/game.zip
 cargo run --release -p cabemu-dev -- verify --frames 180 --seed 1 path/to/game.zip
 cargo run --release -p cabemu-dev -- core --frames 120 --out /tmp/core.bin path/to/game.zip
 cargo run --release -p cabemu-dev -- reload --frames 120 --seed 1 path/to/game.zip
 ```
 
-Supported flags for `run`, `verify`, `core`, and `reload`: `--frames N`,
-`--headless` / `--no-video`, `--seed N`,
+Supported flags for `run`, `probe`, `verify`, `core`, and `reload`:
+`--frames N`, `--headless` / `--no-video` (not allowed with `probe` or
+`--require-audio`), `--seed N`, `--coin-start`, `--require-audio`,
 `--rotation auto|0|90|270|180|tate`, `--fast-boot`, `--screenshot PATH.ppm`,
 `--wav PATH.wav`, `--state PATH`, `--out FILE`.
+
+`probe` (default `720` frames) runs an idle boot/attract phase, then injects
+spaced pulses of `COIN` (in two waves so both fast-booting and slower-POST
+boards credit cleanly), `START`, and active gameplay inputs
+(`UP`/`DOWN`/`LEFT`/`RIGHT`, `BTN1`, `BTN2`, `BTN3`). It reports both attract
+and post-coin/in-game video (`non_black`, phase change, and counterfactual
+input response against an idle run from the same state) as well as audio
+(`peak`, `rms`, non-zero sample ratio), and exits non-zero if post-coin/in-game
+audio is silent (`peak == 0`). Pass `--coin-start` and `--require-audio` to
+`run` for the same input schedule and silence gate on a single run.
 
 For boundary-only BIOS/MCU watching on a developer's own hardware dump (per
 [the harness's firmware rules](https://github.com/emuforge/harness/blob/main/guides/firmware.md)),
@@ -57,12 +70,24 @@ cargo run --release -p cabemu-dev --features firmware -- run --firmware path/to/
 ## The lab (`cabemu-lab`)
 
 `cabemu-lab` wraps `forge-sweep` to run unattended library sweeps and identify
-parent ROM sets in `apps/cabemu-lab/games.tsv`:
+parent ROM sets in `apps/cabemu-lab/games.tsv`. During sweeps it renders both
+video and audio, injects spaced `COIN`, `START`, and action-button pulses
+outside `forge-sweep`'s control-measurement windows so arcade titles enter
+gameplay, and tracks peak audio amplitude per release:
 
 ```text
 cargo run --release -p cabemu-lab -- identify path/to/game.zip
 cargo run --release -p cabemu-lab -- sweep path/to/arcade/roms
+cargo run --release -p cabemu-lab -- sweep --require-audio path/to/arcade/roms
+cargo run --release -p cabemu-lab -- summary
+cargo run --release -p cabemu-lab -- notes
 ```
+
+`sweep` warns immediately when a running release produces silent audio
+(`peak=0`), `summary` reports audible and silent counts, `notes` flags silent
+runs for inspection, and `--require-audio` fails the sweep if any targeted
+running release is silent. Published batches written by `pack` omit local
+audio telemetry and stay compatible with `forge check`.
 
 ## This documentation
 
