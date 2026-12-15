@@ -149,11 +149,15 @@ impl McrGameProfile {
     }
 
     const fn flip_x_output(self) -> bool {
-        matches!(self, Self::Dotron | Self::DotronEnv | Self::Crater | Self::Kick)
+        // Pre-rotation X flip: stays X flip on horizontal games (ORIENTATION_FLIP_X),
+        // and becomes post-rotation Y flip under Orientation::Rotate90 (Solar Fox: ROT90 ^ FLIP_Y).
+        matches!(self, Self::Dotron | Self::DotronEnv | Self::Crater | Self::SolarFox)
     }
 
     const fn flip_y_output(self) -> bool {
-        matches!(self, Self::SolarFox)
+        // Pre-rotation Y flip becomes post-rotation X flip under Orientation::Rotate90
+        // (Kick upright: ORIENTATION_SWAP_XY = ROT90 ^ FLIP_X).
+        matches!(self, Self::Kick)
     }
 
     const fn default_nvram_fill(self) -> u8 {
@@ -2086,14 +2090,12 @@ impl Z80Bus for McrMainBus<'_> {
                     self.drv.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
                 }
                 0xC000..=0xDFFF => self.drv.nvram[usize::from(address & 0x7FF)],
-                0xE000..=0xE7FF => {
-                    if (address & 0x0600) == 0 {
-                        self.drv.spriteram[usize::from(address & 0x1FF)]
-                    } else {
-                        0xFF
-                    }
+                // MAME cpu_90010_map: 0xE000..=0xE1FF mirror 0x1600 -> 0xE000..=0xE7FF & 0xF000..=0xF7FF.
+                0xE000..=0xE7FF | 0xF000..=0xF7FF => {
+                    self.drv.spriteram[usize::from(address & 0x1FF)]
                 }
-                0xE800..=0xFFFF => {
+                // MAME cpu_90010_map: 0xE800..=0xEFFF mirror 0x1000 -> 0xE800..=0xEFFF & 0xF800..=0xFFFF.
+                0xE800..=0xEFFF | 0xF800..=0xFFFF => {
                     let off = usize::from(address & 0x7FF);
                     if self.drv.profile == McrGameProfile::TwoTigerDedicated {
                         let eff = ((off << 1) & 0x7FE) | ((off >> 10) & 1);
@@ -2166,12 +2168,12 @@ impl Z80Bus for McrMainBus<'_> {
             },
             McrBoard::Mcr90010 | McrBoard::Mcr91475 => match address {
                 0xC000..=0xDFFF => self.drv.nvram[usize::from(address & 0x7FF)] = value,
-                0xE000..=0xE7FF => {
-                    if (address & 0x0600) == 0 {
-                        self.drv.spriteram[usize::from(address & 0x1FF)] = value;
-                    }
+                // MAME cpu_90010_map: 0xE000..=0xE1FF mirror 0x1600 -> 0xE000..=0xE7FF & 0xF000..=0xF7FF.
+                0xE000..=0xE7FF | 0xF000..=0xF7FF => {
+                    self.drv.spriteram[usize::from(address & 0x1FF)] = value;
                 }
-                0xE800..=0xFFFF => {
+                // MAME cpu_90010_map: 0xE800..=0xEFFF mirror 0x1000 -> 0xE800..=0xEFFF & 0xF800..=0xFFFF.
+                0xE800..=0xEFFF | 0xF800..=0xFFFF => {
                     let off = usize::from(address & 0x7FF);
                     if self.drv.profile == McrGameProfile::TwoTigerDedicated {
                         let eff = ((off << 1) & 0x7FE) | ((off >> 10) & 1);
@@ -2654,5 +2656,133 @@ impl ArcadeDriver for McrDriver {
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
         Some(&mut self.nvram)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classic_ext::bally::mcr_roms;
+
+    fn make_dummy_mcr_driver(shortname: &str) -> McrDriver {
+        let desc = mcr_roms::ROM_SETS
+            .iter()
+            .copied()
+            .find(|s| s.shortname == shortname)
+            .expect("known MCR shortname");
+        let profile = McrGameProfile::from_shortname(shortname);
+        let board = profile.board();
+        let width = desc.screen.width as usize;
+        let height = desc.screen.height as usize;
+        McrDriver {
+            desc,
+            profile,
+            board,
+            main_cpu: Z80Cpu::new(),
+            main_rom: vec![0; 0x10000],
+            nvram: [0; 0x800],
+            extra_ram: [0; 0x200],
+            spriteram: [0; 0x200],
+            videoram: [0; 0x800],
+            alpharam: [0; 0x400],
+            palette_raw: [0; 128],
+            palette_rgba: [[0, 0, 0, 0xFF]; 128],
+            bg_tiles: Vec::new(),
+            bg_tile_count: 0,
+            sprites: Vec::new(),
+            sprite_count: 0,
+            alpha_tiles: Vec::new(),
+            alpha_tile_count: 0,
+            ctc: Z80Ctc::new(true),
+            ssio: None,
+            secondary_sound: SecondarySound::None,
+            adc: Adc0844::default(),
+            cocktail_flip: false,
+            input_mux: 0,
+            last_op4: 0,
+            latched_input: 0x80,
+            maxrpm_adc_ctrl: 0,
+            maxrpm_shift: [0; 2],
+            maxrpm_prev_shift_btn: [0; 2],
+            gear_high: false,
+            prev_shift_toggle: false,
+            spyhunt_scrollx: 0,
+            spyhunt_scrolly: 0,
+            spyhunt_scroll_offset: 0,
+            spyhunt_sprite_color_mask: 0x03,
+            sprite_xoffs: 0,
+            sprite_xoffs_flip: 0,
+            dial_pos: [0.0; 4],
+            tb_x: 0.0,
+            tb_y: 0.0,
+            steer_pos: [0.0; 2],
+            gas_pos: [0.0; 2],
+            dpoker_coin_status: 0,
+            dpoker_prev_coin: false,
+            frame_counter: 0,
+            config: DriverConfig::default(),
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            frame_rgba: vec![0; width * height * 4],
+            pri_buf: vec![0; width * height],
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn mcr_90010_and_91475_mirror_spriteram_and_videoram_cleanly() {
+        for shortname in ["tron", "journey"] {
+            let mut drv = make_dummy_mcr_driver(shortname);
+            {
+                let mut bus = McrMainBus {
+                    drv: &mut drv,
+                    ip: [0xFF; 5],
+                    adc_inputs: [0x80; 4],
+                    render_audio: false,
+                    cpu_hz: MCR_I_CPU_HZ,
+                    last_ctc_cycle: 0,
+                    last_ssio_cycle: 0,
+                    ssio_rem: 0,
+                    last_sec_cycle: 0,
+                    sec_rem: 0,
+                };
+                // Writes to 0xF000..=0xF7FF must land in spriteram (0x1600 mirror of 0xE000..=0xE1FF),
+                // never in videoram.
+                bus.write(0xF000, 0xA5, 0);
+                bus.write(0xE201, 0x5A, 0);
+                bus.write(0xF7FF, 0x3C, 0);
+                assert_eq!(bus.read(0xE000, 0), 0xA5);
+                assert_eq!(bus.read(0xF600, 0), 0xA5);
+                assert_eq!(bus.read(0xF001, 0), 0x5A);
+                assert_eq!(bus.read(0xE1FF, 0), 0x3C);
+
+                // Writes to 0xE800..=0xEFFF and 0xF800..=0xFFFF mirror videoram[0..=0x7FF].
+                bus.write(0xE800, 0x11, 0);
+                bus.write(0xF801, 0x22, 0);
+                assert_eq!(bus.read(0xF800, 0), 0x11);
+                assert_eq!(bus.read(0xE801, 0), 0x22);
+            }
+            assert_eq!(drv.spriteram[0x000], 0xA5);
+            assert_eq!(drv.spriteram[0x001], 0x5A);
+            assert_eq!(drv.spriteram[0x1FF], 0x3C);
+            assert_eq!(drv.videoram[0x000], 0x11);
+            assert_eq!(drv.videoram[0x001], 0x22);
+            assert!(
+                drv.videoram[0x002..0x200].iter().all(|&b| b == 0),
+                "{shortname}: spriteram writes must not corrupt videoram"
+            );
+        }
+    }
+
+    #[test]
+    fn mcr_output_flip_orientation_matches_mame() {
+        assert!(McrGameProfile::SolarFox.flip_x_output());
+        assert!(!McrGameProfile::SolarFox.flip_y_output());
+        assert!(!McrGameProfile::Kick.flip_x_output());
+        assert!(McrGameProfile::Kick.flip_y_output());
+        assert!(McrGameProfile::Dotron.flip_x_output());
+        assert!(McrGameProfile::Crater.flip_x_output());
+        assert!(!McrGameProfile::Tron.flip_x_output());
+        assert!(!McrGameProfile::Tron.flip_y_output());
     }
 }
