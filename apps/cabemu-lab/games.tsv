@@ -2,66 +2,217 @@
 # Tracks parent sets only; cab-rom resolves clones and revisions at runtime.
 # Fields: key(40-hex)	id	release	name	publisher	aliases	pictures
 d796eca1eacf994ad299987c0620df41338db8f4	1941	cps1-d796eca1	1941: Counter Attack (World 900227)	Capcom		
+02bb963a4d3e7c4faeb876616e43401c2183be5b	1942	1942-02bb963a	1942 (Revision B)	Capcom		
+01cf12e3526e46098c46c1a4ea8b7917c38d8373	1943	1943-01cf12e3	1943: The Battle of Midway (Euro)	Capcom		
+73dcac05b54a788f41ef39aacca03d5af38a2ea5	1943kai	1943-73dcac05	1943 Kai: Midway Kaisen (Japan)	Capcom		
+942657b752bdf6d81d0ee7e91953e47395c3b812	1943mii	1943-942657b7	1943: The Battle of Midway Mark II (US)	Capcom		
+ee6b9359fefdb4f0958cdafd6c309882a3b2f5ef	1944	cps2-ee6b9359	1944: The Loop Master (Europe 000620)	Eighting / Raizing (Capcom license)		
+db14c52d015cfd9a356b1357da58541c6e11bd22	19xx	cps2-db14c52d	19XX: The War Against Destiny (Europe 960104)	Capcom		
 122ea3896b110229c5fa487aba8d815356c1ddf4	2020bb	neogeo-122ea389	2020 Super Baseball (set 1)	SNK / Pallas		
 73daed7a7d9f41945b5b0fd1fc6ed18998f2d2ae	3countb	neogeo-73daed7a	3 Count Bout / Fire Suplex (NGM-043 ~ NGH-043)	SNK		
 d60126d33421696987fc2630efa16da9fef0f2ed	3wonders	cps1-d60126d3	Three Wonders (World 910520)	Capcom		
+9ddeaa082fd8397490522debce680c7eaa9d9740	4dwarrio	sega-sys1-9ddeaa08	4-D Warriors (315-5162)	Coreland / Sega		
+aea0273f57185b6830cec3230a706f2c3f572574	abcop	sega-xboard-aea0273f	A.B. Cop (World) (FD1094 317-0169b)	Sega		
+034439ea838c43a3b4644b7d10a15254dfd76c53	aburner	sega-xboard-034439ea	After Burner (VER 1.32, deluxe/upright)	Sega		
+5784b639c7498954cd35685d1d91a2975cb36cfb	aburner2	sega-xboard-5784b639	After Burner II (VER 2.00, deluxe/upright)	Sega		
+4718713fde14555f3ec766876d22497a23667ad3	aceattac	sega-s16b-4718713f	Ace Attacker (FD1094 317-0059)	Sega		
+d30a540135fba7a7bf7b50e32e4434b9655d67b9	afighter	sega-s16a-d30a5401	Action Fighter (FD1089A 317-0018)	Sega		
+98eb0522a53d621a4498b9fb6eac990b30cab5e8	alexkidd	sega-s16a-98eb0522	Alex Kidd: The Lost Stars (set 2, unprotected)	Sega		
+cba5ca3253eadf15886b6a88ebfe7d45c8482114	aliensyn	sega-s16b-cba5ca32	Alien Syndrome (set 4, System 16B, unprotected)	Sega		
 f762ac1af0e8e815b5630f5a2f8943fdf1e8bbe3	alpham2	neogeo-f762ac1a	Alpha Mission II / ASO II - Last Guardian (NGM-007 ~ NGH-007)	SNK		
+7b1dd3b1647808eeba399b544322e5e26cc5fc4f	alphaxz	tsamurai-7b1dd3b1	The Alphax Z (Japan)	Ed Co. (Wood Place license)		
+89087621f7da8aff043da9d3ed312ed5543a9405	alpine	taitosj-89087621	Alpine Ski (set 1)	Taito		
+de499745d9f49a932d049dafcfa5f88f155c7239	altbeast	sega-s16b-de499745	Altered Beast (set 8) (8751 317-0078)	Sega		
 97ac14dba77f218df1ab6912df0e1ade62a134a6	androdun	neogeo-97ac14db	Andro Dunos (NGM-049 ~ NGH-049)	Visco		
 ea1ffe913130e2c7806fe0e762023a5cd5324df1	aodk	neogeo-ea1ffe91	Aggressors of Dark Kombat / Tsuukai GANGAN Koushinkyoku (ADM-008 ~ ADH-008)	ADK / SNK		
 75ab934e663da901f0f412499f6d1d0bdd190fb4	aof	neogeo-75ab934e	Art of Fighting / Ryuuko no Ken (NGM-044 ~ NGH-044)	SNK		
 a282f073a89ab48faf26ec8387b75ae0a3dc2b08	aof2	neogeo-a282f073	Art of Fighting 2 / Ryuuko no Ken 2 (NGM-056)	SNK		
 298dfb01508b85340902c5af0ca2e10c81330f71	aof3	neogeo-298dfb01	Art of Fighting 3 - The Path of the Warrior / Art of Fighting - Ryuuko no Ken Gaiden	SNK		
+b9a0e01feb0fd973c7d9fe377a30ada7bacb2da8	aquajack	taito-z-b9a0e01f	Aqua Jack (World)	Taito		
+ff52cfccddb1f750c03de1621d227a92260ffb85	arkanoid	arkanoid-ff52cfcc	Arkanoid (World, older)	Taito		
+75de82a7105df5c4a9160d95f87d6d2ffb1cd3d1	arkatour	arkanoid-75de82a7	Tournament Arkanoid (US, older)	Taito America (Romstar license)		
+ada1cd98afb5c6213a0381386d8706373eabcccf	arknoid2	tnzs-ada1cd98	Arkanoid: Revenge of DOH (World)	Taito		
+a34b8359bcfccec8e42a05a1c86c4763bdac3beb	armwar	cps2-a34b8359	Armored Warriors (Europe 941024)	Capcom		
+e010425c0d36de66372e9245e54f8d1283c98cda	ashura	taito-b-e010425c	Ashura Blaster (World)	Taito		
+effb7c2395848f3092db229808c5865069426432	astorm	sega-s18-effb7c23	Alien Storm (World, 2 Players) (FD1094 317-0154)	Sega		
+0c304a0eb5a8a9da6678605db19e66512bd80b6f	asuka	taito-asuka-0c304a0e	Asuka & Asuka (World)	Taito		
+c0e2874d1fd4d3ff999db7410af663ae0466b6f1	atomicp	sega-s16b-c0e2874d	Atomic Point (Korea)	Philko		
+4ef7f90afe849c9435586a1f78c44d898baaa969	aurail	sega-s16b-4ef7f90a	Aurail (set 3, US) (unprotected)	Sega / Westone		
+bb125bc3c0d04cde3c34b80ab3a247596b890f7f	avengers	lwings-bb125bc3	Avengers (US, rev. D)	Capcom		
+dee87c7abac5c27e9568dc6883220854f60fffce	avsp	cps2-dee87c7a	Alien vs. Predator (Europe 940520)	Capcom		
 774192226511e195e5038c89732e95c50fcbab1b	b2b	neogeo-77419222	Bang Bang Busters (2010 NCI release)	Visco		
 de45564bcb021827ecc2cb74d1f374de5d31b489	bakatono	neogeo-de45564b	Bakatonosama Mahjong Manyuuki (MOM-002 ~ MOH-002)	Monolith Corp.		
+53a1dbd341253f9b39ca1c5aad783a97047f5be9	ballbros	taito-x-53a1dbd3	Balloon Brothers	East Technology		
 58167bc3b16386bdf09c784795190f21bfc60350	bangbead	neogeo-58167bc3	Bang Bead	Visco		
+85f56af2160c562044456298dd8d6a53bc71d04f	batcir	cps2-85f56af2	Battle Circuit (Europe 970319)	Capcom		
+fc63ddfd2f9cec2645a891c64e6425e144d5493e	bayroute	sega-s16b-fc63ddfd	Bay Route (set 3, World) (FD1094 317-0116)	Sunsoft / Sega		
+bc0b68d68048f695988937a43ee3c36516cd3728	bballs	tigeroad-bc0b68d6	Bouncing Balls	Comad		
+016494405a37b6db0357295956e71c461ceb40c3	bioatack	taitosj-01649440	Bio Attack	Taito		
+fbff06f99a323444d5bd0e361398a4c04f30de0e	bionicc	bionicc-fbff06f9	Bionic Commando (Euro)	Capcom		
 227ced53b7a5c76783249a6d45df1bdd1fa1bdbb	bjourney	neogeo-227ced53	Blue's Journey / Raguy (ALM-001 ~ ALH-001)	Alpha Denshi Co.		
 497c55fab9eaa9991e503b83cdbb7fb0fd6b8f12	blazstar	neogeo-497c55fa	Blazing Star	Yumekobo		
+0956f00774b2506871d04d6d2c92d1c933f924b4	blktiger	blktiger-0956f007	Black Tiger (US)	Capcom		
+765b77d2edc048020158b97fee6ffde215a3750e	block	mitchell-765b77d2	Block Block (World 911219 Joystick)	Capcom		
+12a3ca6b6763c3a383e0ca96f8f19bc643cbbf86	blockgal	sega-sys1-12a3ca6b	Block Gal (MC-8123B, 317-0029)	Sega / Vic Tokai		
+1b6ec4ad72ae58b518f6760b45f84d0ab9343eac	bloxeed	sega-s18-1b6ec4ad	Bloxeed (Japan) (FD1094 317-0139)	Sega / Elorg		
+8b98a67ae690f3bd922d7c177d24a284d9164917	bnzabros	sega-s24-8b98a67a	Bonanza Bros (US, Floppy DS3-5000-07d? Based)	Sega		
+94e5d7bc0646fb82fc95a2db0951ddcba0dc9bfb	bodyslam	sega-s16a-94e5d7bc	Body Slam (8751 317-0015)	Sega		
+8952ae06c0c007f966d460acdf59c64e8fcc18a7	bonzeadv	taito-asuka-8952ae06	Bonze Adventure (World, rev 1)	Taito		
+6b14bdb6f1a307900709d9f8842b1d366fbe7e4f	borench	sega-c2-6b14bdb6	Borench (set 1)	Sega		
+22c75b2c2e17fb628ccede9c2d999c08fcd9b393	brain	sega-sys1-22c75b2c	Brain	Coreland / Sega		
 ce6ab3011a26fcc4a9479cdba69c6008a244cfba	breakers	neogeo-ce6ab301	Breakers	Visco		
 a331c86489763904b53d1217539f3289fad95681	breakrev	neogeo-a331c864	Breakers Revenge	Visco		
+1fbb9634428ce6c3739c50799abd6bbe324d01ca	bshark	taito-z-1fbb9634	Battle Shark (World)	Taito		
 5cde6350cff9daf7cbbb1b0aceed16b412d35968	bstars	neogeo-5cde6350	Baseball Stars Professional (NGM-002)	SNK		
 66f19bfdf35227bf0b4fe0b06c8a667c0e4debe4	bstars2	neogeo-66f19bfd	Baseball Stars 2	SNK		
 113b5eb16c9d8b5601801635052ec65f0a689e78	bubbles	williams-113b5eb1	Bubbles	Williams		
+891242340f89b6eff432b9742c6b341533cb8fcd	bublbobl	bublbobl-89124234	Bubble Bobble (Japan, Ver 0.1)	Taito		
+ef9e6674151c1349e42c668966e95bb49c0f320b	bullet	sega-s16b-ef9e6674	Bullet (FD1094 317-0041)	Sega		
+d744f007b6046579392a8aee936869885617983b	bullfgt	sega-sys1-d744f007	Bullfight (315-5065)	Coreland / Sega		
 482a423636b8a3a7a0bf14dd4db40b8ffdd76fa4	burningf	neogeo-482a4236	Burning Fight (NGM-018 ~ NGH-018)	SNK		
+0f9411947c9dc9be4b4ebea404f57d862cceef4a	bygone	lkage-0f941194	Bygone (prototype)	Taito		
+c9ece9a8af8cb43631b60e3187593cd93a776afd	cachat	taito-l-c9ece9a8	Cachat (Japan)	Taito		
+f09dde0e525aca72978f4028c5141f6a50cf8016	cadash	taito-asuka-f09dde0e	Cadash (World)	Taito		
+c19602ceec5bce084f290a4a6340295e492031d9	cameltry	taito-f2-c19602ce	Cameltry (World, YM2610)	Taito		
 74aa6b7b12713d5300ae5e3964bb3d7d0552ad4e	captcomm	cps1-74aa6b7b	Captain Commando (World 911202)	Capcom		
 3773ce91744e36235c033c7aad920847dcdf55a6	cawing	cps1-3773ce91	Carrier Air Wing (World 901012)	Capcom		
 346e75312e0c1197df8a04f6ba3c74c20f8b01ca	centiped	centiped-346e7531	Centipede (revision 4)	Atari		
+e5db3b0aaaf589a1bc0d53f2bef3b1a03f5499c6	champwr	taito-l-e5db3b0a	Champion Wrestler (World)	Taito		
+cf4bcc76c092c65b5f20428bdb7c5c580a58f5e2	chasehq	taito-z-cf4bcc76	Chase H.Q. (World)	Taito		
+d780a1f1f6e5e76cd5d0f41a90f0977a74b17625	choko	cps2-d780a1f1	Janpai Puzzle Choukou (Japan 010820)	Mitchell (Capcom license)		
+a80a9a097a2e64982d6ff53f3232068acb38f44a	choplift	sega-sys1-a80a9a09	Choplifter (8751 315-5151)	Sega		
+aeeb46a960d3c5cdd2d6112a47609ad8969ed100	chukatai	tnzs-aeeb46a9	Chuka Taisen (World) (P0-028-A PCB)	Taito		
+944c526021a57e416e90b78401bc3b51c5f4c3cc	cltchitr	sega-s18-944c5260	Clutch Hitter (US) (FD1094 317-0176)	Sega		
+cd6776b468c3e3de23cf760d5ebf8153484e4d11	columns	sega-c2-cd6776b4	Columns (World)	Sega		
+76fd055a03e1a3a8696747e486228f8d0c58cfcd	columns2	sega-c2-76fd055a	Columns II: The Voyage Through Time (World)	Sega		
+9738465f6b20bf06a04cf5d5041aae6783147d5b	commando	commando-9738465f	Commando (World)	Capcom		
+6e2689bb4059c51d487f62908720dc73dd3412b7	complexx	qix-6e2689bb	Complex X	Taito America		
+34a2c0b74832ae68749ee07f8e2c4ff01306332f	contcirc	taito-z-34a2c0b7	Continental Circus (World)	Taito		
+412e6679792401f004c827f57fa16c7efd5934bd	cotton	sega-s16b-412e6679	Cotton (set 4, World) (FD1094 317-0181a)	Success / Sega		
+ce37cbfc70920f98df603d3ca9ff3dac3f13626f	crimec	taito-b-ce37cbfc	Crime City (World)	Taito		
+746334c6f2b0dd2cf8fac30402d6a2222ae790cf	crkdown	sega-s24-746334c6	Crack Down (World, Floppy Based, FD1094 317-0058-04c)	Sega		
 285cbd5456e9e6cf2922eb420c3da28406d15ded	crswd2bl	neogeo-285cbd54	Crossed Swords 2 (bootleg of CD version)	bootleg (Razoola)		
 f141ee8ce3db8b87cfbd2f67512bfff2c2180c75	crsword	neogeo-f141ee8c	Crossed Swords (ALM-002 ~ ALH-002)	Alpha Denshi Co.		
+7c4139baed44a0bcbb03d31c550740c1924375a1	csclub	cps2-7c4139ba	Capcom Sports Club (Europe 971017)	Capcom		
 587f85b231df88dee8c68da3a707f55da620a9b0	ctomaday	neogeo-587f85b2	Captain Tomaday	Visco		
+bb25c57f8f5406bd28fee4f86b58a3098b6c7123	cubybop	taito-l-bb25c57f	Cuby Bop (Japan, location test)	Hot-B		
+f5df9d3e04eaca5379e76eb785a270506b7dc189	cworld	mitchell-f5df9d3e	Capcom World (Japan)	Capcom		
 abfd9d04958e55c9c697f6d673b3aa5cfe6abbe2	cworld2j	cps1-abfd9d04	Adventure Quiz Capcom World 2 (Japan 920611)	Capcom		
 714ac2d92d0e3f41bbae71ab3be54518ac2b43c6	cyberlip	neogeo-714ac2d9	Cyber-Lip (NGM-010)	SNK		
+852724acd469974c5387f945463efd5a175c3948	cybots	cps2-852724ac	Cyberbots: Fullmetal Madness (Europe 950424)	Capcom		
+0b43e526ca476844aaa55a7576956cc677c34bf1	darius	taito-darius-0b43e526	Darius (World, rev 2)	Taito		
+ae7766fa941016ce974b16e8656f27951254fdb4	darius2	taito-ninjaw-ae7766fa	Darius II (triple screen) (Japan, rev 1)	Taito		
+0c82e4c505824b889e9c52bf88c62902e47a92e9	dblaxle	taito-z-0c82e4c5	Double Axle (US, Rev 1, set 1)	Taito America		
+c05077f7136683b6a3d24b603039c9b408f5e2e3	dcclub	sega-s24-c05077f7	Dynamic Country Club (World, ROM Based)	Sega		
+d6cf8192d6882eb69a2f2b1c5065d30788c401d2	ddcrew	sega-s18-d6cf8192	D. D. Crew (World, 3 Players) (FD1094 317-0190)	Sega		
+7be8f9fd0c5193cc1f3f76ced3a971660f1ab540	ddsom	cps2-7be8f9fd	Dungeons & Dragons: Shadow over Mystara (Europe 960619)	Capcom		
+da40b6c8eab60a5ab122359cfedd1a6913be1405	ddtod	cps2-da40b6c8	Dungeons & Dragons: Tower of Doom (Europe 940412)	Capcom		
+d57add1ef8b1fcc3993a331f1ff97b0a25c1fc38	ddux	sega-s16b-d57add1e	Dynamite Dux (set 3, World) (FD1094 317-0096)	Sega		
+1d6aa9e2d658c282b8075ba514ef2c3912355510	deadconx	taito-f2-1d6aa9e2	Dead Connection (World)	Taito		
 d42bd0070e335e5c22df0d7af4baadbe028e1e26	defender	williams-d42bd007	Defender (Red label)	Williams		
+065227853347697f6ce6e00e1ebee9a8478715ab	desertbr	sega-s18-06522785	Desert Breaker (World) (FD1094 317-0196)	Sega		
+a54da83d9bed67b281332124103aeb4083b30da0	desertdn	taito-roundup-a54da83d	Desert Dan	Kawakusu (Video Optics license)		
+e9665987bc378fef2b507e4f6e4cd1e357202084	diamrun	gng-e9665987	Diamond Run	KH Video		
 aeed718baa0ea723c51bfb928601f940a6f1d5fc	diggerma	neogeo-aeed718b	Digger Man (prototype)	Kyle Hodgetts		
+6814b8e393a141525d9b88efadf55826fa135d99	dimahoo	cps2-6814b8e3	Dimahoo (Europe 000121)	Eighting / Raizing (Capcom license)		
 770c9631fd007a7a40e01a361859ff4da0b67408	dino	cps1-770c9631	Cadillacs and Dinosaurs (World 930201)	Capcom		
+5750c9ddcd0eeb6b4a055d984c1895fe1d1b4584	dinorex	taito-f2-5750c9dd	Dino Rex (World)	Taito		
 96a1abfa52d5a1dd6665a1980ae97ff3686b8437	dkong	dkong-96a1abfa	Donkey Kong (US set 1)	Nintendo of America		
+8c945dd0937f9b3b1c5b729925ee96b5f66dd578	dleague	taito-h-8c945dd0	Dynamite League (US)	Taito America		
+d470e997cda2b8c8a40e4fd9d8f51d7b726434ac	dockman	taito-roundup-d470e997	Dock Man (set 1)	Taito		
+282cd6c9579ee6a83f5b0571d5ee2751c124756d	dokaben	mitchell-282cd6c9	Dokaben (Japan)	Capcom		
+0334c0ce08c8ed237eb6953e5d30817b0a6a9da6	dokaben2	mitchell-0334c0ce	Dokaben 2 (Japan)	Capcom		
+0bc4ac8c73722f37ba2c636c495dbfaadc3392dd	dondokod	taito-f2-0bc4ac8c	Don Doko Don (World, rev 1)	Taito		
 8681644f0bec20512282ddc10f19a6e7ad60da60	doubledr	neogeo-8681644f	Double Dragon (Neo-Geo)	Technos Japan		
 c714df4705b37b5536f312267e85fff1d38baedb	dragonsh	neogeo-c714df47	Dragon's Heaven (development board)	Face		
+0e9bc49c21dd52f3601d3cb8cf6fa13ee7235ccc	driftout	taito-f2-0e9bc49c	Drift Out (Europe)	Visco		
+c009a5d1e7db01fd826d7ce28176b3d9ac24aa26	drtoppel	tnzs-c009a5d1	Dr. Toppel's Adventure (World)	Kaneko / Taito		
+eb9d7428ea995f9b4406c98dc0569cf4543cb5c9	dstlk	cps2-eb9d7428	Darkstalkers: The Night Warriors (Europe 940705)	Capcom		
+2293e56b134f7f14b06395f220b2d467e9950a01	dunkshot	sega-s16b-2293e56b	Dunk Shot (Rev C, FD1089A 317-0022)	Sega		
+dd2f6827027600db4ac18c24b985216022d2209f	dyger	sidearms-dd2f6827	Dyger (Korea set 1)	Philko		
 644893f078ff48645d6f0941ff10dfae1a947ef3	dynwar	cps1-644893f0	Dynasty Wars (USA, B-Board 89624B-?)	Capcom		
+ec2dc4e9ccab7ad8851e08307cbedc6e7c21647a	earthjkr	taito-asuka-ec2dc4e9	U.N. Defense Force: Earth Joker (US / Japan, set 1)	Visco		
+9fe41a75a99863d9d3b29c4da191aa6e3ebf5c0e	ecofghtr	cps2-9fe41a75	Eco Fighters (World 931203)	Capcom		
+83c6a674e5abdd49bacf2d1b2458e10668806482	egghunt	egghunt-83c6a674	Egg Hunt	Invi Image		
 8a2b9f9010ad76db6f940078f0afd2298016a8de	eightman	neogeo-8a2b9f90	Eight Man (NGM-025 ~ NGH-025)	SNK / Pallas		
+f5b65b36268d480cc0d47ebe8d1b7fc892689d8f	elecyoyo	qix-f5b65b36	The Electric Yo-Yo (rev 1)	Taito America		
+745c94a3a4a081b9161132ce5cdc918a1dc83b4e	elevator	taitosj-745c94a3	Elevator Action (BA3, 4 PCB version, 1.1)	Taito		
+b0249d32c9052cc4abb04a6311dcd1ebb56347f0	enduror	sega-hangon-b0249d32	Enduro Racer (Rev A, YM2151, FD1089B 317-0013A)	Sega		
+31aef1e3de17834b91775b3b305ef1bc3b6a8f79	enforce	taito-z-31aef1e3	Enforce (World)	Taito		
+ebe6d877057b63f846b8e684d3ceac081a51b675	eswat	sega-s16b-ebe6d877	Cyber Police ESWAT (set 4, World) (FD1094 317-0130)	Sega		
+8b9f8c6373056fafe12618689e96aee724771c7b	eto	taito-asuka-8b9f8c63	Kokontouzai Eto Monogatari (Japan)	Visco		
+d81449afad8ff96c6a8e322ecb29e66bbb128cd5	euroch92	taito-f2-d81449af	Euro Champ '92 (World)	Taito		
+9a6b2b15f3ecca8c30496c897cdbefbe10a3433b	evilston	taito-l-9a6b2b15	Evil Stone	Spacy Industrial		
+0a9aafb775eab98ffe7e943afde3708aba5257ec	exctleag	sega-s16b-0a9aafb7	Excite League (FD1094 317-0079)	Sega		
+9e963068c69c3c000a44e3e82579c3dd1175241d	exedexes	exedexes-9e963068	Exed Exes	Capcom		
+3d42b13d27274951ff1acffbf48605fe15c2f991	extrmatn	tnzs-3d42b13d	Extermination (World)	Taito		
+42fee3da98d56774d7ce0b80dc4839783d2449f8	f1dream	tigeroad-42fee3da	F-1 Dream (set 1)	Capcom (Romstar license)		
+b05cef639139b78dc2f1e61136cbb1b056c68765	fantzn2	sega-syse-b05cef63	Fantasy Zone II - The Tears of Opa-Opa (MC-8123, 317-0057)	Sega		
+0f5c756d759c952b952fee7429573db9707fa06a	fantzn2x	sega-s16b-0f5c756d	Fantasy Zone II - The Tears of Opa-Opa (System 16C version)	Sega / M2		
+ea278f961bf88f974d7271cf5b7ae563aafde026	fantzone	sega-s16a-ea278f96	Fantasy Zone (Rev A, unprotected)	Sega		
 eab8e53c3540aa6a305368b24fa9e503c12183a5	fatfursp	neogeo-eab8e53c	Fatal Fury Special / Garou Densetsu Special (NGM-058 ~ NGH-058, set 1)	SNK		
 c3ae54d6b2a389684cbe55082e65abc5faeef1b1	fatfury1	neogeo-c3ae54d6	Fatal Fury - King of Fighters / Garou Densetsu - Shukumei no Tatakai (NGM-033 ~ NGH-033)	SNK		
 eada91de24e2821f81886ecac6c4ba1211ee70ca	fatfury2	neogeo-eada91de	Fatal Fury 2 / Garou Densetsu 2 - Arata-naru Tatakai (NGM-047 ~ NGH-047)	SNK		
 96edda0d52dae518e7b93959b0c44e8e9eca87ea	fatfury3	neogeo-96edda0d	Fatal Fury 3 - Road to the Final Victory / Garou Densetsu 3 - Haruka-naru Tatakai (NGM-069 ~ NGH-069)	SNK		
+e80e48fa14e0ffca496f449c47f06b947021c109	fball	lwings-e80e48fa	Fire Ball (FM Work)	FM Work		
 c544a3f7bb3b2b5ff0ea52e1363e498f7d908f85	fbfrenzy	neogeo-c544a3f7	Football Frenzy (NGM-034 ~ NGH-034)	SNK		
 a2341f8c8ce214499e471c17a039b3cb879be6bd	ffight	cps1-a2341f8c	Final Fight (World, set 1)	Capcom		
+553d205a709282340651e8f0b162701959ba3b35	fhawk	taito-l-553d205a	Fighting Hawk (World)	Taito		
 ad44075aae6c4de31b6335b00b1b8b285a13a4d9	fightfev	neogeo-ad44075a	Fight Fever / Wang Jung Wang (set 1)	Viccom		
+dbe0d95d4d2cce63362c78eb31fefbd814e40356	finalb	taito-f2-dbe0d95d	Final Blow (World)	Taito		
+c6ff57a021d7a9e17b6798bc22544e3e4ec22819	flicky	sega-sys1-c6ff57a0	Flicky (128k Version, 315-5051)	Sega		
 74331cad57e59aed7bf0faa51127456ccce7769f	flipshot	neogeo-74331cad	Flip Shot	Visco		
+37f8b912ddda2ee06ff6f77a3b292862b998b7a2	footchmp	taito-f2-37f8b912	Football Champ / Euro Football Champ (World)	Taito		
 9aba75942b7e86647a8e33573ea291b89e1c9e4b	forgottn	cps1-9aba7594	Forgotten Worlds (World, newer)	Capcom		
+38b674678069ef07dfc60a2bc11a1d70f991db8a	fpoint	sega-s16b-38b67467	Flash Point (set 2, Japan) (FD1094 317-0127A)	Sega		
 d4b4c97ec264299f2411857ac31b9fbc6f33fcf4	frogger	frogger-d4b4c97e	Frogger	Konami		
 121b566f9f66d538ab74250d5f88e8a43c17d0d9	froman2b	neogeo-121b566f	Idol Mahjong Final Romance 2 (Neo-Geo, bootleg of CD version)	bootleg		
+82b1cbfe5de2dd9369a3be20f89a0fe0c1558059	frontlin	taitosj-82b1cbfe	Front Line (AA1, 4 PCB version)	Taito		
 11b46d9341f239f58e0c9ac451f4c7a003d98474	galaga	galaga-11b46d93	Galaga (Namco rev. B)	Namco		
 0061889b97fbc3814aa18e6ad7698a6cdcb0a132	galaxian	galaxian-0061889b	Galaxian (Namco set 1)	Namco		
 6644f8c9d227adde39a917c779a1d1a135e9ab0e	galaxyfg	neogeo-6644f8c9	Galaxy Fight - Universal Warriors	Sunsoft		
+0a17d38cfd6e0c658d3e4902fd27c5a5ea092fa0	galmedes	taito-asuka-0a17d38c	Galmedes (Japan)	Visco		
 1449a15adbc54bc818612f7b8695178cf812e3b2	ganbare	cps1-1449a15a	Ganbare! Marine Kun (Japan 2K0411)	Capcom		
 cce65466a05f653fdabf9729de0da94286173e1c	ganryu	neogeo-cce65466	Ganryu / Musashi Ganryuki	Visco		
+c0bbceb807b8c74157e217d34de3913a74239ee5	gardia	sega-sys1-c0bbceb8	Gardia (317-0006)	Coreland / Sega		
 17c750e84c17dba88d63b8c42ef16d7d6282b23a	garou	neogeo-17c750e8	Garou - Mark of the Wolves (NGM-2530)	SNK		
+d2ce2216cedeb1d91acec4bbe86c20f2429b23dc	gforce2	sega-yboard-d2ce2216	Galaxy Force 2	Sega		
+abf3ba4258d9f7e2d7217c1321973f2edb278d26	gground	sega-s24-abf3ba42	Gain Ground (World, 3 Players, Floppy Based, FD1094 317-0058-03d Rev A)	Sega		
 220c8a21a43329919564bf58d172d872a4ac91ec	ghostlop	neogeo-220c8a21	Ghostlop (prototype)	Data East Corporation		
 43f697d73dd2fad140fc9e38d8e5103d1f286d42	ghouls	cps1-43f697d7	Ghouls'n Ghosts (World)	Capcom		
+ecde0d8e51659ec62a59de8945691ce774ee5eda	gigandes	taito-x-ecde0d8e	Gigandes	East Technology		
+9dad460b3efe8122d7707c8deca9465b1474a2cc	gigawing	cps2-9dad460b	Giga Wing (USA 990222)	Takumi (Capcom license)		
+1afd1709d1d65ad7bce1f1f0b4e2cad509f28823	gloc	sega-yboard-1afd1709	G-LOC Air Battle (World)	Sega		
+c14ebc05e0bd240e0fd7335bdf25f446a9ba8c7f	gng	gng-c14ebc05	Ghosts'n Goblins (World? set 1)	Capcom		
 f0fd4a8a141bf7b55b000a9a1803d2497156491c	goalx3	neogeo-f0fd4a8a	Goal! Goal! Goal!	Visco		
+56b1c4857ca1bdac53e623137424ed85c3b523c2	goldnaxe	sega-s16b-56b1c485	Golden Axe (set 6, US) (8751 317-123A)	Sega		
 be80c645984dcbb77b422e850d350727e6184e59	gowcaizr	neogeo-be80c645	Voltage Fighter - Gowcaizer / Choujin Gakuen Gowcaizer	Technos Japan		
 02fba4c0b391d7ddba47d22b663bce3f3d3ed417	gpilots	neogeo-02fba4c0	Ghost Pilots (NGM-020 ~ NGH-020)	SNK		
+ddd0ba676d63a2846bee85270f9f22b834e20c01	gprider	sega-xboard-ddd0ba67	GP Rider (World, FD1094 317-0163) (Twin setup)	Sega		
+a6dcfd1b14bab6450b3b07de855ad1ac495ffdf2	growl	taito-f2-a6dcfd1b	Growl (World, Rev 1)	Taito		
 92508e59380415772078bf32abeee16593db8773	gulunpa	cps1-92508e59	Gulun.Pa! (Japan 931220 L) (prototype)	Capcom		
+4fd608863755648c36ee36e879dd4e938dd51a13	gunfront	taito-f2-4fd60886	Gun & Frontier (World)	Taito		
+3457b90a3e35fc2d8691da4827a9b90f3a8844ae	gunsmoke	gunsmoke-3457b90a	Gun.Smoke (World, 1985-11-15)	Capcom		
 a6990fd48ba6bb7fe6a8e1b02136fb1a2e0f8ee6	gururin	neogeo-a6990fd4	Gururin	Face		
+a290afc23084ce6d33c2a97f087b5f36a58e5c39	hamaway	sega-s18-a290afc2	Hammer Away (Japan, prototype)	Sega / Santos		
+d1a19904619c8ee14d63800f33e4bbaf5dcecb94	hangon	sega-hangon-d1a19904	Hang-On (Rev A)	Sega		
+ea7ffb69177c6522362bd1a2d379f6ddbd0127e9	hangonjr	sega-syse-ea7ffb69	Hang-On Jr. (Rev. B)	Sega		
+f3822fa889ecc4a62878752e68b6ee6498e17c24	hatena	mitchell-f3822fa8	Adventure Quiz 2 - Hatena? no Daibouken (Japan 900228)	Capcom		
+e9e584760b55e31b69a03a7f35473fa96d1db0bc	headonch	sega-c2-e9e58476	Monita to Rimoko no Head On Channel (prototype, hack)	hack		
+9da59a850e6b1e439326da5d980dd3b5eb1e40e7	hexa	arkanoid-9da59a85	Hexa	D.R. Korea		
+c607162a0f7e51f7de0854b9af7b21f74a55b739	higemaru	higemaru-c607162a	Pirate Ship Higemaru	Capcom		
+22f49ddad5b9898e18675959afe3fd4303bb8723	hitice	taito-b-22f49dda	Hit the Ice (US)	Taito (Williams license)		
+d35eceac0115f0f41a312f17d22f26b5cfa90cdd	horshoes	taito-l-d35eceac	American Horseshoes (US)	Taito America		
+ad1354870f126eacc19735a9542df32a868c661a	hotrod	sega-s24-ad135487	Hot Rod (World, 3 Players, Turbo set 1, Floppy Based)	Sega		
+e0a08239d248115e10ab910306a37c50a896dcfb	hotsmash	superqix-e0a08239	Vs. Hot Smash	Kaneko / Taito		
+33d47495e44b848157a6620b5558879b3e170386	hsf2	cps2-33d47495	Hyper Street Fighter II: The Anniversary Edition (USA 040202)	Capcom		
+94a193060ca8dd17ccd2ab1bd48282c6d0e97616	hvymetal	sega-sys1-94a19306	Heavy Metal (315-5135)	Sega		
+6eb5dfb27fb4fa8798b676bd3a107e6e1cb73bcd	hwchamp	sega-s16b-6eb5dfb2	Heavyweight Champ (set 1)	Sega		
+63b812571b19596ccf690602de7f2ec6e4b8b4e6	hwrace	taitosj-63b81257	High Way Race	Taito		
+3d19c7c5e337695c213c9e2797b4aa00567603bd	ichir	sega-c2-3d19c7c5	Puzzle & Action: Ichidant-R (World)	Sega		
+d4123bf53135902997b698455fb30b1a84dc7978	imsorry	sega-sys1-d4123bf5	I'm Sorry (315-5110, US)	Coreland / Sega		
+3b5dd7b0a412f866494cf3539a53526d3d031a50	insectx	tnzs-3b5dd7b0	Insector X (World)	Taito		
+cbb36c84db4464bf10b2bbef084fdbdec2ba6ec2	intrepid	taito-roundup-cbb36c84	Intrepid (set 1)	Nova Games		
 ed62f323f2f58df600de962485b83ed6984a3227	invaders	mw8080bw-ed62f323	Space Invaders / Space Invaders M	Taito / Midway		
 45d087d736911c4a1697b7d5b8d03f36439218fa	ironclad	neogeo-45d087d7	Choutetsu Brikin'ger / Iron Clad (prototype)	Saurus		
 ea31c284bb8377995419035329709b13a4561270	irrmaze	neogeo-ea31c284	The Irritating Maze / Ultra Denryu Iraira Bou	SNK / Saurus		
@@ -69,9 +220,16 @@ ea31c284bb8377995419035329709b13a4561270	irrmaze	neogeo-ea31c284	The Irritating 
 f32c51557959ee717a5c542b53ac3dbebdb6475a	jockeygp	neogeo-f32c5155	Jockey Grand Prix (set 1)	Sun Amusement / BrezzaSoft		
 9f2a44ec8e74081f1ed2cfdb9f9381215f9d1118	joust	williams-9f2a44ec	Joust (Green label)	Williams		
 c4376aa05619eb2581bae165f8a39f516be37cd8	joyjoy	neogeo-c4376aa0	Puzzled / Joy Joy Kid (NGM-021 ~ NGH-021)	SNK		
+bbb3f98e79faffc6d65316f2598013ddd8a66601	jpopnics	tnzs-bbb3f98e	Jumping Pop (Nics, Korean hack of Plump Pop)	Nics		
+6f029ac869437d533ac82f2fcaea91b9e12af20f	junglek	taitosj-6f029ac8	Jungle King (Japan)	Taito		
+39c0d985af65061479da103f2dafd9d02f95e6f1	jyangoku	cps2-39c0d985	Jyangokushi: Haoh no Saihai (Japan 990527)	Capcom		
 b5012ab1489e2fc7569cd1083486c59c1a0289cb	kabukikl	neogeo-b5012ab1	Far East of Eden - Kabuki Klash / Tengai Makyou - Shin Den	Hudson Soft		
+30a4ffa8a33f794fcff4aa92139051dfb6700643	kabukiz	tnzs-30a4ffa8	Kabuki-Z (World)	Kaneko / Taito		
+394ba43a86899200fd16a7e51169deb649542b8a	kageki	tnzs-394ba43a	Kageki (World)	Kaneko / Taito		
 35bb1b638629e30a5de16325a6f9d934278625db	karnovr	neogeo-35bb1b63	Karnov's Revenge / Fighter's History Dynamite	Data East Corporation		
+d7390a00e2908ac2ce81be9dba8f126bad8d0baf	kenseim	kenseim-d7390a00	Ken Sei Mogura: Street Fighter II (Japan 940418, Ver 1.00)	Capcom / Togo / Sigma		
 bf4fbd13984863eb9e23affd64053dd5e8804116	kf2k3pcb	neogeo-bf4fbd13	The King of Fighters 2003 (Japan, JAMMA PCB)	SNK Playmore		
+0d53385f809ea1c1da8ec4afe36b5217577acb98	kikstart	taitosj-0d53385f	Kick Start: Wheelie King	Taito		
 271ffe5dfa8eae589589134bbb8216e964fc61e7	kizuna	neogeo-271ffe5d	Kizuna Encounter - Super Tag Battle / Fu'un Super Tag Battle	SNK		
 c66bf6b5d5da1b9022300ecd34cf4f8f4848e2ef	knights	cps1-c66bf6b5	Knights of the Round (World 911127)	Capcom		
 ad891c7f2cab27a081a44043fc5695e68b939f5b	kod	cps1-ad891c7f	The King of Dragons (World 910805)	Capcom		
@@ -85,28 +243,63 @@ f6c745a58ada17d2215da18d8056a3bbdbbfe0e8	kof96	neogeo-f6c745a5	The King of Fight
 87729338e4e35011aaec4fe2c3e6e27fb7035c41	kof97	neogeo-87729338	The King of Fighters '97 (NGM-2320)	SNK		
 6f5952d3540db9d66f5d04c497d4451a2fa77587	kof98	neogeo-6f5952d3	The King of Fighters '98 - The Slugfest / King of Fighters '98 - Dream Match Never Ends (NGM-2420)	SNK		
 3cfe2fe0897fb3a3804c16894bfb921a1d8e8723	kof99	neogeo-3cfe2fe0	The King of Fighters '99 - Millennium Battle (NGM-2510)	SNK		
+00a7571d46afbb8a8564033d51bba24e375cb656	koshien	taito-f2-00a7571d	Ah Eikou no Koshien (Japan)	Taito		
 8067ba82caa9f071d81d0a72dcf3716482ea3a2c	kotm	neogeo-8067ba82	King of the Monsters (set 1)	SNK		
 18e2bc04c32173c6239b84527141fe81aaa0f687	kotm2	neogeo-18e2bc04	King of the Monsters 2 - The Next Thing (NGM-039 ~ NGH-039)	SNK		
+b4db16b3213de21b1d082aaee7bee8fe8b8e108a	kram	qix-b4db16b3	Kram (rev 1)	Taito America		
+4f1c7116f0964493118729bb74028ca9a81ea63c	kurikint	taito-l-4f1c7116	Kuri Kinton (World)	Taito		
+4e82b8e7291b7695599dbad45d60592df1b3d785	kyustrkr	taito-x-4e82b8e7	Last Striker / Kyuukyoku no Striker	East Technology		
+fbb336c8a6bbdd8feaf5e01908e366cc72e2bae1	ladymstr	tsamurai-fbb336c8	Lady Master of Kung Fu (rev 1)	Kaneko / Taito		
 cd15700f7d3f93f7c93f6ce065951c651b842ec6	lastblad	neogeo-cd15700f	The Last Blade / Bakumatsu Roman - Gekka no Kenshi (NGM-2340)	SNK		
 bcebc0974b07ad6388598b72c0c596844f9719e7	lastbld2	neogeo-bcebc097	The Last Blade 2 / Bakumatsu Roman - Dai Ni Maku Gekka no Kenshi (NGM-2430 ~ NGH-2430)	SNK		
+f91da969965828ed552388514b5649f05574099f	lastduel	lastduel-f91da969	Last Duel (US New Ver.)	Capcom		
 e6218d0628bf73c1c8cf1e2d8bf0843a190eec1e	lasthope	neogeo-e6218d06	Last Hope (bootleg AES to MVS conversion, no coin support)	NG:DEV.TEAM		
+160e0259b342b6231b845e04ed6bb61598ace04f	lastsurv	sega-xboard-160e0259	Last Survivor (Japan) (FD1094 317-0083)	Sega		
 37f3e4d4bf1ea9a5dfc06575f1eab99f4e6a3435	lbowling	neogeo-37f3e4d4	League Bowling (NGM-019 ~ NGH-019)	SNK		
+df82c2943137577129e6af68b3dfe7612c2bae97	leds2011	lastduel-df82c294	Led Storm Rally 2011 (World)	Capcom		
 86c9180edd67e8e7578644f43fdd94416f97f4e5	legendos	neogeo-86c9180e	Legend of Success Joe / Ashita no Joe Densetsu	SNK / Wave		
+cb35df6e17a790dcb753b020d9d50cb765abdd17	lghost	sega-s18-cb35df6e	Laser Ghost (World) (FD1094 317-0166)	Sega		
+700ebb0b4d8c5163f47e1f09bac83895bf8eedee	liquidk	taito-f2-700ebb0b	Liquid Kids (World)	Taito		
+10cbf23dd8ca3fd4cf5ce408e9f997ac5f0b9fe1	lkage	lkage-10cbf23d	The Legend of Kage (rev 2)	Taito		
+2ac51f9f4ba571b241abeb6e94ae9089b9ad9f45	lockonph	sega-s16b-2ac51f9f	Lock On (Philko)	Philko		
+2d40eab1f58d96cf06bb6ba69f01e8bc20dfb815	loffire	sega-xboard-2d40eab1	Line of Fire / Bakudan Yarou (World) (FD1094 317-0136)	Sega		
 ac4a1e15d489b9b620a6413047f0d2cc9ecf1e06	lresort	neogeo-ac4a1e15	Last Resort	SNK		
+2a760743044741d52b5376a141f0fd24bab322c2	lwings	lwings-2a760743	Legendary Wings (US, rev. C)	Capcom		
+be9a1ff7b1efe02a58bb471b18256c601b9d802c	m660	tsamurai-be9a1ff7	Mission 660 (US)	Wood Place (Taito America license)		
+e6d8953f3217a2819f2206d4aff516dfe2fdbf22	machomou	taito-roundup-e6d8953f	Macho Mouse	Techstar		
+44fe1e4e54fd85da71fbb47b183d3332bb2014cc	madgear	lastduel-44fe1e4e	Mad Gear (US)	Capcom		
 063bf8706cdc5c1ebc39599b77e7118f41705f8f	magdrop2	neogeo-063bf870	Magical Drop II	Data East Corporation		
 73b833ca63b6500f7b9aee685a963aabd728eae0	magdrop3	neogeo-73b833ca	Magical Drop III	Data East Corporation		
 d5cfd8a14adbbce91917a401bae4c3078930afdb	maglord	neogeo-d5cfd8a1	Magician Lord (NGM-005)	Alpha Denshi Co.		
+3fa84655a7faad831f9a801a350f9684945f1c1f	mahmajn	sega-s24-3fa84655	Tokoro San no MahMahjan (Japan, ROM Based)	Sega		
+2011470dde12f06e4c0c710368e3a866e78bdeac	mahmajn2	sega-s24-2011470d	Tokoro San no MahMahjan 2 (Japan, ROM Based)	Sega		
 6162446a8ecc842338b98e8dce0d924b5d296c9d	mahretsu	neogeo-6162446a	Mahjong Kyo Retsuden (NGM-004 ~ NGH-004)	SNK		
+98f97dd821fc2c85ab6de753e072d817c84fce99	marukin	mitchell-98f97dd8	Super Marukin-Ban (Japan 911128)	Yuga		
 ef79bb299cc3104aee9275988fcb86ddab18d1ff	marukodq	neogeo-ef79bb29	Chibi Maruko-chan: Maruko Deluxe Quiz	Takara		
+76c937d874256570b62f40f0493effe38c0f25e0	masterw	taito-b-76c937d8	Master of Weapon (World)	Taito		
 e192211c9065db2dbafef6a194e4dc2e8048699e	matrim	neogeo-e192211c	Matrimelee / Shin Gouketsuji Ichizoku Toukon (NGM-2660 ~ NGH-2660)	Noise Factory / Atlus		
 e26e9d193d7589a44616e19df6dd60feb4f8073a	mbombrd	cps1-e26e9d19	Muscle Bomber Duo: Ultimate Team Battle (World 931206)	Capcom		
+2b80cee32e4505f8eb32003434e3fb4e7c511350	megablst	taito-f2-2b80cee3	Mega Blast (World)	Taito		
 c944edd4418076931e5e0abf5cc7eb64fcf2d933	megaman	cps1-c944edd4	Mega Man: The Power Battle (CPS1, USA 951006)	Capcom		
+edeec7d199ad603c8803a53fecab617d1c565569	megaman2	cps2-edeec7d1	Mega Man 2: The Power Fighters (USA 960708)	Capcom		
+fc9d88f173b67d6ff8ba7c72a912382bfe1facd7	megrescu	sega-syse-fc9d88f1	Megumi Rescue	Sega / Exa		
 525d1fdc44842f01e83ee4c186e3231e7d5ac3a9	mercs	cps1-525d1fdc	Mercs (World 900302)	Capcom		
+eca1dcb36acbff2ece4ce2896a17197de0a7daac	metalb	taito-f2-eca1dcb3	Metal Black (World)	Taito		
+5bf3e1db69aa81f536c1daf76e4d3e22dcc583d8	mgakuen	mitchell-5bf3e1db	Mahjong Gakuen	Yuga		
+ba477f070290dea74d75e0d383c918f55c8a90b5	mgakuen2	mitchell-ba477f07	Mahjong Gakuen 2 Gakuen-chou no Fukushuu	Face		
 d9a1225c5b65a53cace3c75272fe54166f16971e	miexchng	neogeo-d9a1225c	Money Puzzle Exchanger / Money Idol Exchanger	Face		
 b2213e8c1ab9c86be3c56f34afa4feec0cfe480c	minasan	neogeo-b2213e8c	Minasan no Okagesamadesu! Dai Sugoroku Taikai (MOM-001 ~ MOH-001)	Monolith Corp.		
+6b094c73808311a977de2ebe82af36b6071d3bce	mjleague	sega-s16a-6b094c73	Major League	Sega		
+0253184c6018d5446ffc10610225d72ffcdb7727	mjnquest	taito-f2-0253184c	Mahjong Quest (Japan)	Taito		
+9c5e353c16c11b0d2ed44259e93b0675f3fd048d	mmatrix	cps2-9c5e353c	Mars Matrix: Hyper Solid Shooting (USA 000412)	Takumi (Capcom license)		
+de6969da958e9b84baf2d6e502a204c71a360e66	mofflott	taito-asuka-de6969da	Maze of Flott (Japan)	Taito		
 b6909b1e59e489bf1139ceefe7fce8948aa16cea	moshougi	neogeo-b6909b1e	Shougi no Tatsujin - Master of Shougi	ADK / SNK		
+ad7d8166b38cfffbb3c0d43f8281c3b850a74f0e	mpang	cps2-ad7d8166	Mighty! Pang (Europe 001010)	Mitchell (Capcom license)		
 fb41ef345f24c70cdbdb686ba815bf1de6d7caa1	mpumpkin	cps1-fb41ef34	Magical Pumpkin: Puroland de Daibouken (Japan 960712)	Capcom		
+00378dd69d184a446a6ce65b9b1a90f9068c3c52	mrviking	sega-sys1-00378dd6	Mister Viking (315-5041)	Sega		
 65e97d6483cffbad31919877513a893a7b7dd281	ms5pcb	neogeo-65e97d64	Metal Slug 5 (JAMMA PCB)	SNK Playmore		
+65b6d0ae9ff353c75e163414bdc8df847f84ec55	msh	cps2-65b6d0ae	Marvel Super Heroes (Europe 951024)	Capcom		
+e98dc52ad1a6fadaf33b782d749bd89f90c80ef8	mshvsf	cps2-e98dc52a	Marvel Super Heroes Vs. Street Fighter (Europe 970625)	Capcom		
 db37db11d520f95dc21c70774d28519be3aff448	mslug	neogeo-db37db11	Metal Slug - Super Vehicle-001	Nazca		
 f6f17538b8d4921ade764ce4365d26f9b7463125	mslug2	neogeo-f6f17538	Metal Slug 2 - Super Vehicle-001/II (NGM-2410 ~ NGH-2410)	SNK		
 3aa2f2e15fc460dc299ac7950e7160615eff7fae	mslug3	neogeo-3aa2f2e1	Metal Slug 3 (NGM-2560)	SNK		
@@ -114,10 +307,16 @@ f6f17538b8d4921ade764ce4365d26f9b7463125	mslug2	neogeo-f6f17538	Metal Slug 2 - S
 686fc427eb223757cc884afa28cb2dd340c105bc	mslug5	neogeo-686fc427	Metal Slug 5 (NGM-2680)	SNK Playmore		
 4721302e0056e6080cc3b29d411cf000637af79e	mslugx	neogeo-4721302e	Metal Slug X - Super Vehicle-001 (NGM-2500 ~ NGH-2500)	SNK		
 6686b219a677f8f2fd961ac5cfabd2195058c95f	mspacman	pacman-6686b219	Ms. Pac-Man	Midway / General Computer Corporation		
+4d9c3293511f5cac31c5545dd2106452c00d3be7	mstworld	mitchell-4d9c3293	Monsters World (bootleg of Super Pang)	bootleg (TCH)		
 408067a22a83daf606a0078499d4f7ac391d90a5	msword	cps1-408067a2	Magic Sword: Heroic Fantasy (World 900725)	Capcom		
 c0391c0440333d148d7c7d7b31400d82f6f672c3	mtwins	cps1-c0391c04	Mega Twins (World 900619)	Capcom		
 677a3abb9252acc892978ea2bbacc24984390fe7	mutnat	neogeo-677a3abb	Mutation Nation (NGM-014 ~ NGH-014)	SNK		
+a4063ff2f01debe00d29d586174b4d8d59abc3a1	mvp	sega-s16b-a4063ff2	MVP (set 2, US) (FD1094 317-0143)	Sega		
+fc0cfe705872c04e4b1abbfb770037c978eaae92	mvsc	cps2-fc0cfe70	Marvel Vs. Capcom: Clash of Super Heroes (Europe 980123)	Capcom		
+004f9fbbb8c495ad6911ae4bcdcb58991d0f5bb8	mwalk	sega-s18-004f9fbb	Michael Jackson's Moonwalker (World) (FD1094/8751 317-0159)	Sega		
+4f035a8d20e7e312de216075eb57b43da2b69fce	myhero	sega-sys1-4f035a8d	My Hero (US, not encrypted)	Coreland / Sega		
 6cdc44c2ebdce5d5d789cd42e997206715c56268	nam1975	neogeo-6cdc44c2	NAM-1975 (NGM-001 ~ NGH-001)	SNK		
+c541301dda5dab26e8c65d320201bdde14b39130	nastar	taito-b-c541301d	Nastar (World)	Taito		
 5624406eee46d195a3677c5c24d5f9288ceb927b	ncombat	neogeo-5624406e	Ninja Combat (NGM-009)	Alpha Denshi Co.		
 c9c18cab5c83e4b6cdf654df5a259bf05c71f23b	ncommand	neogeo-c9c18cab	Ninja Commando	Alpha Denshi Co.		
 f3925129d81d290fc40e96a7cc2b536fe4227836	nemo	cps1-f3925129	Nemo (World 901130)	Capcom		
@@ -125,38 +324,107 @@ c825ee6698b04f72b9c8e8b4a2623e053ba546ed	neobombe	neogeo-c825ee66	Neo Bomberman	
 f7b8bc0a1e85858d59c24e10bd859dbacef46c12	neocup98	neogeo-f7b8bc0a	Neo-Geo Cup '98 - The Road to the Victory	SNK		
 5b603b129b76f9bf0c596b865f1bfa5da170e769	neodrift	neogeo-5b603b12	Neo Drift Out - New Technology	Visco		
 45993c98e619b39336851919014640976660ffe5	neomrdo	neogeo-45993c98	Neo Mr. Do!	Visco		
+7178a83c27c1f4d575f4e7c80633d47585e2362c	nightstr	taito-z-7178a83c	Night Striker (World)	Taito		
+76ec5e7b1b53aadabecbaf0e3df5602a69092b89	ninjak	taito-f2-76ec5e7b	The Ninja Kids (World)	Taito		
 9b49251e30f8ec6086c0ddd9507d898278f6c8d5	ninjamas	neogeo-9b49251e	Ninja Master's - Haoh-ninpo-cho	ADK / SNK		
+de4d2cbf356e99d4aff582edd9cdbf095e1f7421	ninjaw	taito-ninjaw-de4d2cbf	The Ninja Warriors (World, later version)	Taito		
 7ebf923a2e983041858605cfb6e991f8daeca3ab	nitd	neogeo-7ebf923a	Nightmare in the Dark	Eleven / Gavaking		
+ee2916eb7b1e315289f0621d3f92db2b2bbb424a	nob	sega-sys1-ee2916eb	Noboranka (Japan)	Coreland / Data East Corporation		
+08201366bcf7c34368d60f76df06bb8e566cbcea	nwarr	cps2-08201366	Night Warriors: Darkstalkers' Revenge (Europe 950316)	Capcom		
+6284393e311d9acd019d8e03a8af23483752d7a5	ooparts	sega-c2-6284393e	OOPArts (prototype, joystick hack)	hack		
+fa72fd1e93c72dc44eb740241af58ef06bc8c8b3	opaopa	sega-syse-fa72fd1e	Opa Opa (MC-8123, 317-0042)	Sega		
+fa39ca0dbc962bcd2a3cb0de0d3440dadbd5f76d	opwolf	taito-opwolf-fa39ca0d	Operation Wolf (World, rev 2, set 1)	Taito		
+053ee982165ff97684f56b7cf2926dfc13bdd83d	othunder	taito-othunder-053ee982	Operation Thunderbolt (World, rev 1)	Taito		
+5f6be49d9fee12c5e78665d870b5de2be3821e4f	outrun	sega-outrun-5f6be49d	Out Run (sitdown/upright, Rev B)	Sega		
 c4ec7c70e5483f4e7f4d2361c8848be4f2eb9276	overtop	neogeo-c4ec7c70	Over Top	ADK		
+ac0b107604bc5e0364622c50c59a6091d6a6c31b	palamed	taito-l-ac0b1076	Palamedes (US)	Hot-B		
+190cd45ac21c946122f3c7896b816306350604eb	pang	mitchell-190cd45a	Pang (World)	Mitchell		
 0484b0067e5a5aa63eda330c3fcde7b600b5a479	pang3	cps1-0484b006	Pang! 3 (Europe 950601)	Mitchell		
 648aba6a0a9f7f56b208344218e64e0c46664a93	panicbom	neogeo-648aba6a	Panic Bomber	Eighting / Hudson Soft		
+407f6d7af336186ccff1e10c243c0fe287c585c4	passsht	sega-s16b-407f6d7a	Passing Shot (World, 2 Players) (FD1094 317-0080)	Sega		
+ef3ea7c44f50ef435aecf16e7c43558ea3e289d3	pbillian	superqix-ef3ea7c4	Prebillian	Kaneko / Taito		
 bf5aa2aec0df56c201ff817e1b99b1b67c5a7ede	pbobbl2n	neogeo-bf5aa2ae	Puzzle Bobble 2 / Bust-A-Move Again (Neo-Geo)	Taito (SNK license)		
+960f78350dfacca98a2bc50bed88afa0fda3212c	pbobble	taito-b-960f7835	Puzzle Bobble (Japan, B-System)	Taito		
 181ca551ae416be0f176e12465cab7ab889d1ac1	pbobblen	neogeo-181ca551	Puzzle Bobble / Bust-A-Move (Neo-Geo, NGM-083)	Taito		
+6f130831a9ef967e43d6be0555c796c55594379d	pdrift	sega-yboard-6f130831	Power Drift (World, Rev A)	Sega		
+8233d87e1707dc94cee21e6df7de3c18ffb437e6	perestro	superqix-8233d87e	Perestroika Girls	Promat		
 2761f0763dfe0703c23fd8f32900be89e288716c	pgoal	neogeo-2761f076	Pleasure Goal / Futsal - 5 on 5 Mini Soccer (NGM-219)	Saurus		
+e6a14075b48cccc84503072ff78d2317b912d4da	pitfall2	sega-sys1-e6a14075	Pitfall II (315-5093)	Sega		
+eb428e49932f532170b30d80eaf0e5441ec2cd10	pkladies	mitchell-eb428e49	Poker Ladies	Mitchell		
+1158a2de4c2f2838ca7d612597608be698efd275	plgirls	taito-l-1158a2de	Play Girls	Hot-B		
+943773795452228f70f5aa10e98cfb509f486fdd	plgirls2	taito-l-94377379	Play Girls 2 (Europe)	Hot-B		
+2ef904b2243f28d1eb24aed832f1960dd6c26d9e	plotting	taito-l-2ef904b2	Plotting (World set 1)	Taito		
+97a7e81f6e87cac6973fa3c3d2d810ef620f4e81	plumppop	tnzs-97a7e81f	Plump Pop (Japan)	Taito		
 0d99f91f901e9d3855a27d9acd54d9688c0b2b8d	pnickj	cps1-0d99f91f	Pnickies (Japan 940608)	Capcom		
 acd4e548dd9d7d9a577d710a5b474093b1ee97d7	pnyaa	neogeo-acd4e548	Pochi and Nyaa (Ver 2.02)	Aiky / Taito		
 d689d62f68ac45665d6f8603eb1546d25dcb9e0e	pokonyan	cps1-d689d62f	Pokonyan! Balloon (Japan 940322)	Capcom		
 83911b5105886ab2594551819e3bae6ca4947176	popbounc	neogeo-83911b51	Pop 'n Bounce / Gapporin	Video System Co.		
+8f2a2aea68108a56958ae6fc629d85058822ce15	potopoto	sega-c2-8f2a2aea	Poto Poto (Japan, Rev A)	Sega		
 5194dcd56c8b1dc52d4014eca0ba14686ebbe8fb	preisle2	neogeo-5194dcd5	Prehistoric Isle 2	Yumekobo / Saurus		
+67e7e8f255d0d8427d1abd9ae70f1afd72979ecc	progear	cps2-67e7e8f2	Progear (Europe 010117)	Cave (Capcom license)		
 cabbb12d350069ffaeddd5ff0f075a79bb69f4ab	pspikes2	neogeo-cabbb12d	Power Spikes II (NGM-068)	Video System Co.		
 94736cba4d1850c1218026cc88e6c176830380db	puckman	pacman-94736cba	Puck Man (Japan, set 1)	Namco		
+e4f8e73662175a89d9c311349a525ead151b4d25	pulirula	taito-f2-e4f8e736	PuLiRuLa (World, dual PCB)	Taito		
 ee5bb9d0ab112e7f1b1115162eb4874bc0fc3017	pulstar	neogeo-ee5bb9d0	Pulstar	Aicom		
 9cc94d4f9099a8aa3c59c579d8442dea4fb9fa90	punisher	cps1-9cc94d4f	The Punisher (World 930422)	Capcom		
+6c0e6c456da91351a71e2285f1a7cef820e489ee	pushman	tigeroad-6c0e6c45	Pushman (Korea, set 1)	Comad		
+8fdcf850a2b2e6ce77259b32f06b89f71b451f20	puyo	sega-c2-8fdcf850	Puyo Puyo (World)	Compile / Sega		
+6b09a0b1a26bf9352e505d1ff11179c45557bf2f	puyopuy2	sega-c2-6b09a0b1	Puyo Puyo 2 (Japan)	Compile (Sega license)		
 3dc5df3251c180bc4f3d9c3c25cb9ea08de7a5c2	puzzldpr	neogeo-3dc5df32	Puzzle De Pon! R!	Visco		
 75298563a9f800e068bace805e572fce80fa04c1	puzzledp	neogeo-75298563	Puzzle De Pon!	Visco		
+f43ee9a9d72fdeecb2d59cab74226e2b592e5659	puzznic	taito-l-f43ee9a9	Puzznic (World)	Taito		
+d5c10a80f92ee4eef1f8ccc14800aed351339e4a	pzloop2	cps2-d5c10a80	Puzz Loop 2 (Europe 010302)	Mitchell (Capcom license)		
 083970130bb507d9e8361a149e4c46b463d475bb	qad	cps1-08397013	Quiz & Dragons: Capcom Quiz Game (USA 920701)	Capcom		
+b64b99c3f5ddfa4ba98d4c2ed09553780f24960e	qcrayon	taito-f2-b64b99c3	Quiz Crayon Shinchan (Japan)	Taito		
+1968858e5d39c4f98f9daa45d50541ba42cc11fe	qcrayon2	taito-f2-1968858e	Crayon Shinchan Orato Asobo (Japan)	Taito		
+c0d69e0e6e65dc2523bbe4c616558ddb75f53846	qgh	sega-s24-c0d69e0e	Quiz Ghost Hunter (Japan, ROM Based)	Sega		
+ab6852d65cd1ff928f608b0e2db7092ffbf3956e	qix	qix-ab6852d6	Qix (Rev 2)	Taito America		
+a2fd9f11a3b26e37d46953be59fecd54928aee7f	qjinsei	taito-f2-a2fd9f11	Quiz Jinsei Gekijoh (Japan)	Taito		
+e23c9ad2467ecf7bdef8630a82403f738f9c0486	qndream	cps2-e23c9ad2	Quiz Nanairo Dreams: Nijiirochou no Kiseki (Japan 960826)	Capcom		
+e4e4f849ca8f007ea1ea0720bec8f513f0dcadd3	qrouka	sega-s24-e4e4f849	Quiz Rouka Ni Tattenasai (Japan, ROM Based)	Sega		
+b9245893f6486ca1249c342499950136014ab4e2	qsangoku	mitchell-b9245893	Quiz Sangokushi (Japan)	Capcom		
+3760e6df51634b41f9aafc202b72ec2a95d45cd7	qsww	sega-s24-3760e6df	Quiz Syukudai wo Wasuremashita (Japan, Floppy Based, FD1094 317-0058-08b)	Sega		
+97e9a1253e71f54b141e11e4132fa61738159a5b	qtono1	mitchell-97e9a125	Quiz Tonosama no Yabou (Japan)	Capcom		
 8003b7658c16544d925c3b175a34588340022fc2	qtono2j	cps1-8003b765	Quiz Tonosama no Yabou 2: Zenkoku-ban (Japan 950123)	Capcom		
+0459565e8fc0b3d2f276ec542afdb7e380d98e1a	qtorimon	taito-f2-0459565e	Quiz Torimonochou (Japan)	Taito		
+4f8861cd5acaa0404b14af3d159272b661b01fc6	quartet	sega-s16a-4f8861cd	Quartet (Rev A, 8751 315-5194)	Sega		
 4f7b9e1b24c285eb0b0cb36af360d226092076cd	quizdai2	neogeo-4f7b9e1b	Quiz Meitantei Neo & Geo - Quiz Daisousa Sen part 2 (NGM-042 ~ NGH-042)	SNK		
 164852ce2db524c2fee3461365c61a6ce07ba640	quizdais	neogeo-164852ce	Quiz Daisousa Sen - The Last Count Down (NGM-023 ~ NGH-023)	SNK		
+ef8c1dce0939c3129e5e8df6a750d93aad43fa30	quizhq	taito-f2-ef8c1dce	Quiz H.Q. (Japan)	Taito		
 8e97bc2e638414dd7677479749b52c7289fbf795	quizkof	neogeo-8e97bc2e	Quiz King of Fighters (SAM-080 ~ SAH-080)	Saurus (SNK license)		
+73599bd8489ec9d158b1e858efd4e0d358396655	quizmeku	sega-s24-73599bd8	Quiz Mekurumeku Story (Japan, ROM Based)	Sega		
+8412a4fe1552a65dd38430ce9a5450380c0964e7	qzchikyu	taito-f2-8412a4fe	Quiz Chikyu Bouei Gun (Japan)	Taito		
+6040486b9ebf7afaa9a987f18cfad609a76f821b	qzquest	taito-f2-6040486b	Quiz Quest - Hime to Yuusha no Monogatari (Japan)	Taito		
+7eaedf0fd80343c856e4b0b93afb49a4450593b7	qzshowby	taito-b-7eaedf0f	Quiz Sekai wa SHOW by shobai (Japan)	Taito		
+87cebe17078ce7d22a2ed6fd4c0aa83ac3d7b080	rachero	sega-xboard-87cebe17	Racing Hero (FD1094 317-0144)	Sega		
+c6b41ebef97f69d6f5365fe86b221e71553eabaa	racingb	taito-z-c6b41ebe	Racing Beat (World)	Taito		
+83b0466cfcb3676bf52b1a02e0b566860dccf8b4	raflesia	sega-sys1-83b0466c	Rafflesia (315-5162)	Coreland / Sega		
 bef4aa2f2eb1411313c6f4252aa11c1353e3dc49	ragnagrd	neogeo-bef4aa2f	Ragnagard / Shin-Oh-Ken	Saurus		
+b837b95830395487ed1f020fc64b592a181a7706	raimais	taito-l-b837b958	Raimais (World, rev 1)	Taito		
+59c42c825d97533f22f08cba017d9bc0acc0d1da	rambo3	taito-b-59c42c82	Rambo III (Europe)	Taito Europe		
+fcd1243081f47a5c43734732f8fa1865498b6976	rascot	sega-xboard-fcd12430	Royal Ascot (Japan, terminal?)	Sega		
+0e2c4fab186af6ba38d38bb0bcf706897dde717c	rastan	taito-rastan-0e2c4fab	Rastan (World Rev 1)	Taito		
 a3253ee63d939f3c328bf6082962301b6ab071ab	rbff1	neogeo-a3253ee6	Real Bout Fatal Fury / Real Bout Garou Densetsu (NGM-095 ~ NGH-095)	SNK		
 0dfde12fd96d0a1571aeb5716e5a1186b7c1d5d5	rbff2	neogeo-0dfde12f	Real Bout Fatal Fury 2 - The Newcomers / Real Bout Garou Densetsu 2 - The Newcomers (NGM-2400)	SNK		
 45c56b7422e65234afd6a2c12447fb6b7cc953a7	rbffspec	neogeo-45c56b74	Real Bout Fatal Fury Special / Real Bout Garou Densetsu Special	SNK		
+fd97c52a5dcca41070d778f931fabf036dfc162d	rbisland	taito-rbisland-fd97c52a	Rainbow Islands (rev 1)	Taito		
+3fbebd1a1de4819451b0db3b34144c89fa2a2475	rbislande	taito-rbisland-3fbebd1a	Rainbow Islands - Extra Version	Taito		
+e744d8f5c61237c62d52a33056009193f0eb0ac6	rchase	sega-yboard-e744d8f5	Rail Chase (World)	Sega		
+32a4267505faa1a303652894a501089314b46b49	recordbr	taito-h-32a42675	Recordbreaker (World)	Taito		
+ccdf76ec98befb7a46fc0d0d89fef709a4809f73	regulus	sega-sys1-ccdf76ec	Regulus (315-5033, Rev A.)	Sega		
+7ee8a0e7cfe9a60ad5050c3bd1f1398f487037ef	ribbit	sega-c2-7ee8a0e7	Ribbit!	Sega		
 d9535fe0abe080129506072ef44fbaacec3351d4	ridhero	neogeo-d9535fe0	Riding Hero (NGM-006 ~ NGH-006)	SNK		
+32f7ef0ca29c49f38a26283ca66cbb1585ee8b96	ridleofp	sega-syse-32f7ef0c	Riddle of Pythagoras (Japan)	Sega / Nasco		
+2291405814f4e11c83db664d171778509ae947ae	ringdest	cps2-22914058	Ring of Destruction: Slammasters II (Europe 940902)	Capcom		
+3e34a6a991094752473d566e1c2be6cebe2bc299	riotcity	sega-s16b-3e34a6a9	Riot City (Japan)	Sega / Westone		
 964575ef9906dc3507666183e450196db34c5f5b	roboarmy	neogeo-964575ef	Robo Army	SNK		
 82798f0a5e73bd3c0149150684f4dd6a833510d8	robotron	williams-82798f0a	Robotron: 2084 (Release 5, solid blue label)	Williams / Vid Kidz		
 d789a0f2bc97494de059b599fd0931c41eea023c	rotd	neogeo-d789a0f2	Rage of the Dragons (NGM-2640?)	Evoga / Playmore		
+1615f878a95f9123e1921fcc02b1e6dcc3b06b77	roughrac	sega-s24-1615f878	Rough Racer (Japan, Floppy Based, FD1094 317-0058-06b)	Sega		
+08e97fb5b6941ffb0c9250e2dc88497e37e9cb54	roundup	taito-roundup-08e97fb5	Round-Up	Taito (Amenip/Centuri license)		
+beac1781df72f7a8eb5c83a363c253f29f06da36	rtriv	taito-roundup-beac1781	Romar Triv	Romar		
+2b37dec2df8ee833b512e6501184d635bccc54d2	ryujin	taito-b-2b37dec2	Ryu Jin (Japan, ET910000B PCB)	Taito		
+365e1f7a841f32fef5435de2348941567428aa3f	ryukyu	sega-s16b-365e1f7a	RyuKyu (Rev A, Japan) (FD1094 317-5023A)	Success / Sega		
 3b0dddd9f56696ed782274b06fc133fe8c87f2ab	s1945p	neogeo-3b0dddd9	Strikers 1945 Plus	Psikyo		
 b6d7d31d178d010aa6e28acdc68cadb83671de6f	samsh5sp	neogeo-b6d7d31d	Samurai Shodown V Special / Samurai Spirits Zero Special (NGM-2720)	Yuki Enterprise / SNK Playmore		
 f102fac7612623cdeafee4254aed7576b0b2df49	samsho	neogeo-f102fac7	Samurai Shodown / Samurai Spirits (NGM-045)	SNK		
@@ -165,52 +433,168 @@ e18660ea9ab0836cb4586457e56b9b799b2ead09	samsho3	neogeo-e18660ea	Samurai Shodown
 29bfdb0084bdfefade580e424e4c50c40b426667	samsho4	neogeo-29bfdb00	Samurai Shodown IV - Amakusa's Revenge / Samurai Spirits - Amakusa Kourin (NGM-222 ~ NGH-222)	SNK		
 98a300fe27d9e321f96a6f9313f837bb9c67079f	samsho5	neogeo-98a300fe	Samurai Shodown V / Samurai Spirits Zero (NGM-2700, set 1)	Yuki Enterprise / SNK Playmore		
 065f4636d9469c767447d24322b4eb046d93958c	savagere	neogeo-065f4636	Savage Reign / Fu'un Mokushiroku - Kakutou Sousei	SNK		
+12a8c815c192a8d7b95297028b402bd3f6fe0fe1	sbm	taito-b-12a8c815	Sonic Blast Man (US)	Taito America		
 c9270fc4afe69bfaef21ce6084e85814da4dbd98	sbp	neogeo-c9270fc4	Super Bubble Pop	Vektorlogic		
+20905f0e061b33ed31515a6a675b906f164d868e	sci	taito-z-20905f0e	Special Criminal Investigation (World set 1)	Taito		
 53b0ac66bfda7954f82252d3fedbccf23826643d	scramble	scramble-53b0ac66	Scramble	Konami		
+d43e590e7a4a7c0270123731a4229e75db1e16c6	sdi	sega-s16a-d43e590e	SDI - Strategic Defense Initiative (Japan, newer, System 16A, FD1089B 317-0027)	Sega		
 f624ff927d2ea1abb2e34c72ae3e37dd2a4e46e6	sdodgeb	neogeo-f624ff92	Super Dodge Ball / Kunio no Nekketsu Toukyuu Densetsu	Technos Japan		
+edcc748c62be22b756296af4b09d284bac323bf8	sdungeon	qix-edcc748c	Space Dungeon	Taito America		
+7d06e34bd2ce51d2bed621a294fceba76165ddfa	sectionz	lwings-7d06e34b	Section Z (US)	Capcom		
+73c4866ef16bf661789ca9c161a9447a5a506877	seganinj	sega-sys1-73c4866e	Sega Ninja (315-5102)	Sega		
+ca5987cc45c5c9f9e0dfb82ccfc700d25a506461	selfeena	taito-b-ca5987cc	Sel Feena	East Technology		
 f8fadd27fb48ada06ba7e1e36875c409efddf522	sengoku	neogeo-f8fadd27	Sengoku / Sengoku Denshou (NGM-017 ~ NGH-017)	SNK		
 16ffacd667125b8e34775a45b72234ccc7528f86	sengoku2	neogeo-16ffacd6	Sengoku 2 / Sengoku Denshou 2	SNK		
 c878ed476ab9e8d7c09c7f3c6a867f6f25b9ef30	sengoku3	neogeo-c878ed47	Sengoku 3 / Sengoku Densho 2001 (set 1)	Noise Factory / SNK		
+7d92de7295c65ed2142732a733e99a433b515324	sf	sf-7d92de72	Street Fighter (US, set 1)	Capcom		
 399b39cc46192e8c185c3044e9c2fd40eefdfbac	sf2	cps1-399b39cc	Street Fighter II: The World Warrior (World 910522)	Capcom		
 1e723610624c151b81a0f6d261aeff6b1a795627	sf2ce	cps1-1e723610	Street Fighter II': Champion Edition (World 920513)	Capcom		
 b7da784f5b34be1baf81a2df6ee758606edfd1fa	sf2hf	cps1-b7da784f	Street Fighter II': Hyper Fighting (World 921209)	Capcom		
+40ce24a2dcee686c9cb5166c2c6842fea6e403e8	sfa	cps2-40ce24a2	Street Fighter Alpha: Warriors' Dreams (Europe 950727)	Capcom		
+af2821fb7d56800959beac3b0937d8ebe6bb9b53	sfa2	cps2-af2821fb	Street Fighter Alpha 2 (Europe 960229)	Capcom		
+2be60dd923dfe5c0d5f8c0d4e51f34248ae46d5d	sfa3	cps2-2be60dd9	Street Fighter Alpha 3 (Europe 980904)	Capcom		
+cbfdedb96c1b6387ca5bd2f4d30def397c5a30ff	sfposeid	taitosj-cbfdedb9	Sea Fighter Poseidon	Taito		
+8bd2546e07349c20df68e05024065ff03c91fb9f	sfz2al	cps2-8bd2546e	Street Fighter Zero 2 Alpha (Asia 960826)	Capcom		
+34e9d2b32aa1fefcc7e7ed6e4175bbba5c6c0199	sfzch	cps1-extra-34e9d2b3	Street Fighter Zero (CPS Changer, Japan 951020)	Capcom		
+e36ad459ec8e71dd35daa321f0104c26926422c2	sgemf	cps2-e36ad459	Super Gem Fighter: Mini Mix (USA 970904)	Capcom		
+2513675e278e50ddccd5ed836234b1fc531e9f57	sgmast	sega-s24-2513675e	Super Masters Golf (World?, Floppy Based, FD1094 317-0058-05d?)	Sega		
+c109c89ef7c9859d722804651af693bf19c4208d	shangon	sega-outrun-c109c89e	Super Hang-On (sitdown/upright) (unprotected)	Sega		
+a3e8478e57adc56177dea8720da070ab3c7caf09	sharrier	sega-hangon-a3e8478e	Space Harrier (Rev A, 8751 315-5163A)	Sega		
+6874ea131eaa9433366f434d154d5c3615ab8091	shdancer	sega-s18-6874ea13	Shadow Dancer (World)	Sega		
+491f5b1fdc115918fbfab63127a48f8212c661bb	shinfz	sega-s16b-491f5b1f	Shinobi / FZ-2006 (Korean System 16 bootleg) (ISG Selection Master Type 2006)	bootleg (ISG)		
+5bf9cd7d14f43f8359965e4a1ba7b5c280dd890d	shinobi	sega-s16a-5bf9cd7d	Shinobi (set 6, System 16A) (unprotected)	Sega		
 1e052188f9652b846ff1d644bc7ded4d02d3a827	shocktr2	neogeo-1e052188	Shock Troopers - 2nd Squad	Saurus		
 d3e8d0df24f8753d03874ccc6882b2a2e31c26bd	shocktro	neogeo-d3e8d0df	Shock Troopers (set 1)	Saurus		
+cdcfa3e6f3c29ecdee187a74a55ccebd30c74e85	shtngmst	sega-sys1-cdcfa3e6	Shooting Master (8751 315-5159a)	Sega		
+e34a925a13d97eb5a2e1483de484abbfd4bc548c	sidearms	sidearms-e34a925a	Hyper Dyne Side Arms (World, 861129)	Capcom		
+a390c1961882f17e53e81376a53de2620966ba05	silentd	taito-b-a390c196	Silent Dragon (World)	Taito		
+e45dcad505b7d5d291466a5a71a3598a8a1a478b	sjryuko	sega-s16b-e45dcad5	Sukeban Jansi Ryuko (set 2, System 16B, FD1089B 317-5021)	White Board		
 a360a812f94f713b903a00a60c74c9348439a23b	slammast	cps1-a360a812	Saturday Night Slam Masters (World 930713)	Capcom		
+3e223cd753ce0d3a6ec15372fa211cec08fc69ed	slapshtr	sega-syse-3e223cd7	Slap Shooter	Sega		
+f5a45a910efe901cb9b78aaa1007d5f6642e90a3	slither	qix-f5a45a91	Slither (set 1)	Century II (GDI license)		
+084c0258e44dc9da788c2a1167ddd8df09cbbc6b	smgp	sega-xboard-084c0258	Super Monaco GP (World, Rev B) (FD1094 317-0126a)	Sega		
+9fe52a553976c7caf57c573983003399043db1a0	snapper	sega-s16b-9fe52a55	Snapper (Korea)	Philko		
 858cf8ed335134f072a68b5770cce9d928eb1f36	socbrawl	neogeo-858cf8ed	Soccer Brawl (NGM-031)	SNK		
+cb553231b1e292c11b383007ad1b25e0c842ce54	solfigtr	taito-f2-cb553231	Solitary Fighter (World)	Taito		
+efde93bb19e3c0146d2824c753b9877ed337c683	sonicbom	sega-s16b-efde93bb	Sonic Boom (FD1094 317-0053)	Sega		
+ad47bfca2b93f9d386a5fad398c68b57a3a12372	soniccar	sega-c2-ad47bfca	Waku Waku Sonic Patrol Car	Sega		
+399950b6ffd0fd8491e81547bc2b7269b0eda748	sonicfgt	sega-c2-399950b6	SegaSonic Cosmo Fighter (World)	Sega		
 a815774921c7d0185023a00d8a0ab707a175d32b	sonicwi2	neogeo-a8157749	Aero Fighters 2 / Sonic Wings 2	Video System Co.		
 f0e6db0d831fb389631fcd72d36608939f6fe515	sonicwi3	neogeo-f0e6db0d	Aero Fighters 3 / Sonic Wings 3	Video System Co.		
+736ad182baf7339298633e2a62dfee5472f2ee61	sonson	sonson-736ad182	Son Son	Capcom		
+782b33d3040edf3600404a5ffc105687aa367677	spacecr	taitosj-782b33d3	Space Cruiser	Taito		
+309483f85ba0b112feeafd80283b2800fc32756d	spacedx	taito-b-309483f8	Space Invaders DX (US, v2.1)	Taito America		
+872890f191fff1068b8b23475331763264edf56e	spacegun	taito-z-872890f1	Space Gun (World)	Taito		
+efa7fe5e170396b759ee47a7b4b45042defec717	spaceskr	taitosj-efa7fe5e	Space Seeker	Taito		
+8eebb3619b50778adf522c2110cb832be69aeaa7	spang	mitchell-8eebb361	Super Pang (World 900914)	Mitchell		
+89cc8a2a1c1624774040b0807cb88a7f6cb32334	spatter	sega-sys1-89cc8a2a	Spatter (315-5096)	Sega		
+b5a2d8ec9ad8cbdaf4c4c62fd05b99fcd0839042	spf2t	cps2-b5a2d8ec	Super Puzzle Fighter II Turbo (Europe 960529)	Capcom		
 38fccc4438e93c58154e19f5a351a82e25f65698	spinmast	neogeo-38fccc44	Spin Master / Miracle Adventure	Data East Corporation		
+d5ba2e4a8c3ed729e0e3e3107adda55ef4957b40	sqix	superqix-d5ba2e4a	Super Qix (World/Japan, V1.2)	Kaneko / Taito		
+1983abcece179fe20401997d136756a1083974c8	srumbler	srumbler-1983abce	The Speed Rumbler (set 1)	Capcom		
+b5b3408334ccc335be1f29fb1cd84c60d2b3d581	ssf2	cps2-b5b34083	Super Street Fighter II: The New Challengers (World 931005)	Capcom		
+78d2961373d65310a3d73870a7a684fe029adc79	ssf2t	cps2-78d29613	Super Street Fighter II Turbo (World 940223)	Capcom		
+ba5ac16baa7c6c5efb8e2552136bbca4ce47cec3	ssi	taito-f2-ba5ac16b	Super Space Invaders '91 (World, revised code, Rev 1)	Taito		
 70d2ad5eeedb4191c6f5a0c94259a7e85dd41036	ssideki	neogeo-70d2ad5e	Super Sidekicks / Tokuten Ou	SNK		
 3899203a1408070cc5b454a67cdcd656459ea3d1	ssideki2	neogeo-3899203a	Super Sidekicks 2 - The World Championship / Tokuten Ou 2 - Real Fight Football (NGM-061 ~ NGH-061)	SNK		
 8a18da34a78986ba5001cb83ab3b80254c39a01a	ssideki3	neogeo-8a18da34	Super Sidekicks 3 - The Next Glory / Tokuten Ou 3 - Eikou e no Chousen	SNK		
 dc53098fac5352e67a35c6db23d86a46db280bcc	ssideki4	neogeo-dc53098f	The Ultimate 11 - The SNK Football Championship / Tokuten Ou - Honoo no Libero	SNK		
+461c3751525708d323a997e58977b374f305abb7	ssonicbr	sega-c2-461c3751	SegaSonic Bros. (prototype, hack)	hack		
+d4947d97eccc617aa002f57432f012bf64540ed2	sspirits	sega-s24-d4947d97	Scramble Spirits (World, Floppy Based)	Sega		
 46a9fa69ba3320a4d216fbe87e345311dae252da	stakwin	neogeo-46a9fa69	Stakes Winner / Stakes Winner - GI Kinzen Seiha e no Michi	Saurus		
 74327be33aa358830d3fcb1e2b56d088a7fea427	stakwin2	neogeo-74327be3	Stakes Winner 2	Saurus		
 eeef7c6d4b75d0121186ac49e816c751a5965477	stargate	williams-eeef7c6d	Stargate	Williams / Vid Kidz		
+1b1e586316573e74c8a282ead44a728397921799	starjack	sega-sys1-1b1e5863	Star Jacker (Sega)	Sega		
+a8567113729e57dd10b1bb50998bb59e957b85d1	stkclmns	sega-c2-a8567113	Stack Columns (World)	Sega		
 e8b43c3e596770584818ba7ef253c969d239cd36	strhoop	neogeo-e8b43c3e	Street Hoop / Street Slam / Dunk Dream (DEM-004 ~ DEH-004)	Data East Corporation		
 71c0dec740957a138ca1e02d562493d654a01890	strider	cps1-71c0dec7	Strider (USA, B-Board 89624B-2)	Capcom		
+572ff108f94a77fc4cfcdaa0c67d2d14284891cb	strkfgtr	sega-yboard-572ff108	Strike Fighter (World)	Sega		
+8f1a3a34d439cc398afcb537de1d34e675f5c0e4	supduck	supduck-8f1a3a34	Super Duck	Comad		
+4b927a2a8ccda792d235bc05c8006bf65bdadb7c	superman	taito-x-4b927a2a	Superman (World)	Taito		
 38f5df9d06b283898173dac7e2ac8fde61e86079	superspy	neogeo-38f5df9d	The Super Spy (NGM-011 ~ NGH-011)	SNK		
+443ebc6fb0d529e5b13dab0f8ba64f9f346f18f4	suprleag	sega-s16b-443ebc6f	Super League (FD1094 317-0045)	Sega		
+0d6d5342807066e1f1d931a7183c1e9b6bb8a691	suprmous	taito-roundup-0d6d5342	Super Mouse	Taito		
 c1055bc1fe17dd6d4a6abde8ea2426b57e2e96ea	svc	neogeo-c1055bc1	SNK vs. Capcom - SVC Chaos (NGM-2690 ~ NGH-2690)	Playmore / Capcom		
 70169a420b439f5865e9567c5c89a6cc79b2f3ca	svcpcb	neogeo-70169a42	SNK vs. Capcom - SVC Chaos (JAMMA PCB, NEO-MVH MVO PCB)	Playmore / Capcom		
+3b83e05062e7580150ddf0777b75b2be3cce0c8a	swat	sega-sys1-3b83e050	SWAT (315-5048)	Coreland / Sega		
+adba53aa5af9317670392cbcf3991333999706e3	syvalion	taito-h-adba53aa	Syvalion (Japan)	Taito		
+014ca1a22a53c594df56415a0758fb5c711d57be	tantr	sega-c2-014ca1a2	Puzzle & Action: Tant-R (Japan)	Sega		
+a8ab9f16fb63a9139d5b27761bae4c753ad69318	teddybb	sega-sys1-a8ab9f16	TeddyBoy Blues (315-5115, New Ver.)	Sega		
+5eda0b1cd0959b7127944296a3d0e54eedb90803	tetrbx	sega-s16b-5eda0b1c	Tetris / Bloxeed (Korean System 16 bootleg) (ISG Selection Master Type 2006)	bootleg (ISG)		
+85115241cb85b2cd1d1654b5161f60cf26d3076f	tetris	sega-s16a-85115241	Tetris (set 4, Japan, System 16A) (FD1094 317-0093)	Sega		
+47a2a437e3f65d6b3a4f53c6e1e6dab424c969c1	tetrisse	sega-syse-47a2a437	Tetris (Japan, System E)	Sega		
+dbd81225e8293358204321b5b15a7df66b03d80e	tetrist	taito-b-dbd81225	Tetris (Japan, Taito B-System, Nastar Conversion Kit)	Sega		
+302c57316cb73543667cbb01304fba7323732ce1	tetristh	taito-h-302c5731	Tetris (Japan, rev 1, Taito H-System)	Sega		
+d47d4de4c1710c0732fbf91c6a7961b45f24d291	tetrsark	arkanoid-d47d4de4	Tetris (D.R. Korea, set 1, encrypted)	D.R. Korea		
+53315e6e9a026166afe058b9ea185b0b581daebb	tfrceac	sega-c2-53315e6e	Thunder Force AC	Technosoft / Sega		
+682eb44a333851676603cee5c870d70e31c58282	thepit	taito-roundup-682eb44a	The Pit	Zilec Electronics		
+3271a86e5e5d9b7c35bd39cdb64c2e790c01d8d7	thndrbld	sega-xboard-3271a86e	Thunder Blade (upright) (FD1094 317-0056)	Sega		
+4b663707801eb0bb246ffbfdad7ec3d541a0c185	thundfox	taito-f2-4b663707	Thunder Fox (World, rev 1)	Taito		
+bd0ea74e6b833d26f970b7a07886df5cd63c6794	tigeroad	tigeroad-bd0ea74e	Tiger Road (US)	Capcom		
+a3f8f771ee22cc46f24a3a4ee8db50886c4c2b0a	timescan	sega-s16b-a3f8f771	Time Scanner (set 2, System 16B)	Sega		
+522b625a3fcaff64a5559e11b5ed52a7ad8b69f0	timetunl	taitosj-522b625a	Time Tunnel	Taito		
+3aecbaea9ce3c514fec531081bf68ea17edde2b6	tinstar	taitosj-3aecbaea	The Tin Star (A10, 4 PCB version)	Taito		
+149cf4242af0c2a259309e3df8015441da4d480c	tnzs	tnzs-149cf424	The NewZealand Story (World, new version) (P0-043A PCB)	Taito		
+5b4a9b35c6007137f0b06bcddbb1f27e652b6a1a	tokio	bublbobl-5b4a9b35	Tokio / Scramble Formation (newer)	Taito		
+0934fb2bb9308efa279bb2056aa4f3af12daa4d1	tokisens	sega-sys1-0934fb2b	Toki no Senshi - Chrono Soldier (MC-8123, 317-0040)	Sega		
 74bafbb5ebce9754f08a8e3151e24f9c14fdbbe9	tophuntr	neogeo-74bafbb5	Top Hunter - Roddy & Cathy (NGM-046)	SNK		
+bf898ea9c6a4df20c2d02f7d3ed19bd171337754	toryumon	sega-s16b-bf898ea9	Toryumon	Sega		
+4658f1d6f260b29d24b406008db4982af449d016	toutrun	sega-outrun-4658f1d6	Turbo Out Run (Out Run upgrade) (FD1094 317-0118)	Sega		
 19a9a383da8a6ce9c41a5461ec1990e1ac667f60	tpgolf	neogeo-19a9a383	Top Player's Golf (NGM-003 ~ NGH-003)	SNK		
 882048c9c5ca69f521f0e0b7584b3670baa1fdcf	trally	neogeo-882048c9	Thrash Rally (ALM-003 ~ ALH-003)	Alpha Denshi Co.		
+ca174f6521f08ffca9300605d982d3720a01126e	transfrm	sega-syse-ca174f65	Transformer	Sega		
+83784e42bfbf59a6e7f31925a73cfb9ee8fa7c19	trojan	lwings-83784e42	Trojan (US set 1)	Capcom		
+2e292876ff75f61e8076aa2241063b9eb746c7ea	tsamurai	tsamurai-2e292876	Samurai Nihon-Ichi (rev 1)	Kaneko / Taito		
+f5f1a35dac791e2e242e126c857fb35c3f02496f	tturf	sega-s16b-f5f1a35d	Tough Turf (set 2, Japan) (8751 317-0104)	Sega / Sunsoft		
 03c116aa1b69346cde72bfc51ae3ee88edf4485b	turfmast	neogeo-03c116aa	Neo Turf Masters / Big Tournament Golf	Nazca		
+2fce18dd9ff6d3c98c4b4a4078ee9cfb7ec80265	turtship	sidearms-2fce18dd	Turtle Ship (North America)	Philko (Sharp Image license)		
+c07adbfdbdcc80263e6d44f78a82d923ba02ece4	twinfalc	sidearms-c07adbfd	Twin Falcons	Philko (Poara Enterprises license)		
+c0a0c4922d7c688bd87b8c568863e759aef22531	twinhawk	taito-x-c0a0c492	Twin Hawk (World)	Toaplan / Taito		
 a4b67a13dee2db0f3af018519b7eff82e9d47438	twinspri	neogeo-a4b67a13	Twinkle Star Sprites	ADK / SNK		
+14b9219dac97b6311980df7beb055aa9c72f3a6a	twinsqua	sega-c2-14b9219d	Twin Squash	Sega		
 caee3343945704165e3b07996ebe3f6ae52ad868	twsoc96	neogeo-caee3343	Tecmo World Soccer '96	Tecmo		
+ded8d238cdb07489a61865583513937c4721ff00	ufosensi	sega-sys1-ded8d238	Ufo Senshi Yohko Chan (MC-8123, 317-0064)	Sega		
+60fa6770f0b14c6888e278ef5547128d0d2e0155	ultracin	sega-s16b-60fa6770	Waku Waku Ultraman Racing	Sega		
 acdf39b155fcca8abc25e590cd0fdc652b28e019	unsquad	cps1-acdf39b1	U.N. Squadron (USA)	Capcom		
+b34f0198bdbc809690dd07e56adcb4184d3ec68d	upndown	sega-sys1-b34f0198	Up'n Down (315-5030)	Sega		
 6900c74e5b8cff9081702c0a8d0c36229949ee42	varth	cps1-6900c74e	Varth: Operation Thunderstorm (World 920714)	Capcom		
+5002e48f824ab1e50b191e98c5d3256779cdad59	vhunt2	cps2-5002e48f	Vampire Hunter 2: Darkstalkers Revenge (Japan 970929)	Capcom		
 943b59ce9a567e2c951562da0b62d7fc5fcf53b3	viewpoin	neogeo-943b59ce	Viewpoint	Sammy / Aicom		
+610fbfc3989e8aa0a618079a2b2ba0df1f17b24f	viofight	taito-b-610fbfc3	Violence Fight (World)	Taito		
 fef727875bac4b6400d6956f14b06e793fa1876f	vliner	neogeo-fef72787	V-Liner (v0.7a)	Dyna / BrezzaSoft		
+ae08233ce4e10b10a35679853fae58b83e1649f8	volfied	taito-volfied-ae08233c	Volfied (World, rev 1)	Taito		
+37626ae9a63170cf9b05534a7578da82cc48f970	vsav	cps2-37626ae9	Vampire Savior: The Lord of Vampire (Europe 970519)	Capcom		
+ede6741e9e2da2b64883c496389be6d64c1d6ae6	vsav2	cps2-ede6741e	Vampire Savior 2: The Lord of Vampire (Japan 970913)	Capcom		
+631d5e39d92d4b910e81a25c2537464fdccf605d	vsgongf	tsamurai-631d5e39	VS Gong Fight	Kaneko		
+4d969fff8a8b1fb1ea42aeaac22b15d28271097f	vulgus	vulgus-4d969fff	Vulgus (set 1)	Capcom		
 c9ca1ee4c58fad62191b8090140d4e7c8338d209	wakuwak7	neogeo-c9ca1ee4	Waku Waku 7	Sunsoft		
+d7b9b0a74dc90b8a6a06f8f05af95e8852dbe55a	warriorb	taito-warriorb-d7b9b0a7	Warrior Blade - Rastan Saga Episode III (Japan)	Taito		
+25dca318c878f5f686c062d3e4782af0029bc96d	waterski	taitosj-25dca318	Water Ski	Taito		
+996bd4cba4749b1b045ec2d7f01b3c1049d5b8d1	wb3	sega-s16b-996bd4cb	Wonder Boy III - Monster Lair (set 6, World, System 16B) (8751 317-0098)	Sega / Westone		
+8ade6911d7b93c108ef52a26076890ac57049fc6	wbml	sega-sys1-8ade6911	Wonder Boy: Monster Land (Japan New Ver., MC-8123, 317-0043)	Sega / Westone		
+c0e5a659876adbbd6e143c3c6b02152c2e579929	wboy	sega-sys1-c0e5a659	Wonder Boy (set 1, 315-5177)	Escape (Sega license)		
 682a77a27ff3b6c70a632d34b2f1eb36757b73aa	wh1	neogeo-682a77a2	World Heroes (ALM-005)	Alpha Denshi Co.		
 61ed143b0f5f8563aa3dec2f020f4e50e210937a	wh2	neogeo-61ed143b	World Heroes 2 (ALM-006 ~ ALH-006)	ADK		
 08c5225933cbbbbf940cdd225be45244f60c8e23	wh2j	neogeo-08c52259	World Heroes 2 Jet (ADM-007 ~ ADH-007)	ADK / SNK		
 c1704d2d81092b066b7f010b253d01acef54bee3	whp	neogeo-c1704d2d	World Heroes Perfect	ADK / SNK		
 f216496757d40e6197af813b6253d7d481640920	willow	cps1-f2164967	Willow (World)	Capcom		
 bca6ed5a3162b582b0edfae634ff85258f5e8c23	wjammers	neogeo-bca6ed5a	Windjammers / Flying Power Disc	Data East Corporation		
+fde96c2336a74151f0f5f6d3b617f6bff0d09de9	wmatch	sega-sys1-fde96c23	Water Match (315-5064)	Sega		
 8ef3387aa32ed8b9561434311d3c9719cebc4758	wof	cps1-8ef3387a	Warriors of Fate (World 921031)	Capcom		
+778ffbb58e488db87f678e4085c76f2e659fdd9c	wofch	cps1-extra-778ffbb5	Tenchi wo Kurau II: Sekiheki no Tatakai (CPS Changer, Japan 921031)	Capcom		
+9683aec0be87267de243f2c58ad39998b9a643c2	wrestwar	sega-s16b-9683aec0	Wrestle War (set 3, World) (8751 317-0103)	Sega		
+c2375570c9790bd926b8208a77b3952e899e243c	wwallyj	sega-s18-c2375570	Wally wo Sagase! (rev B, Japan, 2 players) (FD1094 317-0197B)	Sega		
+f56bf217408afea841ee8f9cc0b623c02f481427	wwanpanm	sega-c2-f56bf217	Waku Waku Anpanman (Rev A)	Sega		
+c37b123da46b33f4827400a651318026c55ddb08	wwestern	taitosj-c37b123d	Wild Western (set 1)	Taito		
+a446566946d6709a2c0bbb85b45da2e631d974d3	wwmarine	sega-c2-a4465669	Waku Waku Marine	Sega		
+a87fac6e5426687e6f0f14a8a0bed73818ad535b	xmcota	cps2-a87fac6e	X-Men: Children of the Atom (Europe 950331)	Capcom		
+ba61cac260fba574517d4194a5c088e4b82b8329	xmvsf	cps2-ba61cac2	X-Men Vs. Street Fighter (Europe 961004)	Capcom		
+682f007df15ec451db5ef28edc4babe7b88757c3	yamagchi	tsamurai-682f007d	Go Go Mr. Yamaguchi / Yuke Yuke Yamaguchi-kun	Kaneko / Taito		
+f3580a67a3da1bbcff88ca6079c8934ae6b5c588	yesnoj	taito-f2-f3580a67	Yes/No Sinri Tokimeki Chart	Taito		
+efa28ae8d195cf89a6f5dae468bca58eba1b85e0	yuyugogo	taito-f2-efa28ae8	Yuuyu no Quiz de GO!GO! (Japan)	Taito		
+c751a9039251c00e89e2d4b1aa9fbd301393ccdb	zaryavos	taito-roundup-c751a903	Zarya Vostoka	Nova Games of Canada		
 0ff6ad5b51bacc675567b2d40f68d646722e329c	zedblade	neogeo-0ff6ad5b	Zed Blade / Operation Ragnarok	NMK		
 181900d8ac69d08316c7e3e86d4137479abebb8c	zintrckb	neogeo-181900d8	Zintrick / Oshidashi Zentrix (bootleg of CD version)	bootleg		
+ba09be1fe294c794461f4b68c9c6ecd726e8e3c6	zookeep	qix-ba09be1f	Zoo Keeper (set 1)	Taito America		
+47f1c697238f68090a86843f3d25417c294eed75	zunkyou	sega-c2-47f1c697	Zunzunkyou no Yabou (Japan)	Sega		
 f09032dcc398276d8ff6ad91bf6ab1fb8ad1dfd9	zupapa	neogeo-f09032dc	Zupapa!	SNK		

@@ -39,6 +39,10 @@ own versioned section):
 | `CPRT` | 1 | `cab-drivers::neogeo::prot` | Neo Geo cartridge protection state (`SMA`, `PVC`, `fatfury2`, `kof98`, `mslugx`, etc.) |
 | `A892` | 1 | `cab-drivers::neogeo::prot` | `ALPHA-8921` / `PRO-CT0` Fatal Fury 2 protection shift state |
 | `RTC ` | 1 | `cab-drivers::neogeo::rtc` | uPD4990A calendar/RTC shift registers and deterministic counter |
+| `CPS2`, `CP2V` | 1 | `cab-drivers::capcom::cps2` | CPS-2 68000, Z80, `forge-qsound`, work/object/gfx RAM, CPS-B-21 raster state, 93C46 EEPROM |
+| `MITC`, `LWIN`, `GNG1`, `SARM`, `1943`, `CMND`, `GNSM`, `BLKT`, `1942`, `SRMB`, `VULG`, `EXED`, `SONS`, `HIGE`, `EGGH`, `SDUK`, `TGRD`, `LDUL`, `BION`, `SF1B`, `CPBL`, `CPEX` | 1 | `cab-drivers::capcom::precps_*` | Pre-CPS Capcom, Mitchell, and CPS-1 bootleg/extra board states plus shared sound/MCU subsections (`OPNB`, `AYSB`, `43MC`, `BTMC`, `WHZS`, `ZCTC`, `KDRV`) |
+| `S16A`, `S16B`, `S18 `, `SS24`, `SHON`, `SORN`, `SXBD`, `SYBD`, `SYS1`, `SYSC`, `SYSE` | 1 | `cab-drivers::sega16` | Sega System 1/2, 16A/B, 18, 24, C/C2, E, and Super Scaler board states (CPUs, MCUs, VDPs, `segaic16`/`segaic24`, audio chips, protection latches) |
+| `TF2B`, `TAIB`, `TAIZ`, `ASUK`, `TE68`, `TTOL`, `TNZS`, `TTSJ`, `ARKN`, `BUBL`, `QIX!`, `RNDP`, `TSAM`, `SQIX`, `LKAG` | 1 | `cab-drivers::taito` | Taito 68000 and Classic Z80/6809 board states plus custom ASIC/MCU subsections (`TPCR`, `T100`, `T480`, `T280`, `TSYT`, `TIOC`, `TPRI`, `P080`, `P090`, `T080`, `TROD`, `T180`, `TCHP`, `TSND`, `4701`, `8421`, `PZMC`, `X101`, `A2MC`, `8742`) |
 
 Golden Age drivers (`mw8080bw`, `pacman`, `galaxian`, `galaga`, `frogger`,
 `scramble`) serialize their CPUs, RAM, VRAM, audio chips, starfields, and

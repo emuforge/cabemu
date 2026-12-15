@@ -35,22 +35,37 @@ polygon arcade boards are out of scope.
 5. **Launch gate (in progress):** Full `cabemu-lab` compatibility sweep,
    registration in `emuforge/frontend`, and `./harness launch cabemu`.
 
-## Wave 2: 16-bit arcade expansion
+## Wave 2: Capcom, Sega, and Taito 2D expansion (done)
 
-- Capcom CPS-2 (reusing QSound HLE + CPS-2 decryption) and pre-CPS Capcom Z80
-  boards.
-- Sega System 16A/B, Hang-On, Space Harrier, and OutRun.
-- Konami 1980s and 1990s 4-player custom ASIC boards.
+1. **Wave 2 shared chips (`emuforge/forge`, done):** Added clean-room `MPL-2.0`
+   `forge-m6800`, `forge-qsound`, `forge-namco-wsg`, `forge-opl`,
+   `forge-ym2612`, `forge-ymz280b`, `forge-msm5205`, `forge-upd7759`,
+   `forge-segapcm`, `forge-rf5c68`, `forge-hc55516`, `forge-mcs51`,
+   `forge-m6805`, and `forge-s2650`, plus Z180 mode in `forge-z80` and
+   Program Space (`FC=010/110`) routing in `forge-m68000`.
+2. **Track 2A: Capcom CPS-2, Pre-CPS, and Mitchell (done):** CPS-2 with
+   split Program/Data Space Feistel decryption and `forge-qsound` HLE, plus 24
+   pre-CPS 8-bit/16-bit Capcom, Mitchell, and CPS-1 bootleg/extra boards.
+3. **Track 2B: Sega 2D systems and Super Scalers (done):** System 1/2, 16A/B,
+   18, 24, C/C2, E, and Hang-On, OutRun, X-Board, and Y-Board with
+   FD1089/FD1094 decryption, clean-room `315-5313`/`315-5124` VDPs, SegaPCM,
+   RF5C68, uPD7759, and authentic i8751 MCUs.
+4. **Track 2C: Taito 68000 and Classic Z80/6809 (done):** Taito F2, B, Z,
+   Asuka, X, H, Rastan, Rainbow Islands, Operation Wolf, Operation Thunderbolt,
+   Volfied, Darius, Ninja Warriors, Warrior Blade, L, TNZS, SJ, Arkanoid,
+   Bubble Bobble, Qix, Round-Up, Samurai, Super Qix, and Legend of Kage with
+   built-in C-Chip HLE and authentic MC68705/MC6801U4/i8751/i8742 MCUs.
 
 ## Wave 3: 1990s 68000 and shmup hardware
 
-- Cave 1st-Gen 68000, Toaplan 1/2 and Raizing, Taito Classics and F2, Irem
-  M72/M92, Data East DECO16, Technos, Mitchell, Tecmo, and Seibu boards.
+- Konami 1980s and 1990s 4-player custom ASIC boards, Cave 1st-Gen 68000,
+  Toaplan 1/2 and Raizing, Irem M72/M92, Data East DECO16, Technos, Tecmo, and
+  Seibu boards.
 
 ## Wave 4: Late-1990s 2D 32-bit and specialty CPUs
 
 - Capcom CPS-3 (clean-room `MPL-2.0` `forge-sh2`), IGS PGM, Psikyo 68020/SH-2,
-  Taito F3, Midway/Williams TMS34010, Sega System 18/32, Namco System 1/2, and
+  Taito F3, Midway/Williams TMS34010, Sega System 32, Namco System 1/2, and
   Atari classics.
 
 ## Wave 5: Long tail and optimization

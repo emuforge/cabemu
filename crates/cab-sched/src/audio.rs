@@ -88,11 +88,12 @@ impl AudioMixer {
         let mut pos_q16 = 0u64;
         for i in 0..dst_frames {
             let idx = (pos_q16 >> 16) as usize;
-            let frac = (pos_q16 & 0xFFFF) as i32;
-            let s0 = i32::from(src[idx.min(max_idx)]);
-            let s1 = i32::from(src[(idx + 1).min(max_idx)]);
+            let frac = (pos_q16 & 0xFFFF) as i64;
+            let s0 = i64::from(src[idx.min(max_idx)]);
+            let s1 = i64::from(src[(idx + 1).min(max_idx)]);
             let interp = s0 + (((s1 - s0) * frac) >> 16);
-            let scaled = (interp * gain_q8) >> 8;
+            let scaled = ((interp * i64::from(gain_q8)) >> 8)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
             self.accum[i * 2] = self.accum[i * 2].saturating_add(scaled);
             self.accum[i * 2 + 1] = self.accum[i * 2 + 1].saturating_add(scaled);
             pos_q16 += step_q16;
@@ -115,17 +116,21 @@ impl AudioMixer {
         let mut pos_q16 = 0u64;
         for i in 0..dst_frames {
             let idx = (pos_q16 >> 16) as usize;
-            let frac = (pos_q16 & 0xFFFF) as i32;
+            let frac = (pos_q16 & 0xFFFF) as i64;
             let i0 = idx.min(max_idx) * 2;
             let i1 = (idx + 1).min(max_idx) * 2;
-            let l0 = i32::from(src[i0]);
-            let l1 = i32::from(src[i1]);
-            let r0 = i32::from(src[i0 + 1]);
-            let r1 = i32::from(src[i1 + 1]);
+            let l0 = i64::from(src[i0]);
+            let l1 = i64::from(src[i1]);
+            let r0 = i64::from(src[i0 + 1]);
+            let r1 = i64::from(src[i1 + 1]);
             let l = l0 + (((l1 - l0) * frac) >> 16);
             let r = r0 + (((r1 - r0) * frac) >> 16);
-            self.accum[i * 2] = self.accum[i * 2].saturating_add((l * gain_q8) >> 8);
-            self.accum[i * 2 + 1] = self.accum[i * 2 + 1].saturating_add((r * gain_q8) >> 8);
+            let sl = ((l * i64::from(gain_q8)) >> 8).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                as i32;
+            let sr = ((r * i64::from(gain_q8)) >> 8).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                as i32;
+            self.accum[i * 2] = self.accum[i * 2].saturating_add(sl);
+            self.accum[i * 2 + 1] = self.accum[i * 2 + 1].saturating_add(sr);
             pos_q16 += step_q16;
         }
     }
@@ -210,5 +215,22 @@ mod tests {
         // High-frequency Nyquist alternation is attenuated by the low-pass filter.
         assert!(wet[0].abs() < 10_000);
         assert!(wet[2].abs() < 10_000);
+    }
+
+    #[test]
+    fn resampler_handles_full_scale_i16_swings_without_overflow() {
+        let mut mixer = AudioMixer::new(44_100);
+        mixer.begin_frame(7);
+        mixer.mix_resampled_mono(&[i16::MIN, i16::MAX, i16::MIN], 256);
+        let mono_out = mixer.finish_frame(false).to_vec();
+        assert_eq!(mono_out.len(), 14);
+
+        mixer.begin_frame(7);
+        mixer.mix_resampled_stereo(
+            &[i16::MIN, i16::MAX, i16::MAX, i16::MIN, i16::MIN, i16::MAX],
+            256,
+        );
+        let stereo_out = mixer.finish_frame(false);
+        assert_eq!(stereo_out.len(), 14);
     }
 }

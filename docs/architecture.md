@@ -9,7 +9,7 @@ together.
 |---|---|
 | `crates/cab-rom` | ROM set manifest descriptors, split/merged/non-merged `.zip` loader over `forge-zip` and `RomSource`, CRC-32-first across `[self, parent, bios]` + filename fallback, byte-swap/interleave helpers, canonical 40-hex parent `identify` |
 | `crates/cab-sched` | Deterministic multi-CPU cycle scheduler, tilemap/sprite/palette blitter, 0/90/180/270-degree rotation and TATE transform, multi-chip audio mixer with optional low-pass filter |
-| `crates/cab-drivers` | Modular `ArcadeDriver` trait, static driver registry, built-in self-test board (`cabtest`), and 4 Wave 1 hardware family modules (`golden`, `classic`, `cps1`, `neogeo`) |
+| `crates/cab-drivers` | Modular `ArcadeDriver` trait, static driver registry, built-in self-test board (`cabtest`), and 7 hardware family modules (`golden`, `classic`, `cps1`, `neogeo`, `capcom`, `sega16`, `taito`) |
 | `crates/cabemu-core` | Pure stepped `Console` state machine, 15 flat settings, 4-player arcade stick + 6-button + analog/pointer input, DIP switches, NVRAM/EEPROM and high-score hooks, versioned `forge-state` savestates |
 | `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` |
 | `apps/cabemu-libretro` | Dual-export `cdylib` (`forge-libretro` + `forge-c` v0.2 with embedded controller SVG, layout TOML, PNG icon, and `identify`) |
@@ -32,6 +32,12 @@ together.
 | `williams` | Williams 1st-Gen | 6809 @ 1.0 MHz + M6808 @ 0.8949 MHz | MC1408 8-bit DAC | 292x240 @ 60.00 Hz (Horizontal) |
 | `cps1` | Capcom CPS-1 / 1.5 | 68000 @ 10/12 MHz + Z80 @ 3.58/8 MHz | YM2151 + OKI6295 or QSound HLE | 384x224 @ 59.64 Hz (Horizontal / Rotate270) |
 | `neogeo` | SNK Neo Geo MVS | 68000 @ 12.0 MHz + Z80 @ 4.0 MHz | YM2610 (`forge-ym2610`) | 320x224 @ 59.19 Hz (Horizontal) |
+| `cps2` | Capcom CPS-2 | 68000 @ 16 MHz (11.8 MHz eff.) + Z80 @ 8 MHz | `forge-qsound` HLE (+ OKI6295 on `gigaman2`) | 384x224 @ 59.64 Hz (Horizontal / Rotate270) |
+| `mitchell`, `lwings`, `gng`, `sidearms`, `1943`, `commando`, `gunsmoke`, `blktiger`, `1942`, `srumbler`, `vulgus`, `exedexes`, `sonson`, `higemaru`, `egghunt`, `supduck`, `tigeroad`, `lastduel`, `bionicc`, `sf`, `cps1bl_5205`, `fcrash`, `cps1_extra`, `kenseim` | Capcom Pre-CPS, Mitchell & CPS-1 Extras | Z80 / 6809 / 68000 (+ i8751 / MC68705 MCUs) | AY-3-8910, SN76489, YM2203, YM2151, YM2413, OKI6295, MSM5205, QSound HLE | 256x224 to 384x240 (Horizontal / Rotate270) |
+| `sega_s16a`, `sega_s16b`, `sega_s18`, `sega_s24`, `sega_hangon`, `sega_outrun`, `sega_xboard`, `sega_yboard` | Sega System 16A/B, 18, 24 & Super Scalers | 1-3x 68000 (10-12.5 MHz) + Z80 (+ i8751 MCU) | YM2151, YM2203, YM3438, YM2413, uPD7759, SegaPCM, RF5C68, R2R DAC | 320x224 / 496x384 @ 60 Hz (Horizontal / Rotate270) |
+| `sega_sys1`, `sega_c2`, `sega_syse` | Sega System 1/2, C/C2 & E | Z80 / 68000 (+ i8751 MCU) | SN76489, YM3438, uPD7759 | 256x192 / 256x224 / 320x224 @ 60 Hz |
+| `taito_f2`, `taito_b`, `taito_z`, `taito_asuka`, `taito_rastan`, `taito_x`, `taito_h`, `taito_rbisland`, `taito_opwolf`, `taito_othunder`, `taito_volfied`, `taito_darius`, `taito_ninjaw`, `taito_warriorb` | Taito 68000 Systems | 1-2x 68000 + Z80/Z180 (+ C-Chip HLE) | YM2610, YM2203, YM2151, OKI6295, MSM5205 | 320x224 / 320x240 / 384x240 / 864x224 @ 60 Hz |
+| `taito_l`, `tnzs`, `taitosj`, `arkanoid`, `bublbobl`, `qix`, `taito_roundup`, `tsamurai`, `superqix`, `lkage` | Taito Classic Z80 & 6809 | Z80 / 6809E / 6802 (+ MC68705 / MC6801U4 / i8751 / i8742) | AY-3-8910, YM2203, YM3526, R-2R DAC | 240x256 / 256x224 / 320x224 @ 60 Hz |
 
 ## Frame step order and synchronization
 

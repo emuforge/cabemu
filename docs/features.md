@@ -40,7 +40,10 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Golden Age classics (Space Invaders, Pac-Man, Ms. Pac-Man, Galaxian, Galaga, Frogger, Scramble, Donkey Kong, Centipede, Williams 1st-Gen) | done |
 | Capcom CPS-1 and CPS-1.5 (`m68000` + `z80` + `ym2151` + `oki6295` + Kabuki + built-in QSound HLE) | done |
 | SNK Neo Geo MVS (built-in open-source `forge-ng-bios` + audited `CMC42`/`CMC50`/`SMA`/`PCM2`/`PVC` ciphers) | done |
-| 16-bit and 1990s 2D families (CPS-2, CPS-3, Sega System 16/18/32, Konami 90s, Cave, Toaplan, Taito, Irem, Psikyo, Midway) | planned |
+| Capcom CPS-2 (`forge-m68000` split Program/Data Space Feistel decryption + `forge-qsound` HLE) and Pre-CPS / Mitchell boards | done |
+| Sega System 1/2, System 16A/B, System 18, System 24, System C/C2, System E, and Super Scalers (Hang-On, OutRun, X-Board, Y-Board) | done |
+| Taito 68000 (F2, B, Z, Asuka, X, H, Rastan, Darius, Operation Wolf, Rainbow Islands, Volfied) and Classic Z80/6809 (L, TNZS, SJ, Arkanoid, Bubble Bobble, Qix) | done |
+| Wave 3-5 2D families (Konami 90s, Cave, Toaplan, Irem, Psikyo, CPS-3, Midway, Namco System 1/2) | planned |
 
 ## Extras
 
