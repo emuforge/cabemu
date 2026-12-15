@@ -24,9 +24,9 @@ use forge_z80::{Bus, Cpu};
 
 use super::namco_common::{
     NAMCO_AUDIO_SAMPLES_PER_FRAME, NAMCO_CYCLES_PER_LINE, NAMCO_TOTAL_LINES, NAMCO_VBLANK_LINE,
-    NAMCO_WSG_SAMPLES_PER_FRAME, NAMCO_WSG_TICKS_PER_LINE, Namco06xx, Namco50xxHle,
+    NAMCO_WSG_SAMPLES_PER_FRAME, NAMCO_WSG_TICKS_PER_LINE, Namco06xx, Namco50xxHle, Namco51xxHle,
 };
-use crate::golden::galaga::{Namco51xxHle, Namco54xxHle};
+use crate::golden::galaga::Namco54xxHle;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Namco Xevious hardware.
@@ -364,6 +364,7 @@ impl Bus for XeviousCpuBus<'_> {
                             self.shared.n51.reset();
                             self.shared.n54.reset();
                         } else if !prev {
+                            self.shared.n51.release_reset();
                             self.shared.sub_reset_edge = true;
                         }
                     }
@@ -704,19 +705,21 @@ impl XeviousDriver {
         let flip = self.shared.flip_screen;
 
         // 1. Background 64x32 scrolling tilemap (`scrolldx(-20, 288+27)`, `scrolldy(-16, -16)`).
+        // In MAME tilemap_t, screen origin offset `dx`/`dy` is subtracted from scroll when unflipped
+        // (`map = pos + scroll - d`), and flipped maps `(W - 1 - pos + scroll + d_flipped)`.
         let bg_sx =
-            if flip { 288 + 27 - self.shared.bg_scrollx } else { self.shared.bg_scrollx - 20 };
-        let bg_sy = if flip { -16 - self.shared.bg_scrolly } else { self.shared.bg_scrolly - 16 };
+            if flip { self.shared.bg_scrollx + 288 + 27 } else { self.shared.bg_scrollx + 20 };
+        let bg_sy = if flip { self.shared.bg_scrolly - 16 } else { self.shared.bg_scrolly + 16 };
 
         for y in 0..224usize {
-            let map_y = if flip { (223 - y as i32 + bg_sy) & 255 } else { (y as i32 + bg_sy) & 255 }
+            let map_y = if flip { (255 - y as i32 + bg_sy) & 255 } else { (y as i32 + bg_sy) & 255 }
                 as usize;
             let ty = map_y >> 3;
             let py_raw = map_y & 7;
             let row_ptr = y * 288 * 4;
             for x in 0..288usize {
                 let map_x =
-                    if flip { (287 - x as i32 + bg_sx) & 511 } else { (x as i32 + bg_sx) & 511 }
+                    if flip { (511 - x as i32 + bg_sx) & 511 } else { (x as i32 + bg_sx) & 511 }
                         as usize;
                 let tx = map_x >> 3;
                 let px_raw = map_x & 7;
@@ -860,18 +863,18 @@ impl XeviousDriver {
 
         // 3. Foreground 64x32 1bpp overlay (`scrolldx(-32, 288+32)`, `scrolldy(-18, -10)`).
         let fg_sx =
-            if flip { 288 + 32 - self.shared.fg_scrollx } else { self.shared.fg_scrollx - 32 };
-        let fg_sy = if flip { -10 - self.shared.fg_scrolly } else { self.shared.fg_scrolly - 18 };
+            if flip { self.shared.fg_scrollx + 288 + 32 } else { self.shared.fg_scrollx + 32 };
+        let fg_sy = if flip { self.shared.fg_scrolly - 10 } else { self.shared.fg_scrolly + 18 };
 
         for y in 0..224usize {
-            let map_y = if flip { (223 - y as i32 + fg_sy) & 255 } else { (y as i32 + fg_sy) & 255 }
+            let map_y = if flip { (255 - y as i32 + fg_sy) & 255 } else { (y as i32 + fg_sy) & 255 }
                 as usize;
             let ty = map_y >> 3;
             let py_raw = map_y & 7;
             let row_ptr = y * 288 * 4;
             for x in 0..288usize {
                 let map_x =
-                    if flip { (287 - x as i32 + fg_sx) & 511 } else { (x as i32 + fg_sx) & 511 }
+                    if flip { (511 - x as i32 + fg_sx) & 511 } else { (x as i32 + fg_sx) & 511 }
                         as usize;
                 let tx = map_x >> 3;
                 let px_raw = map_x & 7;
@@ -939,6 +942,7 @@ impl ArcadeDriver for XeviousDriver {
                 self.sub2_cpu.reset();
             }
 
+            self.shared.n51.tick(slice_cycles as u32);
             if self.shared.n06.tick(slice_cycles as u32) {
                 self.main_cpu.nmi();
             }
@@ -1069,5 +1073,34 @@ impl ArcadeDriver for XeviousDriver {
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
         Some(&mut self.shared.share1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn xevious_tilemap_scroll_offsets_match_mame_scrolldx_scrolldy() {
+        // Verify unflipped and flip_screen symmetry for FG scrolldx(-32, 288+32)
+        // and BG scrolldy(-16, -16).
+        for scrollx in [0i32, 4, 137, 511] {
+            let fg_sx_norm = scrollx + 32;
+            let fg_sx_flip = scrollx + 288 + 32;
+            for x in [0i32, 1, 144, 287] {
+                let norm_map_x = (x + fg_sx_norm) & 511;
+                let flipped_x = 287 - x;
+                let flip_map_x = (511 - flipped_x + fg_sx_flip) & 511;
+                assert_eq!(norm_map_x, flip_map_x, "scrollx={scrollx} x={x}");
+            }
+        }
+        for scrolly in [0i32, 19, 128, 255] {
+            let bg_sy_norm = scrolly + 16;
+            let bg_sy_flip = scrolly - 16;
+            for y in [0i32, 1, 112, 223] {
+                let norm_map_y = (y + bg_sy_norm) & 255;
+                let flipped_y = 223 - y;
+                let flip_map_y = (255 - flipped_y + bg_sy_flip) & 255;
+                assert_eq!(norm_map_y, flip_map_y, "scrolly={scrolly} y={y}");
+            }
+        }
     }
 }

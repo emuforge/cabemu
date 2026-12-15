@@ -119,6 +119,251 @@ impl Stateful for Namco06xx {
     }
 }
 
+/// High-level emulation of the Namco 51xx input and credit management MCU.
+///
+/// Implements the documented command protocol from audited BSD-3-Clause MAME
+/// `src/mame/namco/namco51.cpp`:
+/// - `0x00`, `0x06`, `0x07`: NOP
+/// - `0x01` + 4 arguments: set coinage (`[c1_per_cred, cred_per_c1, c2_per_cred, cred_per_c2]`)
+/// - `0x02`: enter credit mode and enable start buttons
+/// - `0x03`: disable 8-way joystick remapping
+/// - `0x04`: enable 8-way joystick remapping (also enabled by default on reset)
+/// - `0x05`: enter raw switch mode
+#[derive(Clone, Debug)]
+pub struct Namco51xxHle {
+    /// `false` = switch mode (`0x05`), `true` = credit mode (`0x02`).
+    credit_mode: bool,
+    /// Whether 4-bit raw joystick bits are remapped to `0..=8` direction codes (`8` = centered).
+    remap_joy: bool,
+    /// True while `/RESET` is asserted low.
+    in_reset: bool,
+    /// Remaining Z80 T-states of post-reset MCU initialization before `/IRQ` is enabled.
+    reset_warmup_cycles: u32,
+    /// Remaining parameter bytes expected for command `0x01` (4 coinage bytes).
+    coin_args_left: u8,
+    /// Staged coinage arguments committed only once all 4 bytes arrive.
+    coin_buf: [u8; 4],
+    /// Active coinage table `[c1_per_cred, cred_per_c1, c2_per_cred, cred_per_c2]`.
+    coinage: [u8; 4],
+    /// Current credit count (`0..=99`).
+    credits: u8,
+    /// Accumulated coins for chute 1 and chute 2.
+    coins: [u8; 2],
+    /// Previous `IN1` raw byte for falling-edge detection (active-LOW).
+    prev_in1: u8,
+    /// Read index within the 3-byte transfer (`0..=2`).
+    read_idx: u8,
+    /// Cached 3-byte reply prepared at the start of a read sequence.
+    reply: [u8; 3],
+}
+
+impl Default for Namco51xxHle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Namco51xxHle {
+    /// Post-reset MB8843 initialization window (~1.6 ms at 3.072 MHz) before `/IRQ` sampling.
+    const RESET_WARMUP_CYCLES: u32 = 5_000;
+
+    /// Creates a freshly initialized Namco 51xx HLE instance ready for commands.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            credit_mode: false,
+            remap_joy: true,
+            in_reset: false,
+            reset_warmup_cycles: 0,
+            coin_args_left: 0,
+            coin_buf: [1, 1, 1, 1],
+            coinage: [1, 1, 1, 1],
+            credits: 0,
+            coins: [0; 2],
+            prev_in1: 0xFF,
+            read_idx: 0,
+            reply: [0xFF, 0xFF, 0xFF],
+        }
+    }
+
+    /// Asserts `/RESET` low on the 51xx MCU (triggered by `misclatch` Q3 low).
+    pub fn reset(&mut self) {
+        *self = Self::new();
+        self.in_reset = true;
+    }
+
+    /// Releases `/RESET` high on the 51xx MCU and starts its brief boot warmup window.
+    pub fn release_reset(&mut self) {
+        self.in_reset = false;
+        self.reset_warmup_cycles = Self::RESET_WARMUP_CYCLES;
+    }
+
+    /// Advances the post-reset warmup timer by `cycles` host Z80 T-states.
+    pub fn tick(&mut self, cycles: u32) {
+        if !self.in_reset && self.reset_warmup_cycles > 0 {
+            self.reset_warmup_cycles = self.reset_warmup_cycles.saturating_sub(cycles);
+        }
+    }
+
+    /// Remaps an active-LOW 4-bit joystick nibble (`bit0=U, bit1=R, bit2=D, bit3=L`)
+    /// to the Namco 51xx direction code (`0..=7` clockwise from Up, `8` = centered).
+    #[must_use]
+    pub const fn remap_joystick(raw_active_low: u8) -> u8 {
+        let active = (!raw_active_low) & 0x0F;
+        match active {
+            0x01 => 0, // Up
+            0x03 => 1, // Up-Right
+            0x02 => 2, // Right
+            0x06 => 3, // Down-Right
+            0x04 => 4, // Down
+            0x0C => 5, // Down-Left
+            0x08 => 6, // Left
+            0x09 => 7, // Up-Left
+            _ => 8,    // Centered / invalid opposing
+        }
+    }
+
+    /// Receives one command or argument byte written through Namco 06xx (low 3 bits on K0..K2).
+    pub fn write(&mut self, data: u8) {
+        if self.in_reset || self.reset_warmup_cycles > 0 {
+            return;
+        }
+        let val = data & 0x07;
+        if self.coin_args_left > 0 {
+            let idx = (4 - self.coin_args_left) as usize;
+            self.coin_buf[idx] = val;
+            self.coin_args_left -= 1;
+            if self.coin_args_left == 0 {
+                self.coinage = self.coin_buf;
+            }
+            return;
+        }
+        match val {
+            0x01 => {
+                self.coin_args_left = 4;
+            }
+            0x02 => {
+                self.credit_mode = true;
+            }
+            0x03 => {
+                self.remap_joy = false;
+            }
+            0x04 => {
+                self.remap_joy = true;
+            }
+            0x05 => {
+                self.credit_mode = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Begins a 3-byte read transaction from the 51xx using current active-LOW `in0` and `in1`.
+    pub fn begin_read(&mut self, in0: u8, in1: u8) {
+        self.read_idx = 0;
+        // A read cycle (`R/W = 1`) aborts any incomplete multi-byte write sequence.
+        self.coin_args_left = 0;
+
+        if !self.credit_mode {
+            self.reply = [in0, in1, 0x00];
+            self.prev_in1 = in1;
+            return;
+        }
+
+        let falling = self.prev_in1 & !in1;
+        self.prev_in1 = in1;
+
+        let free_play = self.coinage[0] == 0;
+
+        // Test switch overrides byte 0 with 0xBB
+        if (in1 & 0x80) == 0 {
+            self.reply = [0xBB, 0xFF, 0xFF];
+            return;
+        }
+
+        if !free_play {
+            // Coin 1 (IN1 bit 4)
+            if (falling & 0x10) != 0 {
+                self.coins[0] = self.coins[0].saturating_add(1);
+                let needed = self.coinage[0].max(1);
+                if self.coins[0] >= needed {
+                    self.coins[0] -= needed;
+                    let add = self.coinage[1].max(1);
+                    self.credits = self.credits.saturating_add(add).min(99);
+                }
+            }
+            // Coin 2 (IN1 bit 5)
+            if (falling & 0x20) != 0 {
+                self.coins[1] = self.coins[1].saturating_add(1);
+                let needed = self.coinage[2].max(1);
+                if self.coins[1] >= needed {
+                    self.coins[1] -= needed;
+                    let add = self.coinage[3].max(1);
+                    self.credits = self.credits.saturating_add(add).min(99);
+                }
+            }
+            // Service credit (IN1 bit 6)
+            if (falling & 0x40) != 0 {
+                self.credits = self.credits.saturating_add(1).min(99);
+            }
+        } else {
+            self.credits = 99;
+        }
+
+        // Start 1 (IN1 bit 2) / Start 2 (IN1 bit 3) decrement credits
+        if (falling & 0x04) != 0 && self.credits >= 1 {
+            self.credits -= 1;
+        } else if (falling & 0x08) != 0 && self.credits >= 2 {
+            self.credits -= 2;
+        }
+
+        let bcd_credits = if free_play && (falling & 0x0C) == 0 {
+            0xA0
+        } else {
+            ((self.credits / 10) << 4) | (self.credits % 10)
+        };
+
+        let p1_dir = if self.remap_joy { Self::remap_joystick(in0 & 0x0F) } else { in0 & 0x0F };
+        let p2_dir = if self.remap_joy { Self::remap_joystick(in0 >> 4) } else { in0 >> 4 };
+
+        // Bits 4 (held) and 5 (press edge) are active-LOW for fire buttons
+        let p1_fire_held = if (in1 & 0x01) == 0 { 0 } else { 0x10 };
+        let p1_fire_edge = if (falling & 0x01) != 0 { 0 } else { 0x20 };
+        let p2_fire_held = if (in1 & 0x02) == 0 { 0 } else { 0x10 };
+        let p2_fire_edge = if (falling & 0x02) != 0 { 0 } else { 0x20 };
+
+        let b1 = 0xC0 | p1_fire_edge | p1_fire_held | (p1_dir & 0x0F);
+        let b2 = 0xC0 | p2_fire_edge | p2_fire_held | (p2_dir & 0x0F);
+        self.reply = [bcd_credits, b1, b2];
+    }
+
+    /// Reads the next byte in the current 3-byte transfer.
+    #[must_use]
+    pub fn read_next(&mut self) -> u8 {
+        let idx = usize::from(self.read_idx.min(2));
+        let val = self.reply[idx];
+        self.read_idx = (self.read_idx + 1).min(2);
+        val
+    }
+}
+
+impl Stateful for Namco51xxHle {
+    fn state(&mut self, io: &mut StateIo) {
+        self.credit_mode.state(io);
+        self.remap_joy.state(io);
+        self.in_reset.state(io);
+        self.reset_warmup_cycles.state(io);
+        self.coin_args_left.state(io);
+        self.coin_buf.state(io);
+        self.coinage.state(io);
+        self.credits.state(io);
+        self.coins.state(io);
+        self.prev_in1.state(io);
+        self.read_idx.state(io);
+        self.reply.state(io);
+    }
+}
+
 /// High-level emulation of the Namco 50xx score, bonus-life, and protection MCU.
 ///
 /// Implements the documented command protocol from audited BSD-3-Clause MAME
@@ -819,4 +1064,87 @@ pub fn decode_sprite_bosco(rom: &[u8]) -> Vec<[u8; 256]> {
         }
     }
     sprites
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn namco51_xevious_boot_sequence_sets_credit_mode_coinage_and_centered_joy() {
+        let mut n51 = Namco51xxHle::new();
+        n51.reset();
+        n51.release_reset();
+
+        // Xevious writes 8 bytes at 2048 cycles/byte right after releasing /RESET:
+        // [01, 01, 01, CoinA0=2, CoinA1=1, CoinB0=1, CoinB1=6, 02]
+        let seq = [0x01u8, 0x01, 0x01, 0x02, 0x01, 0x01, 0x06, 0x02];
+        for b in seq {
+            n51.tick(2048);
+            n51.write(b);
+        }
+
+        // Neutral inputs -> credit mode active (0 credits), P1/P2 joystick centered (0x08).
+        n51.begin_read(0xFF, 0xFF);
+        assert_eq!(n51.read_next(), 0x00);
+        assert_eq!(n51.read_next(), 0xF8);
+        assert_eq!(n51.read_next(), 0xF8);
+
+        // Coin A is 2C/1C: first coin gives 0 credits, second coin gives 1 credit.
+        n51.begin_read(0xFF, 0xEF);
+        assert_eq!(n51.read_next(), 0x00);
+        n51.begin_read(0xFF, 0xFF);
+        n51.begin_read(0xFF, 0xEF);
+        assert_eq!(n51.read_next(), 0x01);
+
+        // Coin B is 1C/6C: one coin adds 6 credits (total 7).
+        n51.begin_read(0xFF, 0xDF);
+        assert_eq!(n51.read_next(), 0x07);
+
+        // Start 1 decrements 1 credit (total 6).
+        n51.begin_read(0xFF, 0xFB);
+        assert_eq!(n51.read_next(), 0x06);
+
+        // Verify all 8 directions remap cleanly to 0..=7 and neutral to 8.
+        let cases = [
+            (0xFE, 0xF0), // Up -> 0
+            (0xFC, 0xF1), // Up-Right -> 1
+            (0xFD, 0xF2), // Right -> 2
+            (0xF9, 0xF3), // Down-Right -> 3
+            (0xFB, 0xF4), // Down -> 4
+            (0xF3, 0xF5), // Down-Left -> 5
+            (0xF7, 0xF6), // Left -> 6
+            (0xF6, 0xF7), // Up-Left -> 7
+            (0xFF, 0xF8), // Centered -> 8
+        ];
+        for (in0, expected_b1) in cases {
+            n51.begin_read(in0, 0xFF);
+            let _ = n51.read_next();
+            assert_eq!(n51.read_next(), expected_b1, "in0={in0:02X}");
+        }
+    }
+
+    #[test]
+    fn namco51_digdug_sequence_and_read_abort() {
+        let mut n51 = Namco51xxHle::new();
+        n51.reset();
+        n51.release_reset();
+        // Dig Dug waits ~60,000 cycles after reset before sending commands.
+        n51.tick(60_000);
+        for b in [0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x04, 0x02, 0x02] {
+            n51.write(b);
+        }
+        n51.begin_read(0xFF, 0xFF);
+        assert_eq!(n51.read_next(), 0x00);
+        assert_eq!(n51.read_next(), 0xF8);
+
+        // An incomplete 0x01 write followed by a read must not corrupt coinage or swallow 0x02.
+        n51.write(0x05); // switch mode
+        n51.write(0x01); // start coinage
+        n51.write(0x00); // partial arg 0 (would be free play if committed prematurely!)
+        n51.begin_read(0xFF, 0xFF); // read aborts incomplete 0x01
+        n51.write(0x02); // re-enter credit mode
+        n51.begin_read(0xFF, 0xFF);
+        assert_eq!(n51.read_next(), 0x00); // still 1C/1C, NOT free play 0xA0!
+    }
 }

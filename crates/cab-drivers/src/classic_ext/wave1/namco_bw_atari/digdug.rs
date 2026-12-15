@@ -23,11 +23,10 @@ use forge_z80::{Bus, Cpu};
 
 use super::namco_common::{
     NAMCO_AUDIO_SAMPLES_PER_FRAME, NAMCO_CYCLES_PER_LINE, NAMCO_TOTAL_LINES, NAMCO_VBLANK_LINE,
-    NAMCO_WSG_SAMPLES_PER_FRAME, NAMCO_WSG_TICKS_PER_LINE, Namco06xx, Namco53xxHle,
+    NAMCO_WSG_SAMPLES_PER_FRAME, NAMCO_WSG_TICKS_PER_LINE, Namco06xx, Namco51xxHle, Namco53xxHle,
     decode_char_2bpp, decode_sprite_galaga,
 };
 use crate::classic::centiped::Er2055;
-use crate::golden::galaga::Namco51xxHle;
 use crate::golden::namco_wsg::decode_namco_32_color_prom;
 use crate::golden::pacman::pacman_scan_rows;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
@@ -179,6 +178,7 @@ impl Bus for DigDugCpuBus<'_> {
                             self.shared.n51.reset();
                             self.shared.n53.reset();
                         } else if !prev {
+                            self.shared.n51.release_reset();
                             self.shared.sub_reset_edge = true;
                         }
                     }
@@ -635,6 +635,7 @@ impl ArcadeDriver for DigDugDriver {
                 self.sub2_cpu.reset();
             }
 
+            self.shared.n51.tick(slice_cycles as u32);
             if self.shared.n06.tick(slice_cycles as u32) {
                 self.main_cpu.nmi();
             }

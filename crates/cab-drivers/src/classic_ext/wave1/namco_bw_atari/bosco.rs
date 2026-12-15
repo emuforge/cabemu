@@ -20,10 +20,10 @@ use forge_z80::{Bus, Cpu};
 
 use super::namco_common::{
     NAMCO_AUDIO_SAMPLES_PER_FRAME, NAMCO_CYCLES_PER_LINE, NAMCO_TOTAL_LINES, NAMCO_VBLANK_LINE,
-    NAMCO_WSG_SAMPLES_PER_FRAME, NAMCO_WSG_TICKS_PER_LINE, Namco06xx, Namco50xxHle, Namco52xxHle,
-    Starfield05xx, decode_char_2bpp, decode_sprite_bosco, decode_sprite_galaga,
+    NAMCO_WSG_SAMPLES_PER_FRAME, NAMCO_WSG_TICKS_PER_LINE, Namco06xx, Namco50xxHle, Namco51xxHle,
+    Namco52xxHle, Starfield05xx, decode_char_2bpp, decode_sprite_bosco, decode_sprite_galaga,
 };
-use crate::golden::galaga::{Namco51xxHle, Namco54xxHle};
+use crate::golden::galaga::Namco54xxHle;
 use crate::golden::namco_wsg::decode_namco_32_color_prom;
 use crate::golden::pacman::pacman_scan_rows;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
@@ -191,6 +191,7 @@ impl Bus for BoscoCpuBus<'_> {
                             self.shared.n51.reset();
                             self.shared.n54.reset();
                         } else if !prev {
+                            self.shared.n51.release_reset();
                             self.shared.sub_reset_edge = true;
                         }
                     }
@@ -570,8 +571,9 @@ impl BoscoDriver {
                 let code = usize::from(self.shared.videoram[tile_idx]) % self.tiles.len();
                 let attr = self.shared.videoram[tile_idx + 0x800];
                 let color = usize::from(attr & 0x3F);
-                let fx = ((attr & 0x40) != 0) ^ true;
-                let fy = (attr & 0x80) != 0;
+                // MAME `TILE_FLIPYX(attr >> 6) ^ TILE_FLIPX`: bit 6 = FLIPY, bit 7 = FLIPX.
+                let fy = (attr & 0x40) != 0;
+                let fx = ((attr & 0x80) != 0) ^ true;
                 let src_y = if fy { 7 - py_raw } else { py_raw };
                 let src_x = if fx { 7 - px_raw } else { px_raw };
                 let pen = usize::from(self.tiles[code][src_y * 8 + src_x]);
@@ -598,8 +600,9 @@ impl BoscoDriver {
                 let code = usize::from(self.shared.videoram[tile_idx]) % self.tiles.len();
                 let attr = self.shared.videoram[tile_idx + 0x800];
                 let color = usize::from(attr & 0x3F);
-                let fx = ((attr & 0x40) != 0) ^ true;
-                let fy = (attr & 0x80) != 0;
+                // MAME `TILE_FLIPYX(attr >> 6) ^ TILE_FLIPX`: bit 6 = FLIPY, bit 7 = FLIPX.
+                let fy = (attr & 0x40) != 0;
+                let fx = ((attr & 0x80) != 0) ^ true;
                 let src_y = if fy { 7 - py_raw } else { py_raw };
                 let src_x = if fx { 7 - px_raw } else { px_raw };
                 let pen = usize::from(self.tiles[code][src_y * 8 + src_x]);
@@ -720,6 +723,7 @@ impl ArcadeDriver for BoscoDriver {
                 self.sub2_cpu.reset();
             }
 
+            self.shared.n51.tick(slice_cycles as u32);
             if self.shared.n06_0.tick(slice_cycles as u32) {
                 self.main_cpu.nmi();
             }
@@ -976,6 +980,7 @@ impl Bus for GalagaExtCpuBus<'_> {
                             self.shared.n51.reset();
                             self.shared.n54.reset();
                         } else if !prev {
+                            self.shared.n51.release_reset();
                             self.shared.sub_reset_edge = true;
                         }
                     }
@@ -1348,6 +1353,7 @@ impl ArcadeDriver for GalagaExtDriver {
                 self.sub_cpu.reset();
                 self.sub2_cpu.reset();
             }
+            self.shared.n51.tick(slice_cycles as u32);
             if self.shared.n06.tick(slice_cycles as u32) {
                 self.main_cpu.nmi();
             }
