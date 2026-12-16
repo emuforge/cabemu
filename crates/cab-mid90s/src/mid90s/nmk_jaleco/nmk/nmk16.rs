@@ -3807,11 +3807,12 @@ impl ArcadeDriver for Nmk16Driver {
                     while m68k.cycles() < target {
                         let pc = m68k.pc;
                         let mut bus = Nmk16M68kBus { drv: self, pc_hint: pc };
-                        m68k.step(&mut bus);
+                        let next = m68k.cycles() + 1;
+                        crate::trace::run_m68k(&mut m68k, &mut bus, next, |_| true);
                     }
                 } else {
                     let mut bus = Nmk16M68kBus { drv: self, pc_hint: 0 };
-                    m68k.run(&mut bus, target);
+                    crate::trace::run_m68k(&mut m68k, &mut bus, target, |_| true);
                 }
                 self.m68k = m68k;
             }
