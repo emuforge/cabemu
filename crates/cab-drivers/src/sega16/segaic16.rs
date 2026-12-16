@@ -182,7 +182,8 @@ impl Stateful for SegaPalette {
 // ---------------------------------------------------------------------------
 
 /// Decodes a Sega 3bpp planar tile ROM (`tiles` / `gfx1`, 3 equal bitplanes) into
-/// chunky 8x8 tile data (64 bytes per tile, pixel values `0..=7`).
+/// chunky 8x8 tile data (64 bytes per tile, pixel values `0..=7`); the last third of the ROM
+/// is each pixel's top bit, as on the 16-bit boards.
 #[must_use]
 pub fn decode_tiles_3bpp(rom: &[u8]) -> Vec<u8> {
     let plane_size = rom.len() / 3;
@@ -203,7 +204,7 @@ pub fn decode_tiles_3bpp(rom: &[u8]) -> Vec<u8> {
             for col in 0..8 {
                 let shift = 7 - col;
                 let pix =
-                    (((b0 >> shift) & 1) << 2) | (((b1 >> shift) & 1) << 1) | ((b2 >> shift) & 1);
+                    (((b2 >> shift) & 1) << 2) | (((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1);
                 out[row_out + col] = pix;
             }
         }
