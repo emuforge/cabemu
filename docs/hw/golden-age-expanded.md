@@ -100,6 +100,10 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   Swimmer's boards, whose sound Z80 at 2 MHz takes an NMI every 8,192 cycles). Separate M1 opcode fetch decryption (`Bus::fetch` vs
   `Bus::read`) supports `cclimber` decryption PROMs alongside `ckongb`, `dking`,
   and `rpatrol` XOR schemes.
+- **Yamato**: Sega's 315-5018 encrypted Z80 at 3 MHz (opcodes and data decoded apart), 4 KiB
+  of RAM at `$6000`, a background of 128 colours from the gradient ROM (bank from latch bits
+  3, 5 and 6), a 12-bit character palette, and a 1.5 MHz sound Z80 that polls two latches
+  and drives two AY-3-8910s.
 - **Video & Audio**: 256x224 (`Rotate90`) 32x32 column-scrolled 2bpp playfield
   (`$9800-$981F`), 128x128 big sprite (`$8800-$88FF`), and 8 hardware 16x16
   sprites (`$9880-$989F`). Audio combines an AY-3-8910 (`forge-ym2149`,
