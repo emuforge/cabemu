@@ -7,6 +7,7 @@
 pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
 
 pub mod frame;
+pub mod ports;
 pub mod registry;
 pub mod resnet;
 pub mod test_board;
