@@ -5111,12 +5111,14 @@ impl ArcadeDriver for SegaXBoard {
         let sub_frame_cyc: u64 = 209_600;
         let z80_frame_cyc: u64 = 4_000_000 * 104_800 / 6_250_000;
 
-        let main_start = self.maincpu.cycles();
-        let sub_start = self.subcpu.cycles();
-        let z80_start = self.soundcpu.cycles();
+        let (main_start, main_end) = crate::frame::bounds(self.maincpu.cycles(), main_frame_cyc);
+        let (sub_start, sub_end) = crate::frame::bounds(self.subcpu.cycles(), sub_frame_cyc);
+        let (z80_start, z80_end) = crate::frame::bounds(self.soundcpu.cycles(), z80_frame_cyc);
         let has_fd = self.state.main_fd1094.is_some();
 
-        for line in 0..SCANLINES_PER_FRAME {
+        // A frame starts at VBLANK, line 224 (`crate::frame`).
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (224 + i) % SCANLINES_PER_FRAME;
             // 315-5250 exck rises on every odd scanline (V0 rising edge).
             if (line & 1) == 1 {
                 let prev_irq = self.state.cmp_main.irq_pending;
@@ -5133,15 +5135,16 @@ impl ArcadeDriver for SegaXBoard {
             } else if line == 224 {
                 self.state.vblank_irq_state = false;
                 self.state.sub_irq4 = false;
-            } else if line == 261 {
-                self.state.tilemap.latch_16b_values();
             }
 
-            let step_idx = u64::from(line + 1);
+            let last = i + 1 == SCANLINES_PER_FRAME;
+            let part = |n: u64| n * u64::from(i + 1) / u64::from(SCANLINES_PER_FRAME);
             let main_tgt =
-                main_start + (main_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
-            let sub_tgt = sub_start + (sub_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
-            let z80_tgt = z80_start + (z80_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
+                if last { main_end } else { crate::frame::at(main_start, part(main_frame_cyc)) };
+            let sub_tgt =
+                if last { sub_end } else { crate::frame::at(sub_start, part(sub_frame_cyc)) };
+            let z80_tgt =
+                if last { z80_end } else { crate::frame::at(z80_start, part(z80_frame_cyc)) };
 
             {
                 let mut mbus = XBoardMainBus(&mut self.state);
@@ -5191,6 +5194,7 @@ impl ArcadeDriver for SegaXBoard {
             }
         }
 
+        self.state.tilemap.latch_16b_values();
         if render_video {
             self.render_video();
         }
