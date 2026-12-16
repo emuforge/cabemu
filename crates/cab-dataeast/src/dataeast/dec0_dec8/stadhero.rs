@@ -50,7 +50,6 @@ const YM3812_HZ: u64 = 3_000_000; // 24 MHz / 8
 const OKI_HZ: u64 = 1_056_000;
 
 const SCANLINES_PER_FRAME: u32 = 262;
-const VBLANK_START_LINE: u32 = 254; // ~529 us vblank at 58 Hz
 
 const STADHERO_SCREEN: ScreenSpec = ScreenSpec {
     width: SCREEN_W,
@@ -878,21 +877,23 @@ impl ArcadeDriver for StadheroBoard {
         let m68k_hz = (M68K_HZ * speed_pct) / 100;
         let denom = u64::from(SCANLINES_PER_FRAME) * REFRESH_HZ_INT;
         self.state.cycles_per_line = (m68k_hz / denom).max(1);
+        // 58 Hz frames start at VBLANK, which lasts 529 us (`stadhero.cpp`), with
+        // `irq5_line_assert`; none at power on. The 68000 runs on the frame grid.
+        let (m68k_start, m68k_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), m68k_hz, REFRESH_HZ_INT, 1);
+        let m68k_span = m68k_end as i64 - m68k_start;
+        let lines = i64::from(SCANLINES_PER_FRAME);
+        let vblank_lines = lines * 529 * 58 / 1_000_000;
+        if m68k_start >= 0 {
+            self.state.irq5 = true;
+        }
 
         for line in 0..SCANLINES_PER_FRAME {
-            if line == 0 {
-                self.state.in_vblank = false;
-            } else if line == VBLANK_START_LINE {
-                self.state.in_vblank = true;
-                self.state.irq5 = true;
-            }
+            self.state.in_vblank = i64::from(line) < vblank_lines;
 
             // Advance M68000 for one scanline.
             self.state.line_start_cycle = self.main_cpu.cycles();
-            let m68k_num = m68k_hz + self.m68k_rem;
-            let m68k_step = m68k_num / denom;
-            self.m68k_rem = m68k_num % denom;
-            let m68k_target = self.main_cpu.cycles().wrapping_add(m68k_step);
+            let m68k_target = (m68k_start + m68k_span * (i64::from(line) + 1) / lines) as u64;
             {
                 let mut bus = StadheroM68kBus(&mut self.state);
                 self.main_cpu.run(&mut bus, m68k_target);

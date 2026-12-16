@@ -683,22 +683,21 @@ impl ArcadeDriver for CompgolfDriver {
         let denom = REFRESH_HZ_MILLI * u64::from(TOTAL_SCANLINES);
         let cpu_hz = CPU_HZ * u64::from(self.hw.cpu_speed_percent.clamp(25, 400)) / 100;
 
+        // 60 Hz frames start at VBLANK, which drives `/NMI` for 2500 us (`compgolf.cpp`); at power on
+        // the line is not yet driven. The 6809 runs on the frame grid.
+        let (start, end) = crate::frame::bounds_rate(self.cpu.cycles(), cpu_hz, 60, 1);
+        let lines = i64::from(TOTAL_SCANLINES);
+        let vblank_lines = lines * 2500 * 60 / 1_000_000;
         for line in 0..TOTAL_SCANLINES {
-            let in_vblank = line < VISIBLE_Y_MIN as u32 || line >= VISIBLE_Y_MAX as u32;
-            self.hw.vblank = in_vblank;
-            self.cpu.set_nmi(in_vblank);
+            let l = i64::from(line);
+            self.hw.vblank = l < vblank_lines;
+            self.cpu.set_nmi(start >= 0 && l < vblank_lines);
 
-            let cnum = cpu_hz * 1_000 + self.cpu_cyc_rem;
-            let mut budget = (cnum / denom) as i32;
-            self.cpu_cyc_rem = cnum % denom;
-
-            while budget > 0 {
+            let target = (start + (end as i64 - start) * (l + 1) / lines) as u64;
+            while self.cpu.cycles() < target {
                 self.cpu.set_irq(self.hw.ym.irq());
-                let cyc = {
-                    let mut bus = CompgolfBus(&mut self.hw);
-                    self.cpu.step(&mut bus) as i32
-                };
-                budget -= cyc;
+                let mut bus = CompgolfBus(&mut self.hw);
+                self.cpu.step(&mut bus);
             }
 
             let y_cps = u64::from(self.hw.ym.clocks_per_sample().max(1));
