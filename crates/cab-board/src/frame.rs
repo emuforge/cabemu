@@ -17,7 +17,6 @@ pub fn bounds(cycles: u64, frame: u64) -> (i64, u64) {
 /// whole number of cycles: frame `k` ends at cycle `ceil(k * clock * den / num) - 1`. MAME runs a CPU
 /// to the first instruction boundary at or past the deadline's whole cycles (`floor(t)`), which
 /// falls one cycle earlier when `t` is whole (its attotimes fall just below).
-
 #[must_use]
 pub fn bounds_rate(cycles: u64, clock: u64, num: u64, den: u64) -> (i64, u64) {
     let edge = |k: u64| {
