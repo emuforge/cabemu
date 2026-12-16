@@ -979,7 +979,8 @@ impl Sys1State {
 
         for x in 0..INTERNAL_W {
             let fg_x = (x >> 1) & 0xFF;
-            let bgx = ((x as i32 - bgxscroll).div_euclid(2)) & 0x1FF;
+            // Division truncates toward zero, as MAME system1_v.cpp computes it.
+            let bgx = ((x as i32 - bgxscroll) / 2) & 0x1FF;
             let bg_page = bg_pages[bg_row_quad + ((bgx >> 8) as usize)];
             let fgpix = self.sample_tilemap_page(fg_page, fg_x, fg_py);
             let bgpix = self.sample_tilemap_page(bg_page, (bgx & 0xFF) as usize, bg_py);
