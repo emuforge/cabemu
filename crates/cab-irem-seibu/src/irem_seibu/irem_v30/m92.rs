@@ -1428,14 +1428,16 @@ impl ArcadeDriver for M92Driver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if self.sound_cpu.is_some() {
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 170);
+                // MAME mixes both YM2151 outputs into one speaker at 0.4 each and both GA20
+                // outputs at 1.0 each (`m92.cpp`): 0.8 and 2.0 on each channel here.
+                self.mixer.mix_resampled_stereo(&self.ym_buf, 205);
                 self.ga20_buf.resize(out_frames, 0);
                 self.state.ga20.step_samples(
                     &self.state.ga20_rom,
                     DEFAULT_SAMPLE_RATE,
                     &mut self.ga20_buf,
                 );
-                self.mixer.mix_mono(&self.ga20_buf, 220);
+                self.mixer.mix_mono(&self.ga20_buf, 512);
             } else if let Some(ref mut oki) = self.state.oki {
                 let base = self.state.oki_bank * 0x40000;
                 let end = (base + 0x40000).min(self.state.oki_rom.len());
