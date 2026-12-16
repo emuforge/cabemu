@@ -20,7 +20,7 @@ use forge_ym2151::Ym2151;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::irem_seibu::irem_v30::common::{
-    M72Audio, RstNegBuffer, SoundLatch8, decode_8x8_planar4, decode_16x16_planar4_split,
+    M72Audio, RstNegBuffer, SoundLatch8, decode_8x8_planar4, decode_16x16_planar4_split, run_v30,
     xbgr555_to_rgba,
 };
 use crate::irem_seibu::irem_v30::irem_cpu::{
@@ -1253,7 +1253,7 @@ impl ArcadeDriver for M90Driver {
             let m_cyc = m_target.saturating_sub(self.main_cpu.cycles()) as u32;
             if m_cyc > 0 {
                 let mut bus = M90MainBus(&mut self.state);
-                self.main_cpu.run(&mut bus, m_cyc);
+                run_v30(&mut self.main_cpu, &mut bus, m_cyc);
             }
 
             let target = (sound_start + sound_span * next / slices as i64).max(0) as u64;
