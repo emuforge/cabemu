@@ -1,0 +1,31 @@
+# Each game's ports IN0, IN1, DSW1 and DSW2 as MAME 0.289 reads them with nothing pressed (its DIP switch
+# defaults); - where it has no such port. `cabemu-dev reference ports --tags IN0,IN1,DSW1,DSW2`.
+acrobatm	ff	ffff	fe	f7
+airattck	ff	ffff	ffff	-
+arcadian	ff	ffff	f5	ff
+bioship	ff	ffff	ff	ff
+bjtwin	ff	ffff	ff	ff
+blkheart	ff	ffff	ff	ff
+bubl2000	ffff	ffff	ffff	-
+dolmen	ffff	ffff	ffff	-
+grdnstrm	ffff	ffff	ffff	-
+gunnail	ff	ffff	fd	ff
+hachamf	ff	ffff	fd	ff
+macross	ff	ffff	f7	ff
+macross2	ff	ffff	f7	ff
+mangchi	ffff	ffff	ffff	-
+mustang	ff	ffff	ffff	-
+nouryoku	ff	ffff	ff	ff
+popspops	ffff	ffff	fffb	-
+powerins	-	-	ff	fb
+sabotenb	ff	ffff	ff	ff
+spec2k	ffff	ffff	ffff	-
+ssmissin	ff	ffff	ffff	-
+stagger1	ffff	ffff	ffff	-
+strahl	ff	ffff	7f	ff
+tdragon	ff	ffff	ff	ff
+tdragon2	ff	ffff	f7	ff
+tharrier	8000	ffff	ffff	-
+tomagic	ffff	ffff	ffff	ffff
+twinactn	ffff	7f7f	ffff	-
+vandyke	ff	ffff	ff	ff
