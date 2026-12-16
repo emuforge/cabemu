@@ -161,6 +161,8 @@ pub(crate) struct VideoRenderParams<'a> {
     pub frogger_adjust: bool,
     /// Nihon SFX coordinate adjustment.
     pub sfx_adjust: bool,
+    /// Three bit planes, eight pens a colour (New Sinbad 7).
+    pub pens8: bool,
 }
 
 #[inline]
@@ -429,7 +431,7 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
 
             let pen = p.tiles[usize::from(code) % tile_count][(tile_y & 7) * 8 + (tile_x & 7)];
             if pen != 0 {
-                let pal_idx = (usize::from(color) * 4 + usize::from(pen)) & 0x3F;
+                let pal_idx = pen_index(p, color, pen);
                 let off = (sy * 256 + sx) * 4;
                 pixels[off..off + 4].copy_from_slice(&p.palette[pal_idx]);
             }
@@ -656,11 +658,21 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                 let src_x = if flipx { 15 - px } else { px };
                 let pen = spr[src_y * 16 + src_x];
                 if pen != 0 {
-                    let pal_idx = (usize::from(color) * 4 + usize::from(pen)) & 0x3F;
+                    let pal_idx = pen_index(p, color, pen);
                     let off = (out_y * 256 + out_x) * 4;
                     pixels[off..off + 4].copy_from_slice(&p.palette[pal_idx]);
                 }
             }
         }
+    }
+}
+
+/// The palette entry of `pen` in `color`: four pens a colour, or eight on three-plane boards,
+/// whose 32 entries make four colours (`scramble.cpp` gfx_newsin7).
+fn pen_index(p: &VideoRenderParams<'_>, color: u8, pen: u8) -> usize {
+    if p.pens8 {
+        (usize::from(color & 3) * 8 + usize::from(pen)) & 0x1F
+    } else {
+        (usize::from(color) * 4 + usize::from(pen)) & 0x3F
     }
 }

@@ -484,6 +484,8 @@ struct MainState {
     zigzag_swap: bool,
     gfxbank: [u8; 5],
     irq_enable: bool,
+    /// New Sinbad 7's IRQ, held from VBLANK until acknowledged.
+    irq0_pending: bool,
     flip_x: bool,
     flip_y: bool,
     stars_enabled: bool,
@@ -1892,7 +1894,12 @@ impl Z80Bus for MainState {
     }
 
     fn int(&mut self, _at: u64) -> bool {
-        false
+        self.irq0_pending
+    }
+
+    fn acknowledge(&mut self, _at: u64) -> u8 {
+        self.irq0_pending = false;
+        0xFF
     }
 }
 
@@ -1935,6 +1942,8 @@ impl S2650Bus for MainState {
 /// Unified driver for extended Galaxian, Scramble, and Super Cobra boards.
 pub struct GalaxianExtDriver {
     desc: &'static RomSetDesc,
+    /// Three bit planes, eight pens a colour (New Sinbad 7).
+    pens8: bool,
     z80: Z80Cpu,
     s2650: S2650Cpu,
     main: MainState,
@@ -2049,7 +2058,9 @@ impl GalaxianExtDriver {
             _ => {}
         }
 
-        let (tiles, sprites) = decode_galaxian_gfx(&gfx1);
+        let pens8 = meta.machine == "newsin7";
+        let (tiles, sprites) =
+            if pens8 { decrypt::decode_newsin7_gfx(&gfx1) } else { decode_galaxian_gfx(&gfx1) };
         let palette = decode_extended_palette(&proms);
 
         let sound_board = match profile.sound_mode {
@@ -2059,6 +2070,7 @@ impl GalaxianExtDriver {
 
         let mut drv = Self {
             desc: rom_set.desc,
+            pens8,
             z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
             main: MainState {
@@ -2083,6 +2095,7 @@ impl GalaxianExtDriver {
                 zigzag_swap: false,
                 gfxbank: [0; 5],
                 irq_enable: false,
+                irq0_pending: false,
                 flip_x: false,
                 flip_y: false,
                 stars_enabled: false,
@@ -2471,6 +2484,7 @@ impl GalaxianExtDriver {
             harem_tbank: self.main.harem_tbank,
             frogger_adjust: self.main.profile.frogger_adjust,
             sfx_adjust: self.main.profile.sfx_adjust,
+            pens8: self.pens8,
         };
         render_extended_galaxian_frame(&mut self.fb, &params);
     }
@@ -2592,7 +2606,11 @@ impl ArcadeDriver for GalaxianExtDriver {
             self.main.s2650_vblank = false;
         } else {
             let (start, end) = crate::frame::bounds(self.z80.cycles(), GALAXIAN_CYCLES_PER_FRAME);
-            if start >= 0 && self.main.irq_enable {
+            // New Sinbad 7 takes an IRQ every VBLANK instead of the NMI (`scramble.cpp` newsin7:
+            // irq0_line_hold, its NMI enable unmapped).
+            if start >= 0 && self.main.profile.mem_map == MemMapKind::Newsin7 {
+                self.main.irq0_pending = true;
+            } else if start >= 0 && self.main.irq_enable {
                 self.z80.nmi();
             }
 
@@ -2731,6 +2749,7 @@ impl Stateful for GalaxianExtDriver {
         self.main.zigzag_swap.state(io);
         self.main.gfxbank.state(io);
         self.main.irq_enable.state(io);
+        self.main.irq0_pending.state(io);
         self.main.flip_x.state(io);
         self.main.flip_y.state(io);
         self.main.stars_enabled.state(io);
