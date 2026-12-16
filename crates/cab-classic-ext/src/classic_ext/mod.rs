@@ -12,6 +12,7 @@ pub mod phoenix_cclimber;
 pub mod phoenix_cclimber_roms;
 pub mod sega_classic;
 pub mod sega_classic_roms;
+mod vicdual_io;
 pub mod wave1;
 
 use std::sync::OnceLock;

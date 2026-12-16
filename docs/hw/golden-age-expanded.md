@@ -108,8 +108,14 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 
 - **Hardware**: Zilog Z80 at 1.933 MHz (`15.46848 MHz / 8`), 1 KiB tile VRAM,
   2 KiB dynamic 1bpp character RAM (`$8800-$8FFF`), color PROM per 32-char block
-  with palette banking, 500 Hz timer input, and coin-triggered CPU reset with
-  70 ms coin-status latch (`OUT $08` clears).
+  with palette banking. Frames of 32,226 cycles (123 a line, 262 lines) start with
+  VBlank. Each machine of `vicdual.cpp` keeps its own ROM and RAM decoding and I/O
+  (logic-gate selects or decoded ports, the write bits for coin status, palette bank
+  and sound); input ports come from `vicdual_ports.tsv` (MAME 0.289's defaults and
+  input bits), with the signals each set wires in: 64V, VBlank and composite blank as
+  the beam stands when the Z80 reads, the 500 Hz timer, coin status and the lives
+  settings. A coin pulses the Z80's reset and holds the coin switch for 70 ms; a write
+  sets coin status and the switch opening clears it. Depthcharge's 8080 runs as a Z80.
 - **Audio**: `carnival` runs an Intel 8035 (`forge-mcs48`, 3.579545 MHz)
   driving an AY-3-8912 (`forge-ym2149`, 1.193182 MHz) or 3-channel Intel 8253
   PIT (`carnivalb`) plus discrete rifle, clang, duck, pipe, and bonus SFX.
