@@ -134,6 +134,8 @@ struct BoardProfile {
     checkmaj_mmio_sound: bool,
     dingo_prot: bool,
     dingoe_prot: bool,
+    /// The work RAM address bits the board decodes.
+    ram_mask: usize,
 }
 
 impl BoardProfile {
@@ -438,6 +440,21 @@ impl BoardProfile {
             checkmaj_mmio_sound: matches!(init, "init_checkmaj" | "init_dingo"),
             dingo_prot: init == "init_dingo",
             dingoe_prot: init == "init_dingoe",
+            // galaxian_map_base and mooncrst_map_base give 1 KiB mirrored once; the machines
+            // that map RAM over the mirror have 2 KiB (`galaxian.cpp`).
+            ram_mask: match mem_map {
+                MemMapKind::Galaxian
+                | MemMapKind::Pisces
+                | MemMapKind::Gmgalax
+                | MemMapKind::Victoryc
+                | MemMapKind::Mooncrst
+                | MemMapKind::Bongo
+                    if !matches!(m, "frogg" | "mandingarf" | "porter" | "skybase" | "kong") =>
+                {
+                    0x3FF
+                }
+                _ => 0x7FF,
+            },
         }
     }
 }
@@ -619,7 +636,7 @@ impl MainState {
                     }
                     self.read_rom_byte(a, is_opcode)
                 }
-                0x4000..=0x47FF => self.work_ram[a & 0x07FF],
+                0x4000..=0x47FF => self.work_ram[a & self.profile.ram_mask],
                 0x5000..=0x57FF => self.vram[a & 0x03FF],
                 0x5800..=0x5FFF => self.objram[a & 0x00FF],
                 0x6000..=0x67FF => self.read_in_port(0),
@@ -657,7 +674,7 @@ impl MainState {
                     }
                     self.read_rom_byte(a, is_opcode)
                 }
-                0x8000..=0x87FF => self.work_ram[a & 0x07FF],
+                0x8000..=0x87FF => self.work_ram[a & self.profile.ram_mask],
                 0x9000..=0x97FF => self.vram[a & 0x03FF],
                 0x9800..=0x9FFF => self.objram[a & 0x00FF],
                 0xA000..=0xA7FF => self.read_in_port(0),
@@ -1097,7 +1114,7 @@ impl MainState {
             | MemMapKind::Fourplay
             | MemMapKind::Videight
             | MemMapKind::Guttangt => match addr {
-                0x4000..=0x47FF => self.work_ram[a & 0x07FF] = value,
+                0x4000..=0x47FF => self.work_ram[a & self.profile.ram_mask] = value,
                 0x5000..=0x57FF => self.vram[a & 0x03FF] = value,
                 0x5800..=0x5FFF => self.objram[a & 0x00FF] = value,
                 0x6000..=0x67FF => match addr & 7 {
@@ -1186,7 +1203,7 @@ impl MainState {
                 0x4000..=0x47FF if self.profile.mem_map == MemMapKind::Scorpnmc => {
                     self.extra_ram[a - 0x4000] = value;
                 }
-                0x8000..=0x87FF => self.work_ram[a & 0x07FF] = value,
+                0x8000..=0x87FF => self.work_ram[a & self.profile.ram_mask] = value,
                 0x9000..=0x97FF => self.vram[a & 0x03FF] = value,
                 0x9800..=0x9FFF => self.objram[a & 0x00FF] = value,
                 0xA000..=0xA7FF => match addr & 7 {
@@ -2654,7 +2671,18 @@ impl ArcadeDriver for GalaxianExtDriver {
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        Some(&mut self.main.work_ram)
+        // As much of the buffer as the board's map reaches (`read_mem`).
+        let len = match self.main.profile.mem_map {
+            _ if self.main.profile.ram_mask == 0x3FF => 0x400,
+            MemMapKind::Bmxstunts | MemMapKind::Mshuttle | MemMapKind::Ozon1 => 0x400,
+            MemMapKind::Ckongg
+            | MemMapKind::Ckongmc
+            | MemMapKind::Bagmanmc
+            | MemMapKind::Ckongs => 0xC00,
+            MemMapKind::Namenayo => 0x1000,
+            _ => 0x800,
+        };
+        Some(&mut self.main.work_ram[..len])
     }
 }
 
