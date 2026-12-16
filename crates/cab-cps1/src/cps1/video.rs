@@ -19,6 +19,8 @@ pub const SCREEN_HEIGHT: u32 = 224;
 const VIS_X0: i32 = 64;
 /// Vertical visible window top offset in the 262-line frame.
 const VIS_Y0: i32 = 16;
+/// `prio_buf` mark of a pixel an opaque sprite pixel has claimed.
+const SPRITE_DRAWN: u8 = 31;
 
 /// CPS-A register word indices (`0x800100..=0x80013F`, 32 words).
 pub mod cps_a {
@@ -700,7 +702,7 @@ impl Cps1Video {
         (OBJ_WORDS as i32) - 4
     }
 
-    fn render_sprites(&self, rgba: &mut [u8], gfx_chunky: &[u8], cfg: &GameConfig) {
+    fn render_sprites(&mut self, rgba: &mut [u8], gfx_chunky: &[u8], cfg: &GameConfig) {
         let last = self.find_last_sprite_offset(cfg);
         if last < 0 {
             return;
@@ -759,7 +761,7 @@ impl Cps1Video {
 
     #[allow(clippy::too_many_arguments)]
     fn draw_sprite_16x16(
-        &self,
+        &mut self,
         rgba: &mut [u8],
         gfx_chunky: &[u8],
         code: u32,
@@ -800,12 +802,15 @@ impl Cps1Video {
                     continue;
                 }
                 let p_idx = dst_row + (vx0 + tx as i32) as usize;
-                if self.prio_buf[p_idx] != 0 {
-                    continue;
+                // An opaque sprite pixel claims its place even where a high-priority layer pen
+                // hides it, so earlier list entries stay in front (MAME `cps1_render_sprites`
+                // with `prio_transpen`, whose mask implicitly includes the drawn mark).
+                if self.prio_buf[p_idx] == 0 {
+                    let color = self.palette[pal_base + usize::from(pen)];
+                    let off = p_idx * 4;
+                    rgba[off..off + 4].copy_from_slice(&color);
                 }
-                let color = self.palette[pal_base + usize::from(pen)];
-                let off = p_idx * 4;
-                rgba[off..off + 4].copy_from_slice(&color);
+                self.prio_buf[p_idx] = SPRITE_DRAWN;
             }
         }
     }
