@@ -101,6 +101,8 @@ struct F2Profile {
     pivot_ydisp: i32,
     scn0_xoff: i32,
     scn0_yoff: i32,
+    /// TC0100SCN flipped offsets: layers (x, y) and text (x, y) (`set_offsets_flip`, `_fliptx`).
+    scn0_flip: [i32; 4],
     scp_xoff: i32,
     scp_yoff: i32,
     scp_tx_xoff: i32,
@@ -138,6 +140,7 @@ impl F2Profile {
             pivot_ydisp: 0,
             scn0_xoff: 3,
             scn0_yoff: 0,
+            scn0_flip: [0; 4],
             scp_xoff: 0,
             scp_yoff: 0,
             scp_tx_xoff: 0,
@@ -166,6 +169,7 @@ impl F2Profile {
                 p.video_mode = F2VideoMode::Pri;
             }
             F2Machine::Thundfox => {
+                p.scn0_flip = [5, 0, 4, 1];
                 p.has_second_scn = true;
                 p.flip_hide_pixels = -3;
                 p.buf_mode = SpriteBufferMode::PartialDelayedThundfox;
@@ -254,6 +258,7 @@ impl F2Profile {
                 p.video_mode = F2VideoMode::Deadconx;
             }
             F2Machine::Koshien => {
+                p.scn0_flip = [2, 0, 0, 0];
                 p.pal_format = PaletteFormat::Rrrrggggbbbbrgbx;
                 p.hide_pixels = 1;
                 p.flip_hide_pixels = -1;
@@ -273,6 +278,7 @@ impl F2Profile {
                 p.video_mode = F2VideoMode::Pri;
             }
             F2Machine::Solfigtr => {
+                p.scn0_flip = [6, 0, 6, 0];
                 p.flip_hide_pixels = -3;
                 p.video_mode = F2VideoMode::Pri;
             }
@@ -2542,12 +2548,15 @@ impl TaitoF2Board {
         let mut scn0 = Tc0100Scn::new(scn0_gfx);
         scn0.x_offset = profile.scn0_xoff;
         scn0.y_offset = profile.scn0_yoff;
+        [scn0.flip_xoffs, scn0.flip_yoffs, scn0.flip_text_xoffs, scn0.flip_text_yoffs] =
+            profile.scn0_flip;
 
         let scn1 = if profile.has_second_scn {
             let raw1 = rom_set.region("tc0100scn_2").unwrap_or(&[]);
             let mut s = Tc0100Scn::new(decode_8x8_4bpp_packed_msb(raw1));
             s.x_offset = profile.scn0_xoff;
             s.y_offset = profile.scn0_yoff;
+            [s.flip_xoffs, s.flip_yoffs, s.flip_text_xoffs, s.flip_text_yoffs] = profile.scn0_flip;
             Some(s)
         } else {
             None

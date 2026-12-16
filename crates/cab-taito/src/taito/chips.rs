@@ -427,6 +427,10 @@ pub struct Tc0100Scn {
     pub flip_xoffs: i32,
     /// Extra flipped Y offset.
     pub flip_yoffs: i32,
+    /// Extra flipped X offset of the text layer.
+    pub flip_text_xoffs: i32,
+    /// Extra flipped Y offset of the text layer.
+    pub flip_text_yoffs: i32,
     /// Multi-screen X offset for subsidiary chips.
     pub multiscrn_xoffs: i32,
     /// Optional bank high-bit for BG tile codes (used by `mjnquest`).
@@ -448,6 +452,8 @@ impl Tc0100Scn {
             y_offset: 0,
             flip_xoffs: 0,
             flip_yoffs: 0,
+            flip_text_xoffs: 0,
+            flip_text_yoffs: 0,
             multiscrn_xoffs: 0,
             tile_bank_hi: 0,
         }
@@ -560,7 +566,7 @@ impl Tc0100Scn {
             for sy in 0..height {
                 let raw_y = vis_y + sy as i32;
                 let ty_px = if flip {
-                    (256 - 1 - raw_y + sy_reg + scrolldy) & h_mask
+                    (256 - 1 - raw_y + sy_reg + scrolldy + self.flip_text_yoffs) & h_mask
                 } else {
                     (raw_y + sy_reg - scrolldy) & h_mask
                 };
@@ -570,7 +576,8 @@ impl Tc0100Scn {
                 for sx in 0..width {
                     let raw_x = vis_x + sx as i32;
                     let tx_px = if flip {
-                        (width as i32 - 1 - raw_x + sx_reg + scrolldx) & w_mask
+                        (width as i32 - 1 - raw_x + sx_reg + xd + 16 + 7 + self.flip_text_xoffs)
+                            & w_mask
                     } else {
                         (raw_x + sx_reg - scrolldx) & w_mask
                     };
@@ -622,7 +629,7 @@ impl Tc0100Scn {
             let row_dx = (self.ram[rowscroll_base + row_idx] as i16) as i32;
             let eff_sx = base_sx - row_dx;
             let base_ty = if flip {
-                (256 - 1 - raw_y + base_sy + scrolldy) & h_mask
+                (256 - 1 - raw_y + base_sy + scrolldy + self.flip_yoffs) & h_mask
             } else {
                 (raw_y + base_sy - scrolldy) & h_mask
             };
@@ -631,7 +638,7 @@ impl Tc0100Scn {
             for sx in 0..width {
                 let raw_x = vis_x + sx as i32;
                 let tx_px = if flip {
-                    (width as i32 - 1 - raw_x + eff_sx + scrolldx) & w_mask
+                    (width as i32 - 1 - raw_x + eff_sx + xd + 16 + self.flip_xoffs) & w_mask
                 } else {
                     (raw_x + eff_sx - scrolldx) & w_mask
                 };
