@@ -24,12 +24,12 @@ end
 local dbg = manager.machine.debugger
 local function on() dbg:command("trace " .. file .. "," .. cpu[1] .. ",noloop,{" .. fmt .. "}") end
 if from == 0 then on() end
+-- The first frame_done comes at power on, so frame f ends at the (f + 2)th.
 local frame = 0
 emu.register_frame_done(function()
   frame = frame + 1
-  if frame == from then on() end
-  if frame == to + 1 then
-    dbg:command("trace off," .. cpu[1])
-    manager.machine:exit()
-  end
+  if from > 0 and frame == from + 1 then on() end
+  if frame == to + 2 then dbg:command("trace off," .. cpu[1]) end
+  -- The debugger writes the trace out only once a frame has passed after `trace off`.
+  if frame == to + 3 then manager.machine:exit() end
 end)
