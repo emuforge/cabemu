@@ -761,20 +761,18 @@ impl ArcadeDriver for MustacheDriver {
         self.bus.t5182.begin_frame();
 
         let speed_scale = f64::from(self.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
-        let main_per_line =
-            (MAIN_CLOCK_HZ as f64 * speed_scale) / (REFRESH_HZ * TOTAL_SCANLINES as f64);
+        // 56.747 Hz frames start at VBLANK, which holds `/INT` for 2500 us (`mustache.cpp`); at
+        // power on the line is not yet raised.
+        let main_hz = (MAIN_CLOCK_HZ as f64 * speed_scale) as u64;
+        let (start, end) = crate::frame::bounds_rate(self.cpu.cycles(), main_hz, 56_747, 1_000);
+        let span = end as i64 - start;
         let snd_per_line = f64::from(SOUND_CLOCK_HZ) / (REFRESH_HZ * TOTAL_SCANLINES as f64);
 
         for line in 0..TOTAL_SCANLINES {
-            self.bus.vblank_irq = line >= ACTIVE_SCANLINES;
+            self.bus.vblank_irq = start >= 0 && line < TOTAL_SCANLINES - ACTIVE_SCANLINES;
 
-            self.cpu_cycle_rem += main_per_line;
-            let main_steps = self.cpu_cycle_rem as u64;
-            self.cpu_cycle_rem -= main_steps as f64;
-            if main_steps > 0 {
-                let target = self.cpu.cycles().saturating_add(main_steps);
-                self.cpu.run(&mut self.bus, target);
-            }
+            let target = (start + span * (line as i64 + 1) / TOTAL_SCANLINES as i64) as u64;
+            crate::trace::run_z80(&mut self.cpu, &mut self.bus, target);
 
             self.snd_cycle_rem += snd_per_line;
             let snd_steps = self.snd_cycle_rem as u32;

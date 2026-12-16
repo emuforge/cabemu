@@ -47,8 +47,6 @@ const SCREEN_H: u32 = 256;
 const VIS_X0: i32 = 8;
 /// Total scanlines per video frame.
 const TOTAL_SCANLINES: usize = 282;
-/// First VBlank scanline.
-const VBLANK_LINE: usize = 256;
 /// Exact vertical refresh rate (`(18.432 MHz / 3) / (384 * 282)`).
 const REFRESH_HZ: f64 = 6_144_000.0 / (384.0 * 282.0);
 /// Main Z80 clock frequency in Hz.
@@ -1016,19 +1014,19 @@ impl ArcadeDriver for KncljoeDriver {
         self.bus.sn2.clear();
 
         let speed_scale = f64::from(self.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
-        let main_per_line =
-            (MAIN_CLOCK_HZ as f64 * speed_scale) / (REFRESH_HZ * TOTAL_SCANLINES as f64);
+        // 384x282 at 6.144 MHz on a 6 MHz Z80: 105,750 cycles a frame (`kncljoe.cpp` `set_raw`).
+        // Frames start at VBLANK (line 256) with the held `/INT`; none at power on.
+        let frame_cycles = (MAIN_CLOCK_HZ as f64 * speed_scale / REFRESH_HZ).round() as i64;
+        let (start, _) = crate::frame::bounds(self.cpu.cycles(), frame_cycles as u64);
         let e_per_line = SOUND_E_CLOCK_HZ / (REFRESH_HZ * TOTAL_SCANLINES as f64);
         let sn_per_line = SOUND_XTAL_HZ / (REFRESH_HZ * TOTAL_SCANLINES as f64);
 
+        if start >= 0 {
+            self.bus.irq_pending = true;
+        }
         for line in 0..TOTAL_SCANLINES {
-            if line == VBLANK_LINE {
-                self.bus.irq_pending = true;
-            }
-
-            self.cpu_cycle_rem += main_per_line;
-            let main_steps = self.cpu_cycle_rem as u64;
-            self.cpu_cycle_rem -= main_steps as f64;
+            let target = (start + frame_cycles * (line as i64 + 1) / TOTAL_SCANLINES as i64) as u64;
+            let main_steps = target.saturating_sub(self.cpu.cycles());
 
             self.sn_clock_rem += sn_per_line;
             let sn_steps = self.sn_clock_rem as u64;
@@ -1039,10 +1037,7 @@ impl ArcadeDriver for KncljoeDriver {
             self.bus.sn_line_start = self.sn_clock;
             self.bus.sn_line_span = sn_steps;
 
-            if main_steps > 0 {
-                let target = self.cpu.cycles().saturating_add(main_steps);
-                self.cpu.run(&mut self.bus, target);
-            }
+            crate::trace::run_z80(&mut self.cpu, &mut self.bus, target);
 
             self.sn_clock = self.sn_clock.saturating_add(sn_steps);
 

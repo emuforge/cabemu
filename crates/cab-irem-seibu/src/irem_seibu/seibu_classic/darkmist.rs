@@ -918,26 +918,24 @@ impl ArcadeDriver for DarkmistDriver {
         self.bus.t5182.begin_frame();
 
         let speed_scale = f64::from(self.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
-        let main_per_line =
-            (MAIN_CLOCK_HZ as f64 * speed_scale) / (REFRESH_HZ * TOTAL_SCANLINES as f64);
+        // 60 Hz frames of 256 lines start at VBLANK (line 240, `vblank_time` 0); the scanline
+        // timer first fires at line 0, so line 240 raises nothing at power on.
+        let frame_cycles = (MAIN_CLOCK_HZ as f64 * speed_scale / REFRESH_HZ).round() as i64;
+        let (start, _) = crate::frame::bounds(self.cpu.cycles(), frame_cycles as u64);
         let snd_per_line = f64::from(SOUND_CLOCK_HZ) / (REFRESH_HZ * TOTAL_SCANLINES as f64);
 
-        for line in 0..TOTAL_SCANLINES {
+        for l in 0..TOTAL_SCANLINES {
+            let line = (240 + l) % TOTAL_SCANLINES;
             if line == 0 {
                 self.bus.irq_pending = true;
                 self.bus.irq_vector = 0xCF; // RST 08h (vblank-in)
-            } else if line == 240 {
+            } else if line == 240 && start >= 0 {
                 self.bus.irq_pending = true;
                 self.bus.irq_vector = 0xD7; // RST 10h (vblank-out)
             }
 
-            self.cpu_cycle_rem += main_per_line;
-            let main_steps = self.cpu_cycle_rem as u64;
-            self.cpu_cycle_rem -= main_steps as f64;
-            if main_steps > 0 {
-                let target = self.cpu.cycles().saturating_add(main_steps);
-                self.cpu.run(&mut self.bus, target);
-            }
+            let target = (start + frame_cycles * (l as i64 + 1) / TOTAL_SCANLINES as i64) as u64;
+            crate::trace::run_z80(&mut self.cpu, &mut self.bus, target);
 
             self.snd_cycle_rem += snd_per_line;
             let snd_steps = self.snd_cycle_rem as u32;
