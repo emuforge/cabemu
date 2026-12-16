@@ -201,6 +201,10 @@ pub fn find_sync(c: &Rows, m: &Rows, limit: usize) -> Option<(usize, usize)> {
     for j in 0..c.len().min(limit) {
         let Some(list) = index.get(c.row(j)) else { continue };
         for &i in list.iter().take(64) {
+            // A run that starts inside an equal run found from an earlier frame is part of it.
+            if j > 0 && i > 0 && c.row(j - 1) == m.row(i - 1) {
+                continue;
+            }
             let mut run = 0;
             let mut seen: Vec<&[u8]> = Vec::new();
             while j + run < c.len() && i + run < m.len() && c.row(j + run) == m.row(i + run) {
