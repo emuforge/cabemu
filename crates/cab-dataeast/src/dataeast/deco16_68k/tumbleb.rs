@@ -2640,6 +2640,10 @@ impl ArcadeDriver for TumblebBoard {
             }
         });
     }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.st.mainram)
+    }
 }
 
 /// Instantiates a boxed [`TumblebBoard`] driver for the loaded ROM set.
