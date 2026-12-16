@@ -3553,13 +3553,19 @@ impl ArcadeDriver for Alpha68kNDriver {
         self.board.ay2_buf.clear();
         self.board.dac_buf.clear();
 
-        for line in 0..ALPHA_VTOTAL {
-            if line == 240 {
+        // The frame starts at VBLANK (line 240) with its interrupts; none at power on. Kyros's
+        // MCU interrupt is a 60 Hz timer from power on (MAME `alpha68k_n.cpp` `set_periodic_int`).
+        let first = self.maincpu.cycles() < m68k_per_line * ALPHA_VTOTAL as u64;
+        for i in 0..ALPHA_VTOTAL {
+            if i == 0 && !first {
                 self.board.m68k_irq_mask |= 1u8 << 1;
                 self.maincpu.invalidate_irq_cache();
                 self.board.z80_irq_hold = true;
             }
-            if self.board.variant == Alpha68kNVariant::Kyros && line == 120 {
+            let now = self.maincpu.cycles();
+            if self.board.variant == Alpha68kNVariant::Kyros
+                && (now + m68k_per_line) / 100_000 > now / 100_000
+            {
                 self.board.m68k_irq_mask |= 1u8 << 2;
                 self.maincpu.invalidate_irq_cache();
             }
