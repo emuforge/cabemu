@@ -1406,7 +1406,7 @@ impl ArcadeDriver for DowntownDriver {
                         self.hw.assert_68k_irq(2);
                         self.hw.sub_nmi_pulse = true;
                     }
-                    if line % 16 == 0 {
+                    if line.is_multiple_of(16) {
                         self.hw.sub_irq_line = true;
                     }
                 }
@@ -1433,7 +1433,7 @@ impl ArcadeDriver for DowntownDriver {
                     }
                 }
                 Variant::Calibr50 => {
-                    if line % 64 == 0 {
+                    if line.is_multiple_of(64) {
                         self.hw.assert_68k_irq(4);
                         self.hw.sub_irq_line = true;
                     }
@@ -1442,7 +1442,7 @@ impl ArcadeDriver for DowntownDriver {
                     }
                 }
                 Variant::Usclssic => {
-                    if line % 64 == 0 {
+                    if line.is_multiple_of(64) {
                         self.hw.assert_68k_irq(4);
                     }
                     if line == 240 {

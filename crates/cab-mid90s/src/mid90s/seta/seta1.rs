@@ -3126,7 +3126,7 @@ impl ArcadeDriver for Seta1Driver {
                     }
                 }
                 IrqKind::Setaroul => {
-                    if line % 32 == 0 {
+                    if line.is_multiple_of(32) {
                         self.hw.hold_irq(1);
                     }
                     if line == 248 {
@@ -3143,7 +3143,7 @@ impl ArcadeDriver for Seta1Driver {
                     if line == 61 {
                         self.hw.hold_irq(2);
                     }
-                    if line >= 85 && line % 23 == 0 {
+                    if line >= 85 && line.is_multiple_of(23) {
                         self.hw.hold_irq(6);
                     }
                 }
