@@ -23,8 +23,8 @@ use crate::dataeast::shared::{
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 use super::common::{
-    OkiChipRunner, cycles_per_frame, read_rom_u8, read_rom_u16, read_word_ram, require_region,
-    stereo_frames_per_video_frame, write_word_ram,
+    OkiChipRunner, frame_grid, read_rom_u8, read_rom_u16, read_word_ram, require_region,
+    stereo_frames_per_video_frame, vblank_span, write_word_ram,
 };
 
 /// Registered driver ID for the `mirage` board family.
@@ -37,7 +37,6 @@ const SCREEN_W: u32 = 320;
 const SCREEN_H: u32 = 240;
 const TOTAL_SCANLINES: u32 = 256;
 const VIS_TOP: u32 = 8;
-const VIS_BOTTOM: u32 = 248;
 const M68K_CLOCK_HZ: u32 = 14_000_000;
 const OKI_BGM_CLOCK_HZ: u32 = 2_000_000;
 const OKI_SFX_CLOCK_HZ: u32 = 1_000_000;
@@ -502,19 +501,23 @@ impl ArcadeDriver for MirageBoard {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.update_mahjong_cursor(input);
 
-        let frame_cycles =
-            cycles_per_frame(M68K_CLOCK_HZ, REFRESH_HZ, self.config.cpu_speed_percent);
-        let start = self.main_cpu.cycles();
+        // 58 Hz frames start at VBLANK, which lasts 529 us (`mirage.cpp`), with the vblank
+        // interrupt; none at power on.
+        let (start, span) =
+            frame_grid(self.main_cpu.cycles(), M68K_CLOCK_HZ, self.config.cpu_speed_percent, 58, 1);
+        let vblank = vblank_span(span, 529, 58, 1);
+        let lines = i64::from(TOTAL_SCANLINES);
 
         for line in 0..TOTAL_SCANLINES {
-            self.in_vblank = !(VIS_TOP..VIS_BOTTOM).contains(&line);
-            if line == VIS_BOTTOM {
+            let l = i64::from(line);
+            self.in_vblank = span * l / lines < vblank;
+            if line == 0 && start >= 0 {
                 self.spriteram_buf.copy_from_slice(&self.spriteram);
                 self.vblank_irq = true;
                 self.main_cpu.invalidate_irq_cache();
             }
             let (keys, system_in) = self.build_inputs(input);
-            let target = start + (frame_cycles * u64::from(line + 1)) / u64::from(TOTAL_SCANLINES);
+            let target = (start + span * (l + 1) / lines) as u64;
             let mut cpu = core::mem::replace(&mut self.main_cpu, M68kCpu::new());
             {
                 let mut bus = MirageBus { board: self, keys, system_in };

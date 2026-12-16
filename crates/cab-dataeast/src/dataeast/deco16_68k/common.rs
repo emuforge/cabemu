@@ -147,6 +147,30 @@ pub fn cycles_per_frame(clock_hz: u32, refresh_hz: f64, cpu_speed_percent: u32) 
     ((f64::from(clock_hz) * (f64::from(pct) / 100.0)) / refresh_hz).round().max(1.0) as u64
 }
 
+/// The frame a CPU at `cycles` runs next on a `clock_hz` clock scaled by `cpu_speed_percent`, for a
+/// screen of `num / den` Hz: `(start, span)` in cycles, `start` -1 at power on. Frames start as
+/// VBLANK starts (`crate::frame`).
+#[must_use]
+pub fn frame_grid(
+    cycles: u64,
+    clock_hz: u32,
+    cpu_speed_percent: u32,
+    num: u64,
+    den: u64,
+) -> (i64, i64) {
+    let clock = u64::from(clock_hz) * u64::from(cpu_speed_percent.clamp(25, 400)) / 100;
+    let (start, end) = crate::frame::bounds_rate(cycles, clock, num, den);
+    (start, end as i64 - start)
+}
+
+/// The cycles of a frame of `span` cycles at `num / den` Hz that a VBLANK of `vblank_us`
+/// microseconds lasts (a screen set by `set_refresh_hz` and `set_vblank_time`).
+#[must_use]
+pub fn vblank_span(span: i64, vblank_us: u64, num: u64, den: u64) -> i64 {
+    (i128::from(span) * i128::from(vblank_us) * i128::from(num) / (i128::from(den) * 1_000_000))
+        as i64
+}
+
 /// Computes stereo output frames per video frame for `AudioMixer::begin_frame`.
 #[inline]
 #[must_use]
