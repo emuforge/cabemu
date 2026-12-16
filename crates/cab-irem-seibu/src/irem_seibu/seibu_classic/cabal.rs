@@ -39,7 +39,6 @@ const SCREEN_W: u32 = 256;
 const SCREEN_H: u32 = 224;
 const TOTAL_SCANLINES: usize = 258;
 const VIS_Y_START: usize = 16;
-const VIS_Y_END: usize = 240;
 const REFRESH_HZ: f64 = 59.60;
 const M68K_CLOCK_HZ: u32 = 10_000_000;
 const Z80_CLOCK_HZ: u32 = 3_579_545;
@@ -704,27 +703,29 @@ impl ArcadeDriver for CabalDriver {
         self.sound.begin_frame();
 
         let speed_pct = self.config.cpu_speed_percent.clamp(50, 200);
-        let m68k_per_frame =
-            ((f64::from(M68K_CLOCK_HZ) / REFRESH_HZ) * (f64::from(speed_pct) / 100.0)) as u64;
+        // Frames start at VBLANK (`cabal.cpp`) with the held vblank IRQ, none at power on; the
+        // 68000 runs on the frame grid.
+        let (m68k_start, m68k_end) = crate::frame::bounds_rate(
+            self.cpu.cycles(),
+            u64::from(M68K_CLOCK_HZ) * u64::from(speed_pct) / 100,
+            5960,
+            100,
+        );
+        let m68k_span = m68k_end as i64 - m68k_start;
+        if m68k_start >= 0 {
+            self.vbl_irq = true;
+            self.cpu.invalidate_irq_cache();
+        }
         let z80_per_frame = (f64::from(Z80_CLOCK_HZ) / REFRESH_HZ) as u64;
 
-        let mut m68k_done = 0u64;
         let mut z80_done = 0u64;
 
         for line in 0..TOTAL_SCANLINES {
-            let m68k_target = (m68k_per_frame * (line as u64 + 1)) / (TOTAL_SCANLINES as u64);
-            let m68k_step = m68k_target.saturating_sub(m68k_done);
-            m68k_done = m68k_target;
-
-            let until = self.cpu.cycles().saturating_add(m68k_step);
+            let until =
+                (m68k_start + m68k_span * (line as i64 + 1) / TOTAL_SCANLINES as i64) as u64;
             let mut cpu = std::mem::take(&mut self.cpu);
             cpu.run(self, until);
             self.cpu = cpu;
-
-            if line == VIS_Y_END {
-                self.vbl_irq = true;
-                self.cpu.invalidate_irq_cache();
-            }
 
             let z80_target = (z80_per_frame * (line as u64 + 1)) / (TOTAL_SCANLINES as u64);
             let z80_step = z80_target.saturating_sub(z80_done) as u32;

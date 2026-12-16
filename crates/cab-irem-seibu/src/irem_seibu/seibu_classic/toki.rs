@@ -1109,23 +1109,32 @@ impl ArcadeDriver for TokiDriver {
         }
 
         let speed_pct = self.config.cpu_speed_percent.clamp(50, 200);
-        let m68k_per_frame =
-            ((f64::from(M68K_CLOCK_HZ) / REFRESH_HZ) * (f64::from(speed_pct) / 100.0)) as u64;
+        // 390x258 pixels at 6 MHz (`toki.cpp` `set_raw`): frames start at VBLANK (line 240), whose
+        // rising edge latches the sprites and raises the held IRQ1; neither at power on. The
+        // picture is drawn at the frame's end.
+        let (m68k_start, m68k_end) = crate::frame::bounds_rate(
+            self.cpu.cycles(),
+            u64::from(M68K_CLOCK_HZ) * u64::from(speed_pct) / 100,
+            6_000_000,
+            390 * TOTAL_SCANLINES as u64,
+        );
+        let m68k_span = m68k_end as i64 - m68k_start;
+        if m68k_start >= 0 {
+            self.buffered_spriteram.copy_from_slice(&self.spriteram);
+            self.vbl_irq = true;
+            self.cpu.invalidate_irq_cache();
+        }
         let z80_clock = match self.variant {
             TokiVariant::Original => Z80_CLOCK_HZ,
             TokiVariant::Bootleg => BOOTLEG_Z80_CLOCK_HZ,
         };
         let z80_per_frame = (f64::from(z80_clock) / REFRESH_HZ) as u64;
 
-        let mut m68k_done = 0u64;
         let mut z80_done = 0u64;
 
-        for line in 0..TOTAL_SCANLINES {
-            let m68k_target = (m68k_per_frame * (line as u64 + 1)) / (TOTAL_SCANLINES as u64);
-            let m68k_step = m68k_target.saturating_sub(m68k_done);
-            m68k_done = m68k_target;
-
-            let until = self.cpu.cycles().saturating_add(m68k_step);
+        for l in 0..TOTAL_SCANLINES {
+            let line = (VIS_Y_END + l) % TOTAL_SCANLINES;
+            let until = (m68k_start + m68k_span * (l as i64 + 1) / TOTAL_SCANLINES as i64) as u64;
             let mut cpu = std::mem::take(&mut self.cpu);
             cpu.run(self, until);
             self.cpu = cpu;
@@ -1133,16 +1142,7 @@ impl ArcadeDriver for TokiDriver {
             if (VIS_Y_START..VIS_Y_END).contains(&line) {
                 self.scanline_scroll[line - VIS_Y_START] = self.scrollram;
             }
-            if line == VIS_Y_END {
-                if render_video {
-                    self.render_frame();
-                }
-                self.buffered_spriteram.copy_from_slice(&self.spriteram);
-                self.vbl_irq = true;
-                self.cpu.invalidate_irq_cache();
-            }
-
-            let z80_target = (z80_per_frame * (line as u64 + 1)) / (TOTAL_SCANLINES as u64);
+            let z80_target = (z80_per_frame * (l as u64 + 1)) / (TOTAL_SCANLINES as u64);
             let z80_step = z80_target.saturating_sub(z80_done) as u32;
             z80_done = z80_target;
             if let Some(ref mut ss) = self.seibu_sound {
@@ -1151,6 +1151,9 @@ impl ArcadeDriver for TokiDriver {
             if let Some(ref mut bs) = self.bootleg_sound {
                 bs.step_cycles(z80_step, render_audio);
             }
+        }
+        if render_video {
+            self.render_frame();
         }
 
         self.audio_frac += f64::from(DEFAULT_SAMPLE_RATE) / REFRESH_HZ;

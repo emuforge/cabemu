@@ -1899,28 +1899,32 @@ impl ArcadeDriver for DeadangBoard {
         self.shared.sound.begin_frame();
 
         let speed_scale = f64::from(self.shared.cfg.cpu_speed_percent.clamp(25, 400)) / 100.0;
-        let cpu_per_line =
-            (f64::from(V30_CLOCK_HZ) * speed_scale) / (REFRESH_HZ * f64::from(TOTAL_SCANLINES));
+        // 60 Hz frames of 256 lines start at VBLANK (line 240, `deadang.cpp`); the scanline timers
+        // first fire at line 0, so line 240 raises nothing at power on. Both V30s run on the grid.
+        let v30_hz = (f64::from(V30_CLOCK_HZ) * speed_scale) as u64;
+        let (m_start, m_end) = crate::frame::bounds_rate(self.main_cpu.cycles(), v30_hz, 60, 1);
+        let (s_start, s_end) = crate::frame::bounds_rate(self.sub_cpu.cycles(), v30_hz, 60, 1);
+        let (m_span, s_span) = (m_end as i64 - m_start, s_end as i64 - s_start);
+        let lines = i64::from(TOTAL_SCANLINES);
         let snd_per_line = f64::from(SOUND_CLOCK_HZ) / (REFRESH_HZ * f64::from(TOTAL_SCANLINES));
 
-        for line in 0..TOTAL_SCANLINES {
+        for l in 0..TOTAL_SCANLINES {
+            let line = (240 + l) % TOTAL_SCANLINES;
             if line == 0 {
                 self.shared.main_irq = Some(V30_VEC_VBLANK_IN);
                 self.shared.sub_irq = Some(V30_VEC_VBLANK_IN);
-            } else if line == 240 {
+            } else if line == 240 && m_start >= 0 {
                 self.shared.main_irq = Some(V30_VEC_VBLANK_OUT);
                 self.shared.sub_irq = Some(V30_VEC_VBLANK_OUT);
             }
 
-            self.cpu_rem += cpu_per_line;
-            let cpu_cycles = self.cpu_rem as u32;
-            self.cpu_rem -= f64::from(cpu_cycles);
-            if cpu_cycles > 0 {
-                let mut main_bus = DeadangMainBus(&mut self.shared);
-                self.main_cpu.run(&mut main_bus, cpu_cycles);
-                let mut sub_bus = DeadangSubBus(&mut self.shared);
-                self.sub_cpu.run(&mut sub_bus, cpu_cycles);
-            }
+            let next = i64::from(l) + 1;
+            let target = (m_start + m_span * next / lines).max(0) as u64;
+            let mut main_bus = DeadangMainBus(&mut self.shared);
+            self.main_cpu.run(&mut main_bus, target.saturating_sub(self.main_cpu.cycles()) as u32);
+            let target = (s_start + s_span * next / lines).max(0) as u64;
+            let mut sub_bus = DeadangSubBus(&mut self.shared);
+            self.sub_cpu.run(&mut sub_bus, target.saturating_sub(self.sub_cpu.cycles()) as u32);
 
             self.snd_rem += snd_per_line;
             let snd_cycles = self.snd_rem as u32;
