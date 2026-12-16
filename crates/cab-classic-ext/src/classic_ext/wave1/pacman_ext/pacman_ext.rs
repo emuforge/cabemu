@@ -439,13 +439,13 @@ struct PacmanExtZ80Bus<'a> {
 }
 
 impl PacmanExtZ80Bus<'_> {
+    /// Ali Baba's mystery item: what the board reads there is not documented; MAME 0.289 answers
+    /// with its machine's random numbers (`pacman.cpp` mystery_1_r, `machine.cpp` rand), seeded
+    /// at power on, and so does this.
     fn next_prng(&mut self) -> u8 {
-        let mut x = *self.prng_state;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
+        let x = self.prng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         *self.prng_state = x;
-        (x & 0x0F) as u8
+        (x.rotate_left(16) & 0x0F) as u8
     }
 
     fn read_maketrax_port2(&self, offset: u16) -> u8 {
@@ -1432,7 +1432,7 @@ impl PacmanExtDriver {
             mystery_control: 0,
             mystery_clock: 0,
             mystery_prescaler: 0,
-            prng_state: 0x1234_5678,
+            prng_state: 0x9D14_ABD7,
             sublatch: 0,
             latch_bits: 0,
             mschamp_bank: 1,
@@ -2312,7 +2312,7 @@ impl ArcadeDriver for PacmanExtDriver {
         self.mystery_control = 0;
         self.mystery_clock = 0;
         self.mystery_prescaler = 0;
-        self.prng_state = 0x1234_5678;
+        self.prng_state = 0x9D14_ABD7;
         self.sublatch = 0;
         self.latch_bits = 0;
         self.mschamp_bank = 1;
