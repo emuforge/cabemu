@@ -565,8 +565,9 @@ impl TravrusaDriver {
                 let code = (usize::from(self.vram[tile_idx * 2]) | (usize::from(attr & 0xC0) << 2))
                     % tile_count;
                 let color = usize::from(attr & 0x0F);
-                let tx = if (attr & 0x10) != 0 { 7 - px_in_tile } else { px_in_tile };
-                let ty = if (attr & 0x20) != 0 { 7 - py_in_tile } else { py_in_tile };
+                // TILE_FLIPXY((attr & 0x30) >> 4): bit 5 flips X, bit 4 flips Y (`travrusa.cpp`).
+                let tx = if (attr & 0x20) != 0 { 7 - px_in_tile } else { px_in_tile };
+                let ty = if (attr & 0x10) != 0 { 7 - py_in_tile } else { py_in_tile };
                 let pen = usize::from(self.tiles[code][ty * 8 + tx]);
                 let px = self.palette[color * 8 + pen];
                 let off = row_base + fb_x * 4;
@@ -644,8 +645,8 @@ impl TravrusaDriver {
                 let px_in_tile = map_x & 7;
                 let code = (usize::from(self.vram[tile_idx * 2]) | (usize::from(attr & 0xC0) << 2))
                     % tile_count;
-                let tx = if (attr & 0x10) != 0 { 7 - px_in_tile } else { px_in_tile };
-                let ty = if (attr & 0x20) != 0 { 7 - py_in_tile } else { py_in_tile };
+                let tx = if (attr & 0x20) != 0 { 7 - px_in_tile } else { px_in_tile };
+                let ty = if (attr & 0x10) != 0 { 7 - py_in_tile } else { py_in_tile };
                 let pen = usize::from(self.tiles[code][ty * 8 + tx]);
                 if pen < 6 {
                     continue;
