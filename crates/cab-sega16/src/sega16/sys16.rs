@@ -2831,6 +2831,36 @@ impl Mcs51Bus for S16BMcuBus<'_> {
     }
 }
 
+
+/// The System 16B sound board's output stage (MAME `nl_segas16b.cpp`): the YM3012 and uPD7759
+/// outputs meet in an inverting summer whose feedback is 47 kOhm || 1000 pF, a first-order
+/// low-pass at 3.39 kHz, and reach the amplifier through 2.2 uF coupling capacitors, which take
+/// out DC (a high-pass near 1.5 Hz). Per channel, at the mixer's rate.
+#[derive(Clone, Copy, Debug, Default)]
+struct S16bOutputStage {
+    lp: [f64; 2],
+    hp_in: [f64; 2],
+    hp_out: [f64; 2],
+}
+
+impl S16bOutputStage {
+    fn run(&mut self, rate: u32, samples: &[i16], out: &mut Vec<i16>) {
+        let decay = |fc: f64| (-2.0 * std::f64::consts::PI * fc / f64::from(rate)).exp();
+        let lp_k = 1.0 - decay(1.0 / (2.0 * std::f64::consts::PI * 47_000.0 * 1.0e-9));
+        let hp_k = decay(1.5);
+        out.clear();
+        for pair in samples.as_chunks::<2>().0 {
+            for c in 0..2 {
+                self.lp[c] += (f64::from(pair[c]) - self.lp[c]) * lp_k;
+                let y = self.lp[c] - self.hp_in[c] + self.hp_out[c] * hp_k;
+                self.hp_in[c] = self.lp[c];
+                self.hp_out[c] = y;
+                out.push(y.round().clamp(-32768.0, 32767.0) as i16);
+            }
+        }
+    }
+}
+
 struct SegaS16BDriver {
     desc: &'static RomSetDesc,
     config: DriverConfig,
@@ -2845,6 +2875,9 @@ struct SegaS16BDriver {
     pri_buf: Vec<u8>,
     spr_buf: Vec<u16>,
     rgba: Vec<u8>,
+    /// The sound board's output stage, and what it gives.
+    out_stage: S16bOutputStage,
+    out: Vec<i16>,
 }
 
 impl SegaS16BDriver {
@@ -3033,6 +3066,8 @@ impl SegaS16BDriver {
             pri_buf: vec![0; SCREEN_W * SCREEN_H],
             spr_buf: vec![0xFFFF; SCREEN_W * SCREEN_H],
             rgba: vec![0; SCREEN_W * SCREEN_H * 4],
+            out_stage: S16bOutputStage::default(),
+            out: Vec::new(),
         };
         drv.reset();
         drv
@@ -3123,6 +3158,7 @@ impl ArcadeDriver for SegaS16BDriver {
         self.soundcpu.reset();
         self.mcu.reset();
         self.mixer.reset();
+        self.out_stage = S16bOutputStage::default();
         self.reset_maincpu();
     }
 
@@ -3289,6 +3325,12 @@ impl ArcadeDriver for SegaS16BDriver {
             }
         }
         let _ = self.mixer.finish_frame(false);
+        if self.board.is_korean_ym2413 {
+            self.out.clear();
+            self.out.extend_from_slice(self.mixer.samples());
+        } else {
+            self.out_stage.run(self.mixer.sample_rate(), self.mixer.samples(), &mut self.out);
+        }
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
@@ -3296,7 +3338,7 @@ impl ArcadeDriver for SegaS16BDriver {
     }
 
     fn audio_samples(&self) -> &[i16] {
-        self.mixer.samples()
+        &self.out
     }
 
     fn apply_config(&mut self, config: &DriverConfig) {
