@@ -35,7 +35,9 @@ const AUDIO_DT: f64 = 1.0 / AUDIO_SR;
 fn load_unpacked_region(rom_set: &LoadedRomSet, region: &str, min_size: usize) -> Vec<u8> {
     let raw = rom_set.region(region).unwrap_or(&[]);
     if let Some(chunks) = rom_chunk_map(rom_set.desc.shortname, region) {
-        let mut max_end = min_size;
+        // At least the region's whole size: the chunks can leave its end unfilled, and the
+        // graphics decoders find their planes from the size.
+        let mut max_end = min_size.max(raw.len());
         for &(_, dst, len) in chunks {
             max_end = max_end.max(dst + len);
         }
