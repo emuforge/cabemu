@@ -20,9 +20,9 @@ use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus, Cpu};
 
 use super::common::{
-    SAMPLES_PER_FRAME, SpriteRenderParams, WsgRunner, Z80_CYCLES_PER_FRAME, Z80_VBLANK_CYCLES,
-    assemble_region, decode_color_lut, decode_namco_32_rgb, decode_tiles_and_sprites,
-    render_jrpacman_tilemap, render_pacman_sprites, render_standard_tilemap,
+    SAMPLES_PER_FRAME, SpriteRenderParams, WsgRunner, Z80_CYCLES_PER_FRAME, assemble_region,
+    decode_color_lut, decode_namco_32_rgb, decode_tiles_and_sprites, render_jrpacman_tilemap,
+    render_pacman_sprites, render_standard_tilemap,
 };
 use super::decrypt::{decode_pengo_315_5007, decode_pengo_315_5010};
 use super::manifests_pengo_jr::PENGO_JR_PLANS;
@@ -487,11 +487,10 @@ impl ArcadeDriver for PengoDriver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         let (in0, in1, dsw1, dsw2) = self.build_inputs(input);
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let vblank_at = (Z80_VBLANK_CYCLES * speed) / 100;
         let frame_total = (Z80_CYCLES_PER_FRAME * speed) / 100;
-        let start = self.cpu.cycles() / frame_total * frame_total;
+        let (fstart, fend) = crate::frame::bounds(self.cpu.cycles(), frame_total);
 
-        self.wsg.begin_frame(start);
+        self.wsg.begin_frame(self.cpu.cycles());
 
         {
             let mut bus = PengoBus {
@@ -517,11 +516,11 @@ impl ArcadeDriver for PengoDriver {
                 dsw2,
             };
 
-            self.cpu.run(&mut bus, start + vblank_at);
-            if *bus.irq_enable {
+            // The frame starts as VBLANK starts, with its interrupt.
+            if fstart >= 0 && *bus.irq_enable {
                 *bus.irq_pending = true;
             }
-            self.cpu.run(&mut bus, start + frame_total);
+            crate::trace::run_z80(&mut self.cpu, &mut bus, fend);
         }
 
         if render_video {
