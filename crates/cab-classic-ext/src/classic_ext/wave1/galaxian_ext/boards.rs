@@ -1965,7 +1965,15 @@ impl GalaxianExtDriver {
         }
         let mut sound_rom = load_patched_region(rom_set, meta.patches, "audiocpu");
         let mut gfx1 = load_patched_region(rom_set, meta.patches, "gfx1");
-        let proms = load_patched_region(rom_set, meta.patches, "proms");
+        let mut proms = load_patched_region(rom_set, meta.patches, "proms");
+        // A colour PROM nobody has dumped (Kong's) reads as zeros, which leaves every pen black.
+        // Each pen then shows its own index as BBGGGRRR, so the picture can be seen; the true
+        // colours are not known (MAME marks the set as having wrong colours).
+        if !proms.is_empty() && proms.iter().all(|&b| b == 0) {
+            for (i, b) in proms.iter_mut().enumerate() {
+                *b = i as u8;
+            }
+        }
 
         // Apply audited MAME decryption / descrambling per init tag
         let mut decrypted_opcodes: Option<Vec<u8>> = None;
