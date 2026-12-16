@@ -340,6 +340,26 @@ mod tests {
     }
 
     #[test]
+    fn games_list_leaves_out_the_not_listed_sets() {
+        let listed: std::collections::HashSet<&str> = LAB
+            .games
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split('\t').nth(1))
+            .collect();
+        let not_listed = include_str!("../not-listed.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+            .filter_map(|line| line.split('\t').next());
+        for set in not_listed {
+            assert!(
+                !listed.contains(set),
+                "{set} is in not-listed.tsv and must not be in games.tsv"
+            );
+        }
+    }
+
+    #[test]
     fn each_lab_button_maps_to_a_distinct_bit() {
         let press = |f: fn(&mut Buttons)| {
             let mut b = Buttons::default();

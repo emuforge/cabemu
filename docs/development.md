@@ -126,6 +126,12 @@ flags anomalous runs for inspection, and `--require-audio` fails the sweep if
 any targeted running release is silent. Published batches written by `pack`
 omit local audio telemetry and stay compatible with `forge check`.
 
+
+`apps/cabemu-lab/not-listed.tsv` lists the parent sets that the emulator runs
+but that no lab sweeps and no database lists: games that are, or could be,
+pornographic. Keep each of them out of `games.tsv` and out of
+`cabemu-compatibility/titles.json`.
+
 ## This documentation
 
 Documentation lives as Markdown in `docs/`, and emuforge.org builds the site

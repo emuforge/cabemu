@@ -481,9 +481,7 @@ a13da78186745fc012a1c9ac58ac2a5568281bc3	f1gp2	vsystem-f1gp-a13da781	F-1 Grand P
 208a018383aea5dc00765bf5bced52036c8711be	f1gpstr2	cischeat-208a0183	F-1 Grand Prix Star II	Jaleco		
 d8ab67b59c65ce329784c3f9c01c6606566be434	faceoff	namcos1-d8ab67b5	Face Off (Japan 2 Players)	Namco		
 77942cdb3e06efd79ccf26b35f3c609e3aaf752e	failgate	seibu-airraid-77942cdb	Fail Gate	Success (Seibu Kaihatsu license)		
-a5db18d93c69b0b98437ee79ce57a8c204307495	fantasia	expro02-a5db18d9	Fantasia (940429 PCB, set 1)	Comad & New Japan System		
 6d171785854d0a09cfb301dca39483981ac0076e	fantastc	galaxian-ext-6d171785	Fantastic (Galaga conversion on Galaxian hardware)	Taito do Brasil		
-9bc876a62b9daaf57de8184f58bb8649ef7762f4	fantsia2	expro02-9bc876a6	Fantasia II (Explicit)	Comad		
 b05cef639139b78dc2f1e61136cbb1b056c68765	fantzn2	sega-syse-b05cef63	Fantasy Zone II - The Tears of Opa-Opa (MC-8123, 317-0057)	Sega		
 0f5c756d759c952b952fee7429573db9707fa06a	fantzn2x	sega-s16b-0f5c756d	Fantasy Zone II - The Tears of Opa-Opa (System 16C version)	Sega / M2		
 ea278f961bf88f974d7271cf5b7ae563aafde026	fantzone	sega-s16a-ea278f96	Fantasy Zone (Rev A, unprotected)	Sega		
@@ -521,7 +519,6 @@ ab281bf077982ea925d167ec1f02b864d81a1a5d	fourplay	galaxian-ext-ab281bf0	Four Pla
 39a134ec418ed8a53c4067e0a468b6de37ee97f7	friskyt	seicross-39a134ec	Frisky Tom (set 1)	Nichibutsu		
 d4b4c97ec264299f2411857ac31b9fbc6f33fcf4	frogger	frogger-d4b4c97e	Frogger	Konami		
 60d6505d14cb249cfb5a68b79a75c4c85a34b300	frogs	vicdual-60d6505d	Frogs	Gremlin		
-121b566f9f66d538ab74250d5f88e8a43c17d0d9	froman2b	neogeo-121b566f	Idol Mahjong Final Romance 2 (Neo-Geo, bootleg of CD version)	bootleg		
 82b1cbfe5de2dd9369a3be20f89a0fe0c1558059	frontlin	taitosj-82b1cbfe	Front Line (AA1, 4 PCB version)	Taito		
 008e0ec71c3fbdf9bc8148f2fc96eb7b5a32cf96	fround	twin16-008e0ec7	The Final Round (version M)	Konami		
 0fb10cf0baf482b6ff3c13dc02b2940ba8f0a4b2	fshark	twincobr-0fb10cf0	Flying Shark (World)	Toaplan / Taito		
@@ -538,9 +535,6 @@ da7c96d2f73bc9655f0abb598eb951313d50507a	galaga88	namcos1-da7c96d2	Galaga '88	Na
 6644f8c9d227adde39a917c779a1d1a135e9ab0e	galaxyfg	neogeo-6644f8c9	Galaxy Fight - Universal Warriors	Sunsoft		
 3a48743896d2c2a58c55580f1a165697998af34b	galivan	galivan-3a487438	Cosmo Police Galivan (12/26/1985)	Nichibutsu		
 0a17d38cfd6e0c658d3e4902fd27c5a5ea092fa0	galmedes	taito-asuka-0a17d38c	Galmedes (Japan)	Visco		
-8342a13124fd14c45d6ac8bb9afb0080f8f82685	galpani3	galpani3-8342a131	Gals Panic 3 (Euro)	Kaneko		
-6777c9b3395ec5e71e4e82e43d20111205ceaaac	galpanic	galpanic-6777c9b3	Gals Panic (unprotected, ver. 2.0)	Kaneko		
-41be680b622e640bd24b43559a2b737e398eb572	galsnew	expro02-41be680b	Gals Panic (Export, EXPRO-02 PCB)	Kaneko		
 1449a15adbc54bc818612f7b8695178cf812e3b2	ganbare	cps1-1449a15a	Ganbare! Marine Kun (Japan 2K0411)	Capcom		
 fa7aface83c6d1e076b418233da579459dbc65f7	gangwars	alpha68k-fa7aface	Gang Wars	Alpha Denshi Co.		
 1ba99c03dab2829b3ce5b69721da873729c88a2c	ganjaja	homerun-1ba99c03	Ganbare Jajamaru Saisho wa Goo / Ganbare Jajamaru Hop Step & Jump	Jaleco		
@@ -576,7 +570,6 @@ ecc91a353cdcf905efebecd08575551db071f794	goldmedl	alpha68k-ecc91a35	Gold Medalis
 56b1c4857ca1bdac53e623137424ed85c3b523c2	goldnaxe	sega-s16b-56b1c485	Golden Axe (set 6, US) (8751 317-123A)	Sega		
 ef021c4e8f3c7a3d408086de1d6b7f72dfc08a38	gomoku	gomoku-ef021c4e	Gomoku Narabe Renju	Nichibutsu		
 bcab4afd6b5b43944f6232b2f71d6f9a7feef71e	gondo	deco-dec8-bcab4afd	Gondomania (World)	Data East Corporation		
-1d4c1508bb2e3dd5658f5019b04b05f2d8d73fdf	goodejan	seibu-goodejan-1d4c1508	Good E Jong -Kachinuki Mahjong Syoukin Oh!!- (set 1)	Seibu Kaihatsu (Tecmo license)		
 c2cd55788fde6502637cf7ec09010d9f5973f5b1	gorf	bally-astrocde-c2cd5578	Gorf	Dave Nutting Associates / Midway		
 cb0657401db01d21c51ed29a7fa87831a009e2a1	gostop	seta-st0016-cb065740	Kankoku Hanafuda Go-Stop	Visco		
 be80c645984dcbb77b422e850d350727e6184e59	gowcaizr	neogeo-be80c645	Voltage Fighter - Gowcaizer / Choujin Gakuen Gowcaizer	Technos Japan		
@@ -652,7 +645,6 @@ c607162a0f7e51f7de0854b9af7b21f74a55b739	higemaru	higemaru-c607162a	Pirate Ship 
 181ad9ec99d7485c218b7efb638931cbc7752334	hippodrm	deco-dec0-181ad9ec	Hippodrome (US)	Data East USA		
 22f49ddad5b9898e18675959afe3fd4303bb8723	hitice	taito-b-22f49dda	Hit the Ice (US)	Taito (Williams license)		
 a51431b0e9c3766aab76d5a6926ee2cc98c9b5be	hncholms	scramble-ext-a51431b0	Hunchback Olympic (Scramble hardware)	Seatongrove UK, Ltd.		
-16bc4dbc3f549644750eec088bca8b488ae46b63	honeydol	snowbros-16bc4dbc	Honey Doll	Barko Corp.		
 d6c1996e45fd353cae4130da0473979299f7a443	hook	m92-d6c1996e	Hook (World)	Irem		
 3ccbd637be6d76f1e64624efdf297615c96e0adc	hopmappy	namcos86-3ccbd637	Hopping Mappy	Namco		
 50f08eedccf87a29e509682daca574fccf8a5ecd	horekid	terracre-50f08eed	Kid no Hore Hore Daisakusen	Nichibutsu		
@@ -900,8 +892,6 @@ a2dac7f901f333d7ad84a6a779d4b9586808c64a	metlclsh	deco-metlclsh-a2dac7f9	Metal C
 6360d52fed28ae8b30ae48085b671f3cffd44d6b	metlsavr	deco-tumbleb-6360d52f	Metal Saver	First Amusement		
 5780146e5b7a29de7d58a7860bd723e7fe352c64	metmqstr	cave68k-5780146e	Metamoqester (World)	Banpresto / Pandorabox		
 5f352020736c3eb8c45d147906f181c944c3af07	metrocrs	baraduke-5f352020	Metro-Cross (set 1)	Namco		
-5bf3e1db69aa81f536c1daf76e4d3e22dcc583d8	mgakuen	mitchell-5bf3e1db	Mahjong Gakuen	Yuga		
-ba477f070290dea74d75e0d383c918f55c8a90b5	mgakuen2	mitchell-ba477f07	Mahjong Gakuen 2 Gakuen-chou no Fukushuu	Face		
 8a400d20eee8b4ea1783930a010d776c6f362ec4	mgcrystl	kaneko16-8a400d20	Magical Crystals (World, 92/01/10)	Kaneko		
 4853125b7e3357e987b84adef093e33f655b7b37	mia	konami-tmnt-4853125b	M.I.A. - Missing in Action (version T)	Konami		
 84587e4e29a27062596ed86ab185f98f6ac2aeca	midres	deco-dec0-84587e4e	Midnight Resistance (World, set 1)	Data East Corporation		
@@ -912,13 +902,7 @@ a8c1f1a0a6c75e422c68142a9d2338c42f6ec456	milliped	centiped-ext-a8c1f1a0	Milliped
 35c09fb93afd6ee291b661300a90666385a8a5c1	mimonkey	galaxian-ext-35c09fb9	Mighty Monkey	Universal Video Games		
 b2213e8c1ab9c86be3c56f34afa4feec0cfe480c	minasan	neogeo-b2213e8c	Minasan no Okagesamadesu! Dai Sugoroku Taikai (MOM-001 ~ MOH-001)	Monolith Corp.		
 7025facb4d89c6bdd7958fef4d50a74962cdd03f	minefld	scobra-ext-7025facb	Minefield	Stern Electronics		
-9e6c5910fe8353c104a8e62f9d1bde48537449bb	mirage	deco-mirage-9e6c5910	Mirage Youjuu Mahjongden (Japan)	Mitchell		
-e6dd20946ba6732bd2bfbea96eb5964276312e93	missw02	expro02-e6dd2094	Miss World 2002	Comad		
-feee98d90d98f3323e68fb2737c019597db4cbed	missw96	expro02-feee98d9	Miss World '96 (Nude) (C-3000A PCB, set 1)	Comad		
-be32083297f61ddde097f9f6e926e0e27e6586ad	mj4simai	seta2-be320832	Wakakusamonogatari Mahjong Yonshimai (Japan)	Maboroshi Ware		
 6b094c73808311a977de2ebe82af36b6071d3bce	mjleague	sega-s16a-6b094c73	Major League	Sega		
-0253184c6018d5446ffc10610225d72ffcdb7727	mjnquest	taito-f2-0253184c	Mahjong Quest (Japan)	Taito		
-2efcb45e80ea628458ef9bc3a7072562ad0ac1a2	mjyuugi	seta-srmp2-2efcb45e	Mahjong Yuugi (Japan set 1)	Visco		
 9c5e353c16c11b0d2ed44259e93b0675f3fd048d	mmatrix	cps2-9c5e353c	Mars Matrix: Hyper Solid Shooting (USA 000412)	Takumi (Capcom license)		
 acf1a9cf29a24b488915cda50f17c563c4ffc2bf	mmaulers	konami-mystwarr-acf1a9cf	Monster Maulers (ver EAA)	Konami		
 400546d0b188bb846ada27001040e055d938ead2	mmaze	namcos1-400546d0	Marchen Maze (Japan)	Namco		
@@ -993,7 +977,6 @@ c825ee6698b04f72b9c8e8b4a2623e053ba546ed	neobombe	neogeo-c825ee66	Neo Bomberman	
 f7b8bc0a1e85858d59c24e10bd859dbacef46c12	neocup98	neogeo-f7b8bc0a	Neo-Geo Cup '98 - The Road to the Victory	SNK		
 5b603b129b76f9bf0c596b865f1bfa5da170e769	neodrift	neogeo-5b603b12	Neo Drift Out - New Technology	Visco		
 45993c98e619b39336851919014640976660ffe5	neomrdo	neogeo-45993c98	Neo Mr. Do!	Visco		
-6c8d4289032893a737bd859ce3f8a40ee1529789	newfant	expro02-6c8d4289	New Fantasia (1995 copyright)	Comad & New Japan System		
 898f0b68ec6d652d3187a193864bec9489702cb4	newsin7	scramble-ext-898f0b68	New Sinbad 7 (set 1)	ATW USA		
 7ab3b7388740b8f0642c622d809bc61583f9ffb0	nflfoot	bally-mcr-7ab3b738	NFL Football	Bally Midway		
 96d998a6b2c2e830fd2440f26f853bd59ea452f2	nhomerun	homerun-96d998a6	NEW Moero!! Pro Yakyuu Homerun Kyousou	Jaleco		
@@ -1057,14 +1040,11 @@ ef3ea7c44f50ef435aecf16e7c43558ea3e289d3	pbillian	superqix-ef3ea7c4	Prebillian	K
 bf5aa2aec0df56c201ff817e1b99b1b67c5a7ede	pbobbl2n	neogeo-bf5aa2ae	Puzzle Bobble 2 / Bust-A-Move Again (Neo-Geo)	Taito (SNK license)		
 960f78350dfacca98a2bc50bed88afa0fda3212c	pbobble	taito-b-960f7835	Puzzle Bobble (Japan, B-System)	Taito		
 181ca551ae416be0f176e12465cab7ab889d1ac1	pbobblen	neogeo-181ca551	Puzzle Bobble / Bust-A-Move (Neo-Geo, NGM-083)	Taito		
-8e1d1b22feb60bd1857129b1f6b4e743b2cd236b	pcktgal	deco-pcktgal-8e1d1b22	Pocket Gal (Japan)	Data East Corporation		
 6f130831a9ef967e43d6be0555c796c55594379d	pdrift	sega-yboard-6f130831	Power Drift (World, Rev A)	Sega		
 333e0b1effdd0e8657b7437649bf22166c1cb6c9	peekaboo	megasys1-333e0b1e	Peek-a-Boo! (Japan, ver. 1.1)	Jaleco		
 8ee5e0fceb8f6d34859af15773cde370f9fa6812	penbros	seta2-8ee5e0fc	Penguin Brothers (Japan)	Subsino		
 121d48288693f7b99bbb27e6466e3343b471720e	pengo	pengo-121d4828	Pengo (World, not encrypted, rev A)	Sega		
-8233d87e1707dc94cee21e6df7de3c18ffb437e6	perestro	superqix-8233d87e	Perestroika Girls	Promat		
 6350ea3b531e0eea551ca922b89b6ef576b5e629	perfrman	slapfght-6350ea3b	Performan (Japan)	Toaplan / Data East Corporation		
-ee62a7b332f07cabb53e99dfe97f592825e344db	pgalvip	expro02-ee62a7b3	Pocket Gals V.I.P (set 1)	ACE International / Afega		
 991e4f0a60f13b8d7bb44c8916557fb4cf211e2f	pgm3in1	pgm-991e4f0a	Shan Liang San He Yi (Flash 3-in-1) (V102 08/23/04 13:03:26)	IGS		
 2761f0763dfe0703c23fd8f32900be89e288716c	pgoal	neogeo-2761f076	Pleasure Goal / Futsal - 5 on 5 Mini Soccer (NGM-219)	Saurus		
 26c58954f85043646dffa3b1b51e17c0a72de276	phoenix	phoenix-26c58954	Phoenix (Amstar, set 1)	Amstar		
@@ -1073,17 +1053,12 @@ ac60e87a9159511c52ca430b77f42ffccc1bebf6	phozon	mappy-ac60e87a	Phozon (Japan)	Na
 956160656dbe0cfaa8101b69a467077e820b7e6c	pigskin	bally-mcr68-95616065	Pigskin 621AD (rev 1.1K 8/01/90)	Midway		
 bb2d17c6fec9fea28ed2abd5804fb203af28565c	pinbo	lasso-bb2d17c6	Pinbo (set 1)	Jaleco		
 ff6db130abc384e6ab4c1fea104b3e5059f06898	pingpong	pingpong-ff6db130	Konami's Ping-Pong	Konami		
-cc06116be6b5fb3d7b65b52cf94472f09ec234f5	pipibibs	pipibibs-cc06116b	Pipi & Bibis / Whoopee!! (Z80 sound cpu, set 1)	Toaplan		
 4756f36b2aa922e938722f89e3d74c4adf1486f0	pisces	galaxian-ext-4756f36b	Pisces	Subelectro		
 0bd12d0caf387755ceb9a32f659d6fc3fd24daec	pistoldm	namcos1-0bd12d0c	Pistol Daimyo no Bouken (Japan)	Namco		
 e6a14075b48cccc84503072ff78d2317b912d4da	pitfall2	sega-sys1-e6a14075	Pitfall II (315-5093)	Sega		
-eb428e49932f532170b30d80eaf0e5441ec2cd10	pkladies	mitchell-eb428e49	Poker Ladies	Mitchell		
-9fabfb998bbf30e7e3e625b8220a624b0c9f4af4	pktgaldx	deco-pktgaldx-9fabfb99	Pocket Gal Deluxe (Europe v3.00)	Data East Corporation		
 1bcb847cf69ebc484ac9cb9d6e885123e3f11c93	playball	williams-ext-1bcb847c	PlayBall! (prototype)	Williams		
 d2a9a8788040c9f2646920fb5ad132d0a69dc217	plegends	cave68k-d2a9a878	Gogetsuji Legends (US, Ver. 95.06.20)	Atlus		
 55e014bab3910c5ff15102383ff05e1b1d702942	pleiads	phoenix-55e014ba	Pleiads (Tehkan)	Tehkan		
-1158a2de4c2f2838ca7d612597608be698efd275	plgirls	taito-l-1158a2de	Play Girls	Hot-B		
-943773795452228f70f5aa10e98cfb509f486fdd	plgirls2	taito-l-94377379	Play Girls 2 (Europe)	Hot-B		
 2ef904b2243f28d1eb24aed832f1960dd6c26d9e	plotting	taito-l-2ef904b2	Plotting (World set 1)	Taito		
 97a7e81f6e87cac6973fa3c3d2d810ef620f4e81	plumppop	tnzs-97a7e81f	Plump Pop (Japan)	Taito		
 00d8f6f693f24c8f79ef54081bbce6bbd60af888	plusalph	megasys1-00d8f6f6	Plus Alpha	Jaleco		
@@ -1091,7 +1066,6 @@ d2a9a8788040c9f2646920fb5ad132d0a69dc217	plegends	cave68k-d2a9a878	Gogetsuji Leg
 acd4e548dd9d7d9a577d710a5b474093b1ee97d7	pnyaa	neogeo-acd4e548	Pochi and Nyaa (Ver 2.02)	Aiky / Taito		
 d689d62f68ac45665d6f8603eb1546d25dcb9e0e	pokonyan	cps1-d689d62f	Pokonyan! Balloon (Japan 940322)	Capcom		
 c6241d392c2162202c6c82391f38b6ac6a18499b	pollux	dooyong-z80-c6241d39	Pollux (set 1)	Dooyong		
-05d024680fed59bac375edcd760defb066fa8bd6	ponchin	seta-srmp2-05d02468	Mahjong Pon Chin Kan (Japan set 1)	Visco		
 d49c7b086dae5313ebb243717ec5d88b3702341f	ponpoko	pacman-ext-d49c7b08	Ponpoko	Sigma Enterprises Inc.		
 e2fd6bb98490011d76575c5e1095c70909c1163e	ponttehk	lvcards-e2fd6bb9	Pontoon (Tehkan)	Tehkan		
 0fcd6c648c4743d49358f19deaa95a53adc733ac	pooyan	pooyan-0fcd6c64	Pooyan	Konami		
@@ -1213,9 +1187,6 @@ d9535fe0abe080129506072ef44fbaacec3351d4	ridhero	neogeo-d9535fe0	Riding Hero (NG
 3e34a6a991094752473d566e1c2be6cebe2bc299	riotcity	sega-s16b-3e34a6a9	Riot City (Japan)	Sega / Westone		
 39aee59ab75260d4e0a341f7414a0c0f65ae9475	riskchal	m90-39aee59a	Risky Challenge	Irem		
 295680db71c6a71ffd001c7e048e6bc6312954cb	rjammer	tubep-295680db	Roller Jammer	Nichibutsu / Alice		
-5ae05229af9b846563a7237a014258f569f01ec8	rmhaihai	seta-classic-5ae05229	Real Mahjong Haihai (Japan, newer)	Alba		
-c1e2809c2c66df6fd82762929b2d0c1bebb8b2a5	rmhaijin	seta-classic-c1e2809c	Real Mahjong Haihai Jinji Idou Hen (Japan)	Alba		
-83b6036ec8d1befc6414af094167d064e78bf5ab	rmhaisei	seta-classic-83b6036e	Real Mahjong Haihai Seichouhen (Japan)	Visco		
 f35874abf832647bc667698cc40dfe5f2ef9f1e7	roadf	hyperspt-f35874ab	Road Fighter (set 1)	Konami		
 a92b83454393d9e9e283cbf5fe1488b57f682ba9	robby	bally-astrocde-a92b8345	The Adventures of Robby Roto!	Dave Nutting Associates / Bally Midway		
 964575ef9906dc3507666183e450196db34c5f5b	roboarmy	neogeo-964575ef	Robo Army	SNK		
@@ -1353,7 +1324,6 @@ a360a812f94f713b903a00a60c74c9348439a23b	slammast	cps1-a360a812	Saturday Night S
 3e223cd753ce0d3a6ec15372fa211cec08fc69ed	slapshtr	sega-syse-3e223cd7	Slap Shooter	Sega		
 f5a45a910efe901cb9b78aaa1007d5f6642e90a3	slither	qix-f5a45a91	Slither (set 1)	Century II (GDI license)		
 084c0258e44dc9da788c2a1167ddd8df09cbbc6b	smgp	sega-xboard-084c0258	Super Monaco GP (World, Rev B) (FD1094 317-0126a)	Sega		
-9a63e42fbb6082b34c348f0e3dddca5027b67f92	smissw	expro02-9a63e42f	Super Miss World	Comad		
 9fe52a553976c7caf57c573983003399043db1a0	snapper	sega-s16b-9fe52a55	Snapper (Korea)	Philko		
 662245d24942206fb4cd7a77fa52419146be16c9	snowbro2	snowbro2-662245d2	Snow Bros. 2 - With New Elves / Otenki Paradise (Hanafram)	Hanafram		
 c3e7b8a56d8294d921778606f17481525c980f99	snowbro3	snowbros-c3e7b8a5	Snow Brothers 3 - Magical Adventure	Syrmex		
@@ -1401,9 +1371,6 @@ fad8665c9e0aaf67f827ec57a571253c2cf0b659	spyhunt	bally-mcr-fad8665c	Spy Hunter	B
 aeea0914677a89f03370b2c70dfe46d9b97c9d94	spyhunt2	bally-mcr68-aeea0914	Spy Hunter II (rev 2)	Bally Midway		
 d5ba2e4a8c3ed729e0e3e3107adda55ef4957b40	sqix	superqix-d5ba2e4a	Super Qix (World/Japan, V1.2)	Kaneko / Taito		
 ae47fa0213fca044c41b2aff09a60581de1f03df	srdarwin	deco-dec8-ae47fa02	SRD: Super Real Darwin (World)	Data East Corporation		
-8f53d83f988dd868fd992b192ab124da1fdcb08c	srmp1	seta-srmp2-8f53d83f	Super Real Mahjong Part 1 (Japan)	Seta		
-2333e28b30d78d95ad3a9cf3a71e370b7ac1ed21	srmp2	seta-srmp2-2333e28b	Super Real Mahjong Part 2 (Japan)	Seta		
-57c7417c30e33ed2b9796aea316517961703a499	srmp3	seta-srmp2-57c7417c	Super Real Mahjong Part 3 (Japan)	Seta		
 1983abcece179fe20401997d136756a1083974c8	srumbler	srumbler-1983abce	The Speed Rumbler (set 1)	Capcom		
 b5b3408334ccc335be1f29fb1cd84c60d2b3d581	ssf2	cps2-b5b34083	Super Street Fighter II: The New Challengers (World 931005)	Capcom		
 78d2961373d65310a3d73870a7a684fe029adc79	ssf2t	cps2-78d29613	Super Street Fighter II Turbo (World 940223)	Capcom		
@@ -1440,7 +1407,6 @@ e5cada5c4b85deff461d4500af1787c0f4b9d7e5	stoffy	technos-ddragon-e5cada5c	Super T
 ce2227bf5c02e30d9f779ee07803cfcb6adcffe4	strahl	nmk16-ce2227bf	Koutetsu Yousai Strahl (World)	UPL		
 91669dc61697e4c6f2ea77c08e806c9a887001a9	stratgyx	scobra-ext-91669dc6	Strategy X	Konami		
 e2f5f8a629dbd00f8c7a847905aff28a5b417112	stratof	gaiden-e2f5f8a6	Raiga - Strato Fighter (US)	Tecmo		
-23234340cd8b802162cbeda30ba79513b7e6bee2	streakng	galaxian-ext-23234340	Streaking (set 1)	Shoei		
 9ccaad2d7a06ba6eadbee444eecf4077a60bc0ef	streetsm	snk68-9ccaad2d	Street Smart (US version 2)	SNK		
 e8b43c3e596770584818ba7ef253c969d239cd36	strhoop	neogeo-e8b43c3e	Street Hoop / Street Slam / Dunk Dream (DEM-004 ~ DEH-004)	Data East Corporation		
 71c0dec740957a138ca1e02d562493d654a01890	strider	cps1-71c0dec7	Strider (USA, B-Board 89624B-2)	Capcom		
@@ -1455,8 +1421,6 @@ cc3986d6c3cc36068b149b5de7f0d0023713a966	superabc	pacman-ext-cc3986d6	Super ABC 
 7c695e728e7a99db11bbe63530c51a4fdf9d9403	superpac	mappy-7c695e72	Super Pac-Man	Namco		
 38f5df9d06b283898173dac7e2ac8fde61e86079	superspy	neogeo-38f5df9d	The Super Spy (NGM-011 ~ NGH-011)	SNK		
 403b4317f4be0e5660d5663313248c8c955c5ee5	superx	dooyong-68k-403b4317	Super-X (NTC)	Dooyong (NTC license)		
-1212a01e8e15b8fd3aa6dfd5af0f09bfda9807d3	supmodel	expro02-1212a01e	Super Model	Comad & New Japan System		
-357af6aadbd7361098d248c2af8ccf067a99f995	supmodl2	expro02-357af6aa	Super Model II	Comad		
 443ebc6fb0d529e5b13dab0f8ba64f9f346f18f4	suprleag	sega-s16b-443ebc6f	Super League (FD1094 317-0045)	Sega		
 0d6d5342807066e1f1d931a7183c1e9b6bb8a691	suprmous	taito-roundup-0d6d5342	Super Mouse	Taito		
 a6104761b3a37663a21bf9a09af0f8664e097d54	suprtrio	deco-tumbleb-a6104761	Super Trio	Gameace		
@@ -1504,7 +1468,6 @@ d47d4de4c1710c0732fbf91c6a7961b45f24d291	tetrsark	arkanoid-d47d4de4	Tetris (D.R.
 0b9b7ccb3ac824ea8c74bb3e9456888094193eb7	theend	galaxian-ext-0b9b7ccb	The End	Konami		
 3d3099fc58fa4b33eab38de85d9b84020f517966	theglad	pgm-3d3099fc	The Gladiator / Shen Jian Fu Mo Lu / Shen Jian Fengyun (M68k label V101) (ARM label V107, ROM 06/06/03 SHEN JIAN V107)	IGS		
 23da533231c95232567eefc1cbbb32b7370df4ee	theglobp	pacman-ext-23da5332	The Glob (Pac-Man hardware, set 1)	Epos Corporation		
-c6e4012d3a6c7f4318d8dd0eea9dc56b7c264d9f	themj	seta-classic-c6e4012d	The Mah-jong (Japan, set 1)	Visco		
 682eb44a333851676603cee5c870d70e31c58282	thepit	taito-roundup-682eb44a	The Pit	Zilec Electronics		
 8f789513d1afb79a232929081d6490616792b9d6	theroes	cave68k-8f789513	Thunder Heroes (set 1)	Primetek Investments		
 3271a86e5e5d9b7c35bd39cdb64c2e790c01d8d7	thndrbld	sega-xboard-3271a86e	Thunder Blade (upright) (FD1094 317-0056)	Sega		
@@ -1540,7 +1503,6 @@ ae8a0d1e82cb287890f0ea6d5512d31f9f97e01b	tndrcade	seta-downtown-ae8a0d1e	Thunder
 d0c72ba6c197aa7881406795d88352168026fd12	toppyrap	snowbros-d0c72ba6	Toppy & Rappy	SemiCom		
 48beb93625d000ad3aedd3020b66fe13d610401f	toprollr	cclimber-48beb936	Top Roller	Jaleco		
 bf898ea9c6a4df20c2d02f7d3ed19bd171337754	toryumon	sega-s16b-bf898ea9	Toryumon	Sega		
-683ca2312d7857476052745836c02febefb98168	totmejan	seibu-goodejan-683ca231	Tottemo E Jong	Seibu Kaihatsu (Tecmo license)		
 e8e097dde9072cc0b7df6c867901d34ba63aed91	toto	snowbros-e8e097dd	Come Back Toto	SoftClub		
 4658f1d6f260b29d24b406008db4982af449d016	toutrun	sega-outrun-4658f1d6	Turbo Out Run (Out Run upgrade) (FD1094 317-0118)	Sega		
 caae991631c3c8d39e1d3e9f48a51e80231fb181	tp84	tp84-caae9916	Time Pilot '84 (set 1)	Konami		
@@ -1625,7 +1587,6 @@ ae08233ce4e10b10a35679853fae58b83e1649f8	volfied	taito-volfied-ae08233c	Volfied 
 ede6741e9e2da2b64883c496389be6d64c1d6ae6	vsav2	cps2-ede6741e	Vampire Savior 2: The Lord of Vampire (Japan 970913)	Capcom		
 f5683e953a9fd4e3b1cdb17084e3fcb19c30cdcf	vscaptfl	scudhamm-f5683e95	Vs. Super Captain Flag (Japan)	Jaleco		
 631d5e39d92d4b910e81a25c2537464fdccf605d	vsgongf	tsamurai-631d5e39	VS Gong Fight	Kaneko		
-263778c3e2395974e99ddba14c1a8163ab9bb77f	vsmjtria	seta-classic-263778c3	VS Mahjong Triangle	Dyna		
 0842a0409970ff9502945ff7c4b66b7ff91f3389	vulcan	twin16-0842a040	Vulcan Venture (new)	Konami		
 4d969fff8a8b1fb1ea42aeaac22b15d28271097f	vulgus	vulgus-4d969fff	Vulgus (set 1)	Capcom		
 c7adca8402282ab3ff6b8c3c7638034ff8a8c27d	wacko	bally-mcr-c7adca84	Wacko	Bally Midway		
@@ -1670,7 +1631,6 @@ b35426dca785d27332bdebd8eaf59b97c858418f	wondl96	deco-tumbleb-b35426dc	Wonder Le
 6b206f25f0837dfb0e0d7bd2776d387f902adc67	woodpeck	pacman-ext-6b206f25	Woodpecker (set 1)	Amenip (Palcom Queen River)		
 c2abd31c06574db2fb53f6959c4d29742f568622	worldwar	snk-c2abd31c	World Wars (World?)	SNK		
 10f05c0ac8ff13544b996cd79e7817e00c52ae8d	wow	bally-astrocde-10f05c0a	Wizard of Wor	Dave Nutting Associates / Midway		
-5d921f4f46cf51a02353bb2e92452c233ff6d745	wownfant	expro02-5d921f4f	WOW New Fantasia (Explicit)	Comad		
 febe88491a451d74f23e06530d23f365c3cded91	wpksoc	m107-febe8849	World PK Soccer	Jaleco		
 9683aec0be87267de243f2c58ad39998b9a643c2	wrestwar	sega-s16b-9683aec0	Wrestle War (set 3, World) (8751 317-0103)	Sega		
 ffab00abc306453125c9ad34d234d57d3c956b69	wrofaero	seta1-ffab00ab	War of Aero - Project MEIOU	Yang Cheng		
@@ -1709,7 +1669,6 @@ f32abb8333d2f20043d25d86a4899808461deee8	zerowing	toaplan1-f32abb83	Zero Wing (2
 42c21640c78bb1666ba6ed4999ce5201b7d31460	zigzagb	galaxian-ext-42c21640	Zig Zag (bootleg Dig Dug conversion on Galaxian hardware, set 1)	bootleg (LAX)		
 7471153f06e839c19dd2ba63279c9b39d0d3f95f	zingzip	seta1-7471153f	Zing Zing Zip (World) / Zhen Zhen Ji Pao (China?)	Allumer / Tecmo		
 181900d8ac69d08316c7e3e86d4137479abebb8c	zintrckb	neogeo-181900d8	Zintrick / Oshidashi Zentrix (bootleg of CD version)	bootleg		
-33aa284b9e5e072994a6f7f942f72ddc4a7d5f74	zipzap	expro02-33aa284b	Zip & Zap (Explicit)	Barko Corp		
 89101fce6ebb0f451c9971c92f5469f6c8e47523	zoar	btime-89101fce	Zoar	Data East USA		
 af912ae89c87d3f1a53cc4f1e7039f439f730cb8	zombraid	seta1-af912ae8	Zombie Raid (9/28/95, US)	American Sammy		
 ba09be1fe294c794461f4b68c9c6ecd726e8e3c6	zookeep	qix-ba09be1f	Zoo Keeper (set 1)	Taito America		

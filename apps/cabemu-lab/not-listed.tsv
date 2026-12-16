@@ -1,0 +1,45 @@
+# Parent sets that cabemu runs but that no lab sweeps and no database lists:
+# games that are, or could be, pornographic (nudity as the reward, strip mahjong
+# and poker). Keep them out of games.tsv and cabemu-compatibility's titles.json.
+# Fields: shortname	name
+fantasia	Fantasia
+fantsia2	Fantasia II
+froman2b	Idol Mahjong Final Romance 2
+galpani3	Gals Panic 3
+galpanic	Gals Panic
+galsnew	Gals Panic (EXPRO-02)
+goodejan	Good E Jong
+honeydol	Honey Doll
+mgakuen	Mahjong Gakuen
+mgakuen2	Mahjong Gakuen 2
+mirage	Mirage Youjuu Mahjongden
+missw02	Miss World 2002
+missw96	Miss World '96
+mj4simai	Wakakusamonogatari Mahjong Yonshimai
+mjnquest	Mahjong Quest
+mjyuugi	Mahjong Yuugi
+newfant	New Fantasia
+pcktgal	Pocket Gal
+perestro	Perestroika Girls
+pgalvip	Pocket Gals V.I.P
+pipibibs	Pipi & Bibis
+pkladies	Poker Ladies
+pktgaldx	Pocket Gal Deluxe
+plgirls	Play Girls
+plgirls2	Play Girls 2
+ponchin	Mahjong Pon Chin Kan
+rmhaihai	Real Mahjong Haihai
+rmhaijin	Real Mahjong Haihai Jinji Idou Hen
+rmhaisei	Real Mahjong Haihai Seichouhen
+smissw	Super Miss World
+srmp1	Super Real Mahjong Part 1
+srmp2	Super Real Mahjong Part 2
+srmp3	Super Real Mahjong Part 3
+streakng	Streaking
+supmodel	Super Model
+supmodl2	Super Model II
+themj	The Mah-jong
+totmejan	Tottemo E Jong
+vsmjtria	VS Mahjong Triangle
+wownfant	WOW New Fantasia
+zipzap	Zip & Zap
