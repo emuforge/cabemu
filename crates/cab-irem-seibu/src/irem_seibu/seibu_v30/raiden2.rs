@@ -1290,8 +1290,15 @@ impl ArcadeDriver for Raiden2Driver {
             }
             {
                 let target = (start + span * (s as i64 + 1) / slices).max(0) as u64;
+                let budget = target.saturating_sub(self.cpu.cycles()) as u32;
                 let mut bus = Raiden2Bus { board: &mut self.board, cop: &mut self.cop };
-                let used = self.cpu.run(&mut bus, target.saturating_sub(self.cpu.cycles()) as u32);
+                // MAME has no timer on this board inside a frame but VBLANK's, so a `REP` breaks only
+                // at the frame's end; the slices here are for the sound CPU.
+                let used = if s + 1 < SLICES_PER_FRAME {
+                    crate::irem_seibu::irem_v30::common::step_v30(&mut self.cpu, &mut bus, target)
+                } else {
+                    crate::irem_seibu::irem_v30::common::run_v30(&mut self.cpu, &mut bus, budget)
+                };
                 bus.board.total_cycles = bus.board.total_cycles.wrapping_add(u64::from(used));
             }
             self.board.sound.step_cycles(z80_slice, render_audio);

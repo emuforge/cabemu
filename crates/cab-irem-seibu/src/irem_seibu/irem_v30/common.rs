@@ -896,3 +896,34 @@ pub fn run_v30(cpu: &mut forge_v30::V30, bus: &mut impl forge_v30::Bus, budget: 
     crate::trace::write_lines(&lines);
     spent
 }
+
+/// Steps a V30 whole instructions (a `REP` to its end) until `target`, writing the trace lines
+/// [`run_v30`] writes while the developer trace is active; returns the clocks run.
+pub fn step_v30(cpu: &mut forge_v30::V30, bus: &mut impl forge_v30::Bus, target: u64) -> u32 {
+    let before = cpu.cycles();
+    let active = crate::trace::active();
+    let mut lines = String::new();
+    while cpu.cycles() < target {
+        if active {
+            let r = |i: usize| cpu.r16(i);
+            lines.push_str(&format!(
+                "{:05X} {:04X} {:04X} {:04X} {:04X} {:04X} {:04X} {:04X} {:04X} {}\n",
+                forge_v30::V30::phys(cpu.sreg[1], cpu.ip),
+                r(0),
+                r(3),
+                r(1),
+                r(2),
+                r(4),
+                r(5),
+                r(6),
+                r(7),
+                cpu.cycles()
+            ));
+        }
+        cpu.step(bus);
+    }
+    if active {
+        crate::trace::write_lines(&lines);
+    }
+    (cpu.cycles() - before) as u32
+}
