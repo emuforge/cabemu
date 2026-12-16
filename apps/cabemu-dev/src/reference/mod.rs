@@ -45,7 +45,8 @@ const USAGE: &str = "usage:
       each game's input ports with nothing pressed, as MAME has them (its DIP switch
       defaults), from the games' reports in DIR: a tab-separated line a game, hex, - if absent
   cabemu-dev reference report --out DIR
-      families.tsv again from the games' reports in DIR
+      reference.tsv and families.tsv again from the games' reports in DIR, the families
+      worst first by what a player sees (blank, hangs, garbled pictures, sound), then RAM
   cabemu-dev reference watch --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
       [--attract N] [--from F] [--to F] [--offset N] GAME ADDR...
       both emulators from power on with nothing pressed: MAME's and cabemu's value of each
@@ -140,7 +141,14 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
         }
         Some("report") => {
             let out = args.iter().skip_while(|a| *a != "--out").nth(1).ok_or(USAGE)?;
-            report(Path::new(out))
+            let out = Path::new(out);
+            let mut results = reports(out)?;
+            results.sort_by(|a, b| {
+                (a["driver"].as_str(), a["game"].as_str())
+                    .cmp(&(b["driver"].as_str(), b["game"].as_str()))
+            });
+            write_tsv(&out.join("reference.tsv"), &results)?;
+            report(out)
         }
         _ => Err(USAGE.into()),
     }
@@ -699,7 +707,7 @@ fn ram_sync(
 
 fn write_tsv(path: &Path, results: &[Value]) -> Result<(), String> {
     let mut t = String::from(
-        "game\tdriver\tram\tsync\toffset\tlead\tparts\tparts_sample\tpictures\tsame\tattract_same\tplay_same\tpalette_off\tsound\terror\n",
+        "game\tdriver\tram\tsync\toffset\tlead\tparts\tparts_sample\tpictures\tsame\tattract_same\tplay_same\tpalette_off\tsound\terror\tvisible\n",
     );
     for r in results {
         let s = &r["sync"];
@@ -747,6 +755,7 @@ fn write_tsv(path: &Path, results: &[Value]) -> Result<(), String> {
                 cell(&p["palette_off"]),
                 sym,
                 cell(&r["error"]),
+                visible(r).join("+"),
             ]
             .join("\t"),
         );
@@ -790,15 +799,74 @@ fn ports(out: &Path, tags: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// families.tsv: the games' results by board family, the family with most to gain first.
+/// Every game's report in `out`.
+fn reports(out: &Path) -> Result<Vec<Value>, String> {
+    Ok(fs::read_dir(out)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter_map(|e| fs::read_to_string(e.path().join("report.json")).ok())
+        .filter_map(|t| serde_json::from_str::<Value>(&t).ok())
+        .collect())
+}
+
+/// What a player would see wrong in a game, worst first: `hang`, `blank`, `garbled` (pictures
+/// different), `partly-garbled`, `rotated`, `colours`, `silent`, `sound` (pitch, tempo, level
+/// and the like); `ok` when nothing; `unknown` when MAME gave nothing to compare with.
+fn visible(r: &Value) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    let pictures = r["pictures"]["verdict"].as_str().unwrap_or("");
+    if r["sync"]["verdict"] == "TIMEOUT" || pictures == "TIMEOUT" {
+        v.push("hang");
+    }
+    match pictures {
+        "BLANK" | "CABEMU_FAILED" => v.push("blank"),
+        "DIFFERENT" => v.push("garbled"),
+        "PARTLY" => v.push("partly-garbled"),
+        "ORIENTATION" => v.push("rotated"),
+        _ => {}
+    }
+    if r["pictures"]["palette_off"].as_bool() == Some(true) {
+        v.push("colours");
+    }
+    let symptoms: Vec<&str> = r["sound"]["symptoms"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if symptoms.iter().any(|s| s.starts_with("AUDIO_SILENT")) {
+        v.push("silent");
+    } else if symptoms.iter().any(|s| !s.starts_with("AUDIO_MISSING_WAV")) {
+        v.push("sound");
+    }
+    if v.is_empty() {
+        let compared = matches!(pictures, "EXACT" | "SAME" | "CLOSE");
+        v.push(if compared { "ok" } else { "unknown" });
+    }
+    v
+}
+
+/// What fixing each kind of damage a player sees is worth in families.tsv's ranking.
+const VISIBLE_WEIGHT: [(&str, i64); 7] = [
+    ("blank", 5),
+    ("hang", 4),
+    ("garbled", 3),
+    ("partly-garbled", 2),
+    ("silent", 2),
+    ("sound", 1),
+    ("colours", 1),
+];
+
+/// families.tsv: the games' results by board family, worst first by what a player sees (blank,
+/// hangs, garbled pictures, sound), then by RAM.
 fn report(out: &Path) -> Result<(), String> {
     let mut fams: BTreeMap<String, [i64; 9]> = BTreeMap::new(); // games, in step, parts, no sync, not compared, blank, pictures, palette, sound
+    let mut seen: BTreeMap<String, BTreeMap<&str, i64>> = BTreeMap::new();
     let mut examples: BTreeMap<String, BTreeMap<&str, String>> = BTreeMap::new();
-    for entry in fs::read_dir(out).map_err(|e| e.to_string())?.flatten() {
-        let Ok(text) = fs::read_to_string(entry.path().join("report.json")) else { continue };
-        let Ok(r) = serde_json::from_str::<Value>(&text) else { continue };
+    for r in reports(out)? {
         let g = r["game"].as_str().unwrap_or("").to_string();
         let d = r["driver"].as_str().unwrap_or("unknown").to_string();
+        for v in visible(&r) {
+            *seen.entry(d.clone()).or_default().entry(v).or_default() += 1;
+        }
         let f = fams.entry(d.clone()).or_insert([0; 9]);
         let ex = examples.entry(d).or_default();
         f[0] += 1;
@@ -835,19 +903,30 @@ fn report(out: &Path) -> Result<(), String> {
             ex.entry("sound").or_insert(g.clone());
         }
     }
+    let count =
+        |name: &str, kind: &str| seen.get(name).and_then(|s| s.get(kind)).copied().unwrap_or(0);
+    let shown = |name: &str| VISIBLE_WEIGHT.iter().map(|(k, w)| count(name, k) * w).sum::<i64>();
     let score = |f: &[i64; 9]| f[5] * 3 + f[6] * 2 + f[8] + f[7] + (f[0] - f[1] - f[4]);
     let mut order: Vec<_> = fams.iter().collect();
-    order.sort_by(|a, b| score(b.1).cmp(&score(a.1)).then(a.0.cmp(b.0)));
+    order
+        .sort_by(|a, b| (shown(b.0), score(b.1)).cmp(&(shown(a.0), score(a.1))).then(a.0.cmp(b.0)));
     let mut t = String::from(
-        "family\tgames\tin_step\tparts\tno_sync\tnot_compared\tblank\tpictures_off\tpalette\tsound_off\tscore\texamples\n",
+        "family\tgames\tin_step\tparts\tno_sync\tnot_compared\tblank\tpictures_off\tpalette\tsound_off\tscore\texamples\thang\tgarbled\tpartly_garbled\tsilent\tsound_wrong\tvisible_ok\tvisible_unknown\tvisible_score\n",
     );
     for (name, f) in &order {
         let ex =
             examples[*name].iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" ");
+        let new: Vec<String> =
+            ["hang", "garbled", "partly-garbled", "silent", "sound", "ok", "unknown"]
+                .iter()
+                .map(|k| count(name, k).to_string())
+                .collect();
         t.push_str(&format!(
-            "{name}\t{}\t{}\t{ex}\n",
+            "{name}\t{}\t{}\t{ex}\t{}\t{}\n",
             f.iter().map(i64::to_string).collect::<Vec<_>>().join("\t"),
-            score(f)
+            score(f),
+            new.join("\t"),
+            shown(name)
         ));
     }
     fs::write(out.join("families.tsv"), t).map_err(|e| e.to_string())?;
@@ -864,6 +943,26 @@ fn report(out: &Path) -> Result<(), String> {
         tot[6],
         tot[7],
         tot[8]
+    );
+    let kinds = [
+        "hang",
+        "blank",
+        "garbled",
+        "partly-garbled",
+        "rotated",
+        "colours",
+        "silent",
+        "sound",
+        "ok",
+        "unknown",
+    ];
+    println!(
+        "seen by a player: {}",
+        kinds
+            .iter()
+            .map(|k| format!("{k} {}", seen.values().filter_map(|s| s.get(k)).sum::<i64>()))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     Ok(())
 }
