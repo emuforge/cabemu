@@ -2,8 +2,8 @@
 
 cabemu plays 2D arcade games from `.zip` ROM sets (split, merged, and
 non-merged sets, including clones resolved alongside their parent archive).
-Wave 1 and Wave 2 cover 150 arcade board families spanning 1,054 parent games
-and 3,615 ROM sets: Golden Age classics and extended 1980s boards (Space
+Waves 1, 2, and 3 cover 372 arcade board families spanning 1,715 parent games
+and 5,561 ROM sets: Golden Age classics and extended 1980s boards (Space
 Invaders, Pac-Man, Ms. Pac-Man, Pengo, Galaxian, Galaga, Dig Dug, Xevious,
 Frogger, Scramble, Donkey Kong / DK Jr. / DK3 / Mario Bros. / Popeye,
 Centipede / Millipede / Warlords, Williams 1st-Gen / Sinistar, Bally Midway
@@ -12,8 +12,13 @@ Turbo), Capcom CPS-1, CPS-1.5, CPS-2, Pre-CPS, and Mitchell boards, SNK Neo
 Geo MVS and Pre-NeoGeo / SNK68 / Beast Busters, Sega System 1/2, 16A/B, 18,
 24, C/C2, E, and Super Scalers (Hang-On, OutRun, X-Board, Y-Board), Taito
 68000 and Classic Z80/6809 systems, Cave 1st-Gen 68000, Kaneko 16 / Snow Bros /
-EXPRO-02, Toaplan 1 / Raizing / early Toaplan, Video System / Dooyong /
-Alpha68k, and Namco System 1, System 86, and 6809/Z80 classics.
+EXPRO-02, Toaplan 1 / Toaplan 2 / Raizing / early Toaplan, Video System /
+Dooyong / Alpha68k, Namco System 1, System 86, and 6809/Z80 classics, IGS PGM /
+IGS011 / Lord of Gun / IQ-Block, Konami 8/16-bit, Bubble System, K052109, and
+K056832 4-player systems, Irem M72/M90/M92/M107 and classic Z80/M6803 boards,
+Seibu Kaihatsu Raiden / Raiden II / COP and classic 68000/Z80 boards, Data East
+DECO16, DEC0/DEC8, Karnov, and DECO Cassette, and mid-90s / classic families
+from NMK, Jaleco, Seta, Technos Japan, Tecmo, and Nichibutsu.
 [Status](status.md) says which hardware families and features are ready today.
 
 ## Where it comes from
@@ -28,14 +33,16 @@ its contributors for decades of arcade hardware preservation and documentation.
 
 ## What we added
 
-- **Built-in BIOS and custom-chip replacements:** Neo Geo MVS runs with
-  built-in open-source MVS BIOS, SFIX, and SM1 (`forge-ng-bios`), CPS-1.5 and
-  CPS-2 QSound boards run with built-in clean-room `forge-qsound` HLE, Galaga,
-  Dig Dug, Xevious, and Bosconian run with built-in Namco 06xx/50xx-54xx HLE,
-  Taito C-Chip boards run with built-in C-Chip HLE, and Bally MCR / Astrocade
-  run with built-in SSIO and clean-room Votrax SC-01 synthesis, so players need
-  no separate `neogeo.zip`, `qsound.zip`, `cchip.zip`, `midssio.zip`,
-  `votrax.zip`, or `namco50`-`namco54.zip` archives
+- **Built-in BIOS and custom-chip replacements:** Neo Geo MVS and IGS PGM run
+  with built-in open-source `forge-ng-bios` and `forge-pgm-bios` (with optional
+  `neogeo.zip` / `pgm.zip` override), Konami Bubble System and Data East DECO
+  Cassette run with clean-room zero-BIOS loader HLE, CPS-1.5 and CPS-2 QSound
+  boards run with built-in clean-room `forge-qsound` HLE, Galaga, Dig Dug,
+  Xevious, and Bosconian run with built-in Namco 06xx/50xx-54xx HLE, Taito
+  C-Chip boards run with built-in C-Chip HLE, and Bally MCR / Astrocade run
+  with built-in SSIO and clean-room Votrax SC-01 synthesis, so players need no
+  separate `neogeo.zip`, `pgm.zip`, `bubsys.zip`, `decocass.zip`, `qsound.zip`,
+  `cchip.zip`, `midssio.zip`, `votrax.zip`, or `namco50`-`namco54.zip` archives
   ([The hardware](hw/README.md)).
 - **Pure-Rust stepped arcade framework:** Deterministic multi-CPU scheduling,
   native 0/90/180/270-degree rotation and TATE mode, split/merged/non-merged

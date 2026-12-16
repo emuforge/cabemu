@@ -38,3 +38,8 @@
 - [Cave, Kaneko, Toaplan, Video System, Dooyong, and Alpha68k](hw/cave-toaplan-kaneko.md)
 - [Namco System 1/86, Classics, and SNK Pre-NeoGeo](hw/namco-snk-classics.md)
 - [Expanded Golden Age, Bally MCR/Astrocade, and Classic 80s](hw/golden-age-expanded.md)
+- [IGS PGM, IGS011, Lord of Gun, and IQ-Block](hw/igs-pgm.md)
+- [Konami 8/16-Bit and 4-Player Arcade Family](hw/konami-arcade.md)
+- [Irem, Seibu Kaihatsu, and Toaplan V25/V30/GP9001](hw/irem-seibu-toaplan.md)
+- [Data East DECO16, DEC0/DEC8, and DECO Cassette](hw/dataeast.md)
+- [Mid-90s and Classic Arcade Families (NMK, Jaleco, Seta, Technos, Tecmo, Nichibutsu)](hw/mid90s-arcade.md)

@@ -217,7 +217,6 @@ dependencies = [
  "forge-oki6295",
  "forge-opl",
  "forge-pgm-bios",
- "forge-pic16c5x",
  "forge-pokey",
  "forge-qsound",
  "forge-rf5c68",
@@ -996,13 +995,6 @@ dependencies = [
 
 [[package]]
 name = "forge-pgm-bios"
-version = "0.1.0"
-dependencies = [
- "forge-state",
-]
-
-[[package]]
-name = "forge-pic16c5x"
 version = "0.1.0"
 dependencies = [
  "forge-state",

@@ -39,7 +39,6 @@ forge-ng-video.workspace = true
 forge-oki6295.workspace = true
 forge-opl.workspace = true
 forge-pgm-bios.workspace = true
-forge-pic16c5x.workspace = true
 forge-pokey.workspace = true
 forge-qsound.workspace = true
 forge-rf5c68.workspace = true

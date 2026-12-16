@@ -46,7 +46,12 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Cave 1st-Gen 68000, Kaneko 16 / Snow Bros / EXPRO-02, Toaplan 1 / Raizing / GP9001, Video System, Dooyong, and Alpha68k (38 drivers) | done |
 | Namco System 1/86, Namco 6809/Z80/8080 classics (Mappy, Rally-X, Gaplus, Pac-Land, Sky Kid, Baraduke, Warp & Warp), and SNK Pre-NeoGeo / SNK68 / Beast Busters / Prehistoric Isle / Lasso (14 drivers) | done |
 | Expanded Golden Age completers, Bally Midway MCR 1/2/3/68k and Astrocade, Nintendo (DK Jr., DK3, Mario Bros., Popeye, Space Firebird), Phoenix / Naughty Boy / Crazy Climber, and Sega Vic Dual / Zaxxon / Turbo (27 drivers) | done |
-| Wave 3-5 2D families (Konami 80s/90s, Irem M72/M92, Data East DECO16, Psikyo, CPS-3, Taito F3, Midway TMS34010, Sega System 32, Namco System 2) | planned |
+| IGS PGM (`MC68000` + `Z80` + `ARM7TDMI` + `ICS2115` + built-in `forge-pgm-bios`), IGS011, Lord of Gun, and IQ-Block (4 drivers) | done |
+| Konami 8-bit/16-bit classics, Bubble System (zero-BIOS HLE), Twin16, `K052109` 4-player beat-'em-ups (TMNT, Simpsons, X-Men, Sunset Riders, Vendetta), and `K056832` late-16-bit boards (68 drivers) | done |
+| Irem M72/M90/M92/M107 + classic Z80/M6803, Seibu Kaihatsu Raiden/Raiden II/COP/classic 68000/Z80, and Toaplan 2 V25/HD647180X/GP9001 (39 drivers) | done |
+| Data East DECO16, DEC0, DEC8, Karnov, mid-80s boards, and clean-room zero-BIOS DECO Cassette System (40 drivers) | done |
+| NMK16 (real TLCS-90 `NMK004`), Jaleco MegaSystem 1 / Tetris Plus 2 / Cisco Heat / classic, Seta 1/2/Kiwame/ST0016, Technos Japan, Tecmo, and Nichibutsu (71 drivers) | done |
+| Wave 4-5 2D families (Capcom CPS-3, Psikyo 68020/SH-2, Taito F3, Midway TMS34010, Sega System 32, Namco System 2) | planned |
 
 ## Extras
 

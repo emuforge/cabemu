@@ -47,7 +47,6 @@ forge-ng-video = { path = "../forge/crates/forge-ng-video" }
 forge-oki6295 = { path = "../forge/crates/forge-oki6295" }
 forge-opl = { path = "../forge/crates/forge-opl" }
 forge-pgm-bios = { path = "../forge/crates/forge-pgm-bios" }
-forge-pic16c5x = { path = "../forge/crates/forge-pic16c5x" }
 forge-pokey = { path = "../forge/crates/forge-pokey" }
 forge-qsound = { path = "../forge/crates/forge-qsound" }
 forge-rf5c68 = { path = "../forge/crates/forge-rf5c68" }

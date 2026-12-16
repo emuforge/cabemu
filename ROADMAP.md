@@ -71,16 +71,36 @@ polygon arcade boards are out of scope.
    DK Jr. / DK3 / Mario Bros. / Popeye / Space Firebird, Phoenix / Naughty Boy /
    Crazy Climber, and Sega Vic Dual / Zaxxon / Turbo.
 
-## Wave 3: 1990s custom ASIC and mid-era 68000 hardware
+## Wave 3: 1990s custom ASIC and mid-era 68000 hardware (done)
 
-- Konami 1980s and 1990s 4-player custom ASIC boards, Irem M72/M92, Data East
-  DECO16, Technos, Tecmo, and Seibu boards.
+1. **Wave 3A shared chips (`emuforge/forge`, done):** Added clean-room `MPL-2.0`
+   `forge-hd6309` (including Konami 052001 mode), `forge-huc6280`, `forge-v30`
+   (V20/V25/V30/V33/V35), `forge-tlcs90`, `forge-deco16`, `forge-vlm5030`,
+   `forge-ics2115`, `forge-irem-ga20`, `forge-konami-snd`, `forge-x1-010`, and
+   `forge-pgm-bios`, and wired `forge-arm7tdmi` for IGS PGM ARM coprocessors.
+2. **Track 3A: IGS PGM, IGS011, Lord of Gun, and IQ-Block (done):** 4 drivers
+   covering 40 parents and 180 ROM sets with IGS023 zoomed RLE video, ICS2115
+   WaveFront audio, built-in `forge-pgm-bios`, and ARM7TDMI/ASIC protections.
+3. **Track 3B: Konami 8/16-bit, Bubble System, K052109, and K056832 (done):**
+   68 drivers covering 111 parents and 400 ROM sets across early 8-bit classics,
+   mid-80s ASICs, zero-BIOS Bubble System HLE, Twin16, WeCleMan, and 4-player
+   K052109/K056832 boards.
+4. **Track 3C: Irem, Seibu Kaihatsu, and Toaplan V25/V30/GP9001 (done):**
+   39 drivers covering 106 parents and 379 ROM sets across Irem M72/M90/M92/M107
+   and classic Z80/M6803 boards, Seibu Raiden/Raiden II/COP and classic boards,
+   and Toaplan 2 V25/HD647180X/dual-GP9001 boards.
+5. **Track 3D: Data East DECO16, DEC0/DEC8, Karnov, and DECO Cassette (done):**
+   40 drivers covering 135 parents and 329 ROM sets including clean-room
+   zero-BIOS DECO Cassette HLE across all dongle types.
+6. **Track 3E: Mid-90s and classic families (done):** 71 drivers covering 269
+   parents and 658 ROM sets across NMK (real TLCS-90 `NMK004`), Jaleco, Seta
+   1/2/Kiwame/ST0016, Technos Japan, Tecmo, and Nichibutsu.
 
 ## Wave 4: Late-1990s 2D 32-bit and specialty CPUs
 
-- Capcom CPS-3 (clean-room `MPL-2.0` `forge-sh2`), IGS PGM, Psikyo 68020/SH-2,
-  Taito F3, Midway/Williams TMS34010, Sega System 32, Namco System 2, and
-  remaining Atari classics.
+- Capcom CPS-3 (clean-room `MPL-2.0` `forge-sh2`), Psikyo 68020/SH-2, Taito F3,
+  Midway/Williams TMS34010, Sega System 32, Namco System 2, and remaining Atari
+  classics.
 
 ## Wave 5: Long tail and optimization
 

@@ -77,3 +77,47 @@ facts come from, and what is simplified or missing.
   with no `midssio.zip`/`votrax.zip`), Nintendo Donkey Kong Jr. / DK3 (dual
   RP2A03) / Mario Bros. / Popeye / Space Firebird, Phoenix / Pleiads / Naughty
   Boy / Crazy Climber, and Sega Vic Dual / Zaxxon / Turbo.
+
+## Wave 3 board families
+
+- **[IGS PGM, IGS011, Lord of Gun, and IQ-Block](igs-pgm.md)**: IGS PolyGame
+  Master (`MC68000` + `Z80` + `ICS2115` WaveFront + `IGS023` zoomed RLE video +
+  `V3021` RTC + built-in `forge-pgm-bios` + `IGS027A` ARM7TDMI and ASIC 3 /
+  IGS012 / IGS022 / IGS025 / IGS028 protections), IGS011 8-layer blitter boards,
+  Lord of Gun light-gun boards, and IQ-Block Z80 boards.
+- **[Konami 8/16-Bit and 4-Player Arcade Family](konami-arcade.md)**: Early
+  8-bit Z80/6809/Konami-1 classics (1982-1986), mid-80s `K007121` / `K007342` /
+  `K005885` boards, Nemesis / Salamander / Bubble System (with clean-room
+  Bubble System HLE requiring no `bubsys.zip`), Twin16 / WEC Le Mans 24,
+  `K052109` 3-layer 4-player boards (TMNT, TMNT 2, Sunset Riders, Simpsons,
+  X-Men, Vendetta, Aliens, Parodius), and `K056832` late-16-bit boards (Moo
+  Mesa, Mystic Warriors, Violent Storm, Xexex, Asterix, G.I. Joe, Lethal
+  Enforcers, DBZ, Bishi Bashi) with `K005289` / `K007232` / `K051649` /
+  `K053260` / `K054539` audio.
+- **[Irem, Seibu Kaihatsu, and Toaplan V25/V30/GP9001](irem-seibu-toaplan.md)**:
+  Irem NEC V30/V33/V35 (M72, M90, M92, M107 with GA20 PCM and i8751 MCU) and
+  classic Z80/M6803 boards (M52, M57, M58, M62, M63, M80, Vigilante, Traverse
+  USA, Oli-Boo-Chu), Seibu Kaihatsu Raiden / Raiden II / DX / Zero Team /
+  Legionnaire (Seibu COP + CRTC + `r2crypt`) and classic 68000/Z80 boards
+  (Toki, Cabal, Blood Bros., Dynamite Duke, Street Fight, Wiz, Knuckle Joe),
+  and Toaplan 2 V25 / HD647180X / dual-GP9001 boards (Dogyuun, FixEight,
+  V-Five, Batsugun, Knuckle Bash, Ghox, Teki Paki).
+- **[Data East DECO16, DEC0/DEC8, and DECO Cassette](dataeast.md)**: Classic
+  encrypted 6502 / DECO16 boards (Burger Time, Bump 'n' Jump, Liberator, Pro
+  Golf), clean-room zero-BIOS DECO Cassette loader HLE across all dongle types
+  (no `decocass.zip`), DEC0 / DEC8 / Karnov / mid-80s boards (RoboCop, Bad
+  Dudes, Sly Spy, Midnight Resistance, Heavy Barrel, Gondomania, Karnov, Karate
+  Champ), and DECO 16-bit 68000 boards (Caveman Ninja, Rohga, Wizard Fire,
+  Crude Buster, Dark Seal, Desert Assault, Boogie Wings, Tumble Pop, Vapor
+  Trail, Lemmings) with HuC6280 audio, DECO 55/56/74/141/52/71/99/102/104/146
+  ASICs, and rotary/twin-stick/trackball controls.
+- **[Mid-90s and Classic Arcade Families (NMK, Jaleco, Seta, Technos, Tecmo, Nichibutsu)](mid90s-arcade.md)**:
+  NMK16 (real TLCS-90 `NMK004` + protection MCUs + `NMK112`/`NMK214`), Jaleco
+  MegaSystem 1 / Tetris Plus 2 / Cisco Heat / classic boards, Seta 1 / Downtown
+  / Seta 2 (`TMP68301` + `X1-001`/`X1-012`/`X1-020` + `X1-010`) / Kiwame /
+  ST0016, Technos Japan 8-bit/16-bit beat-'em-ups (Double Dragon 1-3, Renegade,
+  WWF Superstars/WrestleFest, Combatribes, Shadow Force, Super Dodge Ball),
+  Tecmo 16-bit/8-bit (Ninja Gaiden, Rygar, Silkworm, Bomb Jack, Solomon's Key,
+  Tehkan World Cup, Star Force), and Nichibutsu 16-bit/8-bit (Armed Formation,
+  Terra Cresta, Mag Max, Galivan, Seicross, Tube Panic, Wiping) with `NB1412M2`
+  and `NB1414M4`.

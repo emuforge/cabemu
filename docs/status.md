@@ -29,7 +29,12 @@ emuforge.org, and never here.
 | Cave 68k, Kaneko 16, Toaplan 1/Raizing, Video System, Dooyong & Alpha68k (`cave68k`, `atlus_*`, `kaneko16`, `snowbros`, `expro02`, `toaplan1`, `raizing`, `batrider`, `slapfght`, `twincobr`, `vsystem_*`, `dooyong_*`, `alpha68k*` - 38 drivers) | done | 68000/Z80/HD647180/TMS32010 + dumped MCS-51/i8748 MCUs, NEC 038/013, VIEW2/CALC3/Toybox, BCU/FCU/GP9001, YMZ280B/OKI6295/YM2151/YM2203/YM3812, rotary gamepad support ([doc](hw/cave-toaplan-kaneko.md)) |
 | Namco System 1/86, Namco Classics & SNK Pre-NeoGeo (`namcos1`, `namcos86`, `mappy`, `rallyx`, `gaplus`, `pacland`, `skykid`, `baraduke`, `warpwarp`, `snk`, `snk68`, `bbusters`, `prehisle`, `lasso` - 14 drivers) | done | Multi-6809E/Z80/8080/6502/68000 + real HD63701V0 MCU, CUS116/117/123/42/43, YM2151/YM2610/YM3812/uPD7759/CUS30 WSG, rotary sticks and lightgun ADC ([doc](hw/namco-snk-classics.md)) |
 | Expanded Golden Age, Bally MCR/Astrocade, Nintendo, Phoenix & Sega Classic (`galaxian_ext`, `scramble_ext`, `scobra_ext`, `fastfred`, `pacman_ext`, `pengo`, `jrpacman`, `williams_ext`, `digdug`, `xevious`, `bosco`, `galaga_ext`, `mw8080bw_ext`, `centiped_ext`, `bally_mcr`, `bally_mcr68`, `bally_astrocde`, `dkong_ext`, `mario`, `popeye`, `spacefb`, `phoenix`, `naughtyb`, `cclimber`, `vicdual`, `zaxxon`, `turbo` - 27 drivers) | done | Wave 1 family completers + Bally MCR/68k/Astrocade (SSIO, S11BG, clean-room Votrax SC-01), Nintendo DK Jr./DK3 (dual RP2A03)/Mario/Popeye/Space Firebird, Phoenix/Naughty Boy/Crazy Climber, and Sega Vic Dual/Zaxxon/Turbo ([doc](hw/golden-age-expanded.md)) |
-| Wave 3-5 board families (Konami 80s/90s, Irem M72/M92, Data East DECO16, Psikyo, CPS-3, Taito F3, Midway TMS34010, Sega System 32, Namco System 2) | planned | See [Roadmap](../ROADMAP.md) |
+| IGS PGM, IGS011, Lord of Gun & IQ-Block (`pgm`, `igs011`, `lordgun`, `iqblock` - 4 drivers) | done | 68000 + Z80 + ARM7TDMI (`IGS027A`) + ICS2115 WaveFront + IGS023 zoomed RLE video + built-in `forge-pgm-bios`, IGS011 8-layer blitter, Lord of Gun light guns, IQ-Block Z80 ([doc](hw/igs-pgm.md)) |
+| Konami 8/16-Bit, Bubble System, K052109 & K056832 (`timeplt`..`mogura`, `contra`..`wecleman`, `konami_tmnt`..`konami_spy`, `konami_moo`..`konami_bishi` - 68 drivers) | done | Z80/M6809/Konami-1/HD6309/Konami 052001/68000, clean-room Bubble System HLE (no `bubsys.zip`), K007121/K007342/K052109/K056832/K051960/K053244/K053246/K051316/K053936, K005289/K007232/K051649/K053260/K054539 audio, 4P & light-gun controls ([doc](hw/konami-arcade.md)) |
+| Irem, Seibu Kaihatsu & Toaplan V25/V30/GP9001 (`m72`, `m90`, `m92`, `m107`, `irem_m52`..`irem_olibochu`, `raiden`, `raiden2`, `r2dx_v33`, `legionna`, `seibu_toki`..`seibu_metlfrzr`, `dogyuun`..`tekipaki` - 39 drivers) | done | NEC V25/V30/V33/V35 + Z80/68000/MC6803/HD647180X/i8751, Irem GA20 PCM, Seibu COP/CRTC/`r2crypt`, dual-GP9001 Toaplan 2, YM2151/YM3812/OKI6295/MSM5205 audio ([doc](hw/irem-seibu-toaplan.md)) |
+| Data East DECO16, DEC0/DEC8, Karnov & DECO Cassette (`btime`, `decocass`, `liberate`, `progolf`, `deco_dec0`..`deco_mirage` - 40 drivers) | done | Encrypted 6502/DECO16, clean-room zero-BIOS DECO Cassette HLE (no `decocass.zip`), DEC0/DEC8/Karnov/DECO16 68000 + HuC6280 audio, DECO 55/56/74/141/52/71/99/102/104/146/BAC06/MXC06 ASICs, rotary/twin-stick/trackball controls ([doc](hw/dataeast.md)) |
+| Mid-90s & Classic Families: NMK, Jaleco, Seta, Technos, Tecmo & Nichibutsu (`nmk16`..`quizpani`, `megasys1`..`skyfox`, `seta_downtown`..`seta_classic`, `technos_*`, `gaiden`..`lvcards`, `armedf`..`dacholer` - 71 drivers) | done | 68000/TMP68301/Z80/6809/HD6309/6502 + real TLCS-90 `NMK004`/protection MCUs + MC68705/HD63701, Seta X1-001/X1-012/X1-020/X1-010, NB1412M2/NB1414M4, YMZ280B/YM2151/YM2203/YM3812/OKI6295 audio ([doc](hw/mid90s-arcade.md)) |
+| Wave 4-5 board families (Capcom CPS-3, Psikyo 68020/SH-2, Taito F3, Midway TMS34010, Sega System 32, Namco System 2, remaining 2D long tail) | planned | See [Roadmap](../ROADMAP.md) |
 
 ## The app
 
@@ -39,7 +44,7 @@ emuforge.org, and never here.
 | Dual-export core (`apps/cabemu-libretro`) | done | Exports both `retro_*` and `emuforge_*` (`forge-c` v0.2) with embedded controller SVG, layout TOML, PNG icon, and `identify` |
 | WebAssembly (`apps/cabemu-wasm`) | done | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
 | Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `catalog`, `identify`, `run`, `verify`, `core`, `reload`, and `--features firmware` (`firmware-id` / `--firmware`) |
-| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with all 1,054 Wave 1 and Wave 2 parent sets in `games.tsv` |
+| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with all 1,715 Wave 1, Wave 2, and Wave 3 parent sets in `games.tsv` |
 | Logo and controller artwork | done | `assets/logo/cabemu-{text,icon,mark}.svg`, `packaging/linux/cabemu.{png,desktop}`, and `assets/controller/cabemu-{controller.svg,layout.toml}` |
 
 ## Commandments not kept yet
@@ -49,7 +54,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1 | Wave 3-5 2D arcade board families are not implemented yet |
+| 1 | Wave 4-5 2D arcade board families are not implemented yet |
 | 8 | Initial published compatibility sweep batch in `cabemu-compatibility` and registration in `emuforge/frontend` |
 | 9 | Dedicated optimization pass and `docs/performance.md` baseline |
 
@@ -67,6 +72,9 @@ and what is missing here. Take a row out when a test shows that it is kept.
   [galaxian-galaga.md](hw/galaxian-galaga.md), [cps1.md](hw/cps1.md),
   [cps2.md](hw/cps2.md), [taito-68k.md](hw/taito-68k.md), and
   [golden-age-expanded.md](hw/golden-age-expanded.md).
-- On Neo Geo MVS, `forge-ng-bios` provides clean-room MVS BIOS/SFIX/SM1
-  routines; see [neogeo-mvs.md](hw/neogeo-mvs.md) for current BIOS coverage and
-  remaining edge cases.
+- On Neo Geo MVS and IGS PGM, `forge-ng-bios` and `forge-pgm-bios` provide
+  clean-room built-in BIOS routines (with optional `neogeo.zip` / `pgm.zip`
+  override); Konami Bubble System and Data East DECO Cassette provide
+  clean-room zero-BIOS loader HLE so no `bubsys.zip` or `decocass.zip` is
+  required. See [neogeo-mvs.md](hw/neogeo-mvs.md), [igs-pgm.md](hw/igs-pgm.md),
+  [konami-arcade.md](hw/konami-arcade.md), and [dataeast.md](hw/dataeast.md).

@@ -7,11 +7,11 @@ See [Attribution](../ATTRIBUTION.md) for license and provenance details.
 
 | Decided by the owner | Done by agents |
 |---|---|
-| `GPL-3.0-or-later` license for `cabemu` and `MPL-2.0` clean-room policy for shared chips in `emuforge/forge` | Built and lifted clean-room `MPL-2.0` CPUs, MCUs, and sound chips in `emuforge/forge` across Wave 0/1 and Wave 2 (`forge-i8080`, `forge-z80` Z180 mode, `forge-s2650`, `forge-m6800`, `forge-m6805`, `forge-m6809`, `forge-m68000`, `forge-mcs51`, `forge-ym2151`, `forge-ym2203`, `forge-ym2610`, `forge-ym2612`, `forge-opl`, `forge-oki6295`, `forge-msm5205`, `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-ymz280b`, `forge-namco-wsg`, `forge-hc55516`, `forge-qsound`, `forge-eeprom`, `forge-ng-video`, `forge-ng-bios`) |
-| Audited post-March-2016 MAME reference policy (zero FBNeo, MAME 2003/2010, or Raine) | Audited MAME `mame0289` SPDX headers (`BSD-3-Clause`, `CC0-1.0`, `LGPL-2.1-or-later`, `GPL-2.0-or-later`) and ported Wave 1 and Wave 2 board drivers and ROM manifests |
-| Strict 2D arcade scope (1978 Golden Age through late-1990s 2D boards, zero 3D) | Implemented 150 arcade board families (1,054 parents, 3,615 ROM sets) across 10 family modules (`golden`, `classic`, `cps1`, `neogeo`, `capcom`, `sega16`, `taito`, `shmup16`, `namco_snk`, `classic_ext`) with dedicated `docs/hw/*.md` pages |
+| `GPL-3.0-or-later` license for `cabemu` and `MPL-2.0` clean-room policy for shared chips in `emuforge/forge` | Built and lifted clean-room `MPL-2.0` CPUs, MCUs, and sound chips in `emuforge/forge` across Waves 0-3 (`forge-i8080`, `forge-z80` Z180 mode, `forge-s2650`, `forge-m6800`, `forge-m6805`, `forge-m6809`, `forge-hd6309` with Konami 052001 mode, `forge-huc6280`, `forge-v30`, `forge-tlcs90`, `forge-deco16`, `forge-m68000`, `forge-arm7tdmi`, `forge-mcs51`, `forge-ym2151`, `forge-ym2203`, `forge-ym2610`, `forge-ym2612`, `forge-opl`, `forge-oki6295`, `forge-msm5205`, `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-ymz280b`, `forge-namco-wsg`, `forge-hc55516`, `forge-vlm5030`, `forge-ics2115`, `forge-irem-ga20`, `forge-konami-snd`, `forge-x1-010`, `forge-qsound`, `forge-eeprom`, `forge-ng-video`, `forge-ng-bios`, `forge-pgm-bios`) |
+| Audited post-March-2016 MAME reference policy (zero FBNeo, MAME 2003/2010, or Raine) | Audited MAME `mame0289` SPDX headers (`BSD-3-Clause`, `CC0-1.0`, `LGPL-2.1-or-later`, `GPL-2.0-or-later`) and ported Wave 1, Wave 2, and Wave 3 board drivers and ROM manifests |
+| Strict 2D arcade scope (1978 Golden Age through late-1990s 2D boards, zero 3D) | Implemented 372 arcade board families (1,715 parents, 5,561 ROM sets) across 15 family modules (`golden`, `classic`, `cps1`, `neogeo`, `capcom`, `sega16`, `taito`, `shmup16`, `namco_snk`, `classic_ext`, `igs`, `konami`, `irem_seibu`, `dataeast`, `mid90s`) with dedicated `docs/hw/*.md` pages |
 | Flat core settings list (rotation/TATE, service input, region, DIPs, NVRAM, analog sensitivity, low-pass, high scores, fast boot) plus `forge-extra-speed` and `forge-extra-autofire` | Built `cab-rom`, `cab-sched`, `cab-drivers`, `cabemu-core`, and all 5 apps (`cabemu`, `cabemu-libretro`, `cabemu-wasm`, `cabemu-dev`, `cabemu-lab`) |
-| Compatibility DB tracks parent sets while runtime loads all splits, clones, and revisions | Generated `apps/cabemu-lab/games.tsv` and `cabemu-compatibility/titles.json` across all 1,054 registered Wave 1 and Wave 2 parent sets |
+| Compatibility DB tracks parent sets while runtime loads all splits, clones, and revisions | Generated `apps/cabemu-lab/games.tsv` and `cabemu-compatibility/titles.json` across all 1,715 registered Wave 1, Wave 2, and Wave 3 parent sets |
 | Logo artwork (`cabemu-text.svg`, `cabemu-icon.svg`, `cabemu-mark.svg`) | Rendered 256x256 PNG icon, authored brand-free 6-button fightstick SVG and layout TOML, and wired packaging |
 
 ## How it was built, in order
@@ -43,6 +43,18 @@ See [Attribution](../ATTRIBUTION.md) for license and provenance details.
    MCR 1/2/3/68k and Astrocade, Nintendo extended, Phoenix / Naughty Boy / Crazy
    Climber, and Sega Vic Dual / Zaxxon / Turbo) with nine new `docs/hw/*.md`
    pages.
+4. **Wave 3 (Tracks 3A-3E 1990s custom ASIC and mid-era expansion):** Added 11
+   clean-room `MPL-2.0` chip/BIOS crates in `emuforge/forge` (`forge-hd6309`
+   including Konami 052001 mode, `forge-huc6280`, `forge-v30`, `forge-tlcs90`,
+   `forge-deco16`, `forge-vlm5030`, `forge-ics2115`, `forge-irem-ga20`,
+   `forge-konami-snd`, `forge-x1-010`, `forge-pgm-bios`, plus `forge-arm7tdmi`
+   wiring); implemented and committed Track 3A (IGS PGM, IGS011, Lord of Gun,
+   IQ-Block), Track 3B (Konami 8/16-bit, Bubble System, K052109, K056832),
+   Track 3C (Irem V30/V33/V35 + classic Z80/M6803, Seibu Kaihatsu Raiden /
+   Raiden II / COP / classic, Toaplan 2 V25/HD647180X/GP9001), Track 3D (Data
+   East DECO16, DEC0/DEC8, Karnov, mid-80s, and zero-BIOS DECO Cassette), and
+   Track 3E (NMK, Jaleco, Seta, Technos Japan, Tecmo, and Nichibutsu) with five
+   new `docs/hw/*.md` pages.
 
 ## Verification methods
 
