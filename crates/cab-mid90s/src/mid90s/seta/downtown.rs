@@ -71,6 +71,14 @@ impl Variant {
         matches!(self, Self::Tndrcade | Self::TndrcadeJ)
     }
 
+    /// The first line of VBLANK: after the visible area MAME's screen gives each board.
+    const fn vblank_line(self) -> usize {
+        match self {
+            Self::Twineagl | Self::Downtown | Self::Calibr50 | Self::Usclssic => 248,
+            Self::Tndrcade | Self::TndrcadeJ | Self::Metafox | Self::Arbalest => 240,
+        }
+    }
+
     const fn uses_calibr50_sub(self) -> bool {
         matches!(self, Self::Calibr50 | Self::Usclssic)
     }
@@ -1365,17 +1373,34 @@ impl ArcadeDriver for DowntownDriver {
 
         let refresh = self.rom_set.screen.refresh_hz;
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let main_frame_cycles = ((8_000_000.0 / refresh) * (speed as f64) / 100.0).round() as u64;
         const SCANLINES: usize = 256;
-        let base_main_per_line = main_frame_cycles / SCANLINES as u64;
-        let rem_main = main_frame_cycles % SCANLINES as u64;
-
         let v = self.hw.variant;
-        for line in 0..SCANLINES {
+        // Frames on the 68000's clock from VBLANK, as MAME's screen (`crate::frame`); its
+        // scanline timers first fire at line 0 after power on.
+        let (start, end) = crate::frame::bounds_rate(
+            self.maincpu.cycles(),
+            8_000_000 * speed / 100,
+            (refresh * 10_000.0).round() as u64,
+            10_000,
+        );
+        let frame_cycles = end - (start + 1) as u64;
+        let vblank = v.vblank_line();
+        let mut prev = start.max(0) as u64;
+        for i in 0..SCANLINES {
+            let line = (vblank + i) % SCANLINES;
+            let main_target = if i + 1 == SCANLINES {
+                end
+            } else {
+                crate::frame::at(start, frame_cycles * (i as u64 + 1) / SCANLINES as u64)
+            };
+            let line_main = main_target.saturating_sub(prev);
+            prev = main_target;
+            let live = start >= 0 || line < vblank;
             self.hw.current_scanline = line;
 
             // Fire scanline-timed interrupts before stepping the line
             match v {
+                _ if !live => {}
                 Variant::Tndrcade | Variant::TndrcadeJ => {
                     if line == 240 {
                         self.hw.assert_68k_irq(2);
@@ -1386,8 +1411,10 @@ impl ArcadeDriver for DowntownDriver {
                     }
                 }
                 Variant::Twineagl | Variant::Metafox | Variant::Arbalest => {
-                    if line == 240 {
+                    if line == vblank {
                         self.hw.assert_68k_irq(3);
+                    }
+                    if line == 240 {
                         self.hw.sub_nmi_pulse = true;
                     }
                     if line == 112 {
@@ -1395,8 +1422,10 @@ impl ArcadeDriver for DowntownDriver {
                     }
                 }
                 Variant::Downtown => {
-                    if line == 240 {
+                    if line == vblank {
                         self.hw.assert_68k_irq(2);
+                    }
+                    if line == 240 {
                         self.hw.sub_nmi_pulse = true;
                     }
                     if line == 112 {
@@ -1425,7 +1454,6 @@ impl ArcadeDriver for DowntownDriver {
                 }
             }
 
-            let line_main = base_main_per_line + u64::from((line as u64) < rem_main);
             if v == Variant::Calibr50 {
                 // Fine-grained 68k <-> 65C02 interleave (32 main / 8 sub cycles = 4 usec)
                 let mut rem = line_main;
