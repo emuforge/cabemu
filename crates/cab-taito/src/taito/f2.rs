@@ -15,8 +15,8 @@ use forge_state::{StateIo, Stateful};
 use crate::taito::chips::{
     CChipGame, CChipHle, PaletteFormat, TaitoSoundChip, TaitoZ80Sound, Tc0100Scn, Tc0110Pcr,
     Tc0220Ioc, Tc0280Grd, Tc0360Pri, Tc0480Scp, blit_indexed_to_fb, decode_8x8_1bpp,
-    decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_lsb, decode_16x16_4bpp_packed_msb,
-    decode_16x16_6bpp_f2, sext, state_u16_slice,
+    decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_lsb, decode_16x16_6bpp_f2, sext,
+    state_u16_slice,
 };
 use crate::taito::f2_roms::{F2Machine, f2_machine_for};
 use crate::taito::ports::Ports;
@@ -2535,7 +2535,8 @@ impl TaitoF2Board {
         let (sprite_gfx, sprite_6bpp) = if let Some(hi) = rom_set.region("sprites_hi") {
             (decode_16x16_6bpp_f2(sprites_raw, hi), true)
         } else {
-            (decode_16x16_4bpp_packed_msb(sprites_raw), false)
+            // `gfx_16x16x4_packed_lsb` (`taito_f2.cpp` `gfx_taitof2`).
+            (decode_16x16_4bpp_packed_lsb(sprites_raw), false)
         };
         let sprite_tile_count = (sprite_gfx.len() / 256).max(1);
 
