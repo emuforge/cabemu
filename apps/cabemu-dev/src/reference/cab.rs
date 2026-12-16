@@ -60,3 +60,20 @@ pub fn run(
     let rate = console.audio_sample_rate();
     Ok(Run { driver, size, ram, frames, audio, rate })
 }
+
+/// Runs `zip` with nothing pressed to frame `to`, its main CPU traced into `path` in frames
+/// `from..=to` (`cab_drivers::trace`).
+pub fn trace(zip: &Path, path: &Path, from: i64, to: i64) -> Result<(), String> {
+    let settings =
+        CoreSettings { save_nvram: false, rotation: RotationMode::Rot0, ..CoreSettings::default() };
+    let mut console = Console::load_file(zip, settings)?;
+    cab_drivers::trace::start(&path.display().to_string(), from as u64, to as u64)
+        .map_err(|e| e.to_string())?;
+    let input = RawInput { buttons: [0; 4], axes: [[0; 4]; 4] };
+    for f in 0..=to {
+        cab_drivers::trace::set_frame(f as u64);
+        console.step_frame_opts(&input, false, false);
+    }
+    cab_drivers::trace::finish();
+    Ok(())
+}

@@ -361,3 +361,67 @@ fn read_frames(path: &Path) -> BTreeMap<i64, Frame> {
     }
     out
 }
+
+impl Mame {
+    /// Runs `game` from power on with MAME's debugger tracing its main CPU for frames
+    /// `from..=to` (`trace.lua`); returns the trace.
+    pub fn trace(
+        &self,
+        game: &str,
+        roms: &Path,
+        work: &Path,
+        from: i64,
+        to: i64,
+    ) -> Result<String, String> {
+        fs::create_dir_all(work).map_err(|e| e.to_string())?;
+        let root = match self {
+            Mame::Docker(_) => "/work".to_string(),
+            Mame::Local(_) => work.display().to_string(),
+        };
+        let rom_path = match self {
+            Mame::Docker(_) => "/roms".to_string(),
+            Mame::Local(_) => roms.display().to_string(),
+        };
+        let lua = include_str!("trace.lua")
+            .replace("@FROM@", &from.to_string())
+            .replace("@TO@", &to.to_string())
+            .replace("@ROOT@", &root);
+        fs::write(work.join("trace.lua"), lua).map_err(|e| e.to_string())?;
+        let script = format!("{root}/trace.lua");
+        let seconds = (to / 20 + 30).to_string();
+        let args = [
+            game,
+            "-rompath",
+            &rom_path,
+            "-homepath",
+            &root,
+            "-noreadconfig",
+            "-video",
+            "none",
+            "-sound",
+            "none",
+            "-nothrottle",
+            "-skip_gameinfo",
+            "-nvram_directory",
+            &root,
+            "-cfg_directory",
+            &root,
+            "-debug",
+            "-debugger",
+            "none",
+            "-autoboot_delay",
+            "0",
+            "-autoboot_script",
+            &script,
+            "-seconds_to_run",
+            &seconds,
+        ];
+        let out = self
+            .command(Some((roms, work)), &args)
+            .output()
+            .map_err(|e| format!("cannot start MAME: {e}"))?;
+        fs::read_to_string(work.join("mame.tr")).map_err(|_| {
+            format!("MAME wrote no trace: {}", String::from_utf8_lossy(&out.stderr).trim())
+        })
+    }
+}

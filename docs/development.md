@@ -173,20 +173,27 @@ games; a board that keeps such a table (`galaxian_ext/input_ports.tsv`) sets eac
 game's own defaults and input bits from it.
 
 **Instruction traces** find the cause once the RAM comparison has found the
-frame. A board that runs its Z80 through `cab_drivers::trace::run_z80` writes
-one line before each instruction (`PC AF BC DE HL IX IY SP cycles`, interrupt
-entries marked `int`, halted steps left out):
+frame. A board that runs its main CPU through `cab_drivers::trace::run_z80`
+(`PC AF BC DE HL IX IY SP cycles`) or `cab_drivers::trace::run_m68k`
+(`PC SR D0-D7 A0-A7 cycles`) writes a line before each instruction, interrupt
+entries marked `int`. `cabemu-dev reference trace` traces both emulators from
+power on with nothing pressed, MAME through its debugger in the same layout,
+and prints the first instruction where the address, the registers or the
+cycles it took differ, with those before it:
 
 ```text
-cabemu-dev probe --frames 120 --inputs-json none.json --ram-dump ram.bin \
-  --trace cabemu.tr --trace-frames 40-60 game.zip
+cabemu-dev reference trace --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR \
+  --out DIR --work-dir DIR GAME 0 60
 ```
 
-MAME writes the same layout from its debugger (`-debug -debugger none`, and a
-Lua script that runs `trace FILE,maincpu,noloop,{tracelog "%04X %02X%02X %04X
-%04X %04X %04X %04X %04X %d ",pc,a,f,bc,de,hl,ix,iy,sp,totalcycles}`), and the
-first line that differs in address, registers or cycles is the cause.
-`--ram-dump PATH` writes the board's work RAM after every frame.
+MAME's trace starts from its first boot (no NVRAM), and the 68000's `pc` in it
+is ahead by the prefetch, so the address of its disassembly is used. A 68000
+board resets its CPU with `cab_drivers::m68k::reset` (MAME's first instruction
+is at cycle 34) and keeps its interrupt lines in `cab_drivers::m68k::Irqs`,
+which MAME's 68000 sees only from the instruction whose latch comes after the
+line was raised. `cabemu-dev probe ... --trace PATH --trace-frames A-B` writes
+cabemu's trace alone, and `--ram-dump PATH` the board's work RAM after every
+frame.
 
 Neo Geo is left out of cabemu's lab and parity sweeps. Its core is ngemu's,
 which is measured and published there; cabemu adds only the encrypted
