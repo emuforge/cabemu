@@ -2728,12 +2728,16 @@ impl ArcadeDriver for Alpha68kIDriver {
 
         self.board.opl_buf.clear();
 
+        // The frame starts at VBLANK (line 240) with its interrupt, on the 68000's clock; none at
+        // power on (`crate::frame`).
+        let (start, _) =
+            crate::frame::bounds(self.maincpu.cycles(), m68k_per_line * ALPHA_VTOTAL as u64);
+        if start >= 0 {
+            self.board.m68k_irq_mask |= 1u8 << 1;
+            self.maincpu.invalidate_irq_cache();
+        }
         for line in 0..ALPHA_VTOTAL {
-            if line == 240 {
-                self.board.m68k_irq_mask |= 1u8 << 1;
-                self.maincpu.invalidate_irq_cache();
-            }
-            let m68k_target = self.maincpu.cycles() + m68k_per_line;
+            let m68k_target = crate::frame::at(start, m68k_per_line * (line as u64 + 1));
             {
                 let mut mbus = Alpha68kIM68kBus(&mut self.board);
                 self.maincpu.run(&mut mbus, m68k_target);
