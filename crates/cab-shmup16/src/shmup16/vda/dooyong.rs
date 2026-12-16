@@ -35,7 +35,9 @@ const SCREEN_FULL_W: usize = 512;
 const SCREEN_FULL_H: usize = 256;
 const VIS_X: usize = 64;
 const VIS_W: usize = 384;
-const SCANLINES_PER_FRAME: u32 = 262;
+const SCANLINES_PER_FRAME: u32 = 256;
+/// VBLANK lasts 2.5 ms from its start (MAME `dooyong.cpp` `set_vblank_time`): a 400th of a second.
+const VBLANK_HZ: u64 = 400;
 const VBLANK_START_LINE: u32 = 248;
 const RSHARK_TIMER_LINE: u32 = 120;
 const AUDIO_FRAMES_PER_VIDEO_FRAME: usize = (DEFAULT_SAMPLE_RATE / 60) as usize;
@@ -2217,9 +2219,13 @@ impl ArcadeDriver for DooyongZ80Board {
         self.audio.begin_frame(render_audio);
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let main_cycles_per_frame = (8_000_000u64 * speed_pct / 100) / 60;
+        // The frame starts at VBLANK (line 248 of 256 at 60 Hz) on the main CPU's clock
+        // (`crate::frame`).
+        let main_clock = 8_000_000u64 * speed_pct / 100;
+        let (start, end) = crate::frame::bounds_rate(self.main_cpu.cycles(), main_clock, 60, 1);
+        let main_cycles_per_frame = (end as i64 - start) as u64;
+        let vblank_cycles = main_clock / VBLANK_HZ;
         let audio_cycles_per_frame = self.audio.z80_clock_hz / 60;
-        let main_start = self.main_cpu.cycles();
         let audio_start = self.audio.cpu.cycles();
 
         let num_btns = if self.is_sadari { 3 } else { 2 };
@@ -2229,17 +2235,17 @@ impl ArcadeDriver for DooyongZ80Board {
         let dswa = compute_dswa(0xFF, &self.config, input, false);
         let dswb = compute_dswb(default_dswb, &self.config, input);
 
+        if start >= 0 {
+            self.spriteram_buf.copy_from_slice(&self.spriteram);
+            self.vblank_irq_pending = true;
+        }
         for line in 0..SCANLINES_PER_FRAME {
-            if line == VBLANK_START_LINE {
-                self.in_vblank = true;
-                self.spriteram_buf.copy_from_slice(&self.spriteram);
-                self.vblank_irq_pending = true;
-            } else if line == 0 {
-                self.in_vblank = false;
-            }
-
-            let main_target = main_start
-                + (main_cycles_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
+            let from = main_cycles_per_frame * u64::from(line) / u64::from(SCANLINES_PER_FRAME);
+            self.in_vblank = from < vblank_cycles;
+            let main_target = crate::frame::at(
+                start,
+                (main_cycles_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME),
+            );
             let audio_target = audio_start
                 + (audio_cycles_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
 
@@ -2786,9 +2792,12 @@ impl ArcadeDriver for Dooyong68kBoard {
         self.audio.begin_frame(render_audio);
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let main_cycles_per_frame = (self.m68k_clock_hz * speed_pct / 100) / 60;
+        // The frame starts at VBLANK (line 248 of 256 at 60 Hz) on the 68000's clock
+        // (`crate::frame`); the scanline timer first fires at line 0 after power on.
+        let main_clock = self.m68k_clock_hz * speed_pct / 100;
+        let (start, end) = crate::frame::bounds_rate(self.main_cpu.cycles(), main_clock, 60, 1);
+        let main_cycles_per_frame = (end as i64 - start) as u64;
         let audio_cycles_per_frame = self.audio.z80_clock_hz / 60;
-        let main_start = self.main_cpu.cycles();
         let audio_start = self.audio.cpu.cycles();
 
         let default_dswa = if self.variant == M68kVariant::PopBingo { 0xFB } else { 0xFF };
@@ -2818,20 +2827,23 @@ impl ArcadeDriver for Dooyong68kBoard {
             system &= !0x0010;
         }
 
-        for line in 0..SCANLINES_PER_FRAME {
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (VBLANK_START_LINE + i) % SCANLINES_PER_FRAME;
             if line == RSHARK_TIMER_LINE {
                 self.irq_pending |= 1 << 6;
                 self.main_cpu.invalidate_irq_cache();
-            } else if line == VBLANK_START_LINE {
+            } else if line == VBLANK_START_LINE && start >= 0 {
                 self.spriteram_buf.copy_from_slice(&self.work_ram[0xD000..0xE000]);
                 self.irq_pending |= 1 << 5;
                 self.main_cpu.invalidate_irq_cache();
             }
 
-            let main_target = main_start
-                + (main_cycles_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
+            let main_target = crate::frame::at(
+                start,
+                (main_cycles_per_frame * u64::from(i + 1)) / u64::from(SCANLINES_PER_FRAME),
+            );
             let audio_target = audio_start
-                + (audio_cycles_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
+                + (audio_cycles_per_frame * u64::from(i + 1)) / u64::from(SCANLINES_PER_FRAME);
 
             let mut main_cpu = std::mem::replace(&mut self.main_cpu, M68kCpu::new());
             {
