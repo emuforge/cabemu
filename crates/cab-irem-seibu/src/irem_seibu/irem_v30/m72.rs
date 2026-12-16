@@ -20,7 +20,7 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::irem_seibu::irem_v30::common::{
     M72Audio, Mb8421Dpram, Pic8259, RstNegBuffer, SoundLatch8, Upd4701, decode_8x8_planar4,
-    decode_16x16_planar4_split, pal5bit,
+    decode_16x16_planar4_split, pal5bit, run_v30,
 };
 use crate::irem_seibu::irem_v30::irem_cpu::GUNFORCE_DECRYPT;
 use crate::irem_seibu::irem_v30::m72_roms;
@@ -44,6 +44,10 @@ const MASTER_CLOCK_HZ: f64 = 32_000_000.0;
 const V30_CLOCK_HZ: f64 = MASTER_CLOCK_HZ / 4.0;
 /// Main V35 CPU clock (16 MHz, for `cosmccop`/`kengo`).
 const V35_CLOCK_HZ: f64 = MASTER_CLOCK_HZ / 2.0;
+/// 8 MHz V30 clocks in a MAME scheduling quantum while `synch_callback`'s holds (666,666 Hz).
+const MAIN_QUANTUM: i64 = 12;
+/// V30 clocks until that quantum ends: 25 seconds at 8 MHz.
+const QUANTUM_UNTIL: i64 = 25 * 8_000_000;
 /// Sound Z80 and YM2151 clock (3.579545 MHz).
 const SOUND_CLOCK_HZ: f64 = 3_579_545.0;
 /// Sample playback NMI / DAC rate (`MASTER_CLOCK / 8 / 512 = 7812.5 Hz`).
@@ -1885,29 +1889,38 @@ impl M72Driver {
         ym_samples: u32,
         render_audio: bool,
     ) {
-        // Interleave finely when MCU is active so dual-port RAM handshakes stay tight.
-        let sub_steps: i64 = if self.mcu.is_some() { 32 } else { 1 };
-        let at = |(from, to): (i64, i64), i: i64| {
-            (from + (to - from) * (i + 1) / sub_steps).max(0) as u64
+        // For its first 25 seconds MAME runs the board in 1.5 us quanta (`m72.cpp`
+        // `synch_callback`: 12 V30 clocks), each line's first starting at the scanline timer; a
+        // `REP` broken at a quantum's end costs its 2 start clocks again. After that, one slice a
+        // line.
+        let per_8mhz = if self.state.profile.variant == BoardVariant::M84V35 { 2 } else { 1 };
+        let quantum: i64 = if main.1 < QUANTUM_UNTIL * per_8mhz {
+            MAIN_QUANTUM * per_8mhz
+        } else {
+            main.1 - main.0
         };
-
-        for i in 0..sub_steps {
-            let m_target = at(main, i);
+        let span = (main.1 - main.0).max(1);
+        let mut end = main.0;
+        while end < main.1 {
+            end = (end + quantum).min(main.1);
+            let done = end - main.0;
+            let at = |(from, to): (i64, i64)| (from + (to - from) * done / span).max(0) as u64;
+            let m_target = end.max(0) as u64;
             let m_budget = m_target.saturating_sub(self.main_cpu.cycles());
             if m_budget > 0 {
                 let mut bus = M72MainBus(&mut self.state);
-                self.main_cpu.run(&mut bus, m_budget as u32);
+                run_v30(&mut self.main_cpu, &mut bus, m_budget as u32);
             }
 
             if let Some(ref mut cpu) = self.mcu {
-                let target = at(mcu, i);
+                let target = at(mcu);
                 if target > cpu.cycles() {
                     let mut mbus = M72McuBus(&mut self.state);
                     cpu.run(&mut mbus, target);
                 }
             }
 
-            let s_target = at(sound, i);
+            let s_target = at(sound);
             if self.state.sound_in_reset {
                 self.sound_cpu.reset();
             } else if s_target > self.sound_cpu.cycles() {

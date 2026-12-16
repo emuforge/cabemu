@@ -866,3 +866,33 @@ pub fn decode_8x8_m107(rom: &[u8]) -> (Vec<u8>, usize) {
     }
     (out, num_tiles)
 }
+
+/// Runs a V30 for `budget` clocks as [`forge_v30::V30::run`] does, writing a line before each
+/// step while the developer trace is active: `address AW BW CW DW SP BP IX IY cycles`, the layout
+/// of MAME's debugger trace (`curpc`, `totalcycles`).
+pub fn run_v30(cpu: &mut forge_v30::V30, bus: &mut impl forge_v30::Bus, budget: u32) -> u32 {
+    if !crate::trace::active() {
+        return cpu.run(bus, budget);
+    }
+    let mut lines = String::new();
+    let mut spent = 0u32;
+    while spent < budget {
+        let r = |i: usize| cpu.r16(i);
+        lines.push_str(&format!(
+            "{:05X} {:04X} {:04X} {:04X} {:04X} {:04X} {:04X} {:04X} {:04X} {}\n",
+            forge_v30::V30::phys(cpu.sreg[1], cpu.ip),
+            r(0),
+            r(3),
+            r(1),
+            r(2),
+            r(4),
+            r(5),
+            r(6),
+            r(7),
+            cpu.cycles()
+        ));
+        spent = spent.saturating_add(cpu.run_one(bus, budget - spent));
+    }
+    crate::trace::write_lines(&lines);
+    spent
+}
