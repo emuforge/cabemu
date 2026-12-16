@@ -137,6 +137,10 @@ in MAME's from attract mode, where neither run has inputs.
 nothing pressed and prints, each frame where it changes, how many RAM bytes differ and the
 first of them; with addresses after GAME it prints both values of each instead.
 
+**Pictures.** `cabemu-dev reference shot ... GAME FRAME...` writes both emulators'
+pictures at each frame with nothing pressed, lossless at their own size, side by side:
+`DIR/GAME-FRAME.png`.
+
 **Input ports.** Each report also keeps MAME's input ports with nothing pressed
 (the game's DIP switch defaults) and where each input sits. `cabemu-dev reference
 ports --out DIR --tags IN0,IN1,IN2,IN3` prints them as a table for a board's

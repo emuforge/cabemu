@@ -93,6 +93,15 @@ local function apply_inputs(f)
   end
 end
 
+-- The main CPU: `:maincpu`, or the shortest tag ending in it (`:mainpcb:maincpu`).
+local function main_cpu()
+  local best = nil
+  for tag, dev in pairs(manager.machine.devices) do
+    if tag:match(":maincpu$") and (not best or #tag < #best[1]) then best = { tag, dev } end
+  end
+  return best and best[2]
+end
+
 -- Every RAM range of the main CPU below 128 KiB, after each frame: ram.bin, listed in ram.txt.
 -- A range with a memory share is read through it, as a mapper may move it in the address space.
 local ram_ranges, ram_out, ram_space = {}, nil, nil
@@ -104,7 +113,7 @@ local function read_share(sh, n)
 end
 local function dump_ram()
   if not ram_out then
-    ram_space = manager.machine.devices[":maincpu"].spaces["program"]
+    ram_space = main_cpu().spaces["program"]
     local shares = manager.machine.memory.shares
     local list = io.open(root .. "/ram.txt", "w")
     for _, e in ipairs(ram_space.map.entries) do
@@ -132,7 +141,7 @@ local sp_out, sp_entries = nil, {}
 local function dump_sp()
   if not sp_out then
     sp_out = io.open(root .. "/sp.txt", "w")
-    local st = manager.machine.devices[":maincpu"].state
+    local st = main_cpu().state
     for _, n in ipairs({ "SP", "USP", "S" }) do
       if st[n] then table.insert(sp_entries, st[n]) end
     end

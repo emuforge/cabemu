@@ -49,7 +49,11 @@ const USAGE: &str = "usage:
       both emulators from power on with nothing pressed: MAME's and cabemu's value of each
       RAM address (hex, MAME's addresses) every frame that one of them changes; cabemu's
       frame is MAME's plus --offset; with no ADDR, the number of RAM bytes that differ each
-      frame, and the first of them";
+      frame, and the first of them
+  cabemu-dev reference shot --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
+      GAME FRAME...
+      both emulators' pictures at each FRAME with nothing pressed, lossless at their own
+      size: DIR/GAME-FRAME.png, cabemu left and MAME right";
 
 /// Runs `cabemu-dev reference ...`.
 pub fn cmd(args: &[String]) -> Result<(), String> {
@@ -97,6 +101,15 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             watch(&o, g, &addrs, from, to, offset)
+        }
+        Some("shot") => {
+            let o = parse(&args[1..])?;
+            let (g, frames) = o.games.split_first().ok_or(USAGE)?;
+            let frames = frames
+                .iter()
+                .map(|f| f.parse::<i64>().map_err(|_| format!("invalid frame {f}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            shot(&o, g, &frames)
         }
         Some("report") => {
             let out = args.iter().skip_while(|a| *a != "--out").nth(1).ok_or(USAGE)?;
@@ -351,6 +364,44 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
             println!("{f}\t{line}");
             last = line;
         }
+    }
+    Ok(())
+}
+
+/// Writes both pictures at each of `frames` side by side as `GAME-FRAME.png` in `o.out`.
+fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
+    let zip = o.roms.join(format!("{g}.zip"));
+    let work = o.work.join(g);
+    let total = frames.iter().max().copied().unwrap_or(0) + 2;
+    let _ = fs::remove_dir_all(&work);
+    // MAME's picture at a frame's end is the frame before's.
+    let after: Vec<i64> = frames.iter().map(|f| f + 1).collect();
+    let m = o.mame.run(g, &o.roms, &work, WARM, total, &[], &after);
+    let _ = fs::remove_dir_all(&work);
+    let m = m?;
+    let q = cab::run(&zip, total, &[], &frames.iter().copied().collect())?;
+    fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
+    for f in frames {
+        let (Some(c), Some(mf)) = (q.frames.get(f), m.frames.get(f)) else {
+            println!("{g} {f}: no picture");
+            continue;
+        };
+        let (w, h) = (c.w + 8 + mf.w, c.h.max(mf.h));
+        let mut rgb = vec![255u8; w * h * 3];
+        for (x0, p) in [(0, c), (c.w + 8, mf)] {
+            for y in 0..p.h {
+                let row = &p.rgb[y * p.w * 3..(y + 1) * p.w * 3];
+                rgb[(y * w + x0) * 3..(y * w + x0 + p.w) * 3].copy_from_slice(row);
+            }
+        }
+        let path = o.out.join(format!("{g}-{f}.png"));
+        let file = fs::File::create(&path).map_err(|e| e.to_string())?;
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgb);
+        enc.write_header()
+            .and_then(|mut wr| wr.write_image_data(&rgb))
+            .map_err(|e| e.to_string())?;
+        println!("{}", path.display());
     }
     Ok(())
 }

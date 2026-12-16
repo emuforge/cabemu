@@ -283,6 +283,7 @@ dependencies = [
  "forge-firmware",
  "forge-state",
  "jpeg-encoder",
+ "png",
  "serde_json",
 ]
 
