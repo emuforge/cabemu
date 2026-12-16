@@ -175,9 +175,6 @@ struct AirbustrState {
 
 impl AirbustrState {
     fn reset(&mut self) {
-        self.main_bank = 0;
-        self.sub_bank = 0;
-        self.audio_bank = 0;
         self.main_ram.fill(0);
         self.dev_ram.fill(0);
         self.shared_ram.fill(0);
@@ -187,6 +184,14 @@ impl AirbustrState {
         self.colorram = [[0; 0x400]; 2];
         self.palette_ram.fill(0);
         self.palette_rgba.fill([0, 0, 0, 0xFF]);
+        self.soft_reset();
+    }
+
+    /// Everything but RAM back to its reset state (a watchdog reset).
+    fn soft_reset(&mut self) {
+        self.main_bank = 0;
+        self.sub_bank = 0;
+        self.audio_bank = 0;
         self.scrollx = [0, 0];
         self.scrolly = [0, 0];
         self.highbits = 0;
@@ -458,6 +463,9 @@ impl Z80Bus for AirbustrAudioBus<'_> {
 }
 
 /// Air Buster arcade board driver.
+/// 3 s of the 6 MHz main CPU.
+const AIRBUSTR_WATCHDOG_CYCLES: u64 = 18_000_000;
+
 pub struct AirbustrBoard {
     rom_set: &'static RomSetDesc,
     main_z80: Z80Cpu,
@@ -470,10 +478,24 @@ pub struct AirbustrBoard {
     z80_frac: f64,
     ym_frac: f64,
     oki_frac: f64,
+    /// Main CPU cycles until the watchdog resets the board (MAME `airbustr.cpp`, 3 s); a read of
+    /// CALC1 register 0 restarts it (`kaneko_hit_type0_r`). The game waits for it after its
+    /// power-on RAM test.
+    watchdog_left: u64,
     fb: Framebuffer,
 }
 
 impl AirbustrBoard {
+    /// The watchdog's reset: the CPUs, banks, latches and sound chips, with RAM kept (MAME
+    /// `running_machine::soft_reset`).
+    fn watchdog_reset(&mut self) {
+        self.main_z80.reset();
+        self.sub_z80.reset();
+        self.audio_z80.reset();
+        self.st.soft_reset();
+        self.watchdog_left = AIRBUSTR_WATCHDOG_CYCLES;
+    }
+
     /// Constructs an `AirbustrBoard` from a loaded ROM set.
     pub fn new(loaded: &LoadedRomSet, _config: &DriverConfig) -> Result<Self, String> {
         let rom_set = loaded.desc;
@@ -543,6 +565,7 @@ impl AirbustrBoard {
             z80_frac: 0.0,
             ym_frac: 0.0,
             oki_frac: 0.0,
+            watchdog_left: AIRBUSTR_WATCHDOG_CYCLES,
             fb: Framebuffer::new(256, 224),
         })
     }
@@ -615,6 +638,7 @@ impl ArcadeDriver for AirbustrBoard {
         self.z80_frac = 0.0;
         self.ym_frac = 0.0;
         self.oki_frac = 0.0;
+        self.watchdog_left = AIRBUSTR_WATCHDOG_CYCLES;
         clear_fb(&mut self.fb);
     }
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
@@ -644,8 +668,17 @@ impl ArcadeDriver for AirbustrBoard {
             let step = self.z80_frac as u64;
             self.z80_frac -= step as f64;
             if step > 0 {
+                if self.watchdog_left <= step {
+                    self.watchdog_reset();
+                } else {
+                    self.watchdog_left -= step;
+                }
                 let t0 = self.main_z80.cycles().saturating_add(step);
-                self.main_z80.run(&mut AirbustrMainBus(&mut self.st), t0);
+                crate::trace::run_z80(&mut self.main_z80, &mut AirbustrMainBus(&mut self.st), t0);
+                if self.st.calc1.watchdog_kicked {
+                    self.st.calc1.watchdog_kicked = false;
+                    self.watchdog_left = AIRBUSTR_WATCHDOG_CYCLES;
+                }
                 let t1 = self.sub_z80.cycles().saturating_add(step);
                 self.sub_z80.run(&mut AirbustrSubBus(&mut self.st), t1);
                 let t2 = self.audio_z80.cycles().saturating_add(step);
@@ -702,7 +735,7 @@ impl ArcadeDriver for AirbustrBoard {
     }
     fn apply_config(&mut self, _config: &DriverConfig) {}
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"ABST", 1, |io, _| {
+        io.section(*b"ABST", 2, |io, v| {
             self.main_z80.state(io);
             self.sub_z80.state(io);
             self.audio_z80.state(io);
@@ -746,6 +779,11 @@ impl ArcadeDriver for AirbustrBoard {
             self.z80_frac.state(io);
             self.ym_frac.state(io);
             self.oki_frac.state(io);
+            if v >= 2 {
+                self.watchdog_left.state(io);
+            } else {
+                self.watchdog_left = AIRBUSTR_WATCHDOG_CYCLES;
+            }
         });
         if io.loading() {
             for i in 0..768 {
@@ -3360,7 +3398,7 @@ impl ArcadeDriver for SandscrpBoard {
             self.m68k_frac -= mstep as f64;
             if mstep > 0 {
                 let target = self.m68k.cycles().saturating_add(mstep);
-                self.m68k.run(&mut self.st, target);
+                crate::trace::run_m68k(&mut self.m68k, &mut self.st, target, |_| true);
             }
 
             self.z80_frac += z80_per_line;
