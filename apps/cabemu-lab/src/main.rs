@@ -44,16 +44,162 @@ fn start(path: &Path) -> Result<Box<dyn Machine>, NotStarted> {
     Ok(Box::new(LabMachine::new(console)))
 }
 
+const CLIP_THRESHOLD: u16 = 32760;
+const IDLE_CUTOFF_FRAME: u64 = 180;
+
 struct LabMachine {
     console: ArcadeConsole,
     audio_peak: u16,
     audio_nonzero_samples: u64,
     audio_total_samples: u64,
+    audio_dc_sum: f64,
+    audio_clip_samples: u64,
+    audio_left_sum: f64,
+    audio_right_sum: f64,
+    audio_left_sq_sum: f64,
+    audio_right_sq_sum: f64,
+    audio_stereo_frames: u64,
+    audio_idle_sum: f64,
+    audio_idle_sq_sum: f64,
+    audio_idle_samples: u64,
+    audio_ingame_sum: f64,
+    audio_ingame_sq_sum: f64,
+    audio_ingame_samples: u64,
 }
 
 impl LabMachine {
     fn new(console: ArcadeConsole) -> Self {
-        Self { console, audio_peak: 0, audio_nonzero_samples: 0, audio_total_samples: 0 }
+        Self {
+            console,
+            audio_peak: 0,
+            audio_nonzero_samples: 0,
+            audio_total_samples: 0,
+            audio_dc_sum: 0.0,
+            audio_clip_samples: 0,
+            audio_left_sum: 0.0,
+            audio_right_sum: 0.0,
+            audio_left_sq_sum: 0.0,
+            audio_right_sq_sum: 0.0,
+            audio_stereo_frames: 0,
+            audio_idle_sum: 0.0,
+            audio_idle_sq_sum: 0.0,
+            audio_idle_samples: 0,
+            audio_ingame_sum: 0.0,
+            audio_ingame_sq_sum: 0.0,
+            audio_ingame_samples: 0,
+        }
+    }
+
+    fn record_audio(&mut self, frame: u64, samples: &[i16]) {
+        let is_idle = frame < IDLE_CUTOFF_FRAME;
+        for &s in samples {
+            let amp = s.unsigned_abs();
+            if amp > self.audio_peak {
+                self.audio_peak = amp;
+            }
+            if amp >= CLIP_THRESHOLD {
+                self.audio_clip_samples += 1;
+            }
+            if s != 0 {
+                self.audio_nonzero_samples += 1;
+            }
+            let v = f64::from(i32::from(s));
+            self.audio_dc_sum += v;
+            if is_idle {
+                self.audio_idle_sum += v;
+                self.audio_idle_sq_sum += v * v;
+            } else {
+                self.audio_ingame_sum += v;
+                self.audio_ingame_sq_sum += v * v;
+            }
+        }
+        for pair in samples.as_chunks::<2>().0 {
+            let l = f64::from(i32::from(pair[0]));
+            let r = f64::from(i32::from(pair[1]));
+            self.audio_left_sum += l;
+            self.audio_right_sum += r;
+            self.audio_left_sq_sum += l * l;
+            self.audio_right_sq_sum += r * r;
+            self.audio_stereo_frames += 1;
+        }
+        let n = samples.len() as u64;
+        self.audio_total_samples += n;
+        if is_idle {
+            self.audio_idle_samples += n;
+        } else {
+            self.audio_ingame_samples += n;
+        }
+    }
+
+    fn ac_rms(sum: f64, sq_sum: f64, count: u64) -> f64 {
+        if count == 0 {
+            return 0.0;
+        }
+        let n = count as f64;
+        let mean = sum / n;
+        ((sq_sum / n) - mean * mean).max(0.0).sqrt()
+    }
+
+    fn audio_dc(&self) -> f64 {
+        if self.audio_total_samples > 0 {
+            self.audio_dc_sum / self.audio_total_samples as f64
+        } else {
+            0.0
+        }
+    }
+
+    fn audio_clip_ratio(&self) -> f64 {
+        if self.audio_total_samples > 0 {
+            self.audio_clip_samples as f64 / self.audio_total_samples as f64
+        } else {
+            0.0
+        }
+    }
+
+    fn audio_idle_rms(&self) -> f64 {
+        Self::ac_rms(self.audio_idle_sum, self.audio_idle_sq_sum, self.audio_idle_samples)
+    }
+
+    fn audio_ingame_rms(&self) -> f64 {
+        Self::ac_rms(self.audio_ingame_sum, self.audio_ingame_sq_sum, self.audio_ingame_samples)
+    }
+
+    fn audio_lr_ratio(&self) -> f64 {
+        if self.audio_stereo_frames == 0 {
+            return 1.0;
+        }
+        let l_ac =
+            Self::ac_rms(self.audio_left_sum, self.audio_left_sq_sum, self.audio_stereo_frames);
+        let r_ac =
+            Self::ac_rms(self.audio_right_sum, self.audio_right_sq_sum, self.audio_stereo_frames);
+        let hi = l_ac.max(r_ac);
+        if hi < 1e-6 { 1.0 } else { l_ac.min(r_ac) / hi }
+    }
+
+    fn audio_flags(&self, audio_silent: bool) -> Vec<&'static str> {
+        let mut flags = Vec::new();
+        let dc = self.audio_dc().abs();
+        let clip = self.audio_clip_ratio();
+        let idle_rms = self.audio_idle_rms();
+        let ingame_rms = self.audio_ingame_rms();
+        let lr = self.audio_lr_ratio();
+
+        if audio_silent {
+            flags.push("silent");
+        }
+        if dc > 2000.0 {
+            flags.push("high_dc");
+        }
+        if clip > 0.01 {
+            flags.push("clipping");
+        }
+        if idle_rms > 500.0 && ingame_rms <= idle_rms * 1.15 {
+            flags.push("stuck_idle_noise");
+        }
+        if (idle_rms >= 50.0 || ingame_rms >= 50.0) && lr < 0.05 {
+            flags.push("dead_channel");
+        }
+        flags
     }
 }
 
@@ -121,17 +267,8 @@ impl Machine for LabMachine {
         let p1 = buttons_to_bits(buttons) | arcade_coin_start_bits(frame);
         let raw = RawInput { buttons: [p1, 0, 0, 0], axes: [[0; 4]; 4] };
         self.console.step_frame_opts(&raw, true, true);
-        let samples = self.console.audio_samples();
-        for &s in samples {
-            let amp = s.unsigned_abs();
-            if amp > self.audio_peak {
-                self.audio_peak = amp;
-            }
-            if s != 0 {
-                self.audio_nonzero_samples += 1;
-            }
-        }
-        self.audio_total_samples += samples.len() as u64;
+        let samples = self.console.audio_samples().to_vec();
+        self.record_audio(frame, &samples);
         Ok(())
     }
 
@@ -154,13 +291,21 @@ impl Machine for LabMachine {
 
     fn notes(&self) -> Option<Notes> {
         let desc = self.console.rom_set();
+        let round1 = |v: f64| (v * 10.0).round() / 10.0;
+        let round4 = |v: f64| (v * 10_000.0).round() / 10_000.0;
         let nonzero_pct = if self.audio_total_samples > 0 {
-            let raw = (self.audio_nonzero_samples as f64 * 100.0) / self.audio_total_samples as f64;
-            (raw * 10.0).round() / 10.0
+            round1((self.audio_nonzero_samples as f64 * 100.0) / self.audio_total_samples as f64)
         } else {
             0.0
         };
         let audio_silent = self.console.frame_count() >= 300 && self.audio_peak == 0;
+        let audio_dc = round1(self.audio_dc());
+        let audio_clip_ratio = round4(self.audio_clip_ratio());
+        let audio_idle_rms = round1(self.audio_idle_rms());
+        let audio_ingame_rms = round1(self.audio_ingame_rms());
+        let audio_lr_ratio = round4(self.audio_lr_ratio());
+        let audio_flags = self.audio_flags(audio_silent);
+        let look = audio_silent || !audio_flags.is_empty();
         let what = json!({
             "shortname": desc.shortname,
             "parent": desc.canonical_parent(),
@@ -169,8 +314,14 @@ impl Machine for LabMachine {
             "audio_peak": self.audio_peak,
             "audio_nonzero_pct": nonzero_pct,
             "audio_silent": audio_silent,
+            "audio_dc": audio_dc,
+            "audio_clip_ratio": audio_clip_ratio,
+            "audio_idle_rms": audio_idle_rms,
+            "audio_ingame_rms": audio_ingame_rms,
+            "audio_lr_ratio": audio_lr_ratio,
+            "audio_flags": audio_flags,
         });
-        Some(Notes { look: audio_silent, what })
+        Some(Notes { look, what })
     }
 }
 
@@ -260,5 +411,33 @@ mod tests {
         let notes = machine.notes().unwrap();
         assert!(!notes.look);
         assert_eq!(notes.what["audio_silent"], json!(false));
+        assert_eq!(notes.what["audio_flags"], json!([]));
+        assert_eq!(notes.what["audio_idle_rms"], json!(0.0));
+        assert!(notes.what["audio_ingame_rms"].as_f64().unwrap_or(0.0) > 0.0);
+        assert_eq!(notes.what["audio_lr_ratio"], json!(1.0));
+    }
+
+    #[test]
+    fn lab_machine_audio_telemetry_flags_dc_clipping_and_dead_channel() {
+        let zip =
+            build_stored_zip(&[("test.rom", b"CABEMU_TEST_ROM_V1\0\0\0\0\0\0\0\0\0\0\0\0\0\0")]);
+        let settings =
+            CoreSettings { save_nvram: false, fast_boot: true, ..CoreSettings::default() };
+        let console =
+            ArcadeConsole::load(&zip, Some("cabtest.zip"), &EmptyRomSource, settings).unwrap();
+        let mut machine = LabMachine::new(console);
+        // Feed biased clipped left-only audio in idle and ingame phases.
+        let mut buf = Vec::with_capacity(200);
+        for i in 0..100usize {
+            buf.push(if i % 4 < 2 { 32765i16 } else { -20000i16 });
+            buf.push(0);
+        }
+        machine.record_audio(10, &buf);
+        machine.record_audio(200, &buf);
+        let flags = machine.audio_flags(false);
+        assert!(flags.contains(&"high_dc"), "expected high_dc in {flags:?}");
+        assert!(flags.contains(&"clipping"), "expected clipping in {flags:?}");
+        assert!(flags.contains(&"dead_channel"), "expected dead_channel in {flags:?}");
+        assert!(machine.audio_lr_ratio() < 0.05);
     }
 }

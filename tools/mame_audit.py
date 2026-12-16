@@ -1,0 +1,1909 @@
+#!/usr/bin/env python3
+"""Two-tier agentic audio/video QA and closed-box MAME reference diff tool for cabemu.
+
+Subcommands:
+  smoke       Fast Tier 1 family sweep via cabemu-dev probe (no MAME required).
+  deep        Deep Tier 2 closed-box /usr/games/mame vs cabemu-dev WAV + screenshot diff.
+  self-test   Run pure-Python DSP, image codec, and symptom detector unit tests.
+
+Zero external pip dependencies: uses Python 3 standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+import zlib
+
+
+EXPECTED_MAME_VERSION = "0.289"
+
+
+def parse_mame_version(raw: str) -> str:
+    """Extract numeric MAME version token (e.g. '0.289') from `mame -version` output."""
+    m = re.search(r"\b(\d+\.\d+)\b", raw)
+    return m.group(1) if m else raw.strip()
+
+
+def detect_cabemu_commit() -> str:
+    repo_root = Path(__file__).resolve().parent.parent
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except OSError:
+        pass
+    return "unknown"
+
+
+def probe_mame_version(
+    mame_bin: Path, mame_docker: str | None
+) -> tuple[str, str]:
+    """Run `<mame> -version` via local binary or Docker image. Returns (runner, version)."""
+    if mame_docker:
+        cmd = ["docker", "run", "--rm", "--network=none", mame_docker, "mame", "-version"]
+        runner = "docker"
+    else:
+        cmd = [str(mame_bin), "-version"]
+        runner = "local"
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"failed to query MAME version via {' '.join(cmd)}: {proc.stderr.strip()}"
+        )
+    out = proc.stdout.strip() or proc.stderr.strip()
+    return runner, parse_mame_version(out)
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python image I/O (PPM P6, 8-bit PNG decode/encode) and visual diffing
+# ---------------------------------------------------------------------------
+
+
+def read_ppm(path: Path) -> tuple[int, int, bytes]:
+    """Read a binary P6 PPM image into (width, height, rgb_bytes)."""
+    data = path.read_bytes()
+    if not data.startswith(b"P6"):
+        raise ValueError(f"{path}: expected P6 PPM header")
+    idx = 2
+    tokens: list[bytes] = []
+    n = len(data)
+    while len(tokens) < 3 and idx < n:
+        while idx < n and data[idx] in b" \t\r\n":
+            idx += 1
+        if idx < n and data[idx] == ord("#"):
+            while idx < n and data[idx] != ord("\n"):
+                idx += 1
+            continue
+        start = idx
+        while idx < n and data[idx] not in b" \t\r\n#":
+            idx += 1
+        if idx > start:
+            tokens.append(data[start:idx])
+    if len(tokens) < 3:
+        raise ValueError(f"{path}: truncated PPM header")
+    w = int(tokens[0])
+    h = int(tokens[1])
+    maxval = int(tokens[2])
+    if maxval != 255:
+        raise ValueError(f"{path}: unsupported PPM maxval {maxval}")
+    # Single whitespace separator before raw RGB payload
+    idx += 1
+    expected = w * h * 3
+    rgb = data[idx : idx + expected]
+    if len(rgb) != expected:
+        raise ValueError(f"{path}: expected {expected} RGB bytes, got {len(rgb)}")
+    return w, h, rgb
+
+
+def _png_chunk(tag: bytes, payload: bytes) -> bytes:
+    crc = zlib.crc32(tag)
+    crc = zlib.crc32(payload, crc) & 0xFFFFFFFF
+    return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+
+def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
+    """Encode 24-bit RGB bytes to a standard non-interlaced PNG file."""
+    stride = width * 3
+    if len(rgb) != stride * height:
+        raise ValueError(f"RGB buffer size {len(rgb)} != {stride * height}")
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)  # Filter type 0 (None)
+        row_start = y * stride
+        raw.extend(rgb[row_start : row_start + stride])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(raw), level=6)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", idat)
+        + _png_chunk(b"IEND", b"")
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+def _paeth(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def read_png(path: Path) -> tuple[int, int, bytes]:
+    """Decode an 8-bit non-interlaced PNG (gray, RGB, indexed, RGBA) to RGB bytes."""
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"{path}: invalid PNG signature")
+    pos = 8
+    width = height = bit_depth = color_type = interlace = 0
+    palette = b""
+    idat_parts: list[bytes] = []
+    while pos + 8 <= len(data):
+        length, ctype = struct.unpack(">I4s", data[pos : pos + 8])
+        pos += 8
+        payload = data[pos : pos + length]
+        pos += length + 4  # skip CRC
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, _comp, _filt, interlace = struct.unpack(
+                ">IIBBBBB", payload
+            )
+        elif ctype == b"PLTE":
+            palette = payload
+        elif ctype == b"IDAT":
+            idat_parts.append(payload)
+        elif ctype == b"IEND":
+            break
+    if bit_depth != 8 or interlace != 0:
+        raise ValueError(
+            f"{path}: unsupported PNG bit_depth={bit_depth} interlace={interlace}"
+        )
+    bpp_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+    if color_type not in bpp_map:
+        raise ValueError(f"{path}: unsupported PNG color_type={color_type}")
+    bpp = bpp_map[color_type]
+    stride = width * bpp
+    raw = zlib.decompress(b"".join(idat_parts))
+
+    prev = bytearray(stride)
+    rows: list[bytes] = []
+    rpos = 0
+    for _y in range(height):
+        ftype = raw[rpos]
+        rpos += 1
+        src = raw[rpos : rpos + stride]
+        rpos += stride
+        cur = bytearray(stride)
+        if ftype == 0:
+            cur[:] = src
+        elif ftype == 1:
+            for i in range(stride):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (src[i] + left) & 0xFF
+        elif ftype == 2:
+            for i in range(stride):
+                cur[i] = (src[i] + prev[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(stride):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (src[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(stride):
+                left = cur[i - bpp] if i >= bpp else 0
+                up = prev[i]
+                up_left = prev[i - bpp] if i >= bpp else 0
+                cur[i] = (src[i] + _paeth(left, up, up_left)) & 0xFF
+        else:
+            raise ValueError(f"{path}: unknown PNG filter {ftype}")
+        rows.append(bytes(cur))
+        prev = cur
+
+    if color_type == 2:
+        return width, height, b"".join(rows)
+    out = bytearray(width * height * 3)
+    di = 0
+    for row in rows:
+        if color_type == 6:
+            for i in range(0, stride, 4):
+                out[di] = row[i]
+                out[di + 1] = row[i + 1]
+                out[di + 2] = row[i + 2]
+                di += 3
+        elif color_type == 0:
+            for v in row:
+                out[di] = v
+                out[di + 1] = v
+                out[di + 2] = v
+                di += 3
+        elif color_type == 4:
+            for i in range(0, stride, 2):
+                v = row[i]
+                out[di] = v
+                out[di + 1] = v
+                out[di + 2] = v
+                di += 3
+        elif color_type == 3:
+            for idx in row:
+                pi = idx * 3
+                out[di] = palette[pi]
+                out[di + 1] = palette[pi + 1]
+                out[di + 2] = palette[pi + 2]
+                di += 3
+    return width, height, bytes(out)
+
+
+def load_image(path: Path) -> tuple[int, int, bytes]:
+    if path.suffix.lower() == ".ppm":
+        return read_ppm(path)
+    return read_png(path)
+
+
+def resize_rgb_nearest(
+    w: int, h: int, rgb: bytes, tw: int, th: int
+) -> bytes:
+    """Nearest-neighbor resize of RGB bytes to (tw, th)."""
+    if w == tw and h == th:
+        return rgb
+    out = bytearray(tw * th * 3)
+    x_map = [min(w - 1, (x * w) // tw) * 3 for x in range(tw)]
+    di = 0
+    for y in range(th):
+        sy = min(h - 1, (y * h) // th)
+        row_off = sy * w * 3
+        for sx3 in x_map:
+            si = row_off + sx3
+            out[di] = rgb[si]
+            out[di + 1] = rgb[si + 1]
+            out[di + 2] = rgb[si + 2]
+            di += 3
+    return bytes(out)
+
+
+def downsample_grid(
+    w: int, h: int, rgb: bytes, gw: int = 96, gh: int = 72
+) -> list[tuple[float, float, float]]:
+    """Box-sample RGB image onto a gw x gh normalized float grid (0.0..1.0)."""
+    grid: list[tuple[float, float, float]] = []
+    stride = w * 3
+    inv255 = 1.0 / 255.0
+    for gy in range(gh):
+        y0 = (gy * h) // gh
+        y1 = max(y0 + 1, ((gy + 1) * h) // gh)
+        for gx in range(gw):
+            x0 = (gx * w) // gw
+            x1 = max(x0 + 1, ((gx + 1) * w) // gw)
+            rs = gs = bs = 0
+            cnt = 0
+            for y in range(y0, y1):
+                base = y * stride
+                for x in range(x0, x1):
+                    p = base + x * 3
+                    rs += rgb[p]
+                    gs += rgb[p + 1]
+                    bs += rgb[p + 2]
+                    cnt += 1
+            scale = inv255 / max(1, cnt)
+            grid.append((rs * scale, gs * scale, bs * scale))
+    return grid
+
+
+def non_black_ratio(w: int, h: int, rgb: bytes) -> float:
+    total = w * h
+    if total == 0:
+        return 0.0
+    nb = 0
+    for i in range(0, len(rgb), 3):
+        if rgb[i] > 4 or rgb[i + 1] > 4 or rgb[i + 2] > 4:
+            nb += 1
+    return nb / total
+
+
+def compare_images(
+    cab_img: tuple[int, int, bytes],
+    mame_img: tuple[int, int, bytes],
+    gw: int = 96,
+    gh: int = 72,
+) -> dict:
+    """Compute quantitative video diff metrics between cabemu and MAME frames."""
+    cw, ch, crgb = cab_img
+    mw, mh, mrgb = mame_img
+    aspect_mismatch = (cw > ch) != (mw > mh) if (cw != ch and mw != mh) else False
+    cab_nb = non_black_ratio(cw, ch, crgb)
+    mame_nb = non_black_ratio(mw, mh, mrgb)
+
+    cg = downsample_grid(cw, ch, crgb, gw, gh)
+    mg = downsample_grid(mw, mh, mrgb, gw, gh)
+    n = len(cg)
+
+    mae_sum = 0.0
+    rb_swap_sum = 0.0
+    vflip_sum = 0.0
+    bright_diffs = 0
+    min_x, min_y, max_x, max_y = gw, gh, -1, -1
+
+    bins = 8
+    c_hist = [[0] * bins for _ in range(3)]
+    m_hist = [[0] * bins for _ in range(3)]
+
+    for idx in range(n):
+        cr, cg_v, cb = cg[idx]
+        mr, mg_v, mb = mg[idx]
+        dr = abs(cr - mr)
+        dg = abs(cg_v - mg_v)
+        db = abs(cb - mb)
+        cell_err = (dr + dg + db) / 3.0
+        mae_sum += cell_err
+        rb_swap_sum += (abs(cb - mr) + dg + abs(cr - mb)) / 3.0
+
+        y = idx // gw
+        x = idx % gw
+        fy = gh - 1 - y
+        fr, fg, fb = cg[fy * gw + x]
+        vflip_sum += (abs(fr - mr) + abs(fg - mg_v) + abs(fb - mb)) / 3.0
+
+        if cell_err > 0.15:
+            bright_diffs += 1
+            if x < min_x:
+                min_x = x
+            if x > max_x:
+                max_x = x
+            if y < min_y:
+                min_y = y
+            if y > max_y:
+                max_y = y
+
+        for ch_i, val in enumerate((cr, cg_v, cb)):
+            c_hist[ch_i][min(bins - 1, int(val * bins))] += 1
+        for ch_i, val in enumerate((mr, mg_v, mb)):
+            m_hist[ch_i][min(bins - 1, int(val * bins))] += 1
+
+    mae = mae_sum / max(1, n)
+    rb_swap_mae = rb_swap_sum / max(1, n)
+    vflip_mae = vflip_sum / max(1, n)
+    bright_ratio = bright_diffs / max(1, n)
+
+    hist_l1 = 0.0
+    for ch_i in range(3):
+        for b in range(bins):
+            hist_l1 += abs(c_hist[ch_i][b] - m_hist[ch_i][b]) / max(1, n)
+    hist_l1 /= 3.0
+
+    bbox_norm = (
+        [
+            round(min_x / gw, 3),
+            round(min_y / gh, 3),
+            round((max_x + 1) / gw, 3),
+            round((max_y + 1) / gh, 3),
+        ]
+        if max_x >= 0
+        else None
+    )
+
+    return {
+        "cab_size": [cw, ch],
+        "mame_size": [mw, mh],
+        "aspect_mismatch": aspect_mismatch,
+        "cab_non_black": round(cab_nb, 4),
+        "mame_non_black": round(mame_nb, 4),
+        "mae": round(mae, 4),
+        "bright_diff_ratio": round(bright_ratio, 4),
+        "rgb_hist_l1": round(hist_l1, 4),
+        "rb_swap_mae": round(rb_swap_mae, 4),
+        "rb_swap_improves": mae > 0.08 and rb_swap_mae < mae * 0.65,
+        "vflip_mae": round(vflip_mae, 4),
+        "vflip_improves": mae > 0.08 and vflip_mae < mae * 0.65,
+        "diff_bbox_norm": bbox_norm,
+    }
+
+
+def write_compare_png(
+    cab_img: tuple[int, int, bytes],
+    mame_img: tuple[int, int, bytes],
+    out_path: Path,
+    bbox_norm: list[float] | None = None,
+) -> None:
+    """Render a 3-panel [cabemu | MAME | diff-heatmap] PNG with diff bounding box."""
+    cw, ch, crgb = cab_img
+    mw, mh, mrgb = mame_img
+    tw, th = mw, mh
+    c_aligned = resize_rgb_nearest(cw, ch, crgb, tw, th)
+    m_aligned = mrgb
+
+    gap = 4
+    out_w = tw * 3 + gap * 2
+    out = bytearray(out_w * th * 3)
+
+    # Fill gap strips with neutral gray
+    for y in range(th):
+        row_off = y * out_w * 3
+        for gx in (tw, tw * 2 + gap):
+            for dx in range(gap):
+                p = row_off + (gx + dx) * 3
+                out[p] = 48
+                out[p + 1] = 48
+                out[p + 2] = 48
+
+    # Copy cabemu, MAME, and compute amplified diff heatmap
+    for y in range(th):
+        src_row = y * tw * 3
+        dst_row = y * out_w * 3
+        out[dst_row : dst_row + tw * 3] = c_aligned[src_row : src_row + tw * 3]
+        m_dst = dst_row + (tw + gap) * 3
+        out[m_dst : m_dst + tw * 3] = m_aligned[src_row : src_row + tw * 3]
+        d_dst = dst_row + (tw * 2 + gap * 2) * 3
+        for x in range(tw):
+            si = src_row + x * 3
+            dr = abs(c_aligned[si] - m_aligned[si])
+            dg = abs(c_aligned[si + 1] - m_aligned[si + 1])
+            db = abs(c_aligned[si + 2] - m_aligned[si + 2])
+            mag = min(255, (dr + dg + db))
+            di = d_dst + x * 3
+            if mag < 24:
+                out[di] = 0
+                out[di + 1] = 0
+                out[di + 2] = mag * 2
+            elif mag < 128:
+                out[di] = min(255, mag * 2)
+                out[di + 1] = min(255, mag * 2)
+                out[di + 2] = 0
+            else:
+                out[di] = 255
+                out[di + 1] = max(0, 255 - (mag - 128) * 2)
+                out[di + 2] = 0
+
+    # Draw bright cyan bounding box around bright-diff region on heatmap panel
+    if bbox_norm is not None:
+        x0 = max(0, min(tw - 1, int(bbox_norm[0] * tw)))
+        y0 = max(0, min(th - 1, int(bbox_norm[1] * th)))
+        x1 = max(x0, min(tw - 1, int(bbox_norm[2] * tw) - 1))
+        y1 = max(y0, min(th - 1, int(bbox_norm[3] * th) - 1))
+        panel_x = tw * 2 + gap * 2
+        for x in range(x0, x1 + 1):
+            for y in (y0, y1):
+                p = (y * out_w + panel_x + x) * 3
+                out[p] = 0
+                out[p + 1] = 255
+                out[p + 2] = 255
+        for y in range(y0, y1 + 1):
+            for x in (x0, x1):
+                p = (y * out_w + panel_x + x) * 3
+                out[p] = 0
+                out[p + 1] = 255
+                out[p + 2] = 255
+
+    write_png(out_path, out_w, th, bytes(out))
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python Audio WAV I/O, FFT, Spectral/Envelope DSP, and Audio Diffing
+# ---------------------------------------------------------------------------
+
+
+def read_wav_stereo(path: Path) -> tuple[int, list[float], list[float]]:
+    """Read 16-bit PCM WAV (mono or stereo) into (sample_rate, left, right)."""
+    with wave.open(str(path), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        sr = wf.getframerate()
+        nframes = wf.getnframes()
+        raw = wf.readframes(nframes)
+    if sampwidth != 2:
+        raise ValueError(f"{path}: expected 16-bit PCM WAV, got {sampwidth * 8}-bit")
+    count = len(raw) // 2
+    samples = struct.unpack(f"<{count}h", raw)
+    if channels == 1:
+        vals = [float(s) for s in samples]
+        return sr, vals, list(vals)
+    if channels == 2:
+        left = [float(samples[i]) for i in range(0, len(samples) - 1, 2)]
+        right = [float(samples[i + 1]) for i in range(0, len(samples) - 1, 2)]
+        return sr, left, right
+    raise ValueError(f"{path}: unsupported channel count {channels}")
+
+
+def write_wav_stereo(
+    path: Path, sr: int, left: list[float], right: list[float]
+) -> None:
+    """Write 16-bit stereo PCM WAV (used in unit self-tests)."""
+    n = min(len(left), len(right))
+    interleaved = []
+    for i in range(n):
+        lv = max(-32768, min(32767, int(round(left[i]))))
+        rv = max(-32768, min(32767, int(round(right[i]))))
+        interleaved.append(lv)
+        interleaved.append(rv)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(struct.pack(f"<{len(interleaved)}h", *interleaved))
+
+
+def _ac_rms_list(vals: list[float]) -> tuple[float, float]:
+    n = len(vals)
+    if n == 0:
+        return 0.0, 0.0
+    mean = sum(vals) / n
+    var = sum((v - mean) * (v - mean) for v in vals) / n
+    return mean, math.sqrt(max(0.0, var))
+
+
+def phase_audio_metrics(
+    sr: int, left: list[float], right: list[float]
+) -> dict:
+    """Compute DC offset, AC RMS, peak, clipping, L/R balance, and ZCR Hz."""
+    n = min(len(left), len(right))
+    if n == 0:
+        return {
+            "duration_s": 0.0,
+            "peak": 0,
+            "dc_offset": 0.0,
+            "rms": 0.0,
+            "ac_rms": 0.0,
+            "clip_count": 0,
+            "clip_ratio": 0.0,
+            "lr_ratio": 1.0,
+            "zcr_hz": 0.0,
+        }
+    l_mean, l_ac = _ac_rms_list(left[:n])
+    r_mean, r_ac = _ac_rms_list(right[:n])
+    dc = 0.5 * (l_mean + r_mean)
+    sq_sum = 0.0
+    ac_sq_sum = 0.0
+    peak = 0.0
+    clips = 0
+    zcr = 0
+    last_sign = 0
+    for i in range(n):
+        lv = left[i]
+        rv = right[i]
+        al = abs(lv)
+        ar = abs(rv)
+        if al > peak:
+            peak = al
+        if ar > peak:
+            peak = ar
+        if al >= 32760.0:
+            clips += 1
+        if ar >= 32760.0:
+            clips += 1
+        sq_sum += lv * lv + rv * rv
+        dl = lv - dc
+        dr = rv - dc
+        ac_sq_sum += dl * dl + dr * dr
+        mono = dl + dr
+        if mono > 0.0:
+            if last_sign < 0:
+                zcr += 1
+            last_sign = 1
+        elif mono < 0.0:
+            if last_sign > 0:
+                zcr += 1
+            last_sign = -1
+
+    total = n * 2
+    rms = math.sqrt(sq_sum / total)
+    ac_rms = math.sqrt(ac_sq_sum / total)
+    hi_lr = max(l_ac, r_ac)
+    lr_ratio = 1.0 if hi_lr < 1e-6 else min(l_ac, r_ac) / hi_lr
+    zcr_hz = (zcr * sr) / (2.0 * n) if n > 1 else 0.0
+    return {
+        "duration_s": round(n / max(1, sr), 3),
+        "peak": int(round(peak)),
+        "dc_offset": round(dc, 1),
+        "rms": round(rms, 1),
+        "ac_rms": round(ac_rms, 1),
+        "clip_count": clips,
+        "clip_ratio": round(clips / total, 4),
+        "lr_ratio": round(lr_ratio, 4),
+        "zcr_hz": round(zcr_hz, 1),
+    }
+
+
+def detect_onset_ms(
+    sr: int,
+    left: list[float],
+    right: list[float],
+    start_sec: float,
+    idle_ac_rms: float,
+) -> float | None:
+    """Detect first 1/60s window after start_sec where AC audio exceeds noise floor."""
+    start_idx = max(0, int(round(start_sec * sr)))
+    win = max(64, int(round(sr / 60.0)))
+    n = min(len(left), len(right))
+    if start_idx >= n:
+        return None
+    thresh = max(30.0, idle_ac_rms * 2.5) if idle_ac_rms < 150.0 else 30.0
+    pos = start_idx
+    while pos + win <= n:
+        mono = [0.5 * (left[i] + right[i]) for i in range(pos, pos + win)]
+        _, ac = _ac_rms_list(mono)
+        if ac > thresh:
+            return round(((pos - start_idx) * 1000.0) / sr, 1)
+        pos += win
+    return None
+
+
+def radix2_fft(re: list[float], im: list[float]) -> None:
+    """In-place iterative Cooley-Tukey radix-2 FFT (length must be power of two)."""
+    n = len(re)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            re[i], re[j] = re[j], re[i]
+            im[i], im[j] = im[j], im[i]
+    length = 2
+    while length <= n:
+        half = length >> 1
+        ang = -2.0 * math.pi / length
+        w_re = math.cos(ang)
+        w_im = math.sin(ang)
+        for i in range(0, n, length):
+            cur_re = 1.0
+            cur_im = 0.0
+            for k in range(half):
+                u_re = re[i + k]
+                u_im = im[i + k]
+                v_re = re[i + k + half] * cur_re - im[i + k + half] * cur_im
+                v_im = re[i + k + half] * cur_im + im[i + k + half] * cur_re
+                re[i + k] = u_re + v_re
+                im[i + k] = u_im + v_im
+                re[i + k + half] = u_re - v_re
+                im[i + k + half] = u_im - v_im
+                nxt_re = cur_re * w_re - cur_im * w_im
+                cur_im = cur_re * w_im + cur_im * w_re
+                cur_re = nxt_re
+        length <<= 1
+
+
+OCTAVE_BANDS: list[tuple[str, float, float]] = [
+    ("<125", 0.0, 125.0),
+    ("125-250", 125.0, 250.0),
+    ("250-500", 250.0, 500.0),
+    ("500-1000", 500.0, 1000.0),
+    ("1000-2000", 1000.0, 2000.0),
+    ("2000-4000", 2000.0, 4000.0),
+    ("4000-8000", 4000.0, 8000.0),
+    (">8000", 8000.0, 1e9),
+]
+
+
+def spectral_and_envelope_metrics(
+    sr: int, left: list[float], right: list[float], start_sec: float
+) -> dict:
+    """Compute octave-band spectrum, spectral centroid Hz, HF ratio, and envelope tempo Hz."""
+    start_idx = max(0, int(round(start_sec * sr)))
+    n = min(len(left), len(right))
+    mono = [0.5 * (left[i] + right[i]) for i in range(start_idx, n)]
+    if len(mono) < 1024:
+        return {
+            "active_seconds": 0.0,
+            "spectral_centroid_hz": 0.0,
+            "hf_energy_ratio": 0.0,
+            "envelope_tempo_hz": 0.0,
+            "band_energy": {name: 0.0 for name, _, _ in OCTAVE_BANDS},
+        }
+
+    # 60 Hz frame RMS envelope
+    frame_len = max(64, int(round(sr / 60.0)))
+    env: list[float] = []
+    active_offsets: list[int] = []
+    for pos in range(0, len(mono) - frame_len + 1, frame_len):
+        _, ac = _ac_rms_list(mono[pos : pos + frame_len])
+        env.append(ac)
+        if ac > 25.0 and pos + 1024 <= len(mono):
+            active_offsets.append(pos)
+
+    active_seconds = len(active_offsets) / 60.0
+    if not active_offsets:
+        return {
+            "active_seconds": 0.0,
+            "spectral_centroid_hz": 0.0,
+            "hf_energy_ratio": 0.0,
+            "envelope_tempo_hz": 0.0,
+            "band_energy": {name: 0.0 for name, _, _ in OCTAVE_BANDS},
+        }
+
+    # Sample up to 24 evenly spaced active 1024-sample Hann-windowed FFT blocks
+    fft_n = 1024
+    half = fft_n // 2
+    hann = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / (fft_n - 1))) for i in range(fft_n)]
+    max_blocks = 24
+    if len(active_offsets) <= max_blocks:
+        chosen = active_offsets
+    else:
+        step = len(active_offsets) / max_blocks
+        chosen = [active_offsets[int(i * step)] for i in range(max_blocks)]
+
+    power = [0.0] * half
+    for off in chosen:
+        seg = mono[off : off + fft_n]
+        mean = sum(seg) / fft_n
+        re = [(seg[i] - mean) * hann[i] for i in range(fft_n)]
+        im = [0.0] * fft_n
+        radix2_fft(re, im)
+        for k in range(1, half):
+            power[k] += re[k] * re[k] + im[k] * im[k]
+
+    bin_hz = sr / fft_n
+    total_p = sum(power[1:])
+    if total_p <= 1e-12:
+        centroid = 0.0
+        hf_ratio = 0.0
+        bands = {name: 0.0 for name, _, _ in OCTAVE_BANDS}
+    else:
+        centroid = sum(k * bin_hz * power[k] for k in range(1, half)) / total_p
+        hf_p = sum(power[k] for k in range(1, half) if k * bin_hz >= 2000.0)
+        hf_ratio = hf_p / total_p
+        bands = {}
+        for name, lo, hi in OCTAVE_BANDS:
+            bp = sum(power[k] for k in range(1, half) if lo <= k * bin_hz < hi)
+            bands[name] = round(bp / total_p, 4)
+
+    # Amplitude-envelope modulation centroid in 0.5..25 Hz (detects tempo/rate slowdown)
+    env_active = [v for v in env if v > 15.0]
+    env_tempo_hz = 0.0
+    if len(env_active) >= 32:
+        env_n = 1
+        while env_n < len(env_active) and env_n < 1024:
+            env_n <<= 1
+        seg = env_active[:env_n]
+        emean = sum(seg) / len(seg)
+        re = [0.0] * env_n
+        im = [0.0] * env_n
+        for i, v in enumerate(seg):
+            w = 0.5 * (1.0 - math.cos(2.0 * math.pi * i / max(1, len(seg) - 1)))
+            re[i] = (v - emean) * w
+        radix2_fft(re, im)
+        ebin_hz = 60.0 / env_n
+        ep_sum = 0.0
+        ef_sum = 0.0
+        for k in range(1, env_n // 2):
+            f_hz = k * ebin_hz
+            if 0.5 <= f_hz <= 25.0:
+                p = re[k] * re[k] + im[k] * im[k]
+                ep_sum += p
+                ef_sum += f_hz * p
+        if ep_sum > 1e-12:
+            env_tempo_hz = ef_sum / ep_sum
+
+    return {
+        "active_seconds": round(active_seconds, 2),
+        "spectral_centroid_hz": round(centroid, 1),
+        "hf_energy_ratio": round(hf_ratio, 4),
+        "envelope_tempo_hz": round(env_tempo_hz, 2),
+        "band_energy": bands,
+    }
+
+
+def _cosine_sim(a: dict[str, float], b: dict[str, float]) -> float:
+    keys = [name for name, _, _ in OCTAVE_BANDS]
+    dot = sum(a.get(k, 0.0) * b.get(k, 0.0) for k in keys)
+    na = math.sqrt(sum(a.get(k, 0.0) ** 2 for k in keys))
+    nb = math.sqrt(sum(b.get(k, 0.0) ** 2 for k in keys))
+    if na < 1e-9 or nb < 1e-9:
+        return 0.0
+    return dot / (na * nb)
+
+
+def compare_audio(
+    cab_wav: Path, mame_wav: Path, attract_frames: int, fps: float = 60.0
+) -> dict:
+    """Compare cabemu WAV and MAME reference WAV across idle and ingame phases."""
+    c_sr, c_l, c_r = read_wav_stereo(cab_wav)
+    m_sr, m_l, m_r = read_wav_stereo(mame_wav)
+    split_sec = attract_frames / fps
+
+    c_split = min(len(c_l), int(round(split_sec * c_sr)))
+    m_split = min(len(m_l), int(round(split_sec * m_sr)))
+
+    c_idle = phase_audio_metrics(c_sr, c_l[:c_split], c_r[:c_split])
+    c_ingame = phase_audio_metrics(c_sr, c_l[c_split:], c_r[c_split:])
+    m_idle = phase_audio_metrics(m_sr, m_l[:m_split], m_r[:m_split])
+    m_ingame = phase_audio_metrics(m_sr, m_l[m_split:], m_r[m_split:])
+
+    c_onset = detect_onset_ms(c_sr, c_l, c_r, split_sec, c_idle["ac_rms"])
+    m_onset = detect_onset_ms(m_sr, m_l, m_r, split_sec, m_idle["ac_rms"])
+    onset_delta_ms = (
+        round(c_onset - m_onset, 1)
+        if (c_onset is not None and m_onset is not None)
+        else None
+    )
+
+    c_spec = spectral_and_envelope_metrics(c_sr, c_l, c_r, split_sec)
+    m_spec = spectral_and_envelope_metrics(m_sr, m_l, m_r, split_sec)
+
+    def safe_ratio(a: float, b: float) -> float | None:
+        if b <= 1e-6:
+            return None
+        return round(a / b, 3)
+
+    return {
+        "cabemu_sample_rate": c_sr,
+        "mame_sample_rate": m_sr,
+        "split_sec": round(split_sec, 2),
+        "cabemu": {
+            "idle": c_idle,
+            "ingame": c_ingame,
+            "onset_ms": c_onset,
+            "spectral": c_spec,
+        },
+        "mame": {
+            "idle": m_idle,
+            "ingame": m_ingame,
+            "onset_ms": m_onset,
+            "spectral": m_spec,
+        },
+        "diff": {
+            "ingame_ac_rms_ratio": safe_ratio(c_ingame["ac_rms"], m_ingame["ac_rms"]),
+            "onset_delta_ms": onset_delta_ms,
+            "centroid_ratio": safe_ratio(
+                c_spec["spectral_centroid_hz"], m_spec["spectral_centroid_hz"]
+            ),
+            "zcr_ratio": safe_ratio(c_ingame["zcr_hz"], m_ingame["zcr_hz"]),
+            "envelope_tempo_ratio": safe_ratio(
+                c_spec["envelope_tempo_hz"], m_spec["envelope_tempo_hz"]
+            ),
+            "spectral_cosine_sim": round(
+                _cosine_sim(c_spec["band_energy"], m_spec["band_energy"]), 4
+            ),
+        },
+    }
+
+
+def diagnose_symptoms(audio_cmp: dict, video_cmps: dict[str, dict]) -> list[str]:
+    """Emit structured, agent-ready symptom strings from audio and video diff metrics."""
+    symptoms: list[str] = []
+    ca = audio_cmp["cabemu"]
+    ma = audio_cmp["mame"]
+    ad = audio_cmp["diff"]
+
+    c_ig = ca["ingame"]
+    m_ig = ma["ingame"]
+    c_id = ca["idle"]
+    m_id = ma["idle"]
+    c_sp = ca["spectral"]
+    m_sp = ma["spectral"]
+
+    if c_ig["ac_rms"] < 5.0 and m_ig["ac_rms"] >= 40.0:
+        symptoms.append(
+            f"AUDIO_SILENT: cabemu ingame ac_rms={c_ig['ac_rms']} vs MAME {m_ig['ac_rms']}"
+        )
+    if abs(c_ig["dc_offset"]) > 2000.0 and abs(m_ig["dc_offset"]) < 1000.0:
+        symptoms.append(
+            f"AUDIO_DC_OFFSET: cabemu dc={c_ig['dc_offset']} vs MAME {m_ig['dc_offset']}"
+        )
+    if c_ig["clip_ratio"] > 0.01 and c_ig["clip_ratio"] > max(0.005, m_ig["clip_ratio"] * 3.0):
+        symptoms.append(
+            f"AUDIO_CLIPPING: cabemu clip_ratio={c_ig['clip_ratio']:.4f} vs MAME {m_ig['clip_ratio']:.4f}"
+        )
+    if c_id["ac_rms"] > 300.0 and m_id["ac_rms"] < 100.0:
+        symptoms.append(
+            f"AUDIO_IDLE_NOISE: cabemu idle ac_rms={c_id['ac_rms']} vs MAME {m_id['ac_rms']}"
+        )
+    if c_ig["ac_rms"] >= 50.0 and c_ig["lr_ratio"] < 0.05 and m_ig["lr_ratio"] > 0.30:
+        symptoms.append(
+            f"AUDIO_DEAD_CHANNEL: cabemu lr_ratio={c_ig['lr_ratio']} vs MAME {m_ig['lr_ratio']}"
+        )
+    if ad["onset_delta_ms"] is not None and ad["onset_delta_ms"] > 400.0:
+        symptoms.append(
+            f"AUDIO_DELAYED: cabemu onset +{ad['onset_delta_ms'] / 1000.0:.2f}s behind MAME "
+            f"({ca['onset_ms']} ms vs {ma['onset_ms']} ms)"
+        )
+    if c_ig["ac_rms"] >= 40.0 and m_ig["ac_rms"] >= 40.0:
+        cr = ad["centroid_ratio"]
+        zr = ad["zcr_ratio"]
+        tr = ad["envelope_tempo_ratio"]
+        if cr is not None and cr < 0.55:
+            symptoms.append(
+                f"AUDIO_PITCH_SLOW: spectral centroid {cr:.2f}x of MAME "
+                f"({c_sp['spectral_centroid_hz']} Hz vs {m_sp['spectral_centroid_hz']} Hz), "
+                f"zcr={zr}x"
+            )
+        elif cr is not None and cr > 1.85:
+            symptoms.append(
+                f"AUDIO_PITCH_FAST: spectral centroid {cr:.2f}x of MAME "
+                f"({c_sp['spectral_centroid_hz']} Hz vs {m_sp['spectral_centroid_hz']} Hz)"
+            )
+        if (
+            tr is not None
+            and c_sp["active_seconds"] >= 1.5
+            and m_sp["active_seconds"] >= 1.5
+            and tr < 0.55
+        ):
+            symptoms.append(
+                f"AUDIO_TEMPO_SLOW: envelope modulation {tr:.2f}x of MAME "
+                f"({c_sp['envelope_tempo_hz']} Hz vs {m_sp['envelope_tempo_hz']} Hz)"
+            )
+        elif (
+            tr is not None
+            and c_sp["active_seconds"] >= 1.5
+            and m_sp["active_seconds"] >= 1.5
+            and tr > 1.85
+        ):
+            symptoms.append(
+                f"AUDIO_TEMPO_FAST: envelope modulation {tr:.2f}x of MAME "
+                f"({c_sp['envelope_tempo_hz']} Hz vs {m_sp['envelope_tempo_hz']} Hz)"
+            )
+        rms_r = ad["ingame_ac_rms_ratio"]
+        if rms_r is not None and rms_r < 0.20:
+            symptoms.append(
+                f"AUDIO_LEVEL_LOW: cabemu ingame ac_rms {rms_r:.2f}x of MAME "
+                f"({c_ig['ac_rms']} vs {m_ig['ac_rms']})"
+            )
+        elif rms_r is not None and rms_r > 4.0:
+            symptoms.append(
+                f"AUDIO_LEVEL_HIGH: cabemu ingame ac_rms {rms_r:.2f}x of MAME "
+                f"({c_ig['ac_rms']} vs {m_ig['ac_rms']})"
+            )
+
+    for label, vc in video_cmps.items():
+        if vc["aspect_mismatch"]:
+            symptoms.append(
+                f"VIDEO_ORIENTATION_MISMATCH({label}): cabemu {vc['cab_size']} vs MAME {vc['mame_size']}"
+            )
+        if vc["vflip_improves"]:
+            symptoms.append(
+                f"VIDEO_UPSIDE_DOWN({label}): vertical flip lowers MAE {vc['mae']:.3f} -> {vc['vflip_mae']:.3f}"
+            )
+        if vc["rb_swap_improves"]:
+            symptoms.append(
+                f"VIDEO_COLOR_SWAP({label}): R/B swap lowers MAE {vc['mae']:.3f} -> {vc['rb_swap_mae']:.3f}"
+            )
+        if vc["cab_non_black"] < 0.02 and vc["mame_non_black"] > 0.10:
+            symptoms.append(
+                f"VIDEO_BLANK({label}): cabemu non_black={vc['cab_non_black']:.3f} vs MAME {vc['mame_non_black']:.3f}"
+            )
+        elif vc["mae"] > 0.16 or (vc["bright_diff_ratio"] > 0.30 and vc["mae"] > 0.12):
+            tag = "VIDEO_GAMEPLAY_DIFF" if "gameplay" in label else "VIDEO_FRAME_DIFF"
+            symptoms.append(
+                f"{tag}({label}): MAE={vc['mae']:.3f} bright_diff={vc['bright_diff_ratio']:.2f} "
+                f"hist_l1={vc['rgb_hist_l1']:.3f} bbox={vc['diff_bbox_norm']}"
+            )
+
+    return symptoms
+
+
+# ---------------------------------------------------------------------------
+# Schedule generation & MAME Lua driver
+# ---------------------------------------------------------------------------
+
+
+def build_deep_schedule(total_frames: int, fast_boot: bool) -> tuple[int, list[dict], list[tuple[str, int]]]:
+    """Return (attract_frames, input_spans, labeled_checkpoints) shared by cabemu and MAME."""
+    attract = 240 if fast_boot else min(420, max(120, int(total_frames * 0.35)))
+    spans: list[dict] = [
+        # Wave 1: coin-up and initial start/confirm
+        {"start": attract, "end": attract + 8, "buttons": ["coin"]},
+        {"start": attract + 30, "end": attract + 38, "buttons": ["coin"]},
+        {"start": attract + 60, "end": attract + 68, "buttons": ["start"]},
+        {"start": attract + 90, "end": attract + 98, "buttons": ["btn1"]},
+        # Wave 2: second start + confirm for games with post-coin title/character-select screens
+        {"start": attract + 150, "end": attract + 158, "buttons": ["start"]},
+        {"start": attract + 190, "end": attract + 198, "buttons": ["btn1"]},
+        {"start": attract + 230, "end": attract + 238, "buttons": ["btn1"]},
+    ]
+    # Active gameplay movement + action bursts
+    g_start = attract + 260
+    dirs = ["right", "left", "up", "down"]
+    step = 0
+    f = g_start
+    while f < total_frames:
+        d = dirs[step % len(dirs)]
+        d_end = min(total_frames, f + 30)
+        spans.append({"start": f, "end": d_end, "buttons": [d]})
+        if f + 6 < total_frames:
+            spans.append({"start": f + 6, "end": min(total_frames, f + 14), "buttons": ["btn1"]})
+        if f + 18 < total_frames:
+            spans.append({"start": f + 18, "end": min(total_frames, f + 24), "buttons": ["btn2"]})
+        f += 30
+        step += 1
+
+    last = max(1, total_frames - 1)
+    checkpoints = [
+        ("attract", min(last, max(10, attract - 10))),
+        ("post_coin", min(last, attract + 210)),
+        ("gameplay_1", min(last, attract + 480)),
+        ("gameplay_2", min(last, max(attract + 600, last - 30))),
+    ]
+    # Ensure strictly increasing frame indices
+    deduped: list[tuple[str, int]] = []
+    seen: set[int] = set()
+    for label, cf in checkpoints:
+        while cf in seen and cf < last:
+            cf += 1
+        if cf not in seen:
+            seen.add(cf)
+            deduped.append((label, cf))
+    return attract, spans, deduped
+
+
+MAME_BUTTON_MAP = {
+    "coin": "COIN1",
+    "start": "START1",
+    "up": "P1_JOYSTICK_UP",
+    "down": "P1_JOYSTICK_DOWN",
+    "left": "P1_JOYSTICK_LEFT",
+    "right": "P1_JOYSTICK_RIGHT",
+    "btn1": "P1_BUTTON1",
+    "btn2": "P1_BUTTON2",
+    "btn3": "P1_BUTTON3",
+}
+
+
+def generate_mame_lua(
+    total_frames: int, spans: list[dict], checkpoint_frames: list[int]
+) -> str:
+    """Generate a MAME -autoboot_script Lua driver matching the exact cabemu schedule."""
+    span_lines = []
+    for sp in spans:
+        m_types = [MAME_BUTTON_MAP[b] for b in sp["buttons"] if b in MAME_BUTTON_MAP]
+        if not m_types:
+            continue
+        btn_lua = ", ".join(f'"{t}"' for t in m_types)
+        span_lines.append(
+            f"  {{ s = {sp['start']}, e = {sp['end']}, b = {{ {btn_lua} }} }},"
+        )
+    cp_lua = ", ".join(f"[{f}] = true" for f in checkpoint_frames)
+    return f"""-- Auto-generated by cabemu tools/mame_audit.py
+local total_frames = {total_frames}
+local checkpoints = {{ {cp_lua} }}
+local spans = {{
+{os.linesep.join(span_lines)}
+}}
+
+local tracked = {{
+  "COIN1", "START1",
+  "P1_JOYSTICK_UP", "P1_JOYSTICK_DOWN", "P1_JOYSTICK_LEFT", "P1_JOYSTICK_RIGHT",
+  "P1_BUTTON1", "P1_BUTTON2", "P1_BUTTON3"
+}}
+
+local name_fallback = {{
+  ["coin 1"] = "COIN1",
+  ["1 player start"] = "START1",
+  ["p1 up"] = "P1_JOYSTICK_UP",
+  ["p1 down"] = "P1_JOYSTICK_DOWN",
+  ["p1 left"] = "P1_JOYSTICK_LEFT",
+  ["p1 right"] = "P1_JOYSTICK_RIGHT",
+  ["p1 button 1"] = "P1_BUTTON1",
+  ["p1 button 2"] = "P1_BUTTON2",
+  ["p1 button 3"] = "P1_BUTTON3",
+  ["p1 attack"] = "P1_BUTTON1",
+  ["p1 jump"] = "P1_BUTTON2",
+  ["p1 light punch"] = "P1_BUTTON1",
+  ["p1 medium punch"] = "P1_BUTTON2",
+  ["p1 heavy punch"] = "P1_BUTTON3",
+  ["p1 punch"] = "P1_BUTTON1",
+  ["p1 kick"] = "P1_BUTTON2",
+}}
+
+local fields_by_type = {{}}
+local function add_field(tok, field)
+  if not fields_by_type[tok] then
+    fields_by_type[tok] = {{}}
+  end
+  for _, existing in ipairs(fields_by_type[tok]) do
+    if existing == field then return end
+  end
+  table.insert(fields_by_type[tok], field)
+end
+
+local function index_inputs()
+  local ioport = manager.machine.ioport
+  local tok_to_type = {{}}
+  for _, tok in ipairs(tracked) do
+    local ok, ipt, ply = pcall(function() return ioport:token_to_input_type(tok) end)
+    if ok and ipt then
+      tok_to_type[tok] = {{ ipt = ipt, ply = ply or 0 }}
+    end
+  end
+
+  for _, port in pairs(ioport.ports) do
+    for _, field in pairs(port.fields) do
+      local matched = nil
+      local ok_t, tok = pcall(function() return ioport:input_type_to_token(field.type, field.player) end)
+      if ok_t and type(tok) == "string" and #tok > 0 then
+        matched = tok
+      end
+      if not matched then
+        local ok_tn, tn = pcall(function() return field.type_name end)
+        if ok_tn and type(tn) == "string" and #tn > 0 then
+          matched = tn
+        end
+      end
+      if not matched then
+        local ftype = field.type
+        local fply = field.player or 0
+        for t, spec in pairs(tok_to_type) do
+          if ftype == spec.ipt and fply == spec.ply then
+            matched = t
+            break
+          end
+        end
+      end
+      if not matched and field.name then
+        local lname = string.lower(field.name)
+        matched = name_fallback[lname]
+      end
+      if matched then
+        add_field(matched, field)
+      end
+    end
+  end
+
+  local found = {{}}
+  for _, tok in ipairs(tracked) do
+    if fields_by_type[tok] then
+      table.insert(found, tok)
+    end
+  end
+  print("MAME_AUDIT_MATCHED=" .. table.concat(found, ","))
+end
+
+local function apply_inputs(f)
+  local active = {{}}
+  for _, sp in ipairs(spans) do
+    if f >= sp.s and f < sp.e then
+      for _, tn in ipairs(sp.b) do
+        active[tn] = true
+      end
+    end
+  end
+  for _, tn in ipairs(tracked) do
+    local list = fields_by_type[tn]
+    if list then
+      local v = active[tn] and 1 or 0
+      for _, field in ipairs(list) do
+        field:set_value(v)
+      end
+    end
+  end
+end
+
+local initialized = false
+local frame = 0
+
+emu.register_frame_done(function()
+  if not initialized then
+    index_inputs()
+    initialized = true
+  end
+  if checkpoints[frame] then
+    manager.machine.video:snapshot()
+  end
+  frame = frame + 1
+  if frame >= total_frames then
+    apply_inputs(-1)
+    manager.machine:exit()
+    return
+  end
+  apply_inputs(frame)
+end)
+"""
+
+
+# ---------------------------------------------------------------------------
+# Subcommand helpers
+# ---------------------------------------------------------------------------
+
+
+def default_cabemu_dev() -> Path:
+    repo_root = Path(__file__).resolve().parent.parent
+    rel = repo_root / "target" / "release" / "cabemu-dev"
+    if rel.exists():
+        return rel
+    dbg = repo_root / "target" / "debug" / "cabemu-dev"
+    if dbg.exists():
+        return dbg
+    return rel
+
+
+def parse_last_json_line(stdout: str) -> dict | None:
+    for line in reversed(stdout.splitlines()):
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                return json.loads(s)
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+SEVERITY_ORDER = {
+    "silent": 100,
+    "low_video": 90,
+    "stuck_idle_noise": 80,
+    "high_dc": 75,
+    "clipping": 70,
+    "dead_channel": 65,
+    "delayed_audio": 60,
+    "no_input_delta": 50,
+}
+
+
+def cmd_smoke(args: argparse.Namespace) -> int:
+    dev = Path(args.cabemu_dev)
+    if not dev.exists():
+        print(f"error: cabemu-dev binary not found at {dev}", file=sys.stderr)
+        return 2
+    rom_dir = Path(args.rom_dir)
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shots_dir = Path(args.shots) if args.shots else None
+    if shots_dir:
+        shots_dir.mkdir(parents=True, exist_ok=True)
+
+    cat_proc = subprocess.run(
+        [str(dev), "catalog", "--json"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    catalog = json.loads(cat_proc.stdout)
+
+    targets: list[dict] = []
+    if args.games:
+        wanted = [g.strip() for g in args.games.split(",") if g.strip()]
+        by_short = {e.get("shortname", e["id"]): e for e in catalog}
+        for g in wanted:
+            rom_path = rom_dir / f"{g}.zip"
+            if not rom_path.exists():
+                print(f"warning: skipping {g} (not found at {rom_path})", file=sys.stderr)
+                continue
+            entry = by_short.get(g, {"shortname": g, "driver": "unknown", "name": g})
+            targets.append({"shortname": g, "driver": entry.get("driver", "unknown"), "rom": rom_path})
+    else:
+        seen_drivers: set[str] = set()
+        for entry in catalog:
+            drv = entry.get("driver", "unknown")
+            if args.driver and drv != args.driver:
+                continue
+            if not args.driver and drv in seen_drivers:
+                continue
+            short = entry.get("shortname", entry["id"])
+            rom_path = rom_dir / f"{short}.zip"
+            if not rom_path.exists():
+                continue
+            seen_drivers.add(drv)
+            targets.append({"shortname": short, "driver": drv, "rom": rom_path})
+            if args.limit and len(targets) >= args.limit:
+                break
+
+    if not targets:
+        print("error: no matching ROMs found in --rom-dir", file=sys.stderr)
+        return 1
+
+    attract_cp = min(args.frames - 1, 239 if args.frames >= 480 else max(1, (args.frames * 2) // 5 - 1))
+    last_cp = args.frames - 1
+
+    def run_one(t: dict) -> dict:
+        short = t["shortname"]
+        cmd = [str(dev), "probe", "--frames", str(args.frames), "--fast-boot"]
+        tmp_shot_dir = None
+        if shots_dir is not None:
+            tmp_shot_dir = shots_dir / f".tmp_{short}"
+            cmd += [
+                "--screenshot-dir",
+                str(tmp_shot_dir),
+                "--checkpoints",
+                f"{attract_cp},{last_cp}",
+            ]
+        cmd.append(str(t["rom"]))
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        parsed = parse_last_json_line(proc.stdout)
+        if tmp_shot_dir is not None and tmp_shot_dir.exists():
+            title_ppm = tmp_shot_dir / f"frame_{attract_cp:04d}.ppm"
+            game_ppm = tmp_shot_dir / f"frame_{last_cp:04d}.ppm"
+            if title_ppm.exists():
+                w, h, rgb = read_ppm(title_ppm)
+                write_png(shots_dir / f"{short}_title.png", w, h, rgb)
+            if game_ppm.exists():
+                w, h, rgb = read_ppm(game_ppm)
+                write_png(shots_dir / f"{short}_gameplay.png", w, h, rgb)
+            shutil.rmtree(tmp_shot_dir, ignore_errors=True)
+
+        if parsed is None:
+            return {
+                "set": short,
+                "driver": t["driver"],
+                "returncode": proc.returncode,
+                "flags": ["probe_error"],
+                "error": proc.stderr.strip()[:240],
+                "severity": 120,
+            }
+        flags = parsed.get("flags", [])
+        sev = sum(SEVERITY_ORDER.get(fl, 10) for fl in flags)
+        parsed["returncode"] = proc.returncode
+        parsed["severity"] = sev
+        return parsed
+
+    results: list[dict] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+        for res in ex.map(run_one, targets):
+            results.append(res)
+
+    results.sort(key=lambda r: (-r.get("severity", 0), r.get("driver", ""), r.get("set", "")))
+
+    json_path = out_dir / "smoke_report.json"
+    tsv_path = out_dir / "smoke_report.tsv"
+    json_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+
+    cols = [
+        "set",
+        "driver",
+        "severity",
+        "flags",
+        "attract_ac_rms",
+        "ingame_ac_rms",
+        "ingame_dc_offset",
+        "ingame_clip_ratio",
+        "ingame_lr_ratio",
+        "ingame_zcr_hz",
+        "onset_delay_frames",
+        "input_delta_pixels",
+    ]
+    tsv_lines = ["\t".join(cols)]
+    for r in results:
+        vals = [
+            str(r.get("set", "")),
+            str(r.get("driver", "")),
+            str(r.get("severity", 0)),
+            ",".join(r.get("flags", [])),
+            str(r.get("attract_ac_rms", "")),
+            str(r.get("ingame_ac_rms", "")),
+            str(r.get("ingame_dc_offset", "")),
+            str(r.get("ingame_clip_ratio", "")),
+            str(r.get("ingame_lr_ratio", "")),
+            str(r.get("ingame_zcr_hz", "")),
+            str(r.get("onset_delay_frames", "")),
+            str(r.get("input_delta_pixels", "")),
+        ]
+        tsv_lines.append("\t".join(vals))
+    tsv_path.write_text("\n".join(tsv_lines) + "\n", encoding="utf-8")
+
+    flagged = [r for r in results if r.get("flags")]
+    print(f"smoke: probed {len(results)} games, {len(flagged)} flagged -> {tsv_path}")
+    for r in results:
+        fl = ",".join(r.get("flags", [])) or "CLEAN"
+        print(
+            f"  {r.get('set',''):<12} [{r.get('driver',''):<12}] flags={fl:<28} "
+            f"ig_ac={r.get('ingame_ac_rms','-')} onset_delay={r.get('onset_delay_frames','-')} "
+            f"zcr={r.get('ingame_zcr_hz','-')}Hz"
+        )
+    return 0
+
+
+def run_deep_game(
+    game: str,
+    rom_dir: Path,
+    game_out: Path,
+    dev: Path,
+    mame_bin: Path,
+    mame_docker: str | None,
+    mame_runner: str,
+    mame_version: str,
+    expected_mame_version: str,
+    cabemu_commit: str,
+    total_frames: int,
+    fast_boot: bool,
+) -> dict:
+    """Run Tier 2 closed-box MAME reference comparison for one game."""
+    rom_path = rom_dir / f"{game}.zip"
+    if not rom_path.exists():
+        raise FileNotFoundError(f"ROM not found: {rom_path}")
+    game_out.mkdir(parents=True, exist_ok=True)
+
+    attract_frames, spans, labeled_cps = build_deep_schedule(total_frames, fast_boot)
+    cp_frames = [f for _, f in labeled_cps]
+
+    inputs_path = game_out / "inputs.json"
+    inputs_path.write_text(json.dumps(spans, indent=2) + "\n", encoding="utf-8")
+
+    cab_wav = game_out / "cabemu.wav"
+    cab_ppm_dir = game_out / ".cab_ppm"
+    if cab_ppm_dir.exists():
+        shutil.rmtree(cab_ppm_dir)
+
+    cab_cmd = [
+        str(dev),
+        "probe",
+        "--frames",
+        str(total_frames),
+        "--inputs-json",
+        str(inputs_path),
+        "--wav",
+        str(cab_wav),
+        "--screenshot-dir",
+        str(cab_ppm_dir),
+        "--checkpoints",
+        ",".join(str(f) for f in cp_frames),
+    ]
+    if fast_boot:
+        cab_cmd.append("--fast-boot")
+    cab_cmd.append(str(rom_path))
+    cab_proc = subprocess.run(cab_cmd, capture_output=True, text=True)
+    cab_probe = parse_last_json_line(cab_proc.stdout) or {}
+
+    # Run closed-box MAME (local binary or Docker container) with identical Lua input schedule
+    mame_wav = game_out / "mame.wav"
+    lua_path = game_out / "mame_driver.lua"
+    lua_text = generate_mame_lua(total_frames, spans, cp_frames)
+    lua_path.write_text(lua_text, encoding="utf-8")
+    with tempfile.TemporaryDirectory(prefix=f"mame_audit_{game}_") as tmp:
+        tmp_p = Path(tmp)
+        nvram_dir = tmp_p / "nvram"
+        cfg_dir = tmp_p / "cfg"
+        snap_dir = tmp_p / "snap"
+        nvram_dir.mkdir()
+        cfg_dir.mkdir()
+        snap_dir.mkdir()
+        watchdog = max(30, int(math.ceil(total_frames / 60.0)) + 15)
+        if mame_docker:
+            # Place script and WAV inside mounted /work temp dir so container only accesses /roms:ro and /work:rw
+            work_lua = tmp_p / "mame_driver.lua"
+            work_lua.write_text(lua_text, encoding="utf-8")
+            work_wav = tmp_p / "mame.wav"
+            mame_cmd = [
+                "docker",
+                "run",
+                "--rm",
+                "--network=none",
+                "-v",
+                f"{rom_dir.resolve()}:/roms:ro",
+                "-v",
+                f"{tmp_p.resolve()}:/work:rw",
+                mame_docker,
+                "mame",
+                game,
+                "-rompath",
+                "/roms",
+                "-video",
+                "none",
+                "-sound",
+                "none",
+                "-nothrottle",
+                "-skip_gameinfo",
+                "-nvram_directory",
+                "/work/nvram",
+                "-cfg_directory",
+                "/work/cfg",
+                "-snapshot_directory",
+                "/work/snap",
+                "-snapname",
+                "%i",
+                "-wavwrite",
+                "/work/mame.wav",
+                "-autoboot_delay",
+                "0",
+                "-autoboot_script",
+                "/work/mame_driver.lua",
+                "-seconds_to_run",
+                str(watchdog),
+            ]
+            mame_proc = subprocess.run(mame_cmd, capture_output=True, text=True)
+            if work_wav.exists():
+                shutil.copy2(work_wav, mame_wav)
+        else:
+            mame_cmd = [
+                str(mame_bin),
+                game,
+                "-rompath",
+                str(rom_dir),
+                "-video",
+                "none",
+                "-sound",
+                "none",
+                "-nothrottle",
+                "-skip_gameinfo",
+                "-nvram_directory",
+                str(nvram_dir),
+                "-cfg_directory",
+                str(cfg_dir),
+                "-snapshot_directory",
+                str(snap_dir),
+                "-snapname",
+                "%i",
+                "-wavwrite",
+                str(mame_wav),
+                "-autoboot_delay",
+                "0",
+                "-autoboot_script",
+                str(lua_path),
+                "-seconds_to_run",
+                str(watchdog),
+            ]
+            mame_proc = subprocess.run(mame_cmd, capture_output=True, text=True)
+        if mame_proc.returncode != 0 and not mame_wav.exists():
+            raise RuntimeError(
+                f"MAME failed for {game} (rc={mame_proc.returncode}): {mame_proc.stderr.strip()}"
+            )
+        mame_matched: list[str] = []
+        for line in mame_proc.stdout.splitlines():
+            if line.startswith("MAME_AUDIT_MATCHED="):
+                raw_m = line.split("=", 1)[1].strip()
+                mame_matched = [x for x in raw_m.split(",") if x]
+        mame_snaps = sorted(snap_dir.rglob("*.png"))
+
+        # Convert cabemu PPMs and copy MAME snapshots + generate side-by-side compare PNGs
+        video_cmps: dict[str, dict] = {}
+        for idx, (label, cf) in enumerate(labeled_cps):
+            ppm_path = cab_ppm_dir / f"frame_{cf:04d}.ppm"
+            cab_png = game_out / f"cabemu_{label}.png"
+            mame_png = game_out / f"mame_{label}.png"
+            cmp_png = game_out / f"compare_{label}.png"
+
+            cab_img = None
+            if ppm_path.exists():
+                cab_img = read_ppm(ppm_path)
+                write_png(cab_png, cab_img[0], cab_img[1], cab_img[2])
+
+            mame_img = None
+            if idx < len(mame_snaps):
+                shutil.copy2(mame_snaps[idx], mame_png)
+                mame_img = read_png(mame_png)
+
+            if cab_img is not None and mame_img is not None:
+                vc = compare_images(cab_img, mame_img)
+                vc["frame"] = cf
+                video_cmps[label] = vc
+                write_compare_png(cab_img, mame_img, cmp_png, vc["diff_bbox_norm"])
+
+    shutil.rmtree(cab_ppm_dir, ignore_errors=True)
+
+    audio_cmp = compare_audio(cab_wav, mame_wav, attract_frames)
+    symptoms = diagnose_symptoms(audio_cmp, video_cmps)
+    version_match = mame_version == expected_mame_version
+    version_mismatch_notice = (
+        None
+        if version_match
+        else (
+            f"mame_version_mismatch: ran MAME {mame_version} ({mame_runner}) "
+            f"but expected pinned baseline {expected_mame_version}"
+        )
+    )
+
+    report = {
+        "game": game,
+        "cabemu_commit": cabemu_commit,
+        "mame_runner": mame_runner,
+        "mame_version": mame_version,
+        "expected_mame_version": expected_mame_version,
+        "mame_version_match": version_match,
+        "mame_version_mismatch": version_mismatch_notice,
+        "mame_inputs_matched": mame_matched,
+        "frames": total_frames,
+        "attract_frames": attract_frames,
+        "fast_boot": fast_boot,
+        "cabemu_probe": cab_probe,
+        "audio": audio_cmp,
+        "video": video_cmps,
+        "symptoms": symptoms,
+        "verdict": "PASS" if not symptoms else "FLAGGED",
+    }
+    (game_out / "report.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    (game_out / "report.md").write_text(format_report_md(report), encoding="utf-8")
+    return report
+
+
+def format_report_md(r: dict) -> str:
+    ca = r["audio"]["cabemu"]
+    ma = r["audio"]["mame"]
+    ad = r["audio"]["diff"]
+    lines = [
+        f"# Deep Audit Report: `{r['game']}` ({r['verdict']})",
+        "",
+        f"- cabemu commit: `{r.get('cabemu_commit', 'unknown')}`",
+        f"- MAME reference: `{r.get('mame_version', 'unknown')}` via `{r.get('mame_runner', 'local')}` "
+        f"(expected `{r.get('expected_mame_version', EXPECTED_MAME_VERSION)}`, "
+        f"match: `{r.get('mame_version_match', False)}`)",
+        f"- Frames: `{r['frames']}` (attract: `{r['attract_frames']}`, fast_boot: `{r['fast_boot']}`)",
+        f"- Tier 1 probe flags: `{', '.join(r['cabemu_probe'].get('flags', [])) or 'none'}`",
+    ]
+    if r.get("mame_version_mismatch"):
+        lines.append(f"- Notice: `{r['mame_version_mismatch']}`")
+    lines += [
+        "",
+        "## Symptoms",
+        "",
+    ]
+    if r["symptoms"]:
+        for s in r["symptoms"]:
+            lines.append(f"- `{s}`")
+    else:
+        lines.append("- None (audio and video match closed-box MAME reference within thresholds)")
+
+    lines += [
+        "",
+        "## Audio Comparison (cabemu vs MAME)",
+        "",
+        "| Metric | cabemu | MAME | Ratio / Delta |",
+        "|---|---:|---:|---:|",
+        f"| Idle AC RMS | {ca['idle']['ac_rms']} | {ma['idle']['ac_rms']} | - |",
+        f"| Idle DC offset | {ca['idle']['dc_offset']} | {ma['idle']['dc_offset']} | - |",
+        f"| In-game AC RMS | {ca['ingame']['ac_rms']} | {ma['ingame']['ac_rms']} | {ad['ingame_ac_rms_ratio']}x |",
+        f"| In-game DC offset | {ca['ingame']['dc_offset']} | {ma['ingame']['dc_offset']} | - |",
+        f"| In-game clip count | {ca['ingame']['clip_count']} | {ma['ingame']['clip_count']} | - |",
+        f"| L/R balance ratio | {ca['ingame']['lr_ratio']} | {ma['ingame']['lr_ratio']} | - |",
+        f"| Post-coin onset (ms) | {ca['onset_ms']} | {ma['onset_ms']} | {ad['onset_delta_ms']} ms |",
+        f"| Spectral centroid (Hz) | {ca['spectral']['spectral_centroid_hz']} | {ma['spectral']['spectral_centroid_hz']} | {ad['centroid_ratio']}x |",
+        f"| ZCR (Hz) | {ca['ingame']['zcr_hz']} | {ma['ingame']['zcr_hz']} | {ad['zcr_ratio']}x |",
+        f"| Envelope tempo (Hz) | {ca['spectral']['envelope_tempo_hz']} | {ma['spectral']['envelope_tempo_hz']} | {ad['envelope_tempo_ratio']}x |",
+        f"| Octave cosine sim | - | - | {ad['spectral_cosine_sim']} |",
+        "",
+        "## Video Comparison (cabemu vs MAME)",
+        "",
+        "| Checkpoint | Frame | Size (cab / MAME) | MAE | Bright diff | Hist L1 | Diff bbox |",
+        "|---|---:|---|---:|---:|---:|---|",
+    ]
+    for label, vc in r["video"].items():
+        sz = f"{vc['cab_size'][0]}x{vc['cab_size'][1]} / {vc['mame_size'][0]}x{vc['mame_size'][1]}"
+        lines.append(
+            f"| {label} | {vc['frame']} | {sz} | {vc['mae']:.3f} | "
+            f"{vc['bright_diff_ratio']:.2f} | {vc['rgb_hist_l1']:.3f} | {vc['diff_bbox_norm']} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def cmd_deep(args: argparse.Namespace) -> int:
+    dev = Path(args.cabemu_dev)
+    if not dev.exists():
+        print(f"error: cabemu-dev binary not found at {dev}", file=sys.stderr)
+        return 2
+    mame_docker = args.mame_docker or os.environ.get("CABEMU_MAME_DOCKER") or None
+    mame_bin = Path(args.mame_bin or os.environ.get("CABEMU_MAME_BIN") or "/usr/games/mame")
+    if not mame_docker and not mame_bin.exists():
+        print(f"error: MAME binary not found at {mame_bin}", file=sys.stderr)
+        return 2
+
+    mame_runner, mame_version = probe_mame_version(mame_bin, mame_docker)
+    expected_ver = args.expected_mame_version
+    if mame_version != expected_ver:
+        msg = (
+            f"mame_version_mismatch: detected MAME {mame_version} ({mame_runner}), "
+            f"expected pinned baseline {expected_ver}"
+        )
+        if args.strict_mame_version:
+            print(f"error: {msg}", file=sys.stderr)
+            return 2
+        print(f"warning: {msg}", file=sys.stderr)
+
+    cabemu_commit = detect_cabemu_commit()
+    rom_dir = Path(args.rom_dir)
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    reports = []
+    for game in args.games:
+        rep = run_deep_game(
+            game=game,
+            rom_dir=rom_dir,
+            game_out=out_dir / game,
+            dev=dev,
+            mame_bin=mame_bin,
+            mame_docker=mame_docker,
+            mame_runner=mame_runner,
+            mame_version=mame_version,
+            expected_mame_version=expected_ver,
+            cabemu_commit=cabemu_commit,
+            total_frames=args.frames,
+            fast_boot=args.fast_boot,
+        )
+        reports.append(rep)
+        sym = "; ".join(rep["symptoms"]) if rep["symptoms"] else "NONE"
+        print(
+            f"deep [{rep['verdict']:<7}] {game:<12} mame={mame_version}({mame_runner}) "
+            f"match={rep['mame_version_match']} symptoms: {sym}"
+        )
+
+    (out_dir / "summary.json").write_text(
+        json.dumps(reports, indent=2) + "\n", encoding="utf-8"
+    )
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python unit tests (python3 tools/mame_audit.py self-test / unittest)
+# ---------------------------------------------------------------------------
+
+
+class TestMameAuditSignals(unittest.TestCase):
+    def test_png_and_ppm_roundtrip_and_video_symptoms(self) -> None:
+        w, h = 64, 48
+        rgb = bytearray(w * h * 3)
+        for y in range(h):
+            for x in range(w):
+                i = (y * w + x) * 3
+                rgb[i] = 240 if x < w // 2 else 20
+                rgb[i + 1] = (y * 255) // h
+                rgb[i + 2] = 20 if x < w // 2 else 240
+        img = (w, h, bytes(rgb))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            png_path = p / "ref.png"
+            write_png(png_path, w, h, img[2])
+            rw, rh, rrgb = read_png(png_path)
+            self.assertEqual((rw, rh), (w, h))
+            self.assertEqual(rrgb, img[2])
+
+            ppm_path = p / "ref.ppm"
+            ppm_path.write_bytes(f"P6\n{w} {h}\n255\n".encode("ascii") + img[2])
+            pw, ph, prgb = read_ppm(ppm_path)
+            self.assertEqual((pw, ph, prgb), img)
+
+            # Identical frames -> zero MAE
+            same = compare_images(img, img)
+            self.assertEqual(same["mae"], 0.0)
+            self.assertFalse(same["rb_swap_improves"])
+            self.assertFalse(same["vflip_improves"])
+
+            # Swapped R and B -> detected by rb_swap_improves
+            swapped = bytearray(len(rgb))
+            for i in range(0, len(rgb), 3):
+                swapped[i] = rgb[i + 2]
+                swapped[i + 1] = rgb[i + 1]
+                swapped[i + 2] = rgb[i]
+            swap_cmp = compare_images((w, h, bytes(swapped)), img)
+            self.assertTrue(swap_cmp["rb_swap_improves"])
+
+            # Vertically flipped image -> detected by vflip_improves
+            flipped = bytearray(len(rgb))
+            stride = w * 3
+            for y in range(h):
+                flipped[y * stride : (y + 1) * stride] = rgb[
+                    (h - 1 - y) * stride : (h - y) * stride
+                ]
+            flip_cmp = compare_images((w, h, bytes(flipped)), img)
+            self.assertTrue(flip_cmp["vflip_improves"])
+
+            cmp_png = p / "compare.png"
+            write_compare_png((w, h, bytes(swapped)), img, cmp_png, swap_cmp["diff_bbox_norm"])
+            cw, ch, _ = read_png(cmp_png)
+            self.assertEqual((cw, ch), (w * 3 + 8, h))
+
+    def test_audio_delay_and_pitch_slowdown_detection(self) -> None:
+        sr = 24000
+        dur = 8.0
+        n = int(sr * dur)
+        attract_frames = 120  # 2.0s
+
+        # Clean MAME reference: silent for 2.0s, then pulsed 1200 Hz tone modulated at 6 Hz
+        m_l = [0.0] * n
+        for i in range(int(2.1 * sr), n):
+            t = i / sr
+            env = 0.5 + 0.5 * math.sin(2.0 * math.pi * 6.0 * t)
+            m_l[i] = 12000.0 * env * math.sin(2.0 * math.pi * 1200.0 * t)
+
+        # Broken cabemu: delayed by +2.0s (starts at 4.1s), 4x slower pitch (300 Hz) & tempo (1.5 Hz)
+        c_l = [0.0] * n
+        for i in range(int(4.1 * sr), n):
+            t = i / sr
+            env = 0.5 + 0.5 * math.sin(2.0 * math.pi * 1.5 * t)
+            c_l[i] = 12000.0 * env * math.sin(2.0 * math.pi * 300.0 * t)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            m_wav = p / "mame.wav"
+            c_wav = p / "cabemu.wav"
+            write_wav_stereo(m_wav, sr, m_l, m_l)
+            write_wav_stereo(c_wav, sr, c_l, c_l)
+
+            # Identical control -> zero symptoms
+            clean_cmp = compare_audio(m_wav, m_wav, attract_frames)
+            self.assertEqual(diagnose_symptoms(clean_cmp, {}), [])
+
+            # Delayed & slowed signal -> triggers AUDIO_DELAYED, AUDIO_PITCH_SLOW, AUDIO_TEMPO_SLOW
+            bad_cmp = compare_audio(c_wav, m_wav, attract_frames)
+            syms = diagnose_symptoms(bad_cmp, {})
+            joined = "\n".join(syms)
+            self.assertIn("AUDIO_DELAYED", joined)
+            self.assertIn("AUDIO_PITCH_SLOW", joined)
+            self.assertIn("AUDIO_TEMPO_SLOW", joined)
+            self.assertGreater(bad_cmp["diff"]["onset_delta_ms"], 1500.0)
+            self.assertLess(bad_cmp["diff"]["centroid_ratio"], 0.35)
+
+    def test_mame_version_parsing(self) -> None:
+        self.assertEqual(parse_mame_version("0.276 (unknown)\n"), "0.276")
+        self.assertEqual(parse_mame_version("0.289 (mame0289)\n"), "0.289")
+        self.assertEqual(EXPECTED_MAME_VERSION, "0.289")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="Two-tier agentic audio/video QA and closed-box MAME diff tool for cabemu."
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    ps = sub.add_parser("smoke", help="Fast Tier 1 family sweep via cabemu-dev probe.")
+    ps.add_argument("--rom-dir", required=True, help="Directory containing arcade ROM zips.")
+    ps.add_argument("--out", default="/tmp/cabemu_smoke", help="Output directory for smoke reports.")
+    ps.add_argument("--cabemu-dev", default=str(default_cabemu_dev()), help="Path to cabemu-dev binary.")
+    ps.add_argument("--games", help="Comma-separated explicit shortnames (e.g. pacman,sf2ce,tmnt2).")
+    ps.add_argument("--driver", help="Filter to a single driver_id.")
+    ps.add_argument("--limit", type=int, default=0, help="Max number of games to probe.")
+    ps.add_argument("--jobs", type=int, default=4, help="Parallel worker count.")
+    ps.add_argument("--frames", type=int, default=900, help="Frames per probe run.")
+    ps.add_argument("--shots", help="Optional directory to save title + gameplay PNGs.")
+
+    pd = sub.add_parser("deep", help="Deep Tier 2 closed-box MAME reference diff.")
+    pd.add_argument("--rom-dir", required=True, help="Directory containing arcade ROM zips.")
+    pd.add_argument("--out", required=True, help="Output directory for deep audit reports.")
+    pd.add_argument("--cabemu-dev", default=str(default_cabemu_dev()), help="Path to cabemu-dev binary.")
+    pd.add_argument(
+        "--mame-bin",
+        "--mame",
+        dest="mame_bin",
+        default=None,
+        help="Path to local MAME binary (default: $CABEMU_MAME_BIN or /usr/games/mame).",
+    )
+    pd.add_argument(
+        "--mame-docker",
+        default=None,
+        help="Docker image with pinned MAME (default: $CABEMU_MAME_DOCKER, e.g. cabemu-mame-ref:0.289).",
+    )
+    pd.add_argument(
+        "--expected-mame-version",
+        default=EXPECTED_MAME_VERSION,
+        help=f"Expected pinned MAME reference version (default: {EXPECTED_MAME_VERSION}).",
+    )
+    pd.add_argument(
+        "--strict-mame-version",
+        action="store_true",
+        help="Fail fast if detected MAME version does not match --expected-mame-version.",
+    )
+    pd.add_argument("--frames", type=int, default=1200, help="Total frames to step (default 1200 = 20s).")
+    pd.add_argument("--fast-boot", action="store_true", help="Enable fast_boot in cabemu-dev.")
+    pd.add_argument("games", nargs="+", help="One or more game shortnames (e.g. tmnt2 sf2ce).")
+
+    sub.add_parser("self-test", help="Run pure-Python signal and image unit tests.")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.cmd == "smoke":
+        return cmd_smoke(args)
+    if args.cmd == "deep":
+        return cmd_deep(args)
+    if args.cmd == "self-test":
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestMameAuditSignals)
+        res = unittest.TextTestRunner(verbosity=2).run(suite)
+        return 0 if res.wasSuccessful() else 1
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

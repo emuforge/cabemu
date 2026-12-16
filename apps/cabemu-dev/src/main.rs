@@ -85,8 +85,8 @@ fn print_usage() {
          \x20 drivers\n\
          \x20 catalog [--json]\n\
          \x20 identify <rom.zip>\n\
-         \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
-         \x20 probe [--frames N] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
          \x20 verify [--frames N] [--seed N] [--out FILE] <game>\n\
          \x20 core [--frames N] [--seed N] [--headless] --out FILE <game>\n\
          \x20 reload [--frames N] [--seed N] <game>\n\
@@ -98,6 +98,9 @@ struct CommonOpts {
     frames: usize,
     settings: CoreSettings,
     screenshot: Option<String>,
+    screenshot_dir: Option<String>,
+    checkpoints: Vec<usize>,
+    inputs_json: Option<String>,
     wav: Option<String>,
     render_video: bool,
     render_audio: bool,
@@ -122,6 +125,9 @@ fn parse_opts_with_default_frames(
         frames: default_frames,
         settings: CoreSettings { save_nvram: false, ..CoreSettings::default() },
         screenshot: None,
+        screenshot_dir: None,
+        checkpoints: Vec::new(),
+        inputs_json: None,
         wav: None,
         render_video: true,
         render_audio: true,
@@ -162,6 +168,27 @@ fn parse_opts_with_default_frames(
             "--screenshot" => {
                 i += 1;
                 opts.screenshot = Some(args.get(i).ok_or("--screenshot requires a path")?.clone());
+            }
+            "--screenshot-dir" => {
+                i += 1;
+                opts.screenshot_dir =
+                    Some(args.get(i).ok_or("--screenshot-dir requires a directory path")?.clone());
+            }
+            "--checkpoints" => {
+                i += 1;
+                let list = args.get(i).ok_or("--checkpoints requires comma-separated frames")?;
+                for part in list.split(',').filter(|s| !s.trim().is_empty()) {
+                    let f: usize = part
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("invalid checkpoint frame: {part}"))?;
+                    opts.checkpoints.push(f);
+                }
+            }
+            "--inputs-json" => {
+                i += 1;
+                opts.inputs_json =
+                    Some(args.get(i).ok_or("--inputs-json requires a path")?.clone());
             }
             "--wav" => {
                 i += 1;
@@ -260,10 +287,21 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     fnv1a_update(FNV_OFFSET, bytes)
 }
 
+const CLIP_THRESHOLD: i32 = 32760;
+
 #[derive(Clone, Copy, Debug)]
 struct AudioStats {
     peak: i32,
+    sum: f64,
     sq_sum: f64,
+    left_sum: f64,
+    right_sum: f64,
+    left_sq_sum: f64,
+    right_sq_sum: f64,
+    stereo_frames: u64,
+    clip_count: u64,
+    zero_crossings: u64,
+    last_sign: i8,
     total_samples: u64,
     nonzero_samples: u64,
     hash: u64,
@@ -271,24 +309,111 @@ struct AudioStats {
 
 impl AudioStats {
     const fn new() -> Self {
-        Self { peak: 0, sq_sum: 0.0, total_samples: 0, nonzero_samples: 0, hash: FNV_OFFSET }
+        Self {
+            peak: 0,
+            sum: 0.0,
+            sq_sum: 0.0,
+            left_sum: 0.0,
+            right_sum: 0.0,
+            left_sq_sum: 0.0,
+            right_sq_sum: 0.0,
+            stereo_frames: 0,
+            clip_count: 0,
+            zero_crossings: 0,
+            last_sign: 0,
+            total_samples: 0,
+            nonzero_samples: 0,
+            hash: FNV_OFFSET,
+        }
     }
 
     fn push(&mut self, samples: &[i16]) {
         for &s in samples {
             let v = i32::from(s);
-            self.peak = self.peak.max(v.abs());
-            self.sq_sum += f64::from(v) * f64::from(v);
+            let abs_v = v.abs();
+            self.peak = self.peak.max(abs_v);
+            if abs_v >= CLIP_THRESHOLD {
+                self.clip_count += 1;
+            }
+            let vf = f64::from(v);
+            self.sum += vf;
+            self.sq_sum += vf * vf;
             if s != 0 {
                 self.nonzero_samples += 1;
             }
             self.hash = fnv1a_update(self.hash, &s.to_le_bytes());
         }
+        for pair in samples.as_chunks::<2>().0 {
+            let l = f64::from(i32::from(pair[0]));
+            let r = f64::from(i32::from(pair[1]));
+            self.left_sum += l;
+            self.right_sum += r;
+            self.left_sq_sum += l * l;
+            self.right_sq_sum += r * r;
+            self.stereo_frames += 1;
+
+            let mono = i32::from(pair[0]) + i32::from(pair[1]);
+            if mono > 0 {
+                if self.last_sign < 0 {
+                    self.zero_crossings += 1;
+                }
+                self.last_sign = 1;
+            } else if mono < 0 {
+                if self.last_sign > 0 {
+                    self.zero_crossings += 1;
+                }
+                self.last_sign = -1;
+            }
+        }
         self.total_samples += samples.len() as u64;
+    }
+
+    fn dc_offset(self) -> f64 {
+        if self.total_samples > 0 { self.sum / self.total_samples as f64 } else { 0.0 }
     }
 
     fn rms(self) -> f64 {
         if self.total_samples > 0 { (self.sq_sum / self.total_samples as f64).sqrt() } else { 0.0 }
+    }
+
+    fn ac_rms(self) -> f64 {
+        if self.total_samples > 0 {
+            let n = self.total_samples as f64;
+            let mean = self.sum / n;
+            ((self.sq_sum / n) - mean * mean).max(0.0).sqrt()
+        } else {
+            0.0
+        }
+    }
+
+    fn clip_ratio(self) -> f64 {
+        if self.total_samples > 0 {
+            self.clip_count as f64 / self.total_samples as f64
+        } else {
+            0.0
+        }
+    }
+
+    fn lr_ratio(self) -> f64 {
+        if self.stereo_frames == 0 {
+            return 1.0;
+        }
+        let n = self.stereo_frames as f64;
+        let l_mean = self.left_sum / n;
+        let r_mean = self.right_sum / n;
+        let l_ac = ((self.left_sq_sum / n) - l_mean * l_mean).max(0.0).sqrt();
+        let r_ac = ((self.right_sq_sum / n) - r_mean * r_mean).max(0.0).sqrt();
+        let hi = l_ac.max(r_ac);
+        if hi < 1e-6 { 1.0 } else { l_ac.min(r_ac) / hi }
+    }
+
+    fn zcr_hz(self, sample_rate: u32) -> f64 {
+        if self.stereo_frames > 1 {
+            (self.zero_crossings as f64 * f64::from(sample_rate))
+                / (2.0 * self.stereo_frames as f64)
+        } else {
+            0.0
+        }
     }
 
     fn nonzero_ratio(self) -> f64 {
@@ -298,6 +423,142 @@ impl AudioStats {
             0.0
         }
     }
+}
+
+fn frame_ac_rms(samples: &[i16]) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mut sum = 0.0f64;
+    let mut sq_sum = 0.0f64;
+    for &s in samples {
+        let v = f64::from(i32::from(s));
+        sum += v;
+        sq_sum += v * v;
+    }
+    let n = samples.len() as f64;
+    let mean = sum / n;
+    ((sq_sum / n) - mean * mean).max(0.0).sqrt()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InputSpan {
+    start: usize,
+    end: usize,
+    p1_bits: u32,
+}
+
+fn button_name_to_bit(name: &str) -> Result<u32, DevErr> {
+    match name.to_ascii_lowercase().as_str() {
+        "up" => Ok(BIT_UP),
+        "down" => Ok(BIT_DOWN),
+        "left" => Ok(BIT_LEFT),
+        "right" => Ok(BIT_RIGHT),
+        "btn1" | "b1" | "button1" => Ok(BIT_BTN1),
+        "btn2" | "b2" | "button2" => Ok(BIT_BTN2),
+        "btn3" | "b3" | "button3" => Ok(BIT_BTN3),
+        "start" | "start1" => Ok(BIT_START),
+        "coin" | "coin1" => Ok(BIT_COIN),
+        other => Err(DevErr::Fatal(format!("unknown button name in inputs json: {other}"))),
+    }
+}
+
+fn parse_inputs_json_str(src: &str) -> Result<Vec<InputSpan>, DevErr> {
+    let mut spans = Vec::new();
+    let mut rest = src.trim();
+    if let Some(stripped) = rest.strip_prefix('[') {
+        rest = stripped;
+    } else {
+        return Err(DevErr::Fatal("inputs json must be a JSON array of span objects".into()));
+    }
+    while let Some(obj_start) = rest.find('{') {
+        let after_open = &rest[obj_start + 1..];
+        let obj_end = after_open
+            .find('}')
+            .ok_or_else(|| DevErr::Fatal("unterminated object in inputs json".into()))?;
+        let obj = &after_open[..obj_end];
+        rest = &after_open[obj_end + 1..];
+
+        let parse_num = |key: &str| -> Result<usize, DevErr> {
+            let needle = format!("\"{key}\"");
+            let pos = obj
+                .find(&needle)
+                .ok_or_else(|| DevErr::Fatal(format!("missing \"{key}\" in inputs json span")))?;
+            let after_colon = obj[pos + needle.len()..]
+                .split_once(':')
+                .ok_or_else(|| DevErr::Fatal(format!("missing ':' after \"{key}\"")))?
+                .1
+                .trim_start();
+            let digits: String = after_colon.chars().take_while(char::is_ascii_digit).collect();
+            digits
+                .parse::<usize>()
+                .map_err(|_| DevErr::Fatal(format!("invalid integer for \"{key}\"")))
+        };
+
+        let start = parse_num("start")?;
+        let end = parse_num("end")?;
+        let mut p1_bits = 0u32;
+        if let Some(bpos) = obj.find("\"buttons\"")
+            && let Some(arr_open) = obj[bpos..].find('[')
+            && let Some(arr_close) = obj[bpos + arr_open + 1..].find(']')
+        {
+            let arr = &obj[bpos + arr_open + 1..bpos + arr_open + 1 + arr_close];
+            let mut cur = arr;
+            while let Some(q1) = cur.find('"') {
+                let tail = &cur[q1 + 1..];
+                let q2 = tail
+                    .find('"')
+                    .ok_or_else(|| DevErr::Fatal("unterminated button string".into()))?;
+                p1_bits |= button_name_to_bit(&tail[..q2])?;
+                cur = &tail[q2 + 1..];
+            }
+        }
+        spans.push(InputSpan { start, end, p1_bits });
+    }
+    Ok(spans)
+}
+
+fn load_inputs_json(path: &str) -> Result<Vec<InputSpan>, DevErr> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| DevErr::Fatal(format!("failed to read inputs json {path}: {e}")))?;
+    parse_inputs_json_str(&text)
+}
+
+fn input_for_script(spans: &[InputSpan], frame: usize) -> RawInput {
+    let mut p1 = 0u32;
+    for s in spans {
+        if frame >= s.start && frame < s.end {
+            p1 |= s.p1_bits;
+        }
+    }
+    RawInput { buttons: [p1, 0, 0, 0], axes: [[0; 4]; 4] }
+}
+
+fn resolve_checkpoints(opts: &CommonOpts, attract_frames: usize) -> Vec<usize> {
+    if opts.screenshot_dir.is_none() || opts.frames == 0 {
+        return Vec::new();
+    }
+    let last = opts.frames - 1;
+    let mut pts: Vec<usize> = if !opts.checkpoints.is_empty() {
+        opts.checkpoints.iter().map(|&f| f.min(last)).collect()
+    } else if opts.frames > 240 {
+        let mut v: Vec<usize> =
+            [240usize, 480, 720, 900].into_iter().filter(|&f| f < opts.frames).collect();
+        v.push(last);
+        v
+    } else {
+        vec![attract_frames.saturating_sub(1).min(last), last]
+    };
+    pts.sort_unstable();
+    pts.dedup();
+    pts
+}
+
+fn save_checkpoint_ppm(dir: &str, frame: usize, console: &mut Console) -> Result<(), DevErr> {
+    let (w, h, fb) = console.video_output();
+    let path = format!("{dir}/frame_{frame:04}.ppm");
+    write_ppm(&path, w, h, fb)?;
+    Ok(())
 }
 
 fn count_non_black(rgba: &[u8]) -> usize {
@@ -552,14 +813,18 @@ fn cmd_catalog(args: &[String]) -> Result<(), DevErr> {
         println!("[");
         for (i, d) in parents.iter().enumerate() {
             let id = slug_from_shortname(d.shortname);
+            let short = d.shortname.replace('\\', "\\\\").replace('"', "\\\"");
+            let drv = d.driver_id.replace('\\', "\\\\").replace('"', "\\\"");
             let name = d.description.replace('\\', "\\\\").replace('"', "\\\"");
             let pub_name = d.manufacturer.replace('\\', "\\\\").replace('"', "\\\"");
             let comma = if i + 1 < parents.len() { "," } else { "" };
             if pub_name.is_empty() {
-                println!("  {{\"id\": \"{id}\", \"name\": \"{name}\"}}{comma}");
+                println!(
+                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\"}}{comma}"
+                );
             } else {
                 println!(
-                    "  {{\"id\": \"{id}\", \"name\": \"{name}\", \"publisher\": \"{pub_name}\"}}{comma}"
+                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\", \"publisher\": \"{pub_name}\"}}{comma}"
                 );
             }
         }
@@ -599,6 +864,12 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
             "--require-audio cannot be combined with --headless or --no-video".into(),
         ));
     }
+    let script = opts.inputs_json.as_deref().map(load_inputs_json).transpose()?;
+    if let Some(dir) = &opts.screenshot_dir {
+        fs::create_dir_all(dir)
+            .map_err(|e| DevErr::Fatal(format!("failed to create screenshot dir {dir}: {e}")))?;
+    }
+    let checkpoints = resolve_checkpoints(&opts, coin_start_attract_frames(opts.frames));
     let mut console = load_console(&opts)?;
     let mut wav_buf: Vec<i16> =
         if opts.wav.is_some() { Vec::with_capacity(opts.frames * 1500) } else { Vec::new() };
@@ -606,7 +877,9 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
 
     let t0 = Instant::now();
     for f in 0..opts.frames {
-        let input = if opts.coin_start {
+        let input = if let Some(spans) = script.as_deref() {
+            input_for_script(spans, f)
+        } else if opts.coin_start {
             coin_start_input_for_frame(f, opts.frames)
         } else {
             input_for_frame(f, opts.seed)
@@ -618,6 +891,12 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
                 wav_buf.extend_from_slice(samples);
             }
             audio.push(samples);
+        }
+        if let Some(dir) = &opts.screenshot_dir
+            && opts.render_video
+            && checkpoints.binary_search(&f).is_ok()
+        {
+            save_checkpoint_ppm(dir, f, &mut console)?;
         }
     }
     let total_us = t0.elapsed().as_micros();
@@ -633,6 +912,11 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
     };
     let ram = ram_hash(&mut console);
     let audio_rms = audio.rms();
+    let audio_ac_rms = audio.ac_rms();
+    let audio_dc = audio.dc_offset();
+    let audio_clip_ratio = audio.clip_ratio();
+    let audio_lr_ratio = audio.lr_ratio();
+    let audio_zcr_hz = audio.zcr_hz(sample_rate);
     let audio_nonzero_ratio = audio.nonzero_ratio();
 
     if let (Some(shot), Some(fb)) = (&opts.screenshot, shot_copy.as_deref()) {
@@ -643,7 +927,7 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
     }
 
     println!(
-        "set={} frames={} size={}x{} non_black={}/{} fb={:016x} ram={:016x} snd={:016x} peak={} rms={:.1} nonzero={:.1}% us={}",
+        "set={} frames={} size={}x{} non_black={}/{} fb={:016x} ram={:016x} snd={:016x} peak={} rms={:.1} ac_rms={:.1} dc={:.1} clip={:.2}% lr={:.2} zcr={:.0}Hz nonzero={:.1}% us={}",
         shortname,
         opts.frames,
         w,
@@ -655,12 +939,17 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
         audio.hash,
         audio.peak,
         audio_rms,
+        audio_ac_rms,
+        audio_dc,
+        audio_clip_ratio * 100.0,
+        audio_lr_ratio,
+        audio_zcr_hz,
         audio_nonzero_ratio * 100.0,
         total_us
     );
     println!(
-        "{{\"us\":{per_frame_us:.2},\"ram\":\"{ram:016x}\",\"fb\":\"{fb_hash:016x}\",\"snd\":\"{:016x}\",\"peak\":{},\"rms\":{audio_rms:.1},\"nonzero_ratio\":{audio_nonzero_ratio:.4}}}",
-        audio.hash, audio.peak
+        "{{\"us\":{per_frame_us:.2},\"ram\":\"{ram:016x}\",\"fb\":\"{fb_hash:016x}\",\"snd\":\"{:016x}\",\"peak\":{},\"rms\":{audio_rms:.1},\"ac_rms\":{audio_ac_rms:.1},\"dc_offset\":{audio_dc:.1},\"clip_count\":{},\"clip_ratio\":{audio_clip_ratio:.4},\"lr_ratio\":{audio_lr_ratio:.4},\"zcr_hz\":{audio_zcr_hz:.1},\"nonzero_ratio\":{audio_nonzero_ratio:.4}}}",
+        audio.hash, audio.peak, audio.clip_count
     );
     if opts.require_audio && audio.peak == 0 {
         return Err(DevErr::Fatal(format!("run failed for {shortname}: audio is silent (peak=0)")));
@@ -670,6 +959,8 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
 
 struct ProbeReport {
     shortname: &'static str,
+    driver: &'static str,
+    sample_rate: u32,
     frames: usize,
     attract_frames: usize,
     ingame_frames: usize,
@@ -684,7 +975,50 @@ struct ProbeReport {
     input_delta_pixels: usize,
     attract_audio: AudioStats,
     ingame_audio: AudioStats,
+    attract_steady_ratio: f64,
+    onset_frame: Option<usize>,
     total_us: u128,
+}
+
+fn probe_flags(r: &ProbeReport) -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    let attract_ac = r.attract_audio.ac_rms();
+    let ingame_ac = r.ingame_audio.ac_rms();
+    let attract_dc = r.attract_audio.dc_offset().abs();
+    let ingame_dc = r.ingame_audio.dc_offset().abs();
+    let attract_zcr = r.attract_audio.zcr_hz(r.sample_rate);
+    let onset_delay = r.onset_frame.map(|f| f.saturating_sub(r.attract_frames));
+
+    if r.ingame_audio.peak == 0 || ingame_ac < 1.0 {
+        flags.push("silent");
+    }
+    if attract_dc > 2000.0 || ingame_dc > 2000.0 {
+        flags.push("high_dc");
+    }
+    if r.attract_audio.clip_ratio() > 0.01 || r.ingame_audio.clip_ratio() > 0.01 {
+        flags.push("clipping");
+    }
+    if attract_ac > 300.0
+        && (attract_zcr > 3000.0
+            || (r.attract_steady_ratio > 0.85 && ingame_ac <= attract_ac * 1.25))
+    {
+        flags.push("stuck_idle_noise");
+    }
+    if (ingame_ac >= 50.0 && r.ingame_audio.lr_ratio() < 0.05)
+        || (attract_ac >= 50.0 && r.attract_audio.lr_ratio() < 0.05)
+    {
+        flags.push("dead_channel");
+    }
+    if ingame_ac >= 25.0 && attract_ac < 50.0 && onset_delay.is_some_and(|d| d > 150) {
+        flags.push("delayed_audio");
+    }
+    if r.input_delta_pixels == 0 {
+        flags.push("no_input_delta");
+    }
+    if r.total_pixels > 0 && r.ingame_non_black * 100 < r.total_pixels * 2 {
+        flags.push("low_video");
+    }
+    flags
 }
 
 fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
@@ -699,8 +1033,23 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
             opts.frames
         )));
     }
+    let script = opts.inputs_json.as_deref().map(load_inputs_json).transpose()?;
+    if let Some(dir) = &opts.screenshot_dir {
+        fs::create_dir_all(dir)
+            .map_err(|e| DevErr::Fatal(format!("failed to create screenshot dir {dir}: {e}")))?;
+    }
     let mut console = load_console(opts)?;
-    let attract_frames = coin_start_attract_frames(opts.frames);
+    let attract_frames = if let Some(spans) = script.as_deref() {
+        spans
+            .iter()
+            .map(|s| s.start)
+            .min()
+            .unwrap_or_else(|| coin_start_attract_frames(opts.frames))
+            .clamp(1, opts.frames.saturating_sub(1))
+    } else {
+        coin_start_attract_frames(opts.frames)
+    };
+    let checkpoints = resolve_checkpoints(opts, attract_frames);
     let ingame_frames = opts.frames - attract_frames;
     let compare_len = ingame_frames.min(360);
     let compare_frame = attract_frames + compare_len - 1;
@@ -709,16 +1058,38 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
         if opts.wav.is_some() { Vec::with_capacity(opts.frames * 1500) } else { Vec::new() };
     let mut attract_audio = AudioStats::new();
     let mut ingame_audio = AudioStats::new();
+    let mut attract_frame_rms = Vec::with_capacity(attract_frames);
 
     let t0 = Instant::now();
-    for _ in 0..attract_frames {
+    for f in 0..attract_frames {
         console.step_frame_opts(&RawInput::default(), true, true);
         let samples = console.audio_samples();
         if opts.wav.is_some() {
             wav_buf.extend_from_slice(samples);
         }
         attract_audio.push(samples);
+        if f >= 30 {
+            attract_frame_rms.push(frame_ac_rms(samples));
+        }
+        if let Some(dir) = &opts.screenshot_dir
+            && checkpoints.binary_search(&f).is_ok()
+        {
+            save_checkpoint_ppm(dir, f, &mut console)?;
+        }
     }
+
+    let attract_ac = attract_audio.ac_rms();
+    let attract_steady_ratio = if !attract_frame_rms.is_empty() && attract_ac > 1.0 {
+        let steady = attract_frame_rms
+            .iter()
+            .filter(|&&r| (r - attract_ac).abs() <= attract_ac * 0.15)
+            .count();
+        steady as f64 / attract_frame_rms.len() as f64
+    } else {
+        0.0
+    };
+    let onset_threshold = if attract_ac < 50.0 { (attract_ac * 2.0).max(25.0) } else { 25.0 };
+    let mut onset_frame: Option<usize> = None;
 
     let (attract_fb, attract_non_black, attract_fb_hash) = {
         let (_w, _h, fb) = console.video_output();
@@ -728,20 +1099,33 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
 
     let mut fb_with_input = Vec::new();
     for f in attract_frames..opts.frames {
-        let input = coin_start_input_for_frame(f, opts.frames);
+        let input = if let Some(spans) = script.as_deref() {
+            input_for_script(spans, f)
+        } else {
+            coin_start_input_for_frame(f, opts.frames)
+        };
         console.step_frame_opts(&input, true, true);
         let samples = console.audio_samples();
         if opts.wav.is_some() {
             wav_buf.extend_from_slice(samples);
         }
         ingame_audio.push(samples);
+        if onset_frame.is_none() && frame_ac_rms(samples) > onset_threshold {
+            onset_frame = Some(f);
+        }
         if f == compare_frame {
             fb_with_input = console.video_output().2.to_vec();
+        }
+        if let Some(dir) = &opts.screenshot_dir
+            && checkpoints.binary_search(&f).is_ok()
+        {
+            save_checkpoint_ppm(dir, f, &mut console)?;
         }
     }
 
     let sample_rate = console.audio_sample_rate();
     let shortname = console.rom_set().shortname;
+    let driver = console.rom_set().driver_id;
     let (width, height, ingame_fb, ingame_non_black, ingame_fb_hash) = {
         let (w, h, fb) = console.video_output();
         (w, h, fb.to_vec(), count_non_black(fb), fnv1a(fb))
@@ -784,6 +1168,8 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
 
     Ok(ProbeReport {
         shortname,
+        driver,
+        sample_rate,
         frames: opts.frames,
         attract_frames,
         ingame_frames,
@@ -798,6 +1184,8 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
         input_delta_pixels,
         attract_audio,
         ingame_audio,
+        attract_steady_ratio,
+        onset_frame,
         total_us,
     })
 }
@@ -809,33 +1197,70 @@ fn cmd_probe(args: &[String]) -> Result<(), DevErr> {
         if r.total_pixels > 0 { (n as f64 * 100.0) / r.total_pixels as f64 } else { 0.0 }
     };
     let attract_rms = r.attract_audio.rms();
+    let attract_ac_rms = r.attract_audio.ac_rms();
+    let attract_dc = r.attract_audio.dc_offset();
+    let attract_clip_ratio = r.attract_audio.clip_ratio();
+    let attract_lr = r.attract_audio.lr_ratio();
+    let attract_zcr = r.attract_audio.zcr_hz(r.sample_rate);
     let attract_nz = r.attract_audio.nonzero_ratio();
+
     let ingame_rms = r.ingame_audio.rms();
+    let ingame_ac_rms = r.ingame_audio.ac_rms();
+    let ingame_dc = r.ingame_audio.dc_offset();
+    let ingame_clip_ratio = r.ingame_audio.clip_ratio();
+    let ingame_lr = r.ingame_audio.lr_ratio();
+    let ingame_zcr = r.ingame_audio.zcr_hz(r.sample_rate);
     let ingame_nz = r.ingame_audio.nonzero_ratio();
+
+    let onset_delay = r.onset_frame.map(|f| f.saturating_sub(r.attract_frames));
+    let flags = probe_flags(&r);
+    let flags_json: String = flags.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(",");
+    let onset_frame_json = r.onset_frame.map_or_else(|| "null".to_owned(), |f| f.to_string());
+    let onset_delay_json = onset_delay.map_or_else(|| "null".to_owned(), |d| d.to_string());
+
     let audio_ok = r.ingame_audio.peak > 0;
     let video_ok = r.ingame_non_black > 0;
     let responded = r.input_delta_pixels > 0;
 
     println!(
-        "probe set={} frames={} attract={} ingame={} size={}x{} us={}",
-        r.shortname, r.frames, r.attract_frames, r.ingame_frames, r.width, r.height, r.total_us
+        "probe set={} driver={} frames={} attract={} ingame={} size={}x{} onset={} flags=[{}] us={}",
+        r.shortname,
+        r.driver,
+        r.frames,
+        r.attract_frames,
+        r.ingame_frames,
+        r.width,
+        r.height,
+        onset_frame_json,
+        flags.join(","),
+        r.total_us
     );
     println!(
-        "  attract: non_black={}/{} fb={:016x} audio_peak={} rms={:.1} nonzero={:.1}%",
+        "  attract: non_black={}/{} fb={:016x} audio_peak={} rms={:.1} ac_rms={:.1} dc={:.1} clip={:.2}% lr={:.2} zcr={:.0}Hz nonzero={:.1}%",
         r.attract_non_black,
         r.total_pixels,
         r.attract_fb_hash,
         r.attract_audio.peak,
         attract_rms,
+        attract_ac_rms,
+        attract_dc,
+        attract_clip_ratio * 100.0,
+        attract_lr,
+        attract_zcr,
         attract_nz * 100.0
     );
     println!(
-        "  ingame:  non_black={}/{} fb={:016x} audio_peak={} rms={:.1} nonzero={:.1}%",
+        "  ingame:  non_black={}/{} fb={:016x} audio_peak={} rms={:.1} ac_rms={:.1} dc={:.1} clip={:.2}% lr={:.2} zcr={:.0}Hz nonzero={:.1}%",
         r.ingame_non_black,
         r.total_pixels,
         r.ingame_fb_hash,
         r.ingame_audio.peak,
         ingame_rms,
+        ingame_ac_rms,
+        ingame_dc,
+        ingame_clip_ratio * 100.0,
+        ingame_lr,
+        ingame_zcr,
         ingame_nz * 100.0
     );
     println!(
@@ -848,18 +1273,24 @@ fn cmd_probe(args: &[String]) -> Result<(), DevErr> {
         pct(r.input_delta_pixels)
     );
     println!(
-        "{{\"set\":\"{}\",\"frames\":{},\"attract_frames\":{},\"ingame_frames\":{},\"attract_non_black\":{},\"ingame_non_black\":{},\"total_pixels\":{},\"phase_delta_pixels\":{},\"input_delta_pixels\":{},\"attract_peak\":{},\"attract_rms\":{attract_rms:.1},\"attract_nonzero_ratio\":{attract_nz:.4},\"ingame_peak\":{},\"ingame_rms\":{ingame_rms:.1},\"ingame_nonzero_ratio\":{ingame_nz:.4},\"audio_ok\":{audio_ok},\"video_ok\":{video_ok},\"responded\":{responded}}}",
+        "{{\"set\":\"{}\",\"driver\":\"{}\",\"sample_rate\":{},\"frames\":{},\"attract_frames\":{},\"ingame_frames\":{},\"width\":{},\"height\":{},\"attract_non_black\":{},\"ingame_non_black\":{},\"total_pixels\":{},\"phase_delta_pixels\":{},\"input_delta_pixels\":{},\"attract_peak\":{},\"attract_rms\":{attract_rms:.1},\"attract_ac_rms\":{attract_ac_rms:.1},\"attract_dc_offset\":{attract_dc:.1},\"attract_clip_count\":{},\"attract_clip_ratio\":{attract_clip_ratio:.4},\"attract_lr_ratio\":{attract_lr:.4},\"attract_zcr_hz\":{attract_zcr:.1},\"attract_nonzero_ratio\":{attract_nz:.4},\"ingame_peak\":{},\"ingame_rms\":{ingame_rms:.1},\"ingame_ac_rms\":{ingame_ac_rms:.1},\"ingame_dc_offset\":{ingame_dc:.1},\"ingame_clip_count\":{},\"ingame_clip_ratio\":{ingame_clip_ratio:.4},\"ingame_lr_ratio\":{ingame_lr:.4},\"ingame_zcr_hz\":{ingame_zcr:.1},\"ingame_nonzero_ratio\":{ingame_nz:.4},\"onset_frame\":{onset_frame_json},\"onset_delay_frames\":{onset_delay_json},\"flags\":[{flags_json}],\"audio_ok\":{audio_ok},\"video_ok\":{video_ok},\"responded\":{responded}}}",
         r.shortname,
+        r.driver,
+        r.sample_rate,
         r.frames,
         r.attract_frames,
         r.ingame_frames,
+        r.width,
+        r.height,
         r.attract_non_black,
         r.ingame_non_black,
         r.total_pixels,
         r.phase_delta_pixels,
         r.input_delta_pixels,
         r.attract_audio.peak,
-        r.ingame_audio.peak
+        r.attract_audio.clip_count,
+        r.ingame_audio.peak,
+        r.ingame_audio.clip_count
     );
 
     if !audio_ok {
@@ -1037,5 +1468,90 @@ mod tests {
             cmd_run(&coin_start_args).is_ok(),
             "--coin-start run on @cabtest must pass --require-audio"
         );
+    }
+
+    #[test]
+    fn audio_stats_computes_dc_ac_rms_clip_lr_and_zcr() {
+        // Pure DC signal at +5000 on both channels: ac_rms must be 0, dc must be 5000.
+        let mut dc_only = AudioStats::new();
+        dc_only.push(&[5000i16; 200]);
+        assert!((dc_only.dc_offset() - 5000.0).abs() < 1e-6);
+        assert!(dc_only.ac_rms() < 1e-6);
+        assert_eq!(dc_only.clip_count, 0);
+
+        // 480 Hz square wave at 48 kHz on Left only (100 samples/period, 50 high / 50 low),
+        // clipped at 32767 on Left, silent on Right.
+        let mut mono_clip = AudioStats::new();
+        let mut buf = Vec::with_capacity(48_000 * 2);
+        for i in 0..48_000usize {
+            let l = if (i % 100) < 50 { 32767i16 } else { -32767i16 };
+            buf.push(l);
+            buf.push(0);
+        }
+        mono_clip.push(&buf);
+        assert!(mono_clip.dc_offset().abs() < 1.0);
+        assert!(mono_clip.ac_rms() > 20_000.0);
+        assert!((mono_clip.clip_ratio() - 0.5).abs() < 1e-3);
+        assert!(mono_clip.lr_ratio() < 0.001, "right channel is dead");
+        assert!(
+            (mono_clip.zcr_hz(48_000) - 480.0).abs() < 2.0,
+            "expected ~480 Hz ZCR, got {}",
+            mono_clip.zcr_hz(48_000)
+        );
+    }
+
+    #[test]
+    fn probe_flags_detect_audio_and_video_anomalies() {
+        let mut dc_audio = AudioStats::new();
+        dc_audio.push(&[4000i16; 400]);
+
+        let mut dead_ch = AudioStats::new();
+        for i in 0..400usize {
+            let s = if i % 8 < 4 { 32765i16 } else { -32765i16 };
+            dead_ch.push(&[s, 0]);
+        }
+
+        let report = ProbeReport {
+            shortname: "test",
+            driver: "test",
+            sample_rate: 48_000,
+            frames: 900,
+            attract_frames: 240,
+            ingame_frames: 660,
+            width: 320,
+            height: 240,
+            total_pixels: 320 * 240,
+            attract_non_black: 100,
+            attract_fb_hash: 1,
+            ingame_non_black: 100,
+            ingame_fb_hash: 2,
+            phase_delta_pixels: 0,
+            input_delta_pixels: 0,
+            attract_audio: dc_audio,
+            ingame_audio: dead_ch,
+            attract_steady_ratio: 0.0,
+            onset_frame: Some(500),
+            total_us: 1000,
+        };
+        let flags = probe_flags(&report);
+        for expected in
+            ["high_dc", "clipping", "dead_channel", "delayed_audio", "no_input_delta", "low_video"]
+        {
+            assert!(flags.contains(&expected), "missing flag {expected} in {flags:?}");
+        }
+    }
+
+    #[test]
+    fn inputs_json_parser_reads_button_spans() {
+        let json = r#"[
+            {"start": 240, "end": 248, "buttons": ["coin"]},
+            {"start": 300, "end": 310, "buttons": ["right", "btn1"]}
+        ]"#;
+        let spans = parse_inputs_json_str(json).unwrap_or_else(|_| panic!("parse failed"));
+        assert_eq!(spans.len(), 2);
+        assert_eq!(input_for_script(&spans, 239).buttons[0], 0);
+        assert_eq!(input_for_script(&spans, 240).buttons[0], BIT_COIN);
+        assert_eq!(input_for_script(&spans, 248).buttons[0], 0);
+        assert_eq!(input_for_script(&spans, 305).buttons[0], BIT_RIGHT | BIT_BTN1);
     }
 }

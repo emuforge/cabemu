@@ -44,19 +44,54 @@ cargo run --release -p cabemu-dev -- reload --frames 120 --seed 1 path/to/game.z
 
 Supported flags for `run`, `probe`, `verify`, `core`, and `reload`:
 `--frames N`, `--headless` / `--no-video` (not allowed with `probe` or
-`--require-audio`), `--seed N`, `--coin-start`, `--require-audio`,
-`--rotation auto|0|90|270|180|tate`, `--fast-boot`, `--screenshot PATH.ppm`,
+`--require-audio`), `--seed N`, `--coin-start`, `--inputs-json PATH`,
+`--require-audio`, `--rotation auto|0|90|270|180|tate`, `--fast-boot`,
+`--screenshot PATH.ppm`, `--screenshot-dir DIR`, `--checkpoints F1,F2,...`,
 `--wav PATH.wav`, `--state PATH`, `--out FILE`.
 
 `probe` (default `720` frames) runs an idle boot/attract phase, then injects
 spaced pulses of `COIN` (in two waves so both fast-booting and slower-POST
 boards credit cleanly), `START`, and active gameplay inputs
-(`UP`/`DOWN`/`LEFT`/`RIGHT`, `BTN1`, `BTN2`, `BTN3`). It reports both attract
-and post-coin/in-game video (`non_black`, phase change, and counterfactual
-input response against an idle run from the same state) as well as audio
-(`peak`, `rms`, non-zero sample ratio), and exits non-zero if post-coin/in-game
-audio is silent (`peak == 0`). Pass `--coin-start` and `--require-audio` to
-`run` for the same input schedule and silence gate on a single run.
+(`UP`/`DOWN`/`LEFT`/`RIGHT`, `BTN1`, `BTN2`, `BTN3`), or an explicit button
+schedule from `--inputs-json PATH`. It reports both attract and post-coin/in-game
+video (`non_black`, phase change, and counterfactual input response against an
+idle run from the same state) as well as detailed audio health telemetry
+(`peak`, `rms`, `ac_rms`, `dc_offset`, `clip_count`, `clip_ratio`, `lr_ratio`,
+`zcr_hz`, `onset_frame`, `onset_delay_frames`, and deterministic `flags` such as
+`silent`, `high_dc`, `clipping`, `stuck_idle_noise`, `dead_channel`,
+`delayed_audio`, `no_input_delta`, and `low_video`). It exits non-zero if
+post-coin/in-game audio is silent (`peak == 0`). Pass `--screenshot-dir DIR`
+(optionally with `--checkpoints F1,F2,...`) and `--wav PATH.wav` to capture
+matched frames and audio during `run` or `probe`. Pass `--coin-start` and
+`--require-audio` to `run` for the same input schedule and silence gate on a
+single run.
+
+## Two-tier audio/video QA (`tools/mame_audit.py`)
+
+`tools/mame_audit.py` is a stdlib-only Python 3 tool for automated audio and
+video regression hunting against closed-box `/usr/games/mame` reference runs:
+
+```text
+# Tier 1: fast family sweep across one parent per board family (no MAME needed)
+python3 tools/mame_audit.py smoke --rom-dir /path/to/roms --out /tmp/smoke --shots /tmp/smoke/shots
+python3 tools/mame_audit.py smoke --rom-dir /path/to/roms --games pacman,sf2ce,tmnt2 --out /tmp/smoke
+
+# Tier 2: deep closed-box MAME reference diff (WAV + matched screenshots + diff heatmaps)
+python3 tools/mame_audit.py deep --rom-dir /path/to/roms --out /tmp/deep tmnt2 sf2ce
+
+# Tier 2 with a pinned local MAME 0.289 binary or Docker container (strict version gate)
+python3 tools/mame_audit.py deep --mame-bin /path/to/mame0289 --strict-mame-version \
+  --rom-dir /path/to/roms --out /tmp/deep tmnt2
+docker build -f tools/mame-ref.Dockerfile -t cabemu-mame-ref:0.289 tools/
+python3 tools/mame_audit.py deep --mame-docker cabemu-mame-ref:0.289 --strict-mame-version \
+  --rom-dir /path/to/roms --out /tmp/deep tmnt2
+
+# Pure-Python DSP and image codec unit tests (no ROMs required)
+python3 tools/mame_audit.py self-test
+```
+
+- **Tier 1 (`smoke`)** queries `cabemu-dev catalog --json`, runs `cabemu-dev probe --frames 900 --fast-boot` in parallel across board families, and writes ranked `smoke_report.json` and `smoke_report.tsv` tables listing every flagged title (`silent`, `high_dc`, `clipping`, `stuck_idle_noise`, `dead_channel`, `delayed_audio`, `no_input_delta`, `low_video`).
+- **Tier 2 (`deep`)** drives both `cabemu-dev` and closed-box MAME (via a generated `-autoboot_script` Lua driver with `-video none -sound none -wavwrite`) through the same `COIN`, `START`, and active gameplay movement/action schedule. It checks `<mame> -version` against `EXPECTED_MAME_VERSION` (`0.289`, matching `cabemu`'s audited ROM baseline, overridable via `--expected-mame-version`) and records `mame_version`, `expected_mame_version`, `mame_version_match`, `mame_runner` (`local` or `docker`), and `cabemu_commit` in every `report.json` and `report.md`. Local dev runs default to `$CABEMU_MAME_BIN` or `/usr/games/mame` and emit a `mame_version_mismatch` notice if the host MAME version differs; pass `--mame-docker IMAGE` (or `$CABEMU_MAME_DOCKER`, built from `tools/mame-ref.Dockerfile`, running with `--network=none`, `:ro` ROM mount, and `:rw` temporary workdir) and `--strict-mame-version` for reproducible `0.289` runs. It saves `cabemu.wav`, `mame.wav`, matched checkpoint PNGs, 3-panel side-by-side + diff-heatmap PNGs (`compare_*.png`), and structured `report.json` / `report.md` diagnostics comparing idle/in-game RMS, DC offset, clipping, L/R balance, post-coin onset latency delta, octave-band spectrum, spectral centroid, ZCR, envelope modulation tempo, and aligned video MAE/histogram/orientation/color-swap checks.
 
 For boundary-only BIOS/MCU watching on a developer's own hardware dump (per
 [the harness's firmware rules](https://github.com/emuforge/harness/blob/main/guides/firmware.md)),
@@ -84,10 +119,12 @@ cargo run --release -p cabemu-lab -- notes
 ```
 
 `sweep` warns immediately when a running release produces silent audio
-(`peak=0`), `summary` reports audible and silent counts, `notes` flags silent
-runs for inspection, and `--require-audio` fails the sweep if any targeted
-running release is silent. Published batches written by `pack` omit local
-audio telemetry and stay compatible with `forge check`.
+(`peak=0`), `summary` reports audible and silent counts, `notes` records
+deterministic audio health metrics (`audio_dc`, `audio_clip_ratio`,
+`audio_idle_rms`, `audio_ingame_rms`, `audio_lr_ratio`, and `audio_flags`) and
+flags anomalous runs for inspection, and `--require-audio` fails the sweep if
+any targeted running release is silent. Published batches written by `pack`
+omit local audio telemetry and stay compatible with `forge check`.
 
 ## This documentation
 
