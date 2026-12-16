@@ -81,6 +81,8 @@ problems here, and not to them.
 - Donkey Kong (`dkong`):
   - `src/mame/nintendo/dkong.h`, `dkong.cpp`, `dkong_v.cpp`, `dkong_a.cpp`
     (`BSD-3-Clause`)
+  - `src/emu/video/resnet.cpp`, `src/lib/util/palette.cpp` (`BSD-3-Clause`), through
+    `crates/cab-drivers/src/resnet.rs`
 - Centipede (`centiped`):
   - `src/mame/atari/centiped.h`, `centiped.cpp`, `centiped_v.cpp` (`BSD-3-Clause`)
   - `src/devices/machine/er2055.cpp` (`BSD-3-Clause`)

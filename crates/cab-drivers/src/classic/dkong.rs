@@ -1132,29 +1132,38 @@ impl DkongBoard {
             }
         }
 
-        // Decode Nintendo TKG-04 inverted open-collector resistor-network palette PROMs.
+        // TKG-04 colour network (MAME `dkong_v.cpp`, `dkong2b_palette`): PROM outputs (MB7052)
+        // through resistors to Darlington (R, G) and emitter-follower (B) stages, into a
+        // Sanyo EZV20 monitor. Pens whose low two bits are 0 tri-state the PROMs.
+        use crate::resnet::{Amp, Channel, Input, Monitor, Net};
+        let rg = |r: [f64; 3]| Channel { amp: Amp::Darlington, r_bias: 470.0, r_gnd: 0.0, r };
+        let blue = |r: [f64; 3]| Channel { amp: Amp::Emitter, r_bias: 680.0, r_gnd: 0.0, r };
+        let net = |r: [f64; 3], b: [f64; 3]| Net {
+            input: Input::Ttl,
+            v_bias: 5.0,
+            monitor: Monitor::SanyoEzv20,
+            channels: [rg(r), rg(r), blue(b)],
+        };
+        let colour = net([1000.0, 470.0, 220.0], [470.0, 220.0, 0.0]);
+        let background = net([0.0; 3], [0.0; 3]);
+        let mut rgb = [[0u8; 3]; 256];
+        for (i, c) in rgb.iter_mut().enumerate() {
+            let (n, bits) = if (i & 0x03) == 0 {
+                (&background, [1, 1, 1])
+            } else {
+                let (lo, hi) = (proms[i], proms[256 + i]);
+                (&colour, [(hi >> 1) & 0x07, ((hi << 2) & 0x04) | ((lo >> 2) & 0x03), lo & 0x03])
+            };
+            *c = [
+                crate::resnet::level(n, 0, bits[0]),
+                crate::resnet::level(n, 1, bits[1]),
+                crate::resnet::level(n, 2, bits[2]),
+            ];
+        }
+        crate::resnet::normalize(&mut rgb);
         let mut palette = Palette::new(256);
-        for i in 0..256usize {
-            if (i & 0x03) == 0 {
-                // NOR gate tri-states PROM outputs -> pure black background.
-                palette.set_rgb(i, 0, 0, 0);
-                continue;
-            }
-            let lo = proms[i];
-            let hi = proms[256 + i];
-            let r_raw = (hi >> 1) & 0x07;
-            let g_raw = ((hi << 2) & 0x04) | ((lo >> 2) & 0x03);
-            let b_raw = lo & 0x03;
-
-            // Sanyo EZV20 monitor inverts RGB inputs; weights match 1k / 470 / 220 ohm (R, G)
-            // and 470 / 220 ohm (B).
-            let r_bits = (!r_raw) & 0x07;
-            let g_bits = (!g_raw) & 0x07;
-            let b_bits = (!b_raw) & 0x03;
-            let r = 0x21 * (r_bits & 1) + 0x47 * ((r_bits >> 1) & 1) + 0x97 * ((r_bits >> 2) & 1);
-            let g = 0x21 * (g_bits & 1) + 0x47 * ((g_bits >> 1) & 1) + 0x97 * ((g_bits >> 2) & 1);
-            let b = 81 * (b_bits & 1) + 174 * ((b_bits >> 1) & 1);
-            palette.set_rgb(i, r, g, b);
+        for (i, c) in rgb.iter().enumerate() {
+            palette.set_rgb(i, c[0], c[1], c[2]);
         }
 
         let mut color_codes = [0u8; 256];

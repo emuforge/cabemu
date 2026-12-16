@@ -19,6 +19,7 @@ pub mod mid90s;
 pub mod namco_snk;
 pub mod neogeo;
 pub mod registry;
+pub mod resnet;
 pub mod sega16;
 pub mod shmup16;
 pub mod taito;
