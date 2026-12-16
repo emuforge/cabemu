@@ -1,4 +1,4 @@
-//! Multi-chip stereo audio mixer, linear resampler, and optional zero-cost-when-off
+//! Multi-chip stereo audio mixer, band-limited resampler, and optional zero-cost-when-off
 //! arcade cabinet low-pass filter.
 
 use forge_state::{StateIo, Stateful};
@@ -13,6 +13,9 @@ pub struct AudioMixer {
     accum: Vec<i32>,
     out: Vec<i16>,
     lp_state: [i32; 2],
+    /// Resampled sources in the order the frame mixes them, and the next one's index.
+    slots: Vec<Slot>,
+    slot: usize,
 }
 
 impl Default for AudioMixer {
@@ -31,6 +34,8 @@ impl AudioMixer {
             accum: Vec::with_capacity(cap),
             out: Vec::with_capacity(cap),
             lp_state: [0; 2],
+            slots: Vec::new(),
+            slot: 0,
         }
     }
 
@@ -46,10 +51,13 @@ impl AudioMixer {
         self.accum.clear();
         self.out.clear();
         self.lp_state = [0; 2];
+        self.slots.clear();
+        self.slot = 0;
     }
 
     /// Prepares the accumulation buffer for `stereo_frames` output sample pairs (zero allocations once warmed up).
     pub fn begin_frame(&mut self, stereo_frames: usize) {
+        self.slot = 0;
         let len = stereo_frames * 2;
         self.accum.clear();
         self.accum.resize(len, 0);
@@ -73,68 +81,95 @@ impl AudioMixer {
         }
     }
 
-    /// Linearly resamples a mono source buffer into the current frame's stereo accumulation buffer.
+    /// Resamples a mono source buffer into the current frame's stereo accumulation buffer
+    /// (band-limited: [`Self::mix_band_limited`]); one of the frame's own length is added as is.
     pub fn mix_resampled_mono(&mut self, src: &[i16], gain_q8: i32) {
-        let dst_frames = self.accum.len() / 2;
-        if src.is_empty() || dst_frames == 0 {
-            return;
-        }
-        if src.len() == dst_frames {
+        if src.len() == self.accum.len() / 2 {
+            self.slot += 1;
             self.mix_mono(src, gain_q8);
             return;
         }
-        let max_idx = src.len() - 1;
-        let step_q16 = ((src.len() as u64) << 16) / (dst_frames as u64);
-        let mut pos_q16 = 0u64;
-        for i in 0..dst_frames {
-            let idx = (pos_q16 >> 16) as usize;
-            let frac = (pos_q16 & 0xFFFF) as i64;
-            let s0 = i64::from(src[idx.min(max_idx)]);
-            let s1 = i64::from(src[(idx + 1).min(max_idx)]);
-            let interp = s0 + (((s1 - s0) * frac) >> 16);
-            let scaled = ((interp * i64::from(gain_q8)) >> 8)
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            self.accum[i * 2] = self.accum[i * 2].saturating_add(scaled);
-            self.accum[i * 2 + 1] = self.accum[i * 2 + 1].saturating_add(scaled);
-            pos_q16 += step_q16;
-        }
+        self.mix_band_limited(src, 1, gain_q8);
     }
 
-    /// Linearly resamples an interleaved stereo source buffer into the current frame.
+    /// Resamples an interleaved stereo source buffer into the current frame (band-limited:
+    /// [`Self::mix_band_limited`]); one of the frame's own length is added as is.
     pub fn mix_resampled_stereo(&mut self, src: &[i16], gain_q8: i32) {
-        let dst_frames = self.accum.len() / 2;
-        let src_frames = src.len() / 2;
-        if src_frames == 0 || dst_frames == 0 {
-            return;
-        }
-        if src_frames == dst_frames {
+        if src.len() == self.accum.len() {
+            self.slot += 1;
             self.mix_stereo(src, gain_q8);
             return;
         }
-        let max_idx = src_frames - 1;
+        self.mix_band_limited(src, 2, gain_q8);
+    }
+
+    /// Resamples `src` (`channels` interleaved, 1 or 2) into the frame's stereo accumulation
+    /// buffer with a band-limited windowed-sinc filter, so content above the output's Nyquist
+    /// frequency is removed rather than folded down (aliasing makes linear interpolation of a
+    /// 55-62 kHz FM chip bright). The source's last samples are kept for the next frame, per
+    /// call in the frame's order; the output lags the source by `HALF_TAPS` source samples.
+    fn mix_band_limited(&mut self, src: &[i16], channels: usize, gain_q8: i32) {
+        let dst_frames = self.accum.len() / 2;
+        let src_frames = src.len() / channels;
+        let slot_idx = self.slot;
+        self.slot += 1;
+        if src_frames == 0 || dst_frames == 0 {
+            return;
+        }
+        if self.slots.len() <= slot_idx {
+            self.slots.resize_with(slot_idx + 1, Slot::default);
+        }
+        let slot = &mut self.slots[slot_idx];
+        if slot.channels != channels {
+            *slot = Slot { channels, hist: vec![0; TAPS * 2], ..Slot::default() };
+        }
+        // Cutoff in cycles per source sample: below the lower of the two Nyquist frequencies.
+        let ratio = dst_frames as f64 / src_frames as f64;
+        let cutoff_milli = ((0.5 * ratio.min(1.0) * 0.92) * 1000.0) as u32;
+        if slot.cutoff_milli != cutoff_milli {
+            slot.cutoff_milli = cutoff_milli;
+            slot.kernel = kernel(f64::from(cutoff_milli) / 1000.0);
+        }
+        // History (TAPS frames, stereo) followed by this frame's source, as stereo i32.
+        let mut buf = std::mem::take(&mut slot.buf);
+        buf.clear();
+        buf.extend_from_slice(&slot.hist);
+        for f in 0..src_frames {
+            let (l, r) = if channels == 2 {
+                (src[f * 2], src[f * 2 + 1])
+            } else {
+                (src[f], src[f])
+            };
+            buf.push(i32::from(l));
+            buf.push(i32::from(r));
+        }
         let step_q16 = ((src_frames as u64) << 16) / (dst_frames as u64);
         let mut pos_q16 = 0u64;
         for i in 0..dst_frames {
-            let idx = (pos_q16 >> 16) as usize;
-            let frac = (pos_q16 & 0xFFFF) as i64;
-            let i0 = idx.min(max_idx) * 2;
-            let i1 = (idx + 1).min(max_idx) * 2;
-            let l0 = i64::from(src[i0]);
-            let l1 = i64::from(src[i1]);
-            let r0 = i64::from(src[i0 + 1]);
-            let r1 = i64::from(src[i1 + 1]);
-            let l = l0 + (((l1 - l0) * frac) >> 16);
-            let r = r0 + (((r1 - r0) * frac) >> 16);
-            let sl = ((l * i64::from(gain_q8)) >> 8).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-                as i32;
-            let sr = ((r * i64::from(gain_q8)) >> 8).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-                as i32;
+            // Source position `pos` lagged by HALF_TAPS; its taps start TAPS frames before it.
+            let base = (pos_q16 >> 16) as usize;
+            let phase = ((pos_q16 & 0xFFFF) as usize * PHASES) >> 16;
+            let k = &slot.kernel[phase * TAPS..(phase + 1) * TAPS];
+            let mut l = 0i64;
+            let mut r = 0i64;
+            for (t, &c) in k.iter().enumerate() {
+                let j = (base + t + 1) * 2;
+                l += i64::from(buf[j]) * i64::from(c);
+                r += i64::from(buf[j + 1]) * i64::from(c);
+            }
+            let sl = (((l >> 15) * i64::from(gain_q8)) >> 8)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            let sr = (((r >> 15) * i64::from(gain_q8)) >> 8)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
             self.accum[i * 2] = self.accum[i * 2].saturating_add(sl);
             self.accum[i * 2 + 1] = self.accum[i * 2 + 1].saturating_add(sr);
             pos_q16 += step_q16;
         }
+        let keep = TAPS * 2;
+        slot.hist.clear();
+        slot.hist.extend_from_slice(&buf[buf.len() - keep..]);
+        slot.buf = buf;
     }
-
     /// Clamps accumulated samples into `i16` stereo output, optionally applying the
     /// single-pole arcade cabinet low-pass filter (`~7.5 kHz` at `44.1 kHz`).
     ///
@@ -187,6 +222,49 @@ impl AudioMixer {
     }
 }
 
+
+/// Taps of the resampling filter, and the fractional positions its table holds.
+const TAPS: usize = 16;
+const HALF_TAPS: usize = TAPS / 2;
+const PHASES: usize = 64;
+
+/// One resampled source's state: its last frames and its filter.
+#[derive(Clone, Debug, Default)]
+struct Slot {
+    channels: usize,
+    cutoff_milli: u32,
+    kernel: Vec<i32>,
+    hist: Vec<i32>,
+    buf: Vec<i32>,
+}
+
+/// A Blackman-windowed sinc low-pass at `cutoff` cycles per source sample, `PHASES` rows of
+/// `TAPS` Q15 taps (each row sums to 1.0); row `p` interpolates `p / PHASES` of a sample on.
+fn kernel(cutoff: f64) -> Vec<i32> {
+    let mut out = Vec::with_capacity(PHASES * TAPS);
+    for p in 0..PHASES {
+        let frac = p as f64 / PHASES as f64;
+        let row: Vec<f64> = (0..TAPS)
+            .map(|t| {
+                let d = t as f64 - (HALF_TAPS as f64 - 1.0) - frac;
+                let x = 2.0 * cutoff * d;
+                let sinc = if x.abs() < 1e-9 {
+                    1.0
+                } else {
+                    (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
+                };
+                let w = (d / HALF_TAPS as f64).clamp(-1.0, 1.0);
+                let n = 0.5 + 0.5 * w;
+                let blackman = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * n).cos()
+                    + 0.08 * (4.0 * std::f64::consts::PI * n).cos();
+                sinc * blackman
+            })
+            .collect();
+        let sum: f64 = row.iter().sum();
+        out.extend(row.iter().map(|v| (v / sum * 32768.0).round() as i32));
+    }
+    out
+}
 impl Stateful for AudioMixer {
     fn state(&mut self, io: &mut StateIo) {
         io.section(*b"AMIX", 1, |io, _| {
@@ -215,6 +293,35 @@ mod tests {
         // High-frequency Nyquist alternation is attenuated by the low-pass filter.
         assert!(wet[0].abs() < 10_000);
         assert!(wet[2].abs() < 10_000);
+    }
+
+    #[test]
+    fn resampler_removes_what_the_output_rate_cannot_carry() {
+        // 31 kHz at a 62.5 kHz source: above 22.05 kHz, so it must not fold into the output.
+        let src: Vec<i16> = (0..2080).map(|i| if i % 4 < 2 { 16_000 } else { -16_000 }).collect();
+        let mut mixer = AudioMixer::new(44_100);
+        let mut peak = 0;
+        for _ in 0..4 {
+            mixer.begin_frame(735);
+            mixer.mix_resampled_stereo(&src, 256);
+            peak = mixer.finish_frame(false).iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        }
+        assert!(peak < 1_600, "peak {peak}");
+
+        // 1 kHz passes.
+        let tone: Vec<i16> = (0..1040)
+            .flat_map(|i| {
+                let v = (f64::from(i) * 2.0 * std::f64::consts::PI * 1000.0 / 62_500.0).sin();
+                let s = (v * 16_000.0) as i16;
+                [s, s]
+            })
+            .collect();
+        for _ in 0..4 {
+            mixer.begin_frame(735);
+            mixer.mix_resampled_stereo(&tone, 256);
+            peak = mixer.finish_frame(false).iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        }
+        assert!(peak > 15_000, "peak {peak}");
     }
 
     #[test]
