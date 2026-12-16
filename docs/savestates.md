@@ -30,7 +30,7 @@ own versioned section):
 | `DKNG` | 1 | `cab-drivers::classic::dkong` | Donkey Kong Z80, I8035, DMA, RAM, video/audio latches |
 | `CNTP` | 1 | `cab-drivers::classic::centiped` | Centipede 6502, POKEY, ER2055 EAROM, RAM, trackball counters |
 | `WLMS` | 1 | `cab-drivers::classic::williams` | Williams 6809, PIAs, SC1 blitter, VRAM, CMOS NVRAM, M6808 sound board |
-| `CPS1` | 1 | `cab-drivers::cps1` | CPS-1 68000, Z80, YM2151, OKI6295, RAM, sound latches, dials, protections |
+| `CPS1` | 2 | `cab-drivers::cps1` | CPS-1 68000, Z80, YM2151, OKI6295, RAM, sound latches, dials, protections; version 2 adds the cycle each IPL line was raised at |
 | `CPSV` | 1 | `cab-drivers::cps1::video` | CPS-A/B registers, GFXRAM, palette RAM, OBJ latch |
 | `QSND` | 1 | `cab-drivers::cps1::qsound` | QSound HLE 16 PCM + 3 ADPCM voices, echo delay line, pan/register state |
 | `E93C` | 1 | `cab-drivers::cps1::eeprom` | 93C46 Microwire EEPROM array and serial shift state |
