@@ -165,8 +165,15 @@ used in DAYS days. Each report says `mame_cache`: `hit`, `miss`, `refresh` or
 `off`, and the sweep prints it on each game's line and the totals at the end.
 
 Each game's folder has `report.json`; the results folder has `reference.json`,
-`reference.tsv` and `families.tsv`, the families ranked by what fixing them
-could gain (blank pictures, wrong pictures, wrong sound, games not in step).
+`reference.tsv` and `families.tsv`. Each game's `visible` column in
+`reference.tsv` says what a player would see wrong, worst first: `hang`, `blank`,
+`garbled` (pictures `DIFFERENT`), `partly-garbled` (`PARTLY`), `rotated`,
+`colours`, `silent` or `sound` (pitch, tempo, level and the like), joined by
+`+`; `ok` when nothing, `unknown` when MAME gave nothing to compare with.
+`families.tsv` ranks the families by that first (`visible_score`: blank 5, hang
+4, garbled 3, partly garbled and silent 2, sound and colours 1 a game), then by
+the older `score`, which counts games not in step with MAME's RAM too.
+`cabemu-dev reference report --out DIR` writes both again from the reports.
 `apps/cabemu-dev/src/reference/mask.tsv` leaves out bytes that no correct
 emulator can match because MAME's own scheduling decides them (Donkey Kong's
 random numbers). A game that MAME cannot run (a chip's ROM missing from the
