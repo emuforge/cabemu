@@ -687,6 +687,10 @@ impl ArcadeDriver for VaportraDriver {
             self.frame_number.state(io);
         });
     }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.bus.work_ram)
+    }
 }
 
 /// Instantiates a Vapor Trail / Kuhga arcade board driver from a loaded ROM set.

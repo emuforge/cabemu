@@ -541,6 +541,10 @@ impl ArcadeDriver for DietgoDriver {
             self.frame_number.state(io);
         });
     }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.bus.work_ram)
+    }
 }
 
 /// Instantiates a Diet Go Go arcade board driver from a loaded ROM set.

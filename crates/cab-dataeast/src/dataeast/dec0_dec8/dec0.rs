@@ -2269,8 +2269,8 @@ impl ArcadeDriver for Dec0Driver {
         });
     }
 
-    fn system_ram(&mut self) -> Option<&mut [u8]> {
-        None
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.core.ram)
     }
 }
 

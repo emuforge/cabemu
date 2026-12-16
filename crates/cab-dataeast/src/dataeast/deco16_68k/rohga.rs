@@ -1710,4 +1710,8 @@ impl ArcadeDriver for RohgaBoard {
             self.frame_count.state(io);
         });
     }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.main_ram)
+    }
 }
