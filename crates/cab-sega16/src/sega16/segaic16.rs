@@ -212,6 +212,26 @@ pub fn decode_tiles_3bpp(rom: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Decodes a 4bpp planar tile ROM (4 equal bitplanes; the last quarter is each pixel's top bit,
+/// as MAME's `gfx_8x8x4_planar`) into chunky 8x8 tiles (pixel values `0..=15`).
+#[must_use]
+pub fn decode_tiles_4bpp(rom: &[u8]) -> Vec<u8> {
+    let plane_size = rom.len() / 4;
+    let num_tiles = plane_size / 8;
+    let mut out = vec![0u8; num_tiles * 64];
+    for tile in 0..num_tiles {
+        for row in 0..8 {
+            let at = tile * 8 + row;
+            let b = [rom[at], rom[plane_size + at], rom[plane_size * 2 + at], rom[plane_size * 3 + at]];
+            for col in 0..8 {
+                let shift = 7 - col;
+                out[tile * 64 + row * 8 + col] = (0..4).fold(0, |p, n| p | (((b[n] >> shift) & 1) << n));
+            }
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Sega 16-bit Tilemap Generator (315-5049 / 315-5197 / 315-5362)
 // ---------------------------------------------------------------------------
@@ -249,6 +269,9 @@ pub struct SegaTilemap {
     pub num_pages: usize,
     /// Base palette pen index added to tile colors.
     pub colorbase: u16,
+    /// Bits per tile pixel: a tile color is `1 << color_shift` pens (3, or 4 on the 4bpp
+    /// `lockonph` bootleg).
+    pub color_shift: u16,
     /// Horizontal screen alignment offset in pixels.
     pub xoffs: i32,
     /// Number of selectable tile ROM banks (`1`, `2`, or `8`).
@@ -295,6 +318,7 @@ impl SegaTilemap {
             kind,
             num_pages,
             colorbase,
+            color_shift: 3,
             xoffs,
             num_banks: nb,
             bank_size: 0x2000 / nb,
@@ -530,7 +554,7 @@ impl SegaTilemap {
                 }
                 let pix = tiles_chunky[(code % num_tiles) * 64 + py * 8 + px];
                 if pix != 0 {
-                    dst_pen[row_base + sx] = self.colorbase + color * 8 + u16::from(pix);
+                    dst_pen[row_base + sx] = self.colorbase + (color << self.color_shift) + u16::from(pix);
                     dst_pri[row_base + sx] = pri_mark;
                 }
             }
@@ -701,7 +725,7 @@ impl SegaTilemap {
         }
         let pix = tiles_chunky[(code % num_tiles) * 64 + py * 8 + px];
         if opaque || pix != 0 {
-            *out_pen = self.colorbase + color * 8 + u16::from(pix);
+            *out_pen = self.colorbase + (color << self.color_shift) + u16::from(pix);
             *out_pri = pri_mark;
         }
     }

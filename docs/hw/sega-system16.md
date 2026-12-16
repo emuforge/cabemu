@@ -103,7 +103,7 @@ uses a linear `sRRR RRGG GGGB BBBB` layout instead.
 | Driver ID | Family | CPUs | Audio | Video |
 |---|---|---|---|---|
 | `sega_s16a` | System 16A | MC68000 (10 MHz, optional FD1089/FD1094) + Z80 (4 MHz) + optional i8751 MCU | YM2151 (4 MHz) | 320x224, `315-5049` tilemap, S16A sprites, 2048-color palette |
-| `sega_s16b` | System 16B / 16C / ISGSM | MC68000 (10 MHz; 16 MHz ISGSM; optional FD1089/FD1094) + Z80 (5 MHz, optional MC-8123) + optional i8751 MCU | YM2151 (4 MHz) + uPD7759 slave ADPCM (640 kHz); YM2413 on Korean `atomicp` | 320x224, `315-5197` tilemap, S16B sprites, `315-5195` mapper |
+| `sega_s16b` | System 16B / 16C / ISGSM | MC68000 (10 MHz; 16 MHz ISGSM; optional FD1089/FD1094) + Z80 (5 MHz, optional MC-8123) + optional i8751 MCU | YM2151 (4 MHz) + uPD7759 slave ADPCM (640 kHz); YM2413 on Korean `atomicp` | 320x224 at 60.054 Hz (25.1748 MHz / 4, 400x262), `315-5197` tilemap, S16B sprites, `315-5195` mapper |
 | `sega_s18` | System 18 | MC68000 (10 MHz, optional FD1094) + Z80 (8 MHz) + optional i8751 MCU | Dual YM3438 (8 MHz) + Ricoh RF5C68 8-ch PCM (10 MHz) | 320x224, `315-5197` tilemap + S16B sprites + clean-room `315-5313` Mode 5 VDP layer + grayscale mode |
 | `sega_hangon` | Hang-On / Space Harrier | Dual MC68000 (10 MHz) + Z80 (4 MHz) + optional i8751 | YM2203 / YM2151 + SegaPCM 16-ch PCM (4 MHz) | 320x224, 4-page tilemap + scaling sprites + Hang-On/Space Harrier road |
 | `sega_outrun` | OutRun / Super Hang-On | Dual MC68000 (12.5 MHz, optional FD1089/FD1094) + Z80 (4 MHz) | YM2151 (4 MHz) + SegaPCM (4 MHz) | 320x224, S16B tilemap + OutRun scaling sprites + dual-road generator |
@@ -150,6 +150,9 @@ the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
 - Analog steering, throttle/brake, flight yokes, light guns, and trackballs on Super
   Scalers, System 16/18 special cabinets (`sdi`, `dunkshot`, `lghost`, `wwally`), and
   System 24 (`hotrod`, `roughrac`) read from `FrameInput::axes` and `FrameInput::pointer`.
+- System 16B's sound board sums the YM2151 and the uPD7759 in an op-amp whose feedback
+  (47 kOhm || 1000 pF) is a low-pass at 3.39 kHz, then couples to the amplifier through 2.2 uF
+  capacitors (a high-pass near 1.5 Hz), as MAME's netlist `nl_segas16b.cpp` models it.
 - The two DIP switch banks of System 16A, 16B and 18 default to MAME's settings for each set
   (`dips.tsv`: `DSW1`/`DSW2`, on System 18 `COINAGE`/`DSW`).
 - Complete board state (all CPUs, FD1094 state, mappers, I/O chips, math ASICs,

@@ -97,6 +97,7 @@ Sprites (up to 32 active entries, terminated by `spriteram[i*16] == 0xFF`)
 stream 4bpp nibble pairs from 32 KiB sprite ROM banks, halting each scanline at
 nibble `0x0F`, and draw onto a 512-dot horizontal line buffer so half-pixel
 sprite positioning and `32x32` sprite-sprite collision bits match hardware. The
+picture is that 512-dot line, 512x224, so the half-pixel sprite positions show. The
 256-byte `lookup_proms` combines sprite transparency, FG transparency/priority,
 and BG transparency/priority to select the winning layer (`0` = sprite `$000`,
 `1` = FG `$200`, `2` = BG `$400`) and latch mixer collision bits (PROM bit 2
@@ -143,8 +144,11 @@ Interrupt wiring differs from the Mega Drive:
   315-5313's Z80 V-Int output, so it asserts unconditionally at line 224 and
   clears on IPL 6 acknowledge).
 
-The VDP raises IPL 4 and IPL 6 32 ticks of its clock / 4 (128 XL2 clocks, about 21 68000 cycles)
-after the line starts (MAME `315_5313.cpp`). A frame starts at VBLANK, line 224.
+IPL 6 is the VDP's Z80 interrupt line, raised as line 224 starts; IPL 4 (H-int) comes 32 ticks of
+the VDP clock / 4 (128 XL2 clocks, about 21 68000 cycles) into its line (MAME `segac2.cpp`,
+`315_5313.cpp`). A frame starts at VBLANK, line 224. The status register reads FIFO empty, H-blank
+from dot 401 to 460, and V-int pending from line 224 on. The YM3438 reads BUSY for 224 68000 cycles
+after a data write.
 
 ### External palette RAM and protection
 

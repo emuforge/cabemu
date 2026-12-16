@@ -31,6 +31,7 @@ use crate::sega16::manifests_s16::{find_game_meta, find_rom_layout};
 use crate::sega16::rom_layout::{SegaGameMeta, unpack_set_roms};
 use crate::sega16::segaic16::{
     PaletteMode, SegaPalette, SegaTilemap, SpriteConfig, TileLayer, TilemapType, decode_tiles_3bpp,
+    decode_tiles_4bpp,
     render_sprites_s16a, render_sprites_s16b,
 };
 use crate::sega16::vdp315_5313::Vdp315_5313;
@@ -42,7 +43,7 @@ const TOTAL_LINES: usize = 262;
 const M68K_CLOCK_HZ: u64 = 10_000_000;
 const S16_FRAME_HZ_NUM: u64 = 60;
 /// System 16B's pixel clock (25 MHz / 4) and pixel clocks a frame (400 x 262).
-const S16B_PIXEL_HZ: u64 = 6_250_000;
+const S16B_PIXEL_HZ: u64 = 6_293_700;
 const S16B_FRAME_CLOCKS: u64 = 400 * 262;
 const AUDIO_FRAMES_PER_VIDEO: usize = (DEFAULT_SAMPLE_RATE as usize) / 60;
 
@@ -852,6 +853,8 @@ struct S16ABoard {
     mcu_int1: bool,
     main_reset_held: bool,
     main_irq_level: u8,
+    /// The cycle `main_irq_level` was raised at by the frame's VBLANK.
+    main_irq_at: u64,
     video_control: u8,
     read_port: u8,
     mj_input_num: u8,
@@ -1207,8 +1210,18 @@ impl M68kBus for S16AM68kBus<'_> {
         self.0.bus_write_word(addr, val);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        self.0.main_irq_level
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.ipl_sampled(at.saturating_sub(4), at)
+    }
+
+    /// A level raised at `main_irq_at` is latched from the next cycle on (`crate::m68k::Irqs`).
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        if sample > self.0.main_irq_at { self.0.main_irq_level } else { 0 }
+    }
+
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        // A level raised without a bus write (the MCU, the frame) is asked for again at once.
+        if self.0.main_irq_level != 0 { (self.0.main_irq_at + 5).max(at) } else { at }
     }
 
     fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
@@ -1445,6 +1458,7 @@ impl SegaS16ADriver {
             mcu_int1: false,
             main_reset_held: false,
             main_irq_level: 0,
+            main_irq_at: 0,
             video_control: 0,
             read_port: 0,
             mj_input_num: 0,
@@ -1475,7 +1489,7 @@ impl SegaS16ADriver {
     fn reset_maincpu(&mut self) {
         self.board.crypto.reset();
         let mut bus = S16AM68kBus(&mut self.board);
-        self.maincpu.reset(&mut bus);
+        crate::m68k::reset(&mut self.maincpu, &mut bus);
         self.board.crypto.apply_reset_vectors(&mut self.maincpu, &self.board.main_rom);
     }
 
@@ -1494,7 +1508,7 @@ impl SegaS16ADriver {
             }
         } else {
             let mut bus = S16AM68kBus(&mut self.board);
-            self.maincpu.run(&mut bus, until);
+            crate::trace::run_m68k(&mut self.maincpu, &mut bus, until, |_| true);
         }
     }
 }
@@ -1571,6 +1585,7 @@ impl ArcadeDriver for SegaS16ADriver {
                 } else {
                     self.board.main_irq_level = 4;
                 }
+                self.board.main_irq_at = m68k_start as u64;
             } else if s == 1 && self.board.has_mcu {
                 self.board.mcu_int0 = false;
             }
@@ -1787,8 +1802,11 @@ impl IsgsmState {
     }
 
     fn decrypt_cart(raw: &[u8], is_shinfz: bool) -> Vec<u8> {
+        // The cart regions are 2 MiB (shinfz) and 4 MiB (tetrbx, 512 KiB of it loaded); reads wrap
+        // at the region's size (MAME segas16b_isgsm.cpp).
         let len = if is_shinfz { 0x200000 } else { 0x80000 };
-        let mut out = vec![0u8; raw.len().max(len)];
+        let region = if is_shinfz { 0x200000 } else { 0x400000 };
+        let mut out = vec![0u8; raw.len().max(region)];
         let words = len / 2;
         for addr in 0..words {
             let w = read_be_u16(raw, addr * 2);
@@ -1868,6 +1886,10 @@ struct S16BBoard {
     mcu_rom: Vec<u8>,
     has_mcu: bool,
     main_irq_level: u8,
+    /// The cycle `main_irq_level` was raised at by the frame's VBLANK.
+    main_irq_at: u64,
+    /// Frames run since power on, for the sound chips' share of each frame.
+    frames: u64,
     main_spin_cycles: u64,
     mj_input_num: u8,
     mj_last_val: u8,
@@ -2057,9 +2079,10 @@ impl S16BBoard {
                     bytes_to_write = 0;
                 } else {
                     if ((isg.rle_ctrl << isg.rle_pos) & 0x80) == 0 {
+                        // The run's byte is written once as it is latched, then `count + 2` times
+                        // (MAME segas16b_isgsm.cpp `data_w`).
                         isg.rle_byte = data;
                         isg.rle_latched = true;
-                        bytes_to_write = 0;
                     } else {
                         bytes_to_write = 1;
                     }
@@ -2083,7 +2106,9 @@ impl S16BBoard {
             } else {
                 isg.data_addr = isg.data_addr.wrapping_sub(1) & 0x0FFF_FFFF;
             }
-            let addr = isg.data_addr as usize;
+            // MAME keeps the 68000's regions (sprites, maincpu) as native 16-bit words and the BIOS
+            // writes their bytes there, so a byte lands at `addr ^ 1` of the big-endian image.
+            let addr = if matches!(target, 0 | 3) { isg.data_addr as usize ^ 1 } else { isg.data_addr as usize };
             let dst: Option<&mut Vec<u8>> = match target {
                 0 => Some(&mut self.sprite_rom),
                 1 => {
@@ -2405,7 +2430,9 @@ impl S16BBoard {
                     if let Some(isg) = self.isgsm.as_mut() {
                         isg.cart_addr = isg.cart_addr.wrapping_add(1);
                         let sz = isg.cart_rom.len().max(2);
-                        let idx = ((isg.cart_addr as usize) & (sz - 1)) ^ 1;
+                        // cart_rom holds big-endian words, so byte n is the cart's byte n (MAME reads
+                        // `rgn[n ^ 1]` from its byte-swapped copy).
+                        let idx = (isg.cart_addr as usize) & (sz - 1);
                         return u16::from(isg.cart_rom[idx] ^ isg.read_xor);
                     }
                     0xFFFF
@@ -2670,8 +2697,18 @@ impl M68kBus for S16BM68kBus<'_> {
         self.0.bus_write_word(addr, val);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        self.0.main_irq_level
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.ipl_sampled(at.saturating_sub(4), at)
+    }
+
+    /// A level raised at `main_irq_at` is latched from the next cycle on (`crate::m68k::Irqs`).
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        if sample > self.0.main_irq_at { self.0.main_irq_level } else { 0 }
+    }
+
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        // A level raised without a bus write (the MCU, the frame) is asked for again at once.
+        if self.0.main_irq_level != 0 { (self.0.main_irq_at + 5).max(at) } else { at }
     }
 
     fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
@@ -2803,6 +2840,36 @@ impl Mcs51Bus for S16BMcuBus<'_> {
     }
 }
 
+
+/// The System 16B sound board's output stage (MAME `nl_segas16b.cpp`): the YM3012 and uPD7759
+/// outputs meet in an inverting summer whose feedback is 47 kOhm || 1000 pF, a first-order
+/// low-pass at 3.39 kHz, and reach the amplifier through 2.2 uF coupling capacitors, which take
+/// out DC (a high-pass near 1.5 Hz). Per channel, at the mixer's rate.
+#[derive(Clone, Copy, Debug, Default)]
+struct S16bOutputStage {
+    lp: [f64; 2],
+    hp_in: [f64; 2],
+    hp_out: [f64; 2],
+}
+
+impl S16bOutputStage {
+    fn run(&mut self, rate: u32, samples: &[i16], out: &mut Vec<i16>) {
+        let decay = |fc: f64| (-2.0 * std::f64::consts::PI * fc / f64::from(rate)).exp();
+        let lp_k = 1.0 - decay(1.0 / (2.0 * std::f64::consts::PI * 47_000.0 * 1.0e-9));
+        let hp_k = decay(1.5);
+        out.clear();
+        for pair in samples.as_chunks::<2>().0 {
+            for c in 0..2 {
+                self.lp[c] += (f64::from(pair[c]) - self.lp[c]) * lp_k;
+                let y = self.lp[c] - self.hp_in[c] + self.hp_out[c] * hp_k;
+                self.hp_in[c] = self.lp[c];
+                self.hp_out[c] = y;
+                out.push(y.round().clamp(-32768.0, 32767.0) as i16);
+            }
+        }
+    }
+}
+
 struct SegaS16BDriver {
     desc: &'static RomSetDesc,
     config: DriverConfig,
@@ -2817,6 +2884,9 @@ struct SegaS16BDriver {
     pri_buf: Vec<u8>,
     spr_buf: Vec<u16>,
     rgba: Vec<u8>,
+    /// The sound board's output stage, and what it gives.
+    out_stage: S16bOutputStage,
+    out: Vec<i16>,
 }
 
 impl SegaS16BDriver {
@@ -2876,7 +2946,9 @@ impl SegaS16BDriver {
             .or_else(|| regions.get("gfx1"))
             .cloned()
             .unwrap_or_else(|| vec![0; 0x60000]);
-        let tiles_chunky = decode_tiles_3bpp(&tiles_raw);
+        // Lock-On's bootleg board has 4bpp tiles (MAME `gfx_lockonph`).
+        let tiles_chunky =
+            if is_lockonph { decode_tiles_4bpp(&tiles_raw) } else { decode_tiles_3bpp(&tiles_raw) };
         let sprite_rom = regions.get("sprites").cloned().unwrap_or_else(|| vec![0; 0x80000]);
         let mut sound_rom = regions.get("soundcpu").cloned().unwrap_or_else(|| vec![0; 0x10000]);
         let mut sound_opcodes = None;
@@ -2905,6 +2977,9 @@ impl SegaS16BDriver {
             TilemapType::Sys16B
         };
         let mut tilemap = SegaTilemap::new(tilemap_kind, 0x000, 0, 2);
+        if is_lockonph {
+            tilemap.color_shift = 4;
+        }
         let disable_blanking = matches!(romboard, S16BRomBoard::Korean | S16BRomBoard::BootlegFlat);
         if disable_blanking {
             tilemap.display_enable = true;
@@ -2975,6 +3050,8 @@ impl SegaS16BDriver {
             mcu_rom,
             has_mcu,
             main_irq_level: 0,
+            main_irq_at: 0,
+            frames: 0,
             main_spin_cycles: 0,
             mj_input_num: 0,
             mj_last_val: 0,
@@ -3003,6 +3080,8 @@ impl SegaS16BDriver {
             pri_buf: vec![0; SCREEN_W * SCREEN_H],
             spr_buf: vec![0xFFFF; SCREEN_W * SCREEN_H],
             rgba: vec![0; SCREEN_W * SCREEN_H * 4],
+            out_stage: S16bOutputStage::default(),
+            out: Vec::new(),
         };
         drv.reset();
         drv
@@ -3011,7 +3090,7 @@ impl SegaS16BDriver {
     fn reset_maincpu(&mut self) {
         self.board.crypto.reset();
         let mut bus = S16BM68kBus(&mut self.board);
-        self.maincpu.reset(&mut bus);
+        crate::m68k::reset(&mut self.maincpu, &mut bus);
         self.board.crypto.apply_reset_vectors(&mut self.maincpu, &self.board.main_rom);
     }
 
@@ -3039,7 +3118,7 @@ impl SegaS16BDriver {
             }
         } else {
             let mut bus = S16BM68kBus(&mut self.board);
-            self.maincpu.run(&mut bus, until);
+            crate::trace::run_m68k(&mut self.maincpu, &mut bus, until, |_| true);
         }
     }
 }
@@ -3079,6 +3158,7 @@ impl ArcadeDriver for SegaS16BDriver {
         self.board.ym2413_clocks = 0;
         self.board.upd7759.reset();
         self.board.main_irq_level = 0;
+        self.board.frames = 0;
         self.board.main_spin_cycles = 0;
         self.board.korean_irq_count = 0;
         self.board.mj_input_num = 0;
@@ -3092,6 +3172,7 @@ impl ArcadeDriver for SegaS16BDriver {
         self.soundcpu.reset();
         self.mcu.reset();
         self.mixer.reset();
+        self.out_stage = S16bOutputStage::default();
         self.reset_maincpu();
     }
 
@@ -3101,19 +3182,39 @@ impl ArcadeDriver for SegaS16BDriver {
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let m68k_clock =
             if self.board.romboard == S16BRomBoard::Isgsm { 16_000_000 } else { M68K_CLOCK_HZ };
-        // A frame is 400 x 262 pixel clocks at 25 MHz / 4 (59.637 Hz), as MAME's screen.
-        let m68k_frame = (m68k_clock * S16B_FRAME_CLOCKS / S16B_PIXEL_HZ) * speed_pct / 100;
-        let z80_frame: u64 = 5_000_000 * S16B_FRAME_CLOCKS / S16B_PIXEL_HZ;
-        let mcu_frame: u64 = 8_000_000 / 12 * S16B_FRAME_CLOCKS / S16B_PIXEL_HZ;
-        let ym_total_samples: usize = if self.board.is_korean_ym2413 { 829 } else { 1048 };
-        let upd_total_clocks: u32 = 640_000 / 60;
+        // A frame is 400 x 262 pixel clocks at 25.1748 MHz / 4 (60.054 Hz), as MAME's screen;
+        // it is not a whole number of cycles, so each CPU counts frames on its own clock.
+        let rate = |cycles: u64, clock: u64| {
+            let (s, e) =
+                crate::frame::bounds_rate(cycles, clock, S16B_PIXEL_HZ, S16B_FRAME_CLOCKS);
+            (s, e, e - (s + 1) as u64)
+        };
+        // The YM2151 makes a sample every 64 clocks of 4 MHz and the uPD7759 runs at 640 kHz;
+        // each frame takes its share of them, counted from power on.
+        let k = self.board.frames;
+        self.board.frames += 1;
+        let share = |rate: u64| {
+            let upto = |k: u64| k * rate * S16B_FRAME_CLOCKS / S16B_PIXEL_HZ;
+            upto(k + 1) - upto(k)
+        };
+        let ym_total_samples: usize =
+            if self.board.is_korean_ym2413 { 829 } else { share(62_500) as usize };
+        let upd_total_clocks = share(640_000) as u32;
         self.ym_buf.clear();
         self.upd_buf.clear();
 
         let slices: usize = if self.board.has_mcu { TOTAL_LINES } else { 128 };
-        let (m68k_start, m68k_end) = crate::frame::bounds(self.maincpu.cycles(), m68k_frame);
-        let (z80_start, z80_end) = crate::frame::bounds(self.soundcpu.cycles(), z80_frame);
-        let mcu_start = self.mcu.cycles();
+        let (m68k_start, m68k_end, m68k_frame) =
+            rate(self.maincpu.cycles(), m68k_clock * speed_pct / 100);
+        let (z80_start, z80_end, z80_frame) = rate(self.soundcpu.cycles(), 5_000_000);
+        // The i8751 runs at 8 MHz, a machine cycle every 12 clocks.
+        let (mcu_start, mcu_end) = crate::frame::bounds_rate(
+            self.mcu.cycles(),
+            8_000_000,
+            S16B_PIXEL_HZ * 12,
+            S16B_FRAME_CLOCKS,
+        );
+        let mcu_frame = mcu_end - (mcu_start + 1) as u64;
         // The frame starts at VBLANK (line 224, `crate::frame`): IRQ 4, then the blank's lines.
         let vblank_slices = (slices * (TOTAL_LINES - 224)) / TOTAL_LINES;
         if m68k_start >= 0 {
@@ -3122,6 +3223,7 @@ impl ArcadeDriver for SegaS16BDriver {
             } else if !self.board.has_mcu {
                 self.board.main_irq_level = 4;
             }
+            self.board.main_irq_at = m68k_start as u64;
         }
 
         for s in 0..slices {
@@ -3131,7 +3233,8 @@ impl ArcadeDriver for SegaS16BDriver {
                 if last { m68k_end } else { crate::frame::at(m68k_start, part(m68k_frame)) };
             let z80_target =
                 if last { z80_end } else { crate::frame::at(z80_start, part(z80_frame)) };
-            let mcu_target = mcu_start + part(mcu_frame);
+            let mcu_target =
+                if last { mcu_end } else { crate::frame::at(mcu_start, part(mcu_frame)) };
             let in_vblank = s < vblank_slices;
 
             if self.board.is_korean_ym2413 {
@@ -3236,6 +3339,12 @@ impl ArcadeDriver for SegaS16BDriver {
             }
         }
         let _ = self.mixer.finish_frame(false);
+        if self.board.is_korean_ym2413 {
+            self.out.clear();
+            self.out.extend_from_slice(self.mixer.samples());
+        } else {
+            self.out_stage.run(self.mixer.sample_rate(), self.mixer.samples(), &mut self.out);
+        }
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
@@ -3243,7 +3352,7 @@ impl ArcadeDriver for SegaS16BDriver {
     }
 
     fn audio_samples(&self) -> &[i16] {
-        self.mixer.samples()
+        &self.out
     }
 
     fn apply_config(&mut self, config: &DriverConfig) {
@@ -3349,6 +3458,8 @@ struct S18Board {
     mcu_rom: Vec<u8>,
     has_mcu: bool,
     main_irq_level: u8,
+    /// The cycle `main_irq_level` was raised at by the frame's VBLANK.
+    main_irq_at: u64,
     last_rom_word: u16,
     lghost_select: u8,
     lghost_adc_chan: u8,
@@ -3765,8 +3876,18 @@ impl M68kBus for S18M68kBus<'_> {
         self.0.bus_write_word_masked(addr, val, 0xFFFF);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        self.0.main_irq_level
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.ipl_sampled(at.saturating_sub(4), at)
+    }
+
+    /// A level raised at `main_irq_at` is latched from the next cycle on (`crate::m68k::Irqs`).
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        if sample > self.0.main_irq_at { self.0.main_irq_level } else { 0 }
+    }
+
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        // A level raised without a bus write (the MCU, the frame) is asked for again at once.
+        if self.0.main_irq_level != 0 { (self.0.main_irq_at + 5).max(at) } else { at }
     }
 
     fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
@@ -3956,6 +4077,7 @@ impl SegaS18Driver {
             mcu_rom,
             has_mcu,
             main_irq_level: 0,
+            main_irq_at: 0,
             last_rom_word: 0xFFFF,
             lghost_select: 0,
             lghost_adc_chan: 0,
@@ -3991,7 +4113,7 @@ impl SegaS18Driver {
     fn reset_maincpu(&mut self) {
         self.board.crypto.reset();
         let mut bus = S18M68kBus(&mut self.board);
-        self.maincpu.reset(&mut bus);
+        crate::m68k::reset(&mut self.maincpu, &mut bus);
         self.board.crypto.apply_reset_vectors(&mut self.maincpu, &self.board.main_rom);
     }
 
@@ -4013,7 +4135,7 @@ impl SegaS18Driver {
             }
         } else {
             let mut bus = S18M68kBus(&mut self.board);
-            self.maincpu.run(&mut bus, until);
+            crate::trace::run_m68k(&mut self.maincpu, &mut bus, until, |_| true);
         }
     }
 
@@ -4275,6 +4397,7 @@ impl ArcadeDriver for SegaS18Driver {
 
             if i == 0 && m68k_start >= 0 && !self.board.has_mcu {
                 self.board.main_irq_level = 4;
+                self.board.main_irq_at = m68k_start as u64;
             }
 
             if self.board.has_mcu {
