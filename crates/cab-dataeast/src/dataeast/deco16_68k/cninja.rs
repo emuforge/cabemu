@@ -530,6 +530,13 @@ struct CninjaBoard {
     priority: u16,
     mutantf_vbl_irq: bool,
     in_vblank: bool,
+    /// The interrupt level before its last change, and the cycle of the change: the 68000
+    /// latches a level from the sample after it (`crate::m68k::Irqs`). Not saved.
+    ipl_prev: u8,
+    ipl_at: u64,
+    /// The cycles this frame's VBLANK and the frame end at. Not saved.
+    vblank_until: u64,
+    frame_until: u64,
     input: FrameInput,
     chars: DecodedGfx,
     tiles1: DecodedGfx,
@@ -744,6 +751,10 @@ pub fn create_driver(
         priority: 0,
         mutantf_vbl_irq: false,
         in_vblank: false,
+        ipl_prev: 0,
+        ipl_at: 0,
+        vblank_until: 0,
+        frame_until: 0,
         input: FrameInput::default(),
         chars,
         tiles1,
@@ -760,6 +771,25 @@ pub fn create_driver(
 }
 
 impl CninjaBoard {
+    /// The interrupt level driven now.
+    fn ipl_now(&self) -> u8 {
+        if self.variant == CninjaVariant::Mutantf {
+            if self.mutantf_vbl_irq { 6 } else { 0 }
+        } else {
+            self.irq.active_ipl(3, 4, 5)
+        }
+    }
+
+    /// The level the 68000 latches at cycle `sample`.
+    fn ipl_seen(&self, sample: u64) -> u8 {
+        if sample > self.ipl_at { self.ipl_now() } else { self.ipl_prev }
+    }
+
+    /// VBLANK at the cycle `at` of a read: MAME's screen answers for the time of the read.
+    fn vblank_at(&mut self, at: u64) {
+        self.in_vblank = at < self.vblank_until || at >= self.frame_until;
+    }
+
     fn port_inputs(&self) -> u16 {
         let mut v = 0xFFFFu16;
         let p1 = self.input.pads[0];
@@ -2211,16 +2241,18 @@ impl CninjaBoard {
 }
 
 impl M68kBus for CninjaBoard {
-    fn read_byte(&mut self, addr: u32, _at: u64) -> u8 {
+    fn read_byte(&mut self, addr: u32, at: u64) -> u8 {
         let a = addr & 0x00FF_FFFF;
         if a < self.main_rom.len() as u32 {
             return read_rom_u8(&self.main_rom, a as usize);
         }
+        self.vblank_at(at);
         let w = self.read_word_hw(a);
         if (a & 1) == 0 { (w >> 8) as u8 } else { (w & 0xFF) as u8 }
     }
 
-    fn read_word(&mut self, addr: u32, _at: u64) -> u16 {
+    fn read_word(&mut self, addr: u32, at: u64) -> u16 {
+        self.vblank_at(at);
         self.read_word_hw(addr)
     }
 
@@ -2237,12 +2269,12 @@ impl M68kBus for CninjaBoard {
         self.write_word_hw(addr, val, 0xFFFF);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        if self.variant == CninjaVariant::Mutantf {
-            if self.mutantf_vbl_irq { 6 } else { 0 }
-        } else {
-            self.irq.active_ipl(3, 4, 5)
-        }
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.ipl_seen(at.saturating_sub(4))
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.ipl_seen(sample)
     }
 
     fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
@@ -2290,6 +2322,9 @@ impl ArcadeDriver for CninjaBoard {
             den,
         );
         let lines = i64::from(CNINJA_TOTAL_LINES);
+        // 34 lines of 274 are VBLANK (lines 248 to 7).
+        self.vblank_until = (start + span * 34 / lines).max(0) as u64;
+        self.frame_until = (start + span) as u64;
 
         let stereo_frames = stereo_frames_per_video_frame(DEFAULT_SAMPLE_RATE, refresh);
         self.mixer.begin_frame(stereo_frames);
@@ -2298,21 +2333,22 @@ impl ArcadeDriver for CninjaBoard {
         for l in 0..CNINJA_TOTAL_LINES {
             let line = (CNINJA_VIS_BOTTOM + 1 + l) % CNINJA_TOTAL_LINES;
             let timed = start >= 0 || l > 0;
-            self.in_vblank = !(CNINJA_VIS_TOP..=CNINJA_VIS_BOTTOM).contains(&line);
+
+            let prev = self.ipl_now();
             if self.variant == CninjaVariant::Mutantf {
                 if l == 0 && timed {
                     self.mutantf_vbl_irq = true;
-                    cpu.invalidate_irq_cache();
                 }
             } else if timed {
-                let prev = self.irq.active_ipl(3, 4, 5);
                 self.irq.step_scanline(line, CNINJA_VIS_TOP, CNINJA_VIS_BOTTOM);
-                if self.irq.active_ipl(3, 4, 5) != prev {
-                    cpu.invalidate_irq_cache();
-                }
+            }
+            if self.ipl_now() != prev {
+                self.ipl_prev = prev;
+                self.ipl_at = (start + span * i64::from(l) / lines).max(0) as u64;
+                cpu.invalidate_irq_cache();
             }
             let target = (start + span * (i64::from(l) + 1) / lines) as u64;
-            cpu.run(self, target);
+            crate::trace::run_m68k(&mut cpu, self, target, |_| true);
         }
         self.cpu = cpu;
 
@@ -2355,7 +2391,7 @@ impl ArcadeDriver for CninjaBoard {
         self.frame_count = 0;
 
         let mut cpu = core::mem::take(&mut self.cpu);
-        cpu.reset(self);
+        crate::m68k::reset(&mut cpu, self);
         self.cpu = cpu;
     }
 

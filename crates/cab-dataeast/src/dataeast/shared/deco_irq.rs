@@ -13,7 +13,8 @@ pub struct DecoIrq {
     pub vblank_irq: bool,
     /// Latched lightgun IRQ pending flag.
     pub lightgun_irq: bool,
-    /// Target line for raster IRQ (`false` = raster1 / IPL 3, `true` = raster2 / IPL 4).
+    /// Target line for raster IRQ: `true` (control bit 4 set) = raster1, `false` = raster2
+    /// (`deco_irq.h`: `RASTER1_IRQ = 1`, `RASTER2_IRQ = 0`; raster1 at power on).
     pub raster_irq_target: bool,
     /// Whether raster IRQs are masked (`true` = disabled).
     pub raster_irq_masked: bool,
@@ -41,7 +42,7 @@ impl DecoIrq {
             raster_irq: false,
             vblank_irq: false,
             lightgun_irq: false,
-            raster_irq_target: false,
+            raster_irq_target: true,
             raster_irq_masked: true,
             raster_irq_scanline: 0,
             raster1_line: false,
@@ -121,9 +122,9 @@ impl DecoIrq {
         if target >= vis_top && target <= vis_bottom && y == target && !self.raster_irq_masked {
             self.raster_irq = true;
             if self.raster_irq_target {
-                self.raster2_line = true;
-            } else {
                 self.raster1_line = true;
+            } else {
+                self.raster2_line = true;
             }
         }
         if y == vis_bottom + 1 {
