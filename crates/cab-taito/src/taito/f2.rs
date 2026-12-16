@@ -15,8 +15,8 @@ use forge_state::{StateIo, Stateful};
 use crate::taito::chips::{
     CChipGame, CChipHle, PaletteFormat, TaitoSoundChip, TaitoZ80Sound, Tc0100Scn, Tc0110Pcr,
     Tc0220Ioc, Tc0280Grd, Tc0360Pri, Tc0480Scp, blit_indexed_to_fb, decode_8x8_1bpp,
-    decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_lsb, decode_16x16_4bpp_packed_msb,
-    decode_16x16_6bpp_f2, sext, state_u16_slice,
+    decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_lsb, decode_16x16_6bpp_f2, sext,
+    state_u16_slice,
 };
 use crate::taito::f2_roms::{F2Machine, f2_machine_for};
 use crate::taito::ports::Ports;
@@ -101,6 +101,8 @@ struct F2Profile {
     pivot_ydisp: i32,
     scn0_xoff: i32,
     scn0_yoff: i32,
+    /// TC0100SCN flipped offsets: layers (x, y) and text (x, y) (`set_offsets_flip`, `_fliptx`).
+    scn0_flip: [i32; 4],
     scp_xoff: i32,
     scp_yoff: i32,
     scp_tx_xoff: i32,
@@ -138,6 +140,7 @@ impl F2Profile {
             pivot_ydisp: 0,
             scn0_xoff: 3,
             scn0_yoff: 0,
+            scn0_flip: [0; 4],
             scp_xoff: 0,
             scp_yoff: 0,
             scp_tx_xoff: 0,
@@ -166,6 +169,7 @@ impl F2Profile {
                 p.video_mode = F2VideoMode::Pri;
             }
             F2Machine::Thundfox => {
+                p.scn0_flip = [5, 0, 4, 1];
                 p.has_second_scn = true;
                 p.flip_hide_pixels = -3;
                 p.buf_mode = SpriteBufferMode::PartialDelayedThundfox;
@@ -254,6 +258,7 @@ impl F2Profile {
                 p.video_mode = F2VideoMode::Deadconx;
             }
             F2Machine::Koshien => {
+                p.scn0_flip = [2, 0, 0, 0];
                 p.pal_format = PaletteFormat::Rrrrggggbbbbrgbx;
                 p.hide_pixels = 1;
                 p.flip_hide_pixels = -1;
@@ -273,6 +278,7 @@ impl F2Profile {
                 p.video_mode = F2VideoMode::Pri;
             }
             F2Machine::Solfigtr => {
+                p.scn0_flip = [6, 0, 6, 0];
                 p.flip_hide_pixels = -3;
                 p.video_mode = F2VideoMode::Pri;
             }
@@ -2529,7 +2535,8 @@ impl TaitoF2Board {
         let (sprite_gfx, sprite_6bpp) = if let Some(hi) = rom_set.region("sprites_hi") {
             (decode_16x16_6bpp_f2(sprites_raw, hi), true)
         } else {
-            (decode_16x16_4bpp_packed_msb(sprites_raw), false)
+            // `gfx_16x16x4_packed_lsb` (`taito_f2.cpp` `gfx_taitof2`).
+            (decode_16x16_4bpp_packed_lsb(sprites_raw), false)
         };
         let sprite_tile_count = (sprite_gfx.len() / 256).max(1);
 
@@ -2542,12 +2549,15 @@ impl TaitoF2Board {
         let mut scn0 = Tc0100Scn::new(scn0_gfx);
         scn0.x_offset = profile.scn0_xoff;
         scn0.y_offset = profile.scn0_yoff;
+        [scn0.flip_xoffs, scn0.flip_yoffs, scn0.flip_text_xoffs, scn0.flip_text_yoffs] =
+            profile.scn0_flip;
 
         let scn1 = if profile.has_second_scn {
             let raw1 = rom_set.region("tc0100scn_2").unwrap_or(&[]);
             let mut s = Tc0100Scn::new(decode_8x8_4bpp_packed_msb(raw1));
             s.x_offset = profile.scn0_xoff;
             s.y_offset = profile.scn0_yoff;
+            [s.flip_xoffs, s.flip_yoffs, s.flip_text_xoffs, s.flip_text_yoffs] = profile.scn0_flip;
             Some(s)
         } else {
             None
@@ -2606,7 +2616,7 @@ impl TaitoF2Board {
             sprite_gfx,
             sprite_tile_count,
             sprite_6bpp,
-            main_ram: vec![0; 0x1_1000],
+            main_ram: vec![0; 0x1_0000],
             sram: vec![0; 0x1_0000],
             spriteram: vec![0; 0x8000],
             spriteram_delayed: vec![0; 0x8000],
@@ -2804,9 +2814,16 @@ impl ArcadeDriver for TaitoF2Board {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TF2B", 2, |io, v| {
+        io.section(*b"TF2B", 3, |io, v| {
             self.m68k.state(io);
-            io.bytes(&mut self.state.main_ram);
+            if v >= 3 {
+                io.bytes(&mut self.state.main_ram);
+            } else {
+                // Versions 1 and 2 kept 4 KiB more that nothing addressed.
+                let mut old = vec![0u8; 0x1_1000];
+                io.bytes(&mut old);
+                self.state.main_ram.copy_from_slice(&old[..0x1_0000]);
+            }
             io.bytes(&mut self.state.sram);
             state_u16_slice(io, &mut self.state.spriteram);
             state_u16_slice(io, &mut self.state.spriteram_delayed);

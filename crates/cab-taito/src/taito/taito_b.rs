@@ -26,10 +26,15 @@ use crate::cps1::eeprom::Eeprom93c46;
 use crate::taito::chips::{
     PaletteFormat, Tc0110Pcr, Tc0140Syt, Tc0180Vcu, Tc0220Ioc, pal4bit, pal5bit, state_u16_slice,
 };
+use crate::taito::ports::Ports;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Taito B-System hardware.
 pub const DRIVER_ID: &str = "taito_b";
+
+/// The input ports `taito_b_input_ports.tsv` lists, in its column order.
+const TB_PORT_TAGS: [&str; 5] = ["DSWA", "DSWB", "IN0", "IN1", "IN2"];
+const TB_PORTS: &str = include_str!("taito_b_input_ports.tsv");
 
 const SCREEN_WIDTH: usize = 320;
 const SCREEN_HEIGHT: usize = 224;
@@ -214,6 +219,8 @@ struct TaitoBState {
     z80_reset_requested: bool,
     syt_prev_nmi: bool,
     input: FrameInput,
+    /// The game's input ports as MAME defines them (`taito_b_input_ports.tsv`), when listed.
+    ports: Option<Ports>,
     dsw_a: u8,
     dsw_b: u8,
     track_x: [i16; 2],
@@ -273,6 +280,8 @@ impl TaitoBState {
             z80_reset_requested: false,
             syt_prev_nmi: false,
             input: FrameInput::default(),
+            ports: Ports::find(TB_PORTS, &TB_PORT_TAGS, rom_set.desc.shortname)
+                .or_else(|| Ports::find(TB_PORTS, &TB_PORT_TAGS, rom_set.desc.parent?)),
             dsw_a: 0xFF,
             dsw_b: 0xFF,
             track_x: [0; 2],
@@ -283,8 +292,11 @@ impl TaitoBState {
     }
 
     fn apply_config(&mut self, config: &DriverConfig) {
-        self.dsw_a = if config.dip_a != 0 { config.dip_a } else { 0xFF };
-        self.dsw_b = if config.dip_b != 0 { config.dip_b } else { 0xFF };
+        let idle = FrameInput::default();
+        let def =
+            |p: usize| self.ports.as_ref().filter(|t| t.has(p)).map_or(0xFF, |t| t.read(p, &idle));
+        self.dsw_a = if config.dip_a != 0 { config.dip_a } else { def(0) };
+        self.dsw_b = if config.dip_b != 0 { config.dip_b } else { def(1) };
         if config.free_play {
             self.dsw_a &= !0x30;
         }
@@ -321,6 +333,9 @@ impl TaitoBState {
     }
 
     fn player_joy_byte(&self, player: usize) -> u8 {
+        if let Some(p) = self.ports.as_ref().filter(|p| player < 2 && p.has(2 + player)) {
+            return p.read(2 + player, &self.input);
+        }
         let p = self.input.pads[player];
         let mut v = 0xFFu8;
         if p.has(ArcadePad::UP) {
@@ -351,6 +366,9 @@ impl TaitoBState {
     }
 
     fn system_in2_byte(&self) -> u8 {
+        if let Some(p) = self.ports.as_ref().filter(|p| p.has(4)) {
+            return p.read(4, &self.input);
+        }
         let p1 = self.input.pads[0];
         let p2 = self.input.pads[1];
         let mut v = 0xFFu8;

@@ -320,7 +320,9 @@ pub fn decode_tc0180vcu_16x16(rom: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Decodes 16x16 6bpp F2 sprites (`finalb`: 4bpp low bank + 2bpp high bank).
+/// Decodes 16x16 6bpp F2 sprites (`finalb`): the low 4 bits packed LSB first
+/// (`gfx_16x16x4_packed_lsb`), the high 2 from the first pixel in the low bits of each byte
+/// (`taito_f2.cpp` `layout_6bpp_hi`).
 #[must_use]
 pub fn decode_16x16_6bpp_f2(low_rom: &[u8], high_rom: &[u8]) -> Vec<u8> {
     let tiles = (low_rom.len() / 128).min(high_rom.len() / 64);
@@ -329,9 +331,9 @@ pub fn decode_16x16_6bpp_f2(low_rom: &[u8], high_rom: &[u8]) -> Vec<u8> {
         for y in 0..16 {
             for x in 0..16 {
                 let lo_b = low_rom[t * 128 + y * 8 + (x >> 1)];
-                let lo = if (x & 1) == 0 { (lo_b >> 4) & 0x0F } else { lo_b & 0x0F };
+                let lo = if (x & 1) == 0 { lo_b & 0x0F } else { (lo_b >> 4) & 0x0F };
                 let hi_b = high_rom[t * 64 + y * 4 + (x >> 2)];
-                let hi = (hi_b >> (6 - (x & 3) * 2)) & 0x03;
+                let hi = (hi_b >> ((x & 3) * 2)) & 0x03;
                 out[t * 256 + y * 16 + x] = lo | (hi << 4);
             }
         }
@@ -427,6 +429,10 @@ pub struct Tc0100Scn {
     pub flip_xoffs: i32,
     /// Extra flipped Y offset.
     pub flip_yoffs: i32,
+    /// Extra flipped X offset of the text layer.
+    pub flip_text_xoffs: i32,
+    /// Extra flipped Y offset of the text layer.
+    pub flip_text_yoffs: i32,
     /// Multi-screen X offset for subsidiary chips.
     pub multiscrn_xoffs: i32,
     /// Optional bank high-bit for BG tile codes (used by `mjnquest`).
@@ -448,6 +454,8 @@ impl Tc0100Scn {
             y_offset: 0,
             flip_xoffs: 0,
             flip_yoffs: 0,
+            flip_text_xoffs: 0,
+            flip_text_yoffs: 0,
             multiscrn_xoffs: 0,
             tile_bank_hi: 0,
         }
@@ -560,7 +568,7 @@ impl Tc0100Scn {
             for sy in 0..height {
                 let raw_y = vis_y + sy as i32;
                 let ty_px = if flip {
-                    (256 - 1 - raw_y + sy_reg + scrolldy) & h_mask
+                    (256 - 1 - raw_y + sy_reg + scrolldy + self.flip_text_yoffs) & h_mask
                 } else {
                     (raw_y + sy_reg - scrolldy) & h_mask
                 };
@@ -570,7 +578,8 @@ impl Tc0100Scn {
                 for sx in 0..width {
                     let raw_x = vis_x + sx as i32;
                     let tx_px = if flip {
-                        (width as i32 - 1 - raw_x + sx_reg + scrolldx) & w_mask
+                        (width as i32 - 1 - raw_x + sx_reg + xd + 16 + 7 + self.flip_text_xoffs)
+                            & w_mask
                     } else {
                         (raw_x + sx_reg - scrolldx) & w_mask
                     };
@@ -622,7 +631,7 @@ impl Tc0100Scn {
             let row_dx = (self.ram[rowscroll_base + row_idx] as i16) as i32;
             let eff_sx = base_sx - row_dx;
             let base_ty = if flip {
-                (256 - 1 - raw_y + base_sy + scrolldy) & h_mask
+                (256 - 1 - raw_y + base_sy + scrolldy + self.flip_yoffs) & h_mask
             } else {
                 (raw_y + base_sy - scrolldy) & h_mask
             };
@@ -631,7 +640,7 @@ impl Tc0100Scn {
             for sx in 0..width {
                 let raw_x = vis_x + sx as i32;
                 let tx_px = if flip {
-                    (width as i32 - 1 - raw_x + eff_sx + scrolldx) & w_mask
+                    (width as i32 - 1 - raw_x + eff_sx + xd + 16 + self.flip_xoffs) & w_mask
                 } else {
                     (raw_x + eff_sx - scrolldx) & w_mask
                 };
