@@ -12,6 +12,16 @@ local root = "@ROOT@"
 local start_pc = @STARTPC@
 local start_max = @STARTMAX@
 
+-- A file not written in full (a full disk) prints MAME_WRITE_FAILED: the run is not cached.
+local write_failed = false
+local function failed()
+  if not write_failed then print("MAME_WRITE_FAILED") end
+  write_failed = true
+end
+local function put(f, s)
+  if not f:write(s) then failed() end
+end
+
 local tracked = {
   "COIN1", "START1",
   "P1_JOYSTICK_UP", "P1_JOYSTICK_DOWN", "P1_JOYSTICK_LEFT", "P1_JOYSTICK_RIGHT",
@@ -137,9 +147,9 @@ local function dump_ram()
   end
   for _, r in ipairs(ram_ranges) do
     if r[3] then
-      ram_out:write(read_share(r[3], r[2] - r[1] + 1))
+      put(ram_out, read_share(r[3], r[2] - r[1] + 1))
     else
-      ram_out:write(ram_space:read_range(r[1], r[2], 8))
+      put(ram_out, ram_space:read_range(r[1], r[2], 8))
     end
   end
 end
@@ -156,7 +166,7 @@ local function dump_sp()
   end
   local vals = {}
   for _, e in ipairs(sp_entries) do table.insert(vals, string.format("%x", e.value)) end
-  sp_out:write(table.concat(vals, " ") .. "\n")
+  put(sp_out, table.concat(vals, " ") .. "\n")
 end
 
 -- The screen's raw pixels (native orientation, 32-bit) after a frame/width/height header. At
@@ -166,8 +176,8 @@ for _, s in pairs(manager.machine.screens) do screen = s break end
 local function dump_frame(f)
   if not frames_out then frames_out = io.open(root .. "/frames.bin", "wb") end
   local px, w, h = screen:pixels()
-  frames_out:write(string.pack("<I4I2I2", f - 1, w, h))
-  frames_out:write(px)
+  put(frames_out, string.pack("<I4I2I2", f - 1, w, h))
+  put(frames_out, px)
 end
 
 local initialized = false
@@ -215,9 +225,9 @@ emu.register_frame_done(function()
   frame = frame + 1
   if frame >= total_frames then
     apply_inputs(-1)
-    if ram_out then ram_out:close() end
-    if sp_out then sp_out:close() end
-    if frames_out then frames_out:close() end
+    for _, f in pairs({ ram_out, sp_out, frames_out }) do
+      if not f:close() then failed() end
+    end
     manager.machine:exit()
     return
   end

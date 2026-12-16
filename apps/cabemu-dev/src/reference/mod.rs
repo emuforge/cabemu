@@ -2,6 +2,7 @@
 //! RAM frame by frame, its pictures and its sound, in one pass.
 
 mod cab;
+mod cache;
 mod mame;
 mod pictures;
 mod schedule;
@@ -32,6 +33,7 @@ struct Opts {
     attract: i64,
     play: i64,
     games: Vec<String>,
+    cache: cache::Cache,
 }
 
 const USAGE: &str = "usage:
@@ -59,7 +61,13 @@ const USAGE: &str = "usage:
       both emulators from power on with nothing pressed, the main CPU traced instruction by
       instruction in frames FROM..=TO (a board that runs it through cab_drivers::trace):
       the first instruction where the address, the registers or the cycles taken differ,
-      with those before it; both traces are kept in DIR";
+      with those before it; both traces are kept in DIR
+  cabemu-dev reference cache [--mame-cache DIR] [--prune DAYS]
+      the MAME cache's size; with --prune, its entries not used in DAYS days removed
+  sweep, watch, shot and trace keep MAME's runs in a cache (--mame-cache DIR, else
+  CABEMU_MAME_CACHE, else ~/emuforge/work/cabemu/mame-cache; --mame-cache off for none),
+  keyed by the MAME image, the ROM files MAME may load for the game, and its arguments and
+  scripts; --refresh-mame-cache runs MAME again and replaces what is kept";
 
 /// Runs `cabemu-dev reference ...`.
 pub fn cmd(args: &[String]) -> Result<(), String> {
@@ -123,6 +131,13 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
             let n = |i: usize| range.get(i).and_then(|v| v.parse::<i64>().ok()).ok_or(USAGE);
             trace(&o, g, n(0)?, n(1)?)
         }
+        Some("cache") => {
+            let get = |flag: &str| args.iter().skip_while(|a| *a != flag).nth(1).cloned();
+            let prune = get("--prune")
+                .map(|d| d.parse::<u64>().map_err(|_| "invalid --prune"))
+                .transpose()?;
+            cache::info(get("--mame-cache"), prune)
+        }
         Some("report") => {
             let out = args.iter().skip_while(|a| *a != "--out").nth(1).ok_or(USAGE)?;
             report(Path::new(out))
@@ -140,6 +155,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let mut attract = 1800;
     let mut play = 1800;
     let mut games = Vec::new();
+    let (mut cache_dir, mut refresh) = (None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
@@ -152,6 +168,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--jobs" => jobs = val()?.parse().map_err(|_| "invalid --jobs")?,
             "--attract" => attract = val()?.parse().map_err(|_| "invalid --attract")?,
             "--play" => play = val()?.parse().map_err(|_| "invalid --play")?,
+            "--mame-cache" => cache_dir = Some(val()?),
+            "--refresh-mame-cache" => refresh = true,
             "--games-file" => {
                 let text = fs::read_to_string(val()?).map_err(|e| e.to_string())?;
                 games.extend(
@@ -172,11 +190,24 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let mame = mame
         .or_else(|| std::env::var("CABEMU_MAME_DOCKER").ok().map(Mame::Docker))
         .unwrap_or(Mame::Local(PathBuf::from("/usr/games/mame")));
-    Ok(Opts { roms: roms.ok_or(USAGE)?, out, work, mame, jobs: jobs.max(1), attract, play, games })
+    let cache = cache::Cache::new(cache_dir, refresh);
+    Ok(Opts {
+        roms: roms.ok_or(USAGE)?,
+        out,
+        work,
+        mame,
+        jobs: jobs.max(1),
+        attract,
+        play,
+        games,
+        cache,
+    })
 }
 
 /// Longest a game may take before it is stopped and reported as `TIMEOUT`.
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+/// Longest MAME's part may take; LIMIT counts from its end (`mame.done` in the game's folder).
+const MAME_LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
 
 /// Runs one game in a child process (`reference game`), stopping it after LIMIT.
 fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
@@ -187,6 +218,7 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
             "--games-file" | "--jobs" => {
                 it.next();
             }
+            "--refresh-mame-cache" => args.push(a.clone()),
             x if !x.starts_with("--") => {}
             _ => {
                 args.push(a.clone());
@@ -199,7 +231,10 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
     args.push(g.to_string());
     let report = o.out.join(g).join("report.json");
     let _ = fs::remove_file(&report);
+    let done = o.out.join(g).join("mame.done");
+    let _ = fs::remove_file(&done);
     let started = std::time::Instant::now();
+    let mut cab_started = None;
     let child =
         std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(&args).spawn());
     let mut child = match child {
@@ -209,7 +244,10 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() > LIMIT => {
+            Ok(None)
+                if cab_started.is_some_and(|t: std::time::Instant| t.elapsed() > LIMIT)
+                    || started.elapsed() > MAME_LIMIT + LIMIT =>
+            {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_dir_all(o.work.join(g));
@@ -220,10 +258,16 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
                 let _ = fs::write(&report, serde_json::to_string_pretty(&r).unwrap_or_default());
                 return r;
             }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Ok(None) => {
+                if cab_started.is_none() && done.exists() {
+                    cab_started = Some(std::time::Instant::now());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
             Err(e) => return json!({"game": g, "error": e.to_string()}),
         }
     }
+    let _ = fs::remove_file(&done);
     fs::read_to_string(&report)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -280,13 +324,14 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
     let mut results = Vec::new();
     for (n, r) in rx.iter().enumerate() {
         println!(
-            "[{}/{}] {:<10} {:<16} ram {:<16} pictures {:<10} sound {}",
+            "[{}/{}] {:<10} {:<16} ram {:<16} pictures {:<10} mame {:<5} sound {}",
             n + 1,
             games.len(),
             r["game"].as_str().unwrap_or(""),
             r["driver"].as_str().unwrap_or(""),
             r["sync"]["verdict"].as_str().unwrap_or("-"),
             r["pictures"]["verdict"].as_str().unwrap_or("-"),
+            r["mame_cache"].as_str().unwrap_or("-"),
             r["sound"]["symptoms"].as_array().map_or("-".into(), |s| if s.is_empty() {
                 "ok".into()
             } else {
@@ -298,6 +343,14 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
     for w in workers {
         let _ = w.join();
     }
+    let count = |what: &str| results.iter().filter(|r| r["mame_cache"] == what).count();
+    println!(
+        "MAME cache: {} hits, {} misses, {} refreshed, {} not cached",
+        count("hit"),
+        count("miss"),
+        count("refresh"),
+        results.len() - count("hit") - count("miss") - count("refresh")
+    );
     results.sort_by(|a, b| {
         (a["driver"].as_str(), a["game"].as_str()).cmp(&(b["driver"].as_str(), b["game"].as_str()))
     });
@@ -320,9 +373,32 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
     let zip = o.roms.join(format!("{g}.zip"));
     let work = o.work.join(g);
     let _ = fs::remove_dir_all(&work);
-    let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &[], &[], start_of(&zip));
-    let _ = fs::remove_dir_all(&work);
-    let m = m?;
+    let start = start_of(&zip);
+    // A sweep's run of the game, when the cache has it, is the same as this one to the first input.
+    let total = o.attract + o.play;
+    let swept = o.mame.cached(
+        g,
+        &o.roms,
+        &work,
+        WARM,
+        total,
+        &schedule::build(total, o.attract),
+        &checkpoints(total),
+        start,
+        &o.cache,
+    );
+    let m = match swept {
+        Some(Ok(mut m)) => {
+            m.ram.truncate(m.per * o.attract as usize);
+            m.sp.truncate(o.attract as usize);
+            m
+        }
+        _ => {
+            let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &[], &[], start, &o.cache);
+            let _ = fs::remove_dir_all(&work);
+            m?
+        }
+    };
     let q = cab::run(&zip, o.attract + offset.max(0), &[], &BTreeSet::new())?;
     let stack = m.stack();
     let mrows = Rows { data: m.ram, width: m.per };
@@ -402,7 +478,7 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
     let _ = fs::remove_dir_all(&work);
     // MAME's picture at a frame's end is the frame before's.
     let after: Vec<i64> = frames.iter().map(|f| f + 1).collect();
-    let m = o.mame.run(g, &o.roms, &work, WARM, total, &[], &after, start_of(&zip));
+    let m = o.mame.run(g, &o.roms, &work, WARM, total, &[], &after, start_of(&zip), &o.cache);
     let _ = fs::remove_dir_all(&work);
     let m = m?;
     let q = cab::run(&zip, total, &[], &frames.iter().copied().collect())?;
@@ -432,6 +508,11 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
     Ok(())
 }
 
+/// The frames whose picture MAME keeps in a run of `total` frames.
+fn checkpoints(total: i64) -> Vec<i64> {
+    (EVERY - 1..total).step_by(EVERY as usize).collect()
+}
+
 fn game(o: &Opts, g: &str) -> Value {
     let out = o.out.join(g);
     let work = o.work.join(g);
@@ -442,6 +523,7 @@ fn game(o: &Opts, g: &str) -> Value {
     if let Err(e) = game_into(o, g, &out, &work, &mut r) {
         r["error"] = json!(e);
     }
+    r["mame_cache"] = json!(o.cache.outcome());
     let _ = fs::remove_dir_all(&work);
     r
 }
@@ -450,8 +532,11 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
     let zip = o.roms.join(format!("{g}.zip"));
     let total = o.attract + o.play;
     let spans = schedule::build(total, o.attract);
-    let cps: Vec<i64> = (EVERY - 1..total).step_by(EVERY as usize).collect();
-    let m = match o.mame.run(g, &o.roms, work, WARM, total, &spans, &cps, start_of(&zip)) {
+    let cps = checkpoints(total);
+    let m = o.mame.run(g, &o.roms, work, WARM, total, &spans, &cps, start_of(&zip), &o.cache);
+    // The time limit for cabemu starts here.
+    let _ = fs::write(out.join("mame.done"), "");
+    let m = match m {
         Ok(m) => m,
         Err(e) => {
             r["sync"] = json!({"verdict": "MAME_FAILED", "error": e});
@@ -812,7 +897,7 @@ fn step(line: &str) -> Option<Step> {
 fn trace(o: &Opts, g: &str, from: i64, to: i64) -> Result<(), String> {
     let work = o.work.join(format!("{g}-trace"));
     let _ = fs::remove_dir_all(&work);
-    let mame = o.mame.trace(g, &o.roms, &work, from, to);
+    let mame = o.mame.trace(g, &o.roms, &work, from, to, &o.cache);
     let _ = fs::remove_dir_all(&work);
     let mame = mame?;
     fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;

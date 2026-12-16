@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::cache::{Cache, Call, Files, Job};
 use super::schedule::{self, Span};
 use super::sound::Wav;
 
@@ -143,7 +144,7 @@ impl Mame {
         Ok(text.split_whitespace().next().unwrap_or("").to_string())
     }
 
-    fn command(&self, mounts: Option<(&Path, &Path)>, args: &[&str]) -> Command {
+    pub(super) fn command(&self, mounts: Option<(&Path, &Path)>, args: &[&str]) -> Command {
         match self {
             Mame::Docker(image) => {
                 let mut c = Command::new("docker");
@@ -166,7 +167,7 @@ impl Mame {
     #[allow(clippy::too_many_arguments)]
     /// Runs `game` once untouched for `warm` frames (so it starts with the NVRAM a first boot
     /// writes), then for `total` frames with `spans`, recording RAM every frame and the
-    /// screen at `checkpoints`, into `work`.
+    /// screen at `checkpoints`, into `work`; from `cache` when it has the same run.
     pub fn run(
         &self,
         game: &str,
@@ -177,80 +178,67 @@ impl Mame {
         spans: &[Span],
         checkpoints: &[i64],
         start: Option<Start>,
+        cache: &Cache,
     ) -> Result<Run, String> {
-        fs::create_dir_all(work.join("nvram")).map_err(|e| e.to_string())?;
-        fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
-        if warm > 0 {
-            self.once(game, roms, work, warm, &[], &[], false, None)?;
-        }
-        let stdout = self.once(game, roms, work, total, spans, checkpoints, true, start)?;
-        let listed: Vec<(u32, u32, String)> = fs::read_to_string(work.join("ram.txt"))
-            .map_err(|_| format!("MAME did not run {game}"))?
-            .lines()
-            .filter_map(|l| {
-                let mut it = l.split_whitespace();
-                Some((
-                    u32::from_str_radix(it.next()?, 16).ok()?,
-                    u32::from_str_radix(it.next()?, 16).ok()?,
-                    it.next().unwrap_or("-").to_string(),
-                ))
-            })
-            .collect();
-        let ranges: Vec<(u32, u32)> = listed.iter().map(|(s, e, _)| (*s, *e)).collect();
-        let shares: Vec<String> = listed.into_iter().map(|(.., sh)| sh).collect();
-        let per = ranges.iter().map(|(s, e)| (e - s + 1) as usize).sum();
-        let ram = fs::read(work.join("ram.bin")).unwrap_or_default();
-        if per > 0 && ram.len() < per * total as usize {
-            let why = stdout.lines().find(|l| l.contains("error")).unwrap_or("").trim().to_string();
-            return Err(format!("MAME recorded {} of {total} frames {why}", ram.len() / per));
-        }
-        let frames = read_frames(&work.join("frames.bin"));
-        let mut wav = fs::read(work.join("mame.wav")).ok().and_then(|b| Wav::parse(&b));
-        // The sound before the compared run starts is left out.
-        if let (Some(w), Some(secs)) = (
-            wav.as_mut(),
-            fs::read_to_string(work.join("start.txt"))
-                .ok()
-                .and_then(|t| t.trim().parse::<f64>().ok()),
-        ) {
-            let n = ((secs * f64::from(w.rate)) as usize).min(w.left.len());
-            w.left.drain(..n);
-            w.right.drain(..n.min(w.right.len()));
-        }
-        let matched = stdout
-            .lines()
-            .find_map(|l| l.strip_prefix("MAME_MATCHED="))
-            .map(|s| s.split(',').filter(|x| !x.is_empty()).map(String::from).collect())
-            .unwrap_or_default();
-        let ports = fs::read_to_string(work.join("ports.txt"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| {
-                let (tag, v) = l.rsplit_once(' ')?;
-                Some((tag.to_string(), u32::from_str_radix(v, 16).ok()?))
-            })
-            .collect();
-        let fields = fs::read_to_string(work.join("fields.txt"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| {
-                let mut f = l.split(' ');
-                let tag = f.next()?.to_string();
-                let mask = u32::from_str_radix(f.next()?, 16).ok()?;
-                let def = u32::from_str_radix(f.next()?, 16).ok()?;
-                Some((tag, mask, def, f.next()?.to_string()))
-            })
-            .collect();
-        let sp = fs::read_to_string(work.join("sp.txt"))
-            .unwrap_or_default()
-            .lines()
-            .map(|l| l.split(' ').filter_map(|v| u32::from_str_radix(v, 16).ok()).collect())
-            .collect();
-        Ok(Run { ranges, shares, per, ram, frames, wav, matched, ports, fields, sp })
+        let calls = self.calls(game, roms, work, warm, total, spans, checkpoints, start);
+        let job = Job { mame: self, game, roms, work, kind: "run", calls: &calls };
+        let files = cache.get_or_run(&job, || {
+            fs::create_dir_all(work.join("nvram")).map_err(|e| e.to_string())?;
+            fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
+            self.execute(roms, work, &calls, "driver.lua")
+        })?;
+        read_run(total, files)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn once(
+    /// The run `run` would give, if `cache` has it; MAME is not started.
+    pub fn cached(
+        &self,
+        game: &str,
+        roms: &Path,
+        work: &Path,
+        warm: i64,
+        total: i64,
+        spans: &[Span],
+        checkpoints: &[i64],
+        start: Option<Start>,
+        cache: &Cache,
+    ) -> Option<Result<Run, String>> {
+        let calls = self.calls(game, roms, work, warm, total, spans, checkpoints, start);
+        let job = Job { mame: self, game, roms, work, kind: "run", calls: &calls };
+        cache.peek(&job).map(|f| read_run(total, f))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn calls(
+        &self,
+        game: &str,
+        roms: &Path,
+        work: &Path,
+        warm: i64,
+        total: i64,
+        spans: &[Span],
+        checkpoints: &[i64],
+        start: Option<Start>,
+    ) -> Vec<Call> {
+        let mut calls = Vec::new();
+        if warm > 0 {
+            calls.push(self.call(game, roms, work, warm, &[], &[], false, None));
+        }
+        calls.push(self.call(game, roms, work, total, spans, checkpoints, true, start));
+        calls
+    }
+
+    /// Where MAME sees the work and ROM folders.
+    fn roots(&self, roms: &Path, work: &Path) -> (String, String) {
+        match self {
+            Mame::Docker(_) => ("/work".to_string(), "/roms".to_string()),
+            Mame::Local(_) => (work.display().to_string(), roms.display().to_string()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call(
         &self,
         game: &str,
         roms: &Path,
@@ -260,25 +248,12 @@ impl Mame {
         checkpoints: &[i64],
         record: bool,
         start: Option<Start>,
-    ) -> Result<String, String> {
-        let root = match self {
-            Mame::Docker(_) => "/work".to_string(),
-            Mame::Local(_) => work.display().to_string(),
-        };
-        let rom_path = match self {
-            Mame::Docker(_) => "/roms".to_string(),
-            Mame::Local(_) => roms.display().to_string(),
-        };
-        fs::write(work.join("driver.lua"), lua(total, spans, checkpoints, record, &root, start))
-            .map_err(|e| e.to_string())?;
+    ) -> Call {
+        let (root, rom_path) = self.roots(roms, work);
         // A cap only: the script ends the run at `total` frames. Room for boards down to 20 Hz
         // (Midway MCR draws 30 frames a second).
         let seconds = ((total + start.map_or(0, |s| s.max_frames)) / 20 + 15).max(30).to_string();
-        let script = format!("{root}/driver.lua");
-        let nvram = format!("{root}/nvram");
-        let cfg = format!("{root}/cfg");
-        let wav = format!("{root}/mame.wav");
-        let mut args = vec![
+        let mut args: Vec<String> = [
             game,
             "-rompath",
             &rom_path,
@@ -292,39 +267,144 @@ impl Mame {
             "-nothrottle",
             "-skip_gameinfo",
             "-nvram_directory",
-            &nvram,
+            &format!("{root}/nvram"),
             "-cfg_directory",
-            &cfg,
+            &format!("{root}/cfg"),
             "-autoboot_delay",
             "0",
             "-autoboot_script",
-            &script,
+            &format!("{root}/driver.lua"),
             "-seconds_to_run",
             &seconds,
-        ];
+        ]
+        .map(String::from)
+        .to_vec();
         if record {
-            args.extend(["-wavwrite", &wav]);
+            args.extend(["-wavwrite".to_string(), format!("{root}/mame.wav")]);
         }
-        let out = self
-            .command(Some((roms, work)), &args)
-            .output()
-            .map_err(|e| format!("cannot start MAME: {e}"))?;
-        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-        if record && !work.join("ram.txt").exists() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let tail: String =
-                err.lines().filter(|l| !l.contains("Fontconfig")).collect::<Vec<_>>().join(" ");
-            return Err(tail
-                .chars()
-                .rev()
-                .take(300)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect());
-        }
-        Ok(stdout)
+        Call { args, script: lua(total, spans, checkpoints, record, &root, start) }
     }
+
+    /// Runs `calls` one after another, each with its script as `work/script`; returns what
+    /// they left, and whether it is MAME's own outcome: every start ended with one of MAME's
+    /// exit codes (not stopped, not a crash, not Docker's) and the script wrote all it meant to.
+    fn execute(
+        &self,
+        roms: &Path,
+        work: &Path,
+        calls: &[Call],
+        script: &str,
+    ) -> Result<(Files, bool), String> {
+        let mut keep = true;
+        let mut files = Files::new();
+        for c in calls {
+            fs::write(work.join(script), &c.script).map_err(|e| e.to_string())?;
+            let args: Vec<&str> = c.args.iter().map(String::as_str).collect();
+            let out = self
+                .command(Some((roms, work)), &args)
+                .output()
+                .map_err(|e| format!("cannot start MAME: {e}"))?;
+            keep &= out.status.code().is_some_and(|c| (0..=9).contains(&c));
+            files.insert("stdout".into(), out.stdout);
+            files.insert("stderr".into(), out.stderr);
+            files.insert("exit".into(), format!("{:?}", out.status.code()).into_bytes());
+        }
+        keep &= !String::from_utf8_lossy(&files["stdout"]).contains("MAME_WRITE_FAILED");
+        let mut found = Vec::new();
+        collect(work, work, &mut found);
+        for (name, path) in found {
+            if name == script {
+                continue;
+            }
+            files.insert(name, fs::read(&path).map_err(|e| e.to_string())?);
+        }
+        Ok((files, keep))
+    }
+}
+
+/// Every file under `dir`, by its path from `root` with `/` between parts.
+fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect(root, &p, out);
+        } else if let Ok(rel) = p.strip_prefix(root) {
+            let name = rel.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/");
+            out.push((name, p));
+        }
+    }
+}
+
+/// What a run recorded, from its files.
+fn read_run(total: i64, mut files: Files) -> Result<Run, String> {
+    let text =
+        |files: &Files, name: &str| files.get(name).map(|b| String::from_utf8_lossy(b).to_string());
+    let stdout = text(&files, "stdout").unwrap_or_default();
+    let Some(ram_txt) = text(&files, "ram.txt") else {
+        let err = text(&files, "stderr").unwrap_or_default();
+        let tail: String =
+            err.lines().filter(|l| !l.contains("Fontconfig")).collect::<Vec<_>>().join(" ");
+        return Err(tail.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect());
+    };
+    let listed: Vec<(u32, u32, String)> = ram_txt
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            Some((
+                u32::from_str_radix(it.next()?, 16).ok()?,
+                u32::from_str_radix(it.next()?, 16).ok()?,
+                it.next().unwrap_or("-").to_string(),
+            ))
+        })
+        .collect();
+    let ranges: Vec<(u32, u32)> = listed.iter().map(|(s, e, _)| (*s, *e)).collect();
+    let shares: Vec<String> = listed.into_iter().map(|(.., sh)| sh).collect();
+    let per = ranges.iter().map(|(s, e)| (e - s + 1) as usize).sum();
+    let ram = files.remove("ram.bin").unwrap_or_default();
+    if per > 0 && ram.len() < per * total as usize {
+        let why = stdout.lines().find(|l| l.contains("error")).unwrap_or("").trim().to_string();
+        return Err(format!("MAME recorded {} of {total} frames {why}", ram.len() / per));
+    }
+    let frames = read_frames(files.get("frames.bin").map_or(&[][..], Vec::as_slice));
+    let mut wav = files.get("mame.wav").and_then(|b| Wav::parse(b));
+    // The sound before the compared run starts is left out.
+    if let (Some(w), Some(secs)) =
+        (wav.as_mut(), text(&files, "start.txt").and_then(|t| t.trim().parse::<f64>().ok()))
+    {
+        let n = ((secs * f64::from(w.rate)) as usize).min(w.left.len());
+        w.left.drain(..n);
+        w.right.drain(..n.min(w.right.len()));
+    }
+    let matched = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("MAME_MATCHED="))
+        .map(|s| s.split(',').filter(|x| !x.is_empty()).map(String::from).collect())
+        .unwrap_or_default();
+    let ports = text(&files, "ports.txt")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (tag, v) = l.rsplit_once(' ')?;
+            Some((tag.to_string(), u32::from_str_radix(v, 16).ok()?))
+        })
+        .collect();
+    let fields = text(&files, "fields.txt")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(' ');
+            let tag = f.next()?.to_string();
+            let mask = u32::from_str_radix(f.next()?, 16).ok()?;
+            let def = u32::from_str_radix(f.next()?, 16).ok()?;
+            Some((tag, mask, def, f.next()?.to_string()))
+        })
+        .collect();
+    let sp = text(&files, "sp.txt")
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.split(' ').filter_map(|v| u32::from_str_radix(v, 16).ok()).collect())
+        .collect();
+    Ok(Run { ranges, shares, per, ram, frames, wav, matched, ports, fields, sp })
 }
 
 /// The uid:gid of this process, so files MAME writes in Docker belong to the caller.
@@ -370,9 +450,8 @@ fn lua(
 
 /// The raw frames file: a little-endian u32 frame, u16 width and u16 height, then width *
 /// height 32-bit pixels (B, G, R, A in memory).
-fn read_frames(path: &Path) -> BTreeMap<i64, Frame> {
+fn read_frames(data: &[u8]) -> BTreeMap<i64, Frame> {
     let mut out = BTreeMap::new();
-    let Ok(data) = fs::read(path) else { return out };
     let mut pos = 0;
     while pos + 8 <= data.len() {
         let frame = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap_or([0; 4]));
@@ -395,7 +474,7 @@ fn read_frames(path: &Path) -> BTreeMap<i64, Frame> {
 
 impl Mame {
     /// Runs `game` from power on with MAME's debugger tracing its main CPU for frames
-    /// `from..=to` (`trace.lua`); returns the trace.
+    /// `from..=to` (`trace.lua`); returns the trace; from `cache` when it has the same run.
     pub fn trace(
         &self,
         game: &str,
@@ -403,22 +482,13 @@ impl Mame {
         work: &Path,
         from: i64,
         to: i64,
+        cache: &Cache,
     ) -> Result<String, String> {
-        fs::create_dir_all(work).map_err(|e| e.to_string())?;
-        let root = match self {
-            Mame::Docker(_) => "/work".to_string(),
-            Mame::Local(_) => work.display().to_string(),
-        };
-        let rom_path = match self {
-            Mame::Docker(_) => "/roms".to_string(),
-            Mame::Local(_) => roms.display().to_string(),
-        };
-        let lua = include_str!("trace.lua")
+        let (root, rom_path) = self.roots(roms, work);
+        let script = include_str!("trace.lua")
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
             .replace("@ROOT@", &root);
-        fs::write(work.join("trace.lua"), lua).map_err(|e| e.to_string())?;
-        let script = format!("{root}/trace.lua");
         let seconds = (to / 20 + 30).to_string();
         let args = [
             game,
@@ -443,16 +513,23 @@ impl Mame {
             "-autoboot_delay",
             "0",
             "-autoboot_script",
-            &script,
+            &format!("{root}/trace.lua"),
             "-seconds_to_run",
             &seconds,
-        ];
-        let out = self
-            .command(Some((roms, work)), &args)
-            .output()
-            .map_err(|e| format!("cannot start MAME: {e}"))?;
-        fs::read_to_string(work.join("mame.tr")).map_err(|_| {
-            format!("MAME wrote no trace: {}", String::from_utf8_lossy(&out.stderr).trim())
+        ]
+        .map(String::from)
+        .to_vec();
+        let calls = [Call { args, script }];
+        let job = Job { mame: self, game, roms, work, kind: "trace", calls: &calls };
+        let files = cache.get_or_run(&job, || {
+            fs::create_dir_all(work).map_err(|e| e.to_string())?;
+            self.execute(roms, work, &calls, "trace.lua")
+        })?;
+        files.get("mame.tr").map(|b| String::from_utf8_lossy(b).to_string()).ok_or_else(|| {
+            format!(
+                "MAME wrote no trace: {}",
+                String::from_utf8_lossy(files.get("stderr").map_or(&[][..], Vec::as_slice)).trim()
+            )
         })
     }
 }
