@@ -73,6 +73,21 @@ enum Kaneko16Variant {
 }
 
 impl Kaneko16Variant {
+    /// The main CPU's clock, lines a frame, the line VBLANK starts at (after the visible area)
+    /// and the frame rate as `num / den` Hz (MAME `kaneko16.cpp` machine configs).
+    const fn frame_timing(self) -> (u64, u32, u32, u64, u64) {
+        match self {
+            Self::Berlwall | Self::Mgcrystl => (12_000_000, 256, 240, 60, 1),
+            Self::Bakubrkr => (12_000_000, 256, 240, 59, 1),
+            Self::Blazeon => (12_000_000, 240, 232, 60, 1),
+            Self::Wingforc => (16_000_000, 240, 224, 591_854, 10_000),
+            Self::Gtmr | Self::Gtmre | Self::Gtmr2 | Self::Bloodwar | Self::Bonkadv => {
+                (16_000_000, 240, 0, 60, 1)
+            }
+            Self::Shogwarr | Self::Brapboys => (12_000_000, 240, 0, 591_854, 10_000),
+        }
+    }
+
     fn from_machine(m: &str) -> Self {
         match m {
             "berlwall" => Self::Berlwall,
@@ -1150,7 +1165,6 @@ pub struct Kaneko16Board {
     vis_y: usize,
     width: usize,
     height: usize,
-    cpu_hz: f64,
     z80_hz: f64,
     total_lines: usize,
     fb: Framebuffer,
@@ -1215,22 +1229,16 @@ impl Kaneko16Board {
         let oki2_raw = roms.region("oki2").unwrap_or(&[]).to_vec();
         let sound_rom = roms.region("audiocpu").unwrap_or(&[]).to_vec();
 
-        let (vis_x, vis_y, width, height, total_lines, cpu_hz, pal_count) = match variant {
-            Kaneko16Variant::Berlwall | Kaneko16Variant::Mgcrystl => {
-                (0, 16, 256, 224, 256, 12_000_000.0, 2048)
-            }
-            Kaneko16Variant::Bakubrkr => (0, 0, 320, 224, 240, 12_000_000.0, 2048),
-            Kaneko16Variant::Blazeon | Kaneko16Variant::Wingforc => {
-                (0, 0, 320, 224, 240, 16_000_000.0, 2048)
-            }
+        let (vis_x, vis_y, width, height, total_lines, pal_count) = match variant {
+            Kaneko16Variant::Berlwall | Kaneko16Variant::Mgcrystl => (0, 16, 256, 224, 256, 2048),
+            Kaneko16Variant::Bakubrkr => (0, 0, 320, 224, 240, 2048),
+            Kaneko16Variant::Blazeon | Kaneko16Variant::Wingforc => (0, 0, 320, 224, 240, 2048),
             Kaneko16Variant::Gtmr
             | Kaneko16Variant::Gtmre
             | Kaneko16Variant::Gtmr2
             | Kaneko16Variant::Bloodwar
-            | Kaneko16Variant::Bonkadv => (0, 0, 320, 240, 240, 16_000_000.0, 32768),
-            Kaneko16Variant::Shogwarr | Kaneko16Variant::Brapboys => {
-                (40, 16, 256, 224, 240, 12_000_000.0, 2048)
-            }
+            | Kaneko16Variant::Bonkadv => (0, 0, 320, 240, 240, 32768),
+            Kaneko16Variant::Shogwarr | Kaneko16Variant::Brapboys => (40, 16, 256, 224, 240, 2048),
         };
 
         let (v2_colbase, v2_dx, v2_dy, v2_xdim, v2_ydim) = match variant {
@@ -1403,7 +1411,6 @@ impl Kaneko16Board {
             vis_y,
             width,
             height,
-            cpu_hz,
             z80_hz: 4_000_000.0,
             total_lines,
             fb: Framebuffer::new(width as u32, height as u32),
@@ -1682,14 +1689,21 @@ impl ArcadeDriver for Kaneko16Board {
         }
 
         let hz = self.desc.screen.refresh_hz;
-        let eff_cpu_hz = self.cpu_hz * f64::from(self.cpu_speed_percent) / 100.0;
-        let cycles_per_line = (eff_cpu_hz / hz / self.total_lines as f64).round() as u64;
         let z80_per_line = (self.z80_hz / hz / self.total_lines as f64).round() as u64;
         let is_calc3 = self.st.variant.is_calc3();
         let has_z80 = self.st.variant.has_z80();
 
-        for line in 0..self.total_lines {
-            if line == 64 {
+        // The frame starts at VBLANK on the 68000's clock; the scanline timer first fires at line 0
+        // after power on (`crate::frame`).
+        let (clock, lines, vblank, num, den) = self.st.variant.frame_timing();
+        let clock = clock * u64::from(self.cpu_speed_percent) / 100;
+        let (start, end) = crate::frame::bounds_rate(self.cpu.cycles(), clock, num, den);
+        let frame_len = (end as i64 - start) as u64;
+        for i in 0..lines {
+            let line = ((vblank + i) % lines) as usize;
+            if start < 0 && i < lines - vblank && vblank != 0 {
+                // Before line 0 at power on: no timer has fired yet.
+            } else if line == 64 {
                 self.st.irq_level = if is_calc3 { 3 } else { 4 };
                 self.cpu.invalidate_irq_cache();
             } else if line == 144 {
@@ -1708,7 +1722,7 @@ impl ArcadeDriver for Kaneko16Board {
                 self.cpu.invalidate_irq_cache();
             }
 
-            let target = self.cpu.cycles().wrapping_add(cycles_per_line);
+            let target = crate::frame::at(start, frame_len * u64::from(i + 1) / u64::from(lines));
             self.cpu.run(&mut self.st, target);
             if self.st.irq_level != 0 && (line == 64 || line == 144 || line == 224) {
                 self.st.irq_level = 0;
