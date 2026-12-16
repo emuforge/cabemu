@@ -2117,9 +2117,7 @@ impl ArcadeDriver for Dec0Driver {
         self.update_inputs(input);
         self.core.audio.begin_frame();
 
-        let speed_scale = f64::from(self.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
         let lines_per_sec = REFRESH_HZ * f64::from(TOTAL_SCANLINES);
-        let main_per_line = (MAIN_CLOCK_HZ * speed_scale) / lines_per_sec;
         let audio_per_line = if self.core.variant.is_slyspy_hw() {
             (AUDIO_SLYSPY_HUC_HZ * 3.0) / lines_per_sec
         } else if self.core.variant.is_midres_hw() {
@@ -2139,27 +2137,35 @@ impl ArcadeDriver for Dec0Driver {
 
         // Sub-slices per scanline: fine interleave for all MCU and sub-CPU boards.
         let sub_slices: u32 = if has_mcu || has_sub { 4 } else { 1 };
-        let main_step = main_per_line / f64::from(sub_slices);
         let sub_step = sub_per_line / f64::from(sub_slices);
         let mcu_step = mcu_per_line / f64::from(sub_slices);
 
-        for line in 0..TOTAL_SCANLINES {
+        // 384x272 pixels at 6 MHz (`dec0.cpp` `set_raw`): 174,080 68000 clocks a frame. Frames start
+        // at VBLANK (line 248) with the VBL interrupt, none at power on; the 68000 runs on the grid.
+        let main_frame = MAIN_CLOCK_HZ as u64 * 384 / 6_000_000
+            * u64::from(TOTAL_SCANLINES)
+            * u64::from(self.config.cpu_speed_percent.clamp(25, 400))
+            / 100;
+        let (main_start, _) = crate::frame::bounds(self.maincpu.cycles(), main_frame);
+        let slices = i64::from(TOTAL_SCANLINES * sub_slices);
+        let mut slice = 0i64;
+
+        for l in 0..TOTAL_SCANLINES {
+            let line = (VBLANK_START_LINE + l) % TOTAL_SCANLINES;
             let vblank = !(8..VBLANK_START_LINE).contains(&line);
             self.core.in_vblank = vblank;
-            if is_hippo {
+            if is_hippo && (main_start >= 0 || !vblank) {
                 self.core.sub_vblank_irq = vblank;
             }
-            if line == VBLANK_START_LINE {
+            if l == 0 && main_start >= 0 {
                 self.core.m68k_irq6 = true;
                 self.maincpu.invalidate_irq_cache();
             }
 
             for _ in 0..sub_slices {
-                self.main_cyc_rem += main_step;
-                let mc = self.main_cyc_rem as u64;
-                if mc > 0 {
-                    self.main_cyc_rem -= mc as f64;
-                    let target = self.maincpu.cycles().saturating_add(mc);
+                slice += 1;
+                let target = (main_start + main_frame as i64 * slice / slices) as u64;
+                if target > self.maincpu.cycles() {
                     self.maincpu.run(&mut self.core, target);
                 }
 
