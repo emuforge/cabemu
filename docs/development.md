@@ -115,6 +115,10 @@ as it goes:
   octave-band spectrum before and after the first input, with symptoms such as
   `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`.
 
+Each game runs in a child process; one that takes longer than 3 minutes is
+stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given only the
+buttons MAME finds on the game.
+
 Each game's folder has `report.json`; the results folder has `reference.json`,
 `reference.tsv` and `families.tsv`, the families ranked by what fixing them
 could gain (blank pictures, wrong pictures, wrong sound, games not in step).
@@ -122,6 +126,12 @@ could gain (blank pictures, wrong pictures, wrong sound, games not in step).
 emulator can match because MAME's own scheduling decides them (Donkey Kong's
 random numbers). A game that MAME cannot run (a chip's ROM missing from the
 library) is listed as not compared; its pictures are looked at instead.
+
+**Input ports.** Each report also keeps MAME's input ports with nothing pressed
+(the game's DIP switch defaults) and where each input sits. `cabemu-dev reference
+ports --out DIR --tags IN0,IN1,IN2,IN3` prints them as a table for a board's
+games; a board that keeps such a table (`galaxian_ext/input_ports.tsv`) sets each
+game's own defaults and input bits from it.
 
 **Instruction traces** find the cause once the RAM comparison has found the
 frame. A board that runs its Z80 through `cab_drivers::trace::run_z80` writes
