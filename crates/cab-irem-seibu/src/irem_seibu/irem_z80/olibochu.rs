@@ -660,9 +660,10 @@ impl OlibochuDriver {
                 let code =
                     (usize::from(self.videoram[tile_idx]) | (usize::from(bank) << 8)) % num_tiles;
                 let color = usize::from((attr & 0x1F) | 0x20);
-                // MAME TILE_FLIPYX(attr >> 6 & 3): bit 6 = FLIPY, bit 7 = FLIPX.
-                let mut flip_y = (attr & 0x40) != 0;
-                let mut flip_x = (attr & 0x80) != 0;
+                // MAME TILE_FLIPYX(attr >> 6 & 3): bit 6 = FLIPX, bit 7 = FLIPY (`TILE_FLIPX` 1,
+                // `TILE_FLIPY` 2).
+                let mut flip_x = (attr & 0x40) != 0;
+                let mut flip_y = (attr & 0x80) != 0;
                 let (dst_x, dst_y) = if self.flip_screen {
                     flip_x = !flip_x;
                     flip_y = !flip_y;

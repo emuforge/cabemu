@@ -922,6 +922,8 @@ impl M92State {
             let vram_base = usize::from(ctrl & 3) * 0x2000;
             let rowscroll = (ctrl & 0x40) != 0;
 
+            // MAME places a tilemap at its dx/dy less its scroll (`tilemap.cpp`
+            // `effective_rowscroll`): a pixel comes from screen + scroll - dx/dy.
             let scrolldy = if is_ppan { -8 } else { -128 };
             let mut scrolldx = 2 * (laynum as i32);
             if wide {
@@ -932,7 +934,7 @@ impl M92State {
             }
 
             let scrolly = i32::from(self.pf_control[laynum][0]);
-            let map_y = (screen_y + scrolly + scrolldy) & 511;
+            let map_y = (screen_y + scrolly - scrolldy) & 511;
             let ty = (map_y >> 3) as usize;
             let py = (map_y & 7) as usize;
 
@@ -950,7 +952,7 @@ impl M92State {
 
             for x_out in 0..SCREEN_W {
                 let screen_x = x_out as i32 + VIS_MIN_X;
-                let map_x = (screen_x + scrollx + scrolldx) & (map_w - 1);
+                let map_x = (screen_x + scrollx - scrolldx) & (map_w - 1);
                 let tx = (map_x >> 3) as usize;
                 let px = (map_x & 7) as usize;
 

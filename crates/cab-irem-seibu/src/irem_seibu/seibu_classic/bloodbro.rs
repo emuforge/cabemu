@@ -398,7 +398,14 @@ impl BloodbroDriver {
                                     continue;
                                 }
                                 let idx = dst_row + dx as usize;
-                                if behind_fg && self.fg_mask[idx] != 0 {
+                                // The first sprite to cover a pixel keeps it, hidden behind the
+                                // foreground or not (MAME `prio_transpen` marks the pixel 31).
+                                if self.fg_mask[idx] == 2 {
+                                    continue;
+                                }
+                                let hidden = behind_fg && self.fg_mask[idx] != 0;
+                                self.fg_mask[idx] = 2;
+                                if hidden {
                                     continue;
                                 }
                                 let pal_idx = color * 16 + usize::from(pen);

@@ -566,6 +566,8 @@ impl M107State {
 
             let base_scrolly = i32::from(self.control[laynum * 2]);
             let base_scrollx = i32::from(self.control[laynum * 2 + 1]);
+            // MAME places a tilemap at its dx/dy less its scroll (`tilemap.cpp`
+            // `effective_rowscroll`): a pixel comes from screen + scroll - dx/dy.
             let scrolldx = -3 + 2 * (laynum as i32);
             let scrolldy = -128i32;
 
@@ -577,7 +579,7 @@ impl M107State {
                 base_scrolly
             };
 
-            let map_y = (screen_y + scrolly + scrolldy) & 511;
+            let map_y = (screen_y + scrolly - scrolldy) & 511;
             let ty = (map_y >> 3) as usize;
             let py = (map_y & 7) as usize;
 
@@ -592,7 +594,7 @@ impl M107State {
 
             for x_out in 0..SCREEN_W {
                 let screen_x = x_out as i32 + VIS_MIN_X;
-                let map_x = (screen_x + scrollx + scrolldx) & 511;
+                let map_x = (screen_x + scrollx - scrolldx) & 511;
                 let tx = (map_x >> 3) as usize;
                 let px = (map_x & 7) as usize;
 
