@@ -1,0 +1,938 @@
+//! Static ROM set manifests for the Irem M63 arcade hardware family
+//! (`wilytowr`, `atomboy`, `atomboya`, and `fghtbskt`).
+//!
+//! ROM metadata extracted from audited MAME `mame0289` (`src/mame/irem/m63.cpp`, BSD-3-Clause).
+
+use cab_rom::{Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec};
+
+use super::m63::DRIVER_ID;
+
+/// M63 screen timing for Wily Tower / Atomic Boy (`256x224` visible @ 60 Hz, rotated 180 degrees).
+const SCREEN_M63_R180: ScreenSpec =
+    ScreenSpec { width: 256, height: 224, refresh_hz: 60.0, orientation: Orientation::Rotate180 };
+
+/// M63 screen timing for Fighting Basketball (`256x224` visible @ 60 Hz, horizontal).
+const SCREEN_FGHTBSKT: ScreenSpec =
+    ScreenSpec { width: 256, height: 224, refresh_hz: 60.0, orientation: Orientation::Horizontal };
+
+static WILYTOWR_REGIONS: &[RomRegionDesc] = &[
+    RomRegionDesc {
+        name: "maincpu",
+        total_size: 0x10000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt4e.bin",
+                size: 0x2000,
+                crc32: 0xA38E4B8A,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt4h.bin",
+                size: 0x2000,
+                crc32: 0xC1405CEB,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt4j.bin",
+                size: 0x2000,
+                crc32: 0x379FB1C3,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt4k.bin",
+                size: 0x2000,
+                crc32: 0x2DD6F9C7,
+                offset: 0x6000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4m.bin",
+                size: 0x2000,
+                crc32: 0xC1F8A7D5,
+                offset: 0x8000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4n.bin",
+                size: 0x2000,
+                crc32: 0xB212F7D2,
+                offset: 0xA000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "soundcpu",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "wt4d.bin",
+            size: 0x1000,
+            crc32: 0x25A171BF,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "gfx1",
+        total_size: 0x2000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_b-5e.bin",
+                size: 0x1000,
+                crc32: 0xFE45DF43,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-5f.bin",
+                size: 0x1000,
+                crc32: 0x87A17EFF,
+                offset: 0x1000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "gfx2",
+        total_size: 0x6000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wtb5a.bin",
+                size: 0x2000,
+                crc32: 0xEFC1CBFA,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wtb5b.bin",
+                size: 0x2000,
+                crc32: 0xAB4BFD07,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wtb5d.bin",
+                size: 0x2000,
+                crc32: 0x40F23E1D,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "gfx3",
+        total_size: 0x6000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt2j.bin",
+                size: 0x1000,
+                crc32: 0xD1BF0670,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt3k.bin",
+                size: 0x1000,
+                crc32: 0x83C39A0E,
+                offset: 0x1000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3m.bin",
+                size: 0x1000,
+                crc32: 0xE7E468AE,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3n.bin",
+                size: 0x1000,
+                crc32: 0x0741D1A9,
+                offset: 0x3000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3p.bin",
+                size: 0x1000,
+                crc32: 0x7299F362,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3s.bin",
+                size: 0x1000,
+                crc32: 0x9B37D50D,
+                offset: 0x5000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "user1",
+        total_size: 0x2000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "wt_a-6d.bin",
+            size: 0x1000,
+            crc32: 0xA5DDE29B,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "proms",
+        total_size: 0x0320,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_a-5s-.bpr",
+                size: 0x0100,
+                crc32: 0x041950E7,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-5r-.bpr",
+                size: 0x0100,
+                crc32: 0xBC04BF25,
+                offset: 0x0100,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-5p-.bpr",
+                size: 0x0100,
+                crc32: 0xED819A19,
+                offset: 0x0200,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-9l-.bpr",
+                size: 0x0020,
+                crc32: 0xD2728744,
+                offset: 0x0300,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+];
+
+static ATOMBOY_REGIONS: &[RomRegionDesc] = &[
+    RomRegionDesc {
+        name: "maincpu",
+        total_size: 0x10000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_a-4e.bin",
+                size: 0x2000,
+                crc32: 0xF7978185,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4h.bin",
+                size: 0x2000,
+                crc32: 0x0CA9950B,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4j.bin",
+                size: 0x2000,
+                crc32: 0x1BADBC65,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4k.bin",
+                size: 0x2000,
+                crc32: 0x5A341F75,
+                offset: 0x6000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4m.bin",
+                size: 0x2000,
+                crc32: 0xC1F8A7D5,
+                offset: 0x8000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4n.bin",
+                size: 0x2000,
+                crc32: 0xB212F7D2,
+                offset: 0xA000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "soundcpu",
+        total_size: 0x2000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "wt_a-4d-b.bin",
+            size: 0x2000,
+            crc32: 0x793EA53F,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "gfx1",
+        total_size: 0x2000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_b-5e.bin",
+                size: 0x1000,
+                crc32: 0xFE45DF43,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-5f.bin",
+                size: 0x1000,
+                crc32: 0x87A17EFF,
+                offset: 0x1000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "gfx2",
+        total_size: 0x6000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_b-5a.bin",
+                size: 0x2000,
+                crc32: 0xDA22C452,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-5b.bin",
+                size: 0x2000,
+                crc32: 0x4FB25A1F,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-5d.bin",
+                size: 0x2000,
+                crc32: 0x75BE2604,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "gfx3",
+        total_size: 0xC000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_a-3j-b.bin",
+                size: 0x2000,
+                crc32: 0x996470F1,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3k-b.bin",
+                size: 0x2000,
+                crc32: 0x8F4EC45C,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3m-b.bin",
+                size: 0x2000,
+                crc32: 0x4AC40358,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3n-b.bin",
+                size: 0x2000,
+                crc32: 0x709EEF5B,
+                offset: 0x6000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3p-b.bin",
+                size: 0x2000,
+                crc32: 0x3018B840,
+                offset: 0x8000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3s-b.bin",
+                size: 0x2000,
+                crc32: 0x05A251D4,
+                offset: 0xA000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "user1",
+        total_size: 0x2000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "wt_a-6d.bin",
+            size: 0x1000,
+            crc32: 0xA5DDE29B,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "proms",
+        total_size: 0x0320,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_a-5s-b.bpr",
+                size: 0x0100,
+                crc32: 0x991E2A04,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-5r-b.bpr",
+                size: 0x0100,
+                crc32: 0xFB3822B7,
+                offset: 0x0100,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-5p-b.bpr",
+                size: 0x0100,
+                crc32: 0x95849F7D,
+                offset: 0x0200,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-9l-.bpr",
+                size: 0x0020,
+                crc32: 0xD2728744,
+                offset: 0x0300,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+];
+
+static ATOMBOYA_REGIONS: &[RomRegionDesc] = &[
+    RomRegionDesc {
+        name: "maincpu",
+        total_size: 0x10000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_a-4e.bin",
+                size: 0x2000,
+                crc32: 0xF7978185,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4h.bin",
+                size: 0x2000,
+                crc32: 0x0CA9950B,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4j.bin",
+                size: 0x2000,
+                crc32: 0x1BADBC65,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4k.bin",
+                size: 0x2000,
+                crc32: 0x5A341F75,
+                offset: 0x6000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4m.bin",
+                size: 0x2000,
+                crc32: 0xC1F8A7D5,
+                offset: 0x8000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-4n.bin",
+                size: 0x2000,
+                crc32: 0xB212F7D2,
+                offset: 0xA000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "soundcpu",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "wt_a-4d.bin",
+            size: 0x1000,
+            crc32: 0x3D43361E,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "gfx1",
+        total_size: 0x2000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_b-5e.bin",
+                size: 0x1000,
+                crc32: 0xFE45DF43,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-5f.bin",
+                size: 0x1000,
+                crc32: 0x87A17EFF,
+                offset: 0x1000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "gfx2",
+        total_size: 0x6000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_b-5a.bin",
+                size: 0x2000,
+                crc32: 0xDA22C452,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-5b.bin",
+                size: 0x2000,
+                crc32: 0x4FB25A1F,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-5d.bin",
+                size: 0x2000,
+                crc32: 0x75BE2604,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "gfx3",
+        total_size: 0x6000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_a-3j.bin",
+                size: 0x1000,
+                crc32: 0xB30CA38F,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3k.bin",
+                size: 0x1000,
+                crc32: 0x9A77EB73,
+                offset: 0x1000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3m.bin",
+                size: 0x1000,
+                crc32: 0xE7E468AE,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3n.bin",
+                size: 0x1000,
+                crc32: 0x0741D1A9,
+                offset: 0x3000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3p.bin",
+                size: 0x1000,
+                crc32: 0x7299F362,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-3s.bin",
+                size: 0x1000,
+                crc32: 0x9B37D50D,
+                offset: 0x5000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "user1",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "wt_a-6d.bin",
+            size: 0x1000,
+            crc32: 0xA5DDE29B,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "proms",
+        total_size: 0x0320,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "wt_a-5s-.bpr",
+                size: 0x0100,
+                crc32: 0x041950E7,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-5r-.bpr",
+                size: 0x0100,
+                crc32: 0xBC04BF25,
+                offset: 0x0100,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_a-5p-.bpr",
+                size: 0x0100,
+                crc32: 0xED819A19,
+                offset: 0x0200,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "wt_b-9l-.bpr",
+                size: 0x0020,
+                crc32: 0xD2728744,
+                offset: 0x0300,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+];
+
+static FGHTBSKT_REGIONS: &[RomRegionDesc] = &[
+    RomRegionDesc {
+        name: "maincpu",
+        total_size: 0x10000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "fb14.0f",
+                size: 0x2000,
+                crc32: 0x82032853,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb13.2f",
+                size: 0x2000,
+                crc32: 0x5306DF0F,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb12.3f",
+                size: 0x2000,
+                crc32: 0xEE9210D4,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb10.6f",
+                size: 0x2000,
+                crc32: 0x6B47EFBA,
+                offset: 0x8000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb09.7f",
+                size: 0x2000,
+                crc32: 0xBE69E087,
+                offset: 0xA000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "soundcpu",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "fb07.0b",
+            size: 0x1000,
+            crc32: 0x50432DBD,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "gfx1",
+        total_size: 0x2000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "fb08.12f",
+            size: 0x1000,
+            crc32: 0x271CD7B8,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "gfx2",
+        total_size: 0x6000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "fb21.25e",
+                size: 0x2000,
+                crc32: 0x02843591,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb22.23e",
+                size: 0x2000,
+                crc32: 0xCD51D8E7,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb23.22e",
+                size: 0x2000,
+                crc32: 0x62BCAC87,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "gfx3",
+        total_size: 0xC000,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "fb16.35a",
+                size: 0x2000,
+                crc32: 0xA5DF1652,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb15.37a",
+                size: 0x2000,
+                crc32: 0x59C4DE06,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb18.32a",
+                size: 0x2000,
+                crc32: 0xC23DDCD7,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb17.34a",
+                size: 0x2000,
+                crc32: 0x7DB28013,
+                offset: 0x6000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb20.29a",
+                size: 0x2000,
+                crc32: 0x1A1B48F8,
+                offset: 0x8000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb19.31a",
+                size: 0x2000,
+                crc32: 0x7FF7E321,
+                offset: 0xA000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "samples",
+        total_size: 0xA000,
+        fill_byte: 0x80,
+        entries: &[
+            RomEntry {
+                name: "fb01.42a",
+                size: 0x2000,
+                crc32: 0x1200B220,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb02.41a",
+                size: 0x2000,
+                crc32: 0x0B67AA82,
+                offset: 0x2000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb03.40a",
+                size: 0x2000,
+                crc32: 0xC71269ED,
+                offset: 0x4000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb04.39a",
+                size: 0x2000,
+                crc32: 0x02DDC42D,
+                offset: 0x6000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb05.38a",
+                size: 0x2000,
+                crc32: 0x72EA6B49,
+                offset: 0x8000,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "user1",
+        total_size: 0x2000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "fb06.12a",
+            size: 0x2000,
+            crc32: 0xBEA3DF99,
+            offset: 0x0000,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "proms",
+        total_size: 0x0300,
+        fill_byte: 0x00,
+        entries: &[
+            RomEntry {
+                name: "fb_r.9e",
+                size: 0x0100,
+                crc32: 0xC5CDC8BA,
+                offset: 0x0000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb_g.10e",
+                size: 0x0100,
+                crc32: 0x1460C936,
+                offset: 0x0100,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "fb_b.11e",
+                size: 0x0100,
+                crc32: 0xFCA5BF0E,
+                offset: 0x0200,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+];
+
+static WILYTOWR: RomSetDesc = RomSetDesc {
+    shortname: "wilytowr",
+    parent: None,
+    bios: None,
+    description: "Wily Tower",
+    year: "1984",
+    manufacturer: "Irem",
+    driver_id: DRIVER_ID,
+    screen: SCREEN_M63_R180,
+    players: 2,
+    buttons: 1,
+    uses_pointer: false,
+    uses_analog: false,
+    regions: WILYTOWR_REGIONS,
+};
+
+static ATOMBOY: RomSetDesc = RomSetDesc {
+    shortname: "atomboy",
+    parent: Some("wilytowr"),
+    bios: None,
+    description: "Atomic Boy (revision B)",
+    year: "1985",
+    manufacturer: "Irem (Memetron license)",
+    driver_id: DRIVER_ID,
+    screen: SCREEN_M63_R180,
+    players: 2,
+    buttons: 1,
+    uses_pointer: false,
+    uses_analog: false,
+    regions: ATOMBOY_REGIONS,
+};
+
+static ATOMBOYA: RomSetDesc = RomSetDesc {
+    shortname: "atomboya",
+    parent: Some("wilytowr"),
+    bios: None,
+    description: "Atomic Boy (revision A)",
+    year: "1985",
+    manufacturer: "Irem (Memetron license)",
+    driver_id: DRIVER_ID,
+    screen: SCREEN_M63_R180,
+    players: 2,
+    buttons: 1,
+    uses_pointer: false,
+    uses_analog: false,
+    regions: ATOMBOYA_REGIONS,
+};
+
+static FGHTBSKT: RomSetDesc = RomSetDesc {
+    shortname: "fghtbskt",
+    parent: None,
+    bios: None,
+    description: "Fighting Basketball",
+    year: "1984",
+    manufacturer: "Paradise Co. Ltd.",
+    driver_id: DRIVER_ID,
+    screen: SCREEN_FGHTBSKT,
+    players: 2,
+    buttons: 1,
+    uses_pointer: false,
+    uses_analog: false,
+    regions: FGHTBSKT_REGIONS,
+};
+
+/// All Irem M63 parent and clone ROM set descriptors (2 parents, 2 clones, 4 sets).
+pub static ROM_SETS: &[&RomSetDesc] = &[&WILYTOWR, &ATOMBOY, &ATOMBOYA, &FGHTBSKT];
