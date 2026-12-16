@@ -20,8 +20,8 @@ cargo install --locked --git https://github.com/emuforge/forge forge-docs
 
 `cargo build --release` is the standard build: what is published, measured and handed
 out. It builds every CPU core once for each board's bus, inlined, which is fast to run and
-slow to build: about three and a half minutes after a change to one driver. While fixing,
-build the developer program this way instead:
+slower to build: about a minute after a change to one driver. While fixing, build the
+developer program this way instead:
 
 ```text
 cargo build --profile dev-fast -p cabemu-dev --features dyn-bus
@@ -30,7 +30,8 @@ cargo build --profile dev-fast -p cabemu-dev --features dyn-bus
 
 `dev-fast` builds without link-time optimization and with incremental compilation, and
 `dyn-bus` (forge's development switch) runs each CPU core on `&mut dyn Bus`, built once for
-all boards. A change to one driver then rebuilds in about 8 to 15 seconds. Games give the
+all boards. Each hardware family is a crate of its own, so a change to one driver rebuilds
+only its family, in about two seconds. Games give the
 same results as in the standard build (`cabemu-dev core` writes the same hash for each
 frame), about a quarter slower. The lab refuses to run when built with `dyn-bus`, and no
 such build is published. Run clippy and the standard build at the end of a piece of work.
