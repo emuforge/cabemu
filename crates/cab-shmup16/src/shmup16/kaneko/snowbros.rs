@@ -296,6 +296,21 @@ impl SnowConfig {
         cfg
     }
 
+    /// Whether a write at `$400000` sets the flip screen: MAME `snowbros.cpp` maps it on the
+    /// Snow Bros, Wint Bob, Twin Adventure and Snow Bros 3 boards only (`hyperpac_map` and
+    /// `finalttr_map` leave it unmapped, Honey Doll acknowledges IRQ 4 there).
+    const fn has_flip_register(self) -> bool {
+        !self.unmap_flipscreen
+            && matches!(
+                self.variant,
+                SnowVariant::SnowBros
+                    | SnowVariant::Toto
+                    | SnowVariant::WintBob
+                    | SnowVariant::TwinAdv
+                    | SnowVariant::SnowBro3
+            )
+    }
+
     const fn uses_pandora(self) -> bool {
         matches!(
             self.variant,
@@ -962,7 +977,7 @@ impl SnowState {
                         }
                     }
                 }
-                0x40_0000 if !self.cfg.unmap_flipscreen && (mask & 0xFF00) != 0 => {
+                0x40_0000 if self.cfg.has_flip_register() && (mask & 0xFF00) != 0 => {
                     let byte = (val >> 8) as u8;
                     let flipped = (byte & 0x80) == 0;
                     if self.cfg.uses_pandora() {
