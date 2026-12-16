@@ -975,6 +975,13 @@ impl ArcadeDriver for TmntDriver {
             self.state.z80_irq_pending.state(io);
             self.state.title_playing.state(io);
             self.state.title_pos_q16.state(io);
+            for acc in [&mut self.ym_acc, &mut self.k7232_acc, &mut self.upd_clk_acc] {
+                let mut bits = acc.to_bits();
+                bits.state(io);
+                if io.loading() {
+                    *acc = f64::from_bits(bits);
+                }
+            }
             self.mixer.state(io);
         });
     }

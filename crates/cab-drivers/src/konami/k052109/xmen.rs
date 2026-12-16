@@ -718,6 +718,10 @@ impl ArcadeDriver for XmenDriver {
         self.state.cpu_speed_pct = config.cpu_speed_percent.clamp(25, 400);
     }
 
+    fn fast_boot_frames(&self) -> usize {
+        660
+    }
+
     fn state(&mut self, io: &mut StateIo) {
         io.section(*b"XMEN", 1, |io, _| {
             self.m68k.state(io);
@@ -750,6 +754,13 @@ impl ArcadeDriver for XmenDriver {
             self.state.system_muted.state(io);
             self.state.in_vblank.state(io);
             self.state.frame_number.state(io);
+            for acc in [&mut self.ym_acc, &mut self.pcm_acc] {
+                let mut bits = acc.to_bits();
+                bits.state(io);
+                if io.loading() {
+                    *acc = f64::from_bits(bits);
+                }
+            }
             self.mixer.state(io);
         });
     }
