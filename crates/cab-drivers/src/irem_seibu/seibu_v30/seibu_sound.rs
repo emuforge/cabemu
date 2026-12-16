@@ -344,7 +344,7 @@ impl SeibuSound {
         oki2_rom: Vec<u8>,
     ) -> Self {
         let rom = expand_seibu_audio_rom(raw_audio_rom);
-        let mut z80 = Z80Cpu::new();
+        let mut z80 = crate::z80::power_on();
         z80.reset();
         Self {
             z80,

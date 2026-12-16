@@ -623,7 +623,7 @@ impl NaughtyBoyBoard {
         let mut board = Self {
             desc: rom_set.desc,
             is_popflame,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             main_rom,
             gfx1,
             gfx2,
@@ -875,7 +875,7 @@ impl ArcadeDriver for NaughtyBoyBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.ram.fill(0);
         self.vram.fill(0);
         self.vram2.fill(0);
@@ -1193,8 +1193,8 @@ impl CClimberBoard {
             hw_kind,
             is_guzzler,
             is_ckongb,
-            z80: Z80Cpu::new(),
-            audio_z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
+            audio_z80: crate::z80::power_on(),
             ay: Ym2149::ay38910(),
             ay_addr: 0,
             ay2: Ym2149::ay38910(),
@@ -2134,8 +2134,8 @@ impl ArcadeDriver for CClimberBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
-        self.audio_z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
+        self.audio_z80 = crate::z80::power_on();
         self.ay = Ym2149::ay38910();
         self.ay_addr = 0;
         self.ay2 = Ym2149::ay38910();
@@ -2320,8 +2320,8 @@ mod cclimber_tests {
             hw_kind: CcHwKind::Standard,
             is_guzzler: false,
             is_ckongb: false,
-            z80: Z80Cpu::new(),
-            audio_z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
+            audio_z80: crate::z80::power_on(),
             ay: Ym2149::ay38910(),
             ay_addr: 0,
             ay2: Ym2149::ay38910(),

@@ -395,7 +395,7 @@ pub fn create_driver(
         desc: rom_set.desc,
         profile,
         board,
-        main_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
         main_rom,
         nvram: [profile.default_nvram_fill(); 0x800],
         extra_ram: [0; 0x200],
@@ -2495,7 +2495,7 @@ impl ArcadeDriver for McrDriver {
             }
             let target = start_cycle + ((scanline as u64 + 1) * frame_cycles) / (SCANLINES as u64);
             // Execute main CPU up to scanline target.
-            let mut cpu = core::mem::replace(&mut bus.drv.main_cpu, Z80Cpu::new());
+            let mut cpu = core::mem::replace(&mut bus.drv.main_cpu, crate::z80::power_on());
             cpu.run(&mut bus, target);
             bus.drv.main_cpu = cpu;
             bus.sync_ctc(target);
@@ -2678,7 +2678,7 @@ mod tests {
             desc,
             profile,
             board,
-            main_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
             main_rom: vec![0; 0x10000],
             nvram: [0; 0x800],
             extra_ram: [0; 0x200],

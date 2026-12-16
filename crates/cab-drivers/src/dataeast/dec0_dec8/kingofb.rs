@@ -2052,10 +2052,10 @@ impl KingofbDriver {
         };
 
         let mut drv = Self {
-            main_cpu: CpuZ80::new(),
-            video_cpu: CpuZ80::new(),
-            sprite_cpu: CpuZ80::new(),
-            audio_cpu: CpuZ80::new(),
+            main_cpu: crate::z80::power_on(),
+            video_cpu: crate::z80::power_on(),
+            sprite_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             hw,
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             mono_buf: Vec::with_capacity(SLICES_PER_FRAME as usize),

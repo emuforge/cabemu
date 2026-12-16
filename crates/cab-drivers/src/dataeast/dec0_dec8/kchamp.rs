@@ -3042,8 +3042,8 @@ pub fn create_driver(
     hw.reset();
 
     let mut drv = KchampDriver {
-        main_cpu: Z80Cpu::new(),
-        audio_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
+        audio_cpu: crate::z80::power_on(),
         hw,
         screen: DecoScreen::new(SCREEN_W, SCREEN_H),
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

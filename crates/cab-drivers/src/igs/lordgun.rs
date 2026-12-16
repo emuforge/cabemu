@@ -2667,7 +2667,7 @@ impl LordgunBoard {
         let pixels = (SCREEN_W * SCREEN_H) as usize;
         let mut board = Self {
             main_cpu: M68kCpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
             layer_bufs: std::array::from_fn(|_| vec![TRANS_PEN; pixels]),

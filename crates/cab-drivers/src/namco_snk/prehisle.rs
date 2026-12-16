@@ -372,7 +372,7 @@ impl PrehisleState {
         self.flip_screen = false;
         self.in_vblank = false;
         self.irq4_pending = false;
-        self.audio_cpu = Z80Cpu::new();
+        self.audio_cpu = crate::z80::power_on();
         self.audio.reset();
         self.line_m68k_start = 0;
         self.line_z80_start = 0;
@@ -885,7 +885,7 @@ impl PrehisleBoard {
             flip_screen: false,
             in_vblank: false,
             irq4_pending: false,
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             audio: AudioSub::new(audio_rom, upd_rom),
             line_m68k_start: 0,
             line_z80_start: 0,

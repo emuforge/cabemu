@@ -272,8 +272,8 @@ impl EgghuntDriver {
             oki_rom,
             bg_gfx,
             spr_gfx,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             work_ram: [0; 0x2000],
             audio_ram: [0; 0x1000],
             bg_ram: [0; 0x1000],
@@ -401,7 +401,7 @@ impl ArcadeDriver for EgghuntDriver {
         let target_main = self.main_cpu.cycles().saturating_add(frame_cycles);
         self.main_irq_pending = true;
         {
-            let mut cpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+            let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
             let mut bus = MainBus { drv: self, input };
             cpu.run(&mut bus, target_main);
             self.main_cpu = cpu;
@@ -410,7 +410,7 @@ impl ArcadeDriver for EgghuntDriver {
         let audio_cycles = CPU_CLOCK_HZ / 60;
         let target_audio = self.audio_cpu.cycles().saturating_add(audio_cycles);
         {
-            let mut acpu = std::mem::replace(&mut self.audio_cpu, Z80Cpu::new());
+            let mut acpu = std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
             let mut abus = SoundBus {
                 rom: &self.audio_rom,
                 ram: &mut self.audio_ram,

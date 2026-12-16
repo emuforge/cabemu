@@ -1020,7 +1020,8 @@ impl Toaplan1Driver {
             None
         };
 
-        let audiocpu = if variant.is_hd647180() { Z80Cpu::new_z180() } else { Z80Cpu::new() };
+        let audiocpu =
+            if variant.is_hd647180() { Z80Cpu::new_z180() } else { crate::z80::power_on() };
         let audio_clock_hz = if variant.is_hd647180() { HD647180_PHI_HZ } else { Z80_CLOCK_28_HZ };
         let (dswa, dswb, tjump) = compute_dips(desc.shortname, config, false);
 
@@ -1570,7 +1571,7 @@ impl PipibibsDriver {
             desc,
             config: *config,
             m68k,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             bus,
             fb: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

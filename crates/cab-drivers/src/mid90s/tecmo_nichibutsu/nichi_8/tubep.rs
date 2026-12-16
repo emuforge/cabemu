@@ -931,9 +931,9 @@ impl TubepBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            main_cpu: Z80Cpu::new(),
-            slave_cpu: Z80Cpu::new(),
-            sound_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            slave_cpu: crate::z80::power_on(),
+            sound_cpu: crate::z80::power_on(),
             mcu: Nsc8105Mcu::new(!is_tubepb, false),
             shared,
             palette,
@@ -1144,9 +1144,9 @@ impl ArcadeDriver for TubepBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.slave_cpu = Z80Cpu::new();
-        self.sound_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.slave_cpu = crate::z80::power_on();
+        self.sound_cpu = crate::z80::power_on();
         self.shared.reset();
         let mut mcu_bus = TubepMcuBus(&mut self.shared);
         self.mcu.reset(&mut mcu_bus);

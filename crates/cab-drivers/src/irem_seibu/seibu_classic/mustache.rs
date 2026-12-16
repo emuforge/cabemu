@@ -873,7 +873,7 @@ fn create_driver(
 
     let mut driver = MustacheDriver {
         desc: rom_set.desc,
-        cpu: Z80Cpu::new(),
+        cpu: crate::z80::power_on(),
         bus: MustacheBus {
             sei80bu,
             main_rom,

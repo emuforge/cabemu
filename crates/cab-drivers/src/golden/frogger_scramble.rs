@@ -35,7 +35,6 @@ pub const SCRAMBLE_DRIVER_ID: &str = "scramble";
 
 const MAIN_CYCLES_PER_LINE: u64 = 192;
 const TOTAL_LINES: u64 = 264;
-const VBLANK_LINE: u64 = 224;
 /// Sound Z80 clock (`14.318181 MHz / 8 = 1,789,772 Hz`).
 const SOUND_CLOCK_HZ: u64 = 1_789_772;
 /// Sound Z80 cycles per video frame (`1,789,772 / 60.606061 = 29,531`).
@@ -709,8 +708,8 @@ impl FroggerScrambleDriver {
             sprites,
             palette,
             star_table: GalaxianStarTable::build(),
-            main_cpu: Cpu::new(),
-            sound_cpu: Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sound_cpu: crate::z80::power_on(),
             main_ram: [0; 0x0800],
             vram: [0; 0x0400],
             objram: [0; 0x0100],
@@ -873,12 +872,29 @@ impl ArcadeDriver for FroggerScrambleDriver {
 
         self.scratch_mono.clear();
         let mut sound_budget_acc = 0u64;
+        // The sound CPU runs SOUND_CYCLES_PER_FRAME a frame, from a frame start on its clock.
+        let snd_frame_start =
+            self.sound_cpu.cycles() / SOUND_CYCLES_PER_FRAME * SOUND_CYCLES_PER_FRAME;
+        let mut snd_done = 0u64;
         let mut audio_sample_acc = 0usize;
         let total_lines_usize = TOTAL_LINES as usize;
 
+        // A frame starts as vertical blank starts, with its NMI (`crate::frame`); the 224
+        // visible lines are its last.
+        let (main_start, main_end) =
+            crate::frame::bounds(self.main_cpu.cycles(), main_slice * TOTAL_LINES);
+        if main_start >= 0 && self.irq_enable {
+            self.main_cpu.nmi();
+        }
+
         for line in 0..TOTAL_LINES {
             // 1. Main Z80 slice
-            let main_target = self.main_cpu.cycles() + main_slice;
+            // Targets fall on the board's clock (see `pacman`), not where the CPU's last run ended.
+            let main_target = if line + 1 == TOTAL_LINES {
+                main_end
+            } else {
+                crate::frame::at(main_start, (line + 1) * main_slice)
+            };
             {
                 let mut bus = MainBus {
                     variant: self.variant,
@@ -894,11 +910,7 @@ impl ArcadeDriver for FroggerScrambleDriver {
                     flip_x: &mut self.flip_x,
                     flip_y: &mut self.flip_y,
                 };
-                self.main_cpu.run(&mut bus, main_target);
-            }
-
-            if line == VBLANK_LINE && self.irq_enable {
-                self.main_cpu.nmi();
+                crate::trace::run_z80(&mut self.main_cpu, &mut bus, main_target);
             }
 
             // 2. Sound Z80 slice (exact Bresenham over 29,531 cycles/frame)
@@ -906,7 +918,8 @@ impl ArcadeDriver for FroggerScrambleDriver {
             let snd_slice = sound_budget_acc / TOTAL_LINES;
             sound_budget_acc %= TOTAL_LINES;
 
-            let snd_target = self.sound_cpu.cycles() + snd_slice;
+            snd_done += snd_slice;
+            let snd_target = snd_frame_start + snd_done;
             {
                 let mut sbus = SoundBus {
                     is_frogger: !self.variant.uses_two_ay_sound(),
@@ -989,8 +1002,8 @@ impl ArcadeDriver for FroggerScrambleDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Cpu::new();
-        self.sound_cpu = Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sound_cpu = crate::z80::power_on();
         self.main_ram.fill(0);
         self.vram.fill(0);
         self.objram.fill(0);

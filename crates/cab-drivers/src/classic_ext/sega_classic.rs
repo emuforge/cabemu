@@ -405,7 +405,7 @@ impl VicDualBoard {
         let mut board = Self {
             desc: rom_set.desc,
             variant,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             ay: Ym2149::ay38910(),
             ay_addr: 0,
@@ -450,7 +450,7 @@ impl VicDualBoard {
         // the game sets coin_status = 1 via OUT $08 (`assert_coin_status`), and coin_in()
         // pulses Z80 RESET while coin_status remains 1 for ~70ms before clearing to 0.
         if coin && !self.prev_coin {
-            self.z80 = Z80Cpu::new();
+            self.z80 = crate::z80::power_on();
             self.coin_timer_frames = 5;
         }
         self.prev_coin = coin;
@@ -784,7 +784,7 @@ impl ArcadeDriver for VicDualBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.mcu = Mcs48Cpu::new(Mcs48Model::I8048);
         self.ay = Ym2149::ay38910();
         self.ay_addr = 0;
@@ -1052,8 +1052,8 @@ impl ZaxxonBoard {
         let mut board = Self {
             desc: rom_set.desc,
             variant,
-            z80: Z80Cpu::new(),
-            sub_z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
+            sub_z80: crate::z80::power_on(),
             sn1: Sn76489::new(PsgKind::Ti),
             sn2: Sn76489::new(PsgKind::Ti),
             ppi: Ppi8255::default(),
@@ -1493,8 +1493,8 @@ impl ArcadeDriver for ZaxxonBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
-        self.sub_z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
+        self.sub_z80 = crate::z80::power_on();
         self.sn1 = Sn76489::new(PsgKind::Ti);
         self.sn2 = Sn76489::new(PsgKind::Ti);
         self.ppi = Ppi8255::default();
@@ -1806,7 +1806,7 @@ impl TurboBoard {
         let mut board = Self {
             desc: rom_set.desc,
             variant,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             ppi: [Ppi8255::default(), Ppi8255::default(), Ppi8255::default(), Ppi8255::default()],
             sfx: TurboDiscreteAudio::default(),
             main_rom,
@@ -2290,7 +2290,7 @@ impl ArcadeDriver for TurboBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.ppi = [Ppi8255::default(), Ppi8255::default(), Ppi8255::default(), Ppi8255::default()];
         self.sfx = TurboDiscreteAudio::default();
         self.ram.fill(0);

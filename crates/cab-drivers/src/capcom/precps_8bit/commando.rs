@@ -592,7 +592,7 @@ pub fn create_driver(
         tiles,
         sprites,
         palette,
-        main_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
         fg_vram: [0; 0x400],
         fg_cram: [0; 0x400],
         bg_vram: [0; 0x400],

@@ -796,7 +796,7 @@ pub fn create_driver(
         chars,
         tiles,
         sprites,
-        main_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
         main_bank: 0,
         scrollram: [0; 0x4000],
         scroll_bank: 0,

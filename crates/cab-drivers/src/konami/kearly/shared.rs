@@ -529,7 +529,7 @@ impl TimepltAudio {
         Self {
             rom,
             ram: [0; 0x400],
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             ay: [Ym2149::ay38910(), Ym2149::ay38910()],
             ay_addr: [0; 2],
             filters: [
@@ -1081,7 +1081,7 @@ impl TrackfldAudio {
             rom,
             vlm_rom,
             ram: [0; 0x800],
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             sn: Sn76489::new(SnKind::Ti),
             sn_clock_pos: 0,
             sn_latch: 0,

@@ -417,7 +417,7 @@ impl SupduckDriver {
             bg_gfx,
             spr_gfx,
             main_cpu: M68kCpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             work_ram: [0; 0x4000],
             audio_ram: [0; 0x800],
             text_ram: [0; 0x1000],
@@ -623,7 +623,7 @@ impl ArcadeDriver for SupduckDriver {
         let acycles = ((AUDIO_CLOCK_HZ as f64) / REFRESH_HZ).round() as u64;
         let atarget = self.audio_cpu.cycles().saturating_add(acycles);
         {
-            let mut acpu = std::mem::replace(&mut self.audio_cpu, Z80Cpu::new());
+            let mut acpu = std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
             let mut abus = SupduckSoundBus {
                 rom: &self.audio_rom,
                 ram: &mut self.audio_ram,

@@ -1417,7 +1417,7 @@ impl DkongExtBoard {
         let mut board = Self {
             desc: rom_set.desc,
             variant,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             rp2a03a,
@@ -2098,7 +2098,7 @@ impl ArcadeDriver for DkongExtBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.s2650 = S2650Cpu::new();
         self.mcu = Mcs48Cpu::new(Mcs48Model::I8048);
         self.rp2a03a.reset();
@@ -2233,9 +2233,9 @@ impl MarioBoard {
         let mut board = Self {
             desc: rom_set.desc,
             is_masao,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             mcu: Mcs48Cpu::new(Mcs48Model::I8049),
-            masao_z80: Z80Cpu::new(),
+            masao_z80: crate::z80::power_on(),
             ay: Ym2149::ay38910(),
             z80dma: Z80Dma::default(),
             discrete: NintendoDiscreteSfx::new(),
@@ -2700,9 +2700,9 @@ impl ArcadeDriver for MarioBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.mcu = Mcs48Cpu::new(Mcs48Model::I8049);
-        self.masao_z80 = Z80Cpu::new();
+        self.masao_z80 = crate::z80::power_on();
         self.ay = Ym2149::ay38910();
         self.z80dma.reset();
         self.discrete = NintendoDiscreteSfx::new();
@@ -2931,7 +2931,7 @@ impl PopeyeBoard {
         let mut board = Self {
             desc: rom_set.desc,
             variant,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             ay: Ym2149::ay38910(),
             ay_addr: 0,
             main_rom,
@@ -3397,7 +3397,7 @@ impl ArcadeDriver for PopeyeBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.ay = Ym2149::ay38910();
         self.ay_addr = 0;
         self.ram_low.fill(0);
@@ -3516,7 +3516,7 @@ impl SpaceFbBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             main_rom,
             audio_rom,
@@ -3915,7 +3915,7 @@ impl ArcadeDriver for SpaceFbBoard {
         }
     }
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.mcu = Mcs48Cpu::new(Mcs48Model::I8048);
         self.ram.fill(0);
         self.vram.fill(0);
@@ -4058,7 +4058,7 @@ mod tests {
         let mut board = DkongExtBoard {
             desc,
             variant: NintendoVariant::DkongJr,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             rp2a03a: Rp2a03Unit::new(&[]),
@@ -4125,7 +4125,7 @@ mod tests {
         let desc = rom_desc("spacefb");
         let mut board = SpaceFbBoard {
             desc,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             main_rom: vec![0; 0x4000],
             audio_rom: vec![0; 0x400],

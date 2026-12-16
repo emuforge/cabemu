@@ -2576,7 +2576,7 @@ impl Seta1Driver {
             rom_set: rom_set.desc,
             config: *config,
             maincpu: Cpu68k::new(),
-            z80: if has_z80 { Some(CpuZ80::new()) } else { None },
+            z80: if has_z80 { Some(crate::z80::power_on()) } else { None },
             hw,
             sprites_gfx,
             layer0_gfx0,
@@ -3202,7 +3202,7 @@ impl ArcadeDriver for Seta1Driver {
         self.hw.reset_preserve_nvram();
         self.maincpu.reset(&mut self.hw);
         if let Some(ref mut z80) = self.z80 {
-            *z80 = CpuZ80::new();
+            *z80 = crate::z80::power_on();
         }
         self.coins = CoinImpulse::default();
         self.mixer.reset();

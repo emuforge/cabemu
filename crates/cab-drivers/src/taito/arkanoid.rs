@@ -444,7 +444,7 @@ impl ArkanoidBoard {
             tiles,
             palette,
             palette_entries,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             mcu,
             psg,
             psg_addr: 0,
@@ -1095,7 +1095,7 @@ impl ArcadeDriver for ArkanoidBoard {
         self.psg_addr = 0;
         self.psg_cycle_accum = 0;
         self.audio_sample_accum = 0;
-        self.cpu = Z80Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.mcu.hard_reset();
         self.framebuffer.clear([0, 0, 0, 0xFF]);
         self.audio_mixer.reset();
@@ -1118,7 +1118,7 @@ impl ArcadeDriver for ArkanoidBoard {
             }
 
             let target = frame_start + ((u64::from(line) + 1) * frame_cycles) / u64::from(VTOTAL);
-            let mut cpu = std::mem::replace(&mut self.cpu, Z80Cpu::new());
+            let mut cpu = std::mem::replace(&mut self.cpu, crate::z80::power_on());
             let slice_start = cpu.cycles();
             {
                 let mut bus = ArkanoidZ80Bus { board: self };

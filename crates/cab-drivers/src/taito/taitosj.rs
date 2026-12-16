@@ -345,8 +345,8 @@ impl TaitoSjBoard {
             audio_rom,
             gfx_rom,
             draw_order,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             mcu,
             ay: std::array::from_fn(|_| Ym2149::ay38910()),
             ay_addr: [0; 4],
@@ -1607,8 +1607,8 @@ impl ArcadeDriver for TaitoSjBoard {
         self.audio_sample_accum = 0;
         self.ay = std::array::from_fn(|_| Ym2149::ay38910());
         self.ay_addr = [0; 4];
-        self.main_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
         self.reset_mcu();
         self.framebuffer.clear([0, 0, 0, 0xFF]);
         self.audio_mixer.reset();
@@ -1641,7 +1641,7 @@ impl ArcadeDriver for TaitoSjBoard {
 
                 // 1. Step Main Z80 (halted while MCU holds BUSRQ).
                 if !self.mcu.busrq {
-                    let mut cpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+                    let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
                     {
                         let mut bus = SjMainBus { board: self };
                         cpu.run(&mut bus, main_target);
@@ -1661,7 +1661,7 @@ impl ArcadeDriver for TaitoSjBoard {
                 }
 
                 // 3. Step Audio Z80 and check 36.621 Hz periodic IRQ.
-                let mut acpu = std::mem::replace(&mut self.audio_cpu, Z80Cpu::new());
+                let mut acpu = std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
                 let a_start = acpu.cycles();
                 {
                     let mut bus = SjAudioBus { board: self };

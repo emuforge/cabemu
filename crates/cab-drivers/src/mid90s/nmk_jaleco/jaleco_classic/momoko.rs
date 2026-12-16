@@ -404,7 +404,7 @@ impl MomokoBoard {
             bg_gfx,
             fg_gfx,
             spr_gfx,
-            main_cpu: CpuZ80::new(),
+            main_cpu: crate::z80::power_on(),
             main_target_cycles: 0,
             work_ram: [0; 0x1000],
             spriteram: [0; 0x9C],
@@ -428,7 +428,7 @@ impl MomokoBoard {
             last_dir: [0; 2],
             service_coin_frames: 0,
             prev_service: false,
-            audio_cpu: CpuZ80::new(),
+            audio_cpu: crate::z80::power_on(),
             audio_target_cycles: 0,
             audio_ram: [0; 0x800],
             soundlatch: 0,
@@ -789,7 +789,7 @@ impl ArcadeDriver for MomokoBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = CpuZ80::new();
+        self.main_cpu = crate::z80::power_on();
         self.main_target_cycles = 0;
         self.work_ram.fill(0);
         self.spriteram.fill(0);
@@ -814,7 +814,7 @@ impl ArcadeDriver for MomokoBoard {
         self.service_coin_frames = 0;
         self.prev_service = false;
 
-        self.audio_cpu = CpuZ80::new();
+        self.audio_cpu = crate::z80::power_on();
         self.audio_target_cycles = 0;
         self.audio_ram.fill(0);
         self.soundlatch = 0;

@@ -164,7 +164,7 @@ impl NeoGeoBoard {
             fix_bank_type: side.fix_bank_type,
             prot,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             lspc: Lspc2::new(),
             ym: Ym2610::new(),
             rtc: Upd4990a::new(),
@@ -974,7 +974,7 @@ impl ArcadeDriver for NeoGeoBoard {
         self.audio_mixer.reset();
         self.banked_fb.fill(0);
 
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.m68k = M68kCpu::new();
         let mut cpu = std::mem::take(&mut self.m68k);
         {

@@ -264,7 +264,7 @@ impl CombatscDriver {
         let mut drv = Self {
             desc: rom_set.desc,
             main_cpu: Hd6309::new(),
-            sound_cpu: Z80::new(),
+            sound_cpu: crate::z80::power_on(),
             main,
             sound,
             gfx,

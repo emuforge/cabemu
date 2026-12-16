@@ -1035,7 +1035,7 @@ impl Nmk16Driver {
             }
             AudioArch::Z80Macross2 { .. } => {
                 audio_rom = rom_set.region("audiocpu").unwrap_or(&[]).to_vec();
-                audio_z80 = Some(Z80::new());
+                audio_z80 = Some(crate::z80::power_on());
                 oki0.set_pin7(false);
                 oki1.set_pin7(false);
                 oki0_mode = OkiBankMode::Nmk112 { chip: 0 };
@@ -1063,7 +1063,7 @@ impl Nmk16Driver {
             }
             AudioArch::Z80Tharrier { banked_oki, .. } => {
                 audio_rom = rom_set.region("audiocpu").unwrap_or(&[]).to_vec();
-                audio_z80 = Some(Z80::new());
+                audio_z80 = Some(crate::z80::power_on());
                 oki0.set_pin7(false);
                 oki1.set_pin7(false);
                 if banked_oki {
@@ -1073,24 +1073,24 @@ impl Nmk16Driver {
             }
             AudioArch::Z80Ssmissin { oki_base_offset, .. } => {
                 audio_rom = rom_set.region("audiocpu").unwrap_or(&[]).to_vec();
-                audio_z80 = Some(Z80::new());
+                audio_z80 = Some(crate::z80::power_on());
                 oki0.set_pin7(true);
                 oki0_mode =
                     OkiBankMode::Upper128k { base_offset: oki_base_offset, bank_mask: 0x03 };
             }
             AudioArch::Z80Gunnailb { .. } => {
                 audio_rom = rom_set.region("audiocpu").unwrap_or(&[]).to_vec();
-                audio_z80 = Some(Z80::new());
+                audio_z80 = Some(crate::z80::power_on());
                 oki0.set_pin7(false);
             }
             AudioArch::Z80AfegaYm2151 => {
                 audio_rom = rom_set.region("audiocpu").unwrap_or(&[]).to_vec();
-                audio_z80 = Some(Z80::new());
+                audio_z80 = Some(crate::z80::power_on());
                 oki0.set_pin7(true);
             }
             AudioArch::Z80AfegaDualOki => {
                 audio_rom = rom_set.region("audiocpu").unwrap_or(&[]).to_vec();
-                audio_z80 = Some(Z80::new());
+                audio_z80 = Some(crate::z80::power_on());
                 oki0.set_pin7(true);
                 oki1.set_pin7(true);
                 oki1_mode = OkiBankMode::Full256k;

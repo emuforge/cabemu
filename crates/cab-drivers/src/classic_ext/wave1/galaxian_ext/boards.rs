@@ -24,8 +24,8 @@ use super::video::{
     render_extended_galaxian_frame,
 };
 use crate::golden::galaxian::{
-    GALAXIAN_CYCLES_PER_FRAME, GALAXIAN_SAMPLES_PER_FRAME, GALAXIAN_VBLANK_CYCLES,
-    GalaxianStarTable, STAR_RNG_PERIOD, decode_galaxian_gfx,
+    GALAXIAN_CYCLES_PER_FRAME, GALAXIAN_SAMPLES_PER_FRAME, GalaxianStarTable, STAR_RNG_PERIOD,
+    decode_galaxian_gfx,
 };
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
@@ -2021,7 +2021,7 @@ impl GalaxianExtDriver {
 
         let mut drv = Self {
             desc: rom_set.desc,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
             main: MainState {
                 profile,
@@ -2417,7 +2417,7 @@ impl ArcadeDriver for GalaxianExtDriver {
     }
 
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.s2650 = S2650Cpu::new();
         self.main.work_ram.fill(0);
         self.main.vram.fill(0);
@@ -2510,20 +2510,19 @@ impl ArcadeDriver for GalaxianExtDriver {
             }
             self.main.s2650_vblank = false;
         } else {
-            let start = self.z80.cycles();
-            let vblank_at = start + GALAXIAN_VBLANK_CYCLES;
-            let mut vblank_fired = false;
+            // A frame starts as vertical blank starts, with its NMI (`crate::frame`).
+            let (start, end) = crate::frame::bounds(self.z80.cycles(), GALAXIAN_CYCLES_PER_FRAME);
+            if start >= 0 && self.main.irq_enable {
+                self.z80.nmi();
+            }
 
             for slice in 0..SLICES {
-                let target = start + GALAXIAN_CYCLES_PER_FRAME * (slice + 1) / SLICES;
-                if !vblank_fired && target >= vblank_at {
-                    self.z80.run(&mut self.main, vblank_at);
-                    if self.main.irq_enable {
-                        self.z80.nmi();
-                    }
-                    vblank_fired = true;
-                }
-                self.z80.run(&mut self.main, target);
+                let target = if slice + 1 == SLICES {
+                    end
+                } else {
+                    crate::frame::at(start, GALAXIAN_CYCLES_PER_FRAME * (slice + 1) / SLICES)
+                };
+                crate::trace::run_z80(&mut self.z80, &mut self.main, target);
 
                 let ticks = ay_base + usize::from((slice as usize) < ay_rem);
                 match self.main.profile.sound_mode {

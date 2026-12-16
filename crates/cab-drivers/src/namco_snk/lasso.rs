@@ -937,7 +937,7 @@ impl LassoBoard {
             main_cpu: Cpu6502::new(Cpu6502Variant::Nmos),
             audio_cpu_6502: Cpu6502::new(Cpu6502Variant::Nmos),
             blitter_cpu: Cpu6502::new(Cpu6502Variant::Nmos),
-            audio_cpu_z80: Z80Cpu::new(),
+            audio_cpu_z80: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

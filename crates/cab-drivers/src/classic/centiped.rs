@@ -713,7 +713,9 @@ impl ArcadeDriver for CentipedBoard {
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
         let frame_cycles = ((u64::from(CYCLES_PER_FRAME) * speed_pct) / 100) as u32;
-        let frame_start_cycles = self.cpu.cycles();
+        // Frames start on the board's clock (see `pacman`): not where the CPU's last run ended.
+        let frame_start_cycles =
+            self.cpu.cycles() / u64::from(frame_cycles) * u64::from(frame_cycles);
         let mut remaining_track_slices = 4i32;
 
         // Run scanline by scanline across 256 total scanlines (25,200 cycles at 100%).

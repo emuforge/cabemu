@@ -823,7 +823,7 @@ pub fn create(
     let mut drv = M52Driver {
         desc: rom_set.desc,
         is_alpha1v,
-        cpu: Z80Cpu::new(),
+        cpu: crate::z80::power_on(),
         main_rom,
         work_ram: [0; 0x1000],
         video_ram: [0; 0x0400],

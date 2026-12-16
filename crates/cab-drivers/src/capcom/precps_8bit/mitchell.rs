@@ -917,8 +917,8 @@ impl MitchellDriver {
             chars_gfx,
             sprites_gfx,
             default_eeprom,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             work_ram: [0; 0x2000],
             audio_ram: [0; 0x800],
             video_ram: [0; 0x1000],
@@ -1075,7 +1075,7 @@ impl ArcadeDriver for MitchellDriver {
         // Active display (scanlines 0..240)
         let target_active = self.main_cpu.cycles().saturating_add(active_cycles);
         {
-            let mut cpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+            let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
             let mut bus = MitchellMainBus { drv: self, input, in_vblank: false };
             cpu.run(&mut bus, target_active);
             self.main_cpu = cpu;
@@ -1086,7 +1086,7 @@ impl ArcadeDriver for MitchellDriver {
         self.irq_pending = true;
         let target_end = self.main_cpu.cycles().saturating_add(vblank_cycles);
         {
-            let mut cpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+            let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
             let mut bus = MitchellMainBus { drv: self, input, in_vblank: true };
             cpu.run(&mut bus, target_end);
             self.main_cpu = cpu;
@@ -1101,7 +1101,7 @@ impl ArcadeDriver for MitchellDriver {
                 self.sound_irq_pending = false;
             }
             let atarget = self.audio_cpu.cycles().saturating_add(acycles);
-            let mut acpu = std::mem::replace(&mut self.audio_cpu, Z80Cpu::new());
+            let mut acpu = std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
             let mut abus = MstworldAudioBus {
                 rom: &self.audio_rom,
                 ram: &mut self.audio_ram,

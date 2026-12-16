@@ -842,7 +842,7 @@ impl IqblockBoard {
     pub fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let state = IqblockState::new(rom_set, *config)?;
         let mut board = Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

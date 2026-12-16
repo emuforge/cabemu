@@ -1572,7 +1572,8 @@ impl ArmedfBoard {
             cfg: *config,
         };
 
-        let extra_cpu = if variant == Variant::TerrafJb { Some(Z80Cpu::new()) } else { None };
+        let extra_cpu =
+            if variant == Variant::TerrafJb { Some(crate::z80::power_on()) } else { None };
         let mcu = if variant == Variant::Skyrobo {
             Some(Mcs51Cpu::new(ModelOrI8751::I8751))
         } else {
@@ -1582,7 +1583,7 @@ impl ArmedfBoard {
         let mut board = Self {
             desc: rom_set.desc,
             main_cpu: M68kCpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             extra_cpu,
             mcu,
             state,

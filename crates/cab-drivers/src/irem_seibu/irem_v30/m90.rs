@@ -1154,7 +1154,7 @@ pub fn create_driver(
     Ok(Box::new(M90Driver {
         desc: rom_set.desc,
         main_cpu: V30::with_model(main_model),
-        sound_cpu: Z80Cpu::new(),
+        sound_cpu: crate::z80::power_on(),
         state,
         fb: vec![0; profile.width * profile.height * 4],
         pri_buf: vec![0; profile.width * profile.height],

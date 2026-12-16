@@ -562,7 +562,7 @@ impl OpnSoundBoard {
         Self {
             cfg,
             rom,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             ram: [0; 0x800],
             ym1: Ym2203::new(),
             ym2: Ym2203::new(),
@@ -860,7 +860,7 @@ impl AySoundBoard {
         Self {
             cfg,
             rom,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             ram: [0; 0x800],
             ay1: Ym2149::ay38910(),
             ay2: Ym2149::ay38910(),

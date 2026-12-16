@@ -954,7 +954,7 @@ pub fn create_driver(
     let mut drv = MooDriver {
         desc,
         m68k: M68kCpu::new(),
-        z80: Z80Cpu::new(),
+        z80: crate::z80::power_on(),
         board,
         surface: KonamiSurface::new(SCREEN_W, SCREEN_H, ORIGIN_X, ORIGIN_Y),
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

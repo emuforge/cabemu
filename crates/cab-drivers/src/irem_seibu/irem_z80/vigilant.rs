@@ -1340,8 +1340,8 @@ pub fn create(
     let mut drv = VigilantDriver {
         desc: rom_set.desc,
         variant,
-        main_cpu: Z80Cpu::new(),
-        sound_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
+        sound_cpu: crate::z80::power_on(),
         main_rom,
         sound_rom,
         sample_rom,

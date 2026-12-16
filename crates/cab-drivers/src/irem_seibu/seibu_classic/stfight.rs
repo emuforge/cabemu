@@ -2080,8 +2080,8 @@ impl StfightBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             mcu: M6805Cpu::new(M6805Model::Mc68705P3),
             shared,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),

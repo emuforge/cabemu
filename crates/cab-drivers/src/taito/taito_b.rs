@@ -1203,7 +1203,7 @@ impl TaitoBBoard {
             desc: rom_set.desc,
             state,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             indexed: vec![0u16; SCREEN_WIDTH * SCREEN_HEIGHT],
             fb: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -1344,7 +1344,7 @@ impl ArcadeDriver for TaitoBBoard {
             self.m68k.reset(&mut bus);
         }
         self.m68k.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.mixer.reset();
         self.audio_sample_rem = 0;

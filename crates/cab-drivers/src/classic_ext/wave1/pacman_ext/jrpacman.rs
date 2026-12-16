@@ -178,7 +178,7 @@ impl JrPacmanDriver {
             sprites,
             palette_32,
             color_lut,
-            cpu: Cpu::new(),
+            cpu: crate::z80::power_on(),
             vram: [0; 0x0800],
             work_ram: [0; 0x0800],
             spriteram2: [0; 0x0010],
@@ -349,7 +349,8 @@ impl ArcadeDriver for JrPacmanDriver {
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let vblank_at = (Z80_VBLANK_CYCLES * speed) / 100;
         let frame_total = (Z80_CYCLES_PER_FRAME * speed) / 100;
-        let start = self.cpu.cycles();
+        // Frames start on the board's clock (see `pacman`): not where the CPU's last run ended.
+        let start = self.cpu.cycles() / frame_total * frame_total;
 
         self.wsg.begin_frame(start);
 
@@ -398,7 +399,7 @@ impl ArcadeDriver for JrPacmanDriver {
     }
 
     fn reset(&mut self) {
-        self.cpu = Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.vram.fill(0);
         self.work_ram.fill(0);
         self.spriteram2.fill(0);

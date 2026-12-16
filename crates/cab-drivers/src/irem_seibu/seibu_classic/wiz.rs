@@ -2453,8 +2453,8 @@ fn create_driver(
     let mut driver = WizDriver {
         desc: rom_set.desc,
         variant,
-        main_cpu: Z80Cpu::new(),
-        sound_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
+        sound_cpu: crate::z80::power_on(),
         bus: WizMainBus {
             variant,
             main_rom,

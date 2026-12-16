@@ -963,7 +963,7 @@ impl AsukaBoard {
             desc: rom_set.desc,
             state,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             sub_z180: Z80Cpu::new_z180(),
             indexed: vec![0u16; SCREEN_WIDTH * h],
             pri_buf: vec![0u8; SCREEN_WIDTH * h],
@@ -1162,7 +1162,7 @@ impl ArcadeDriver for AsukaBoard {
             self.m68k.reset(&mut bus);
         }
         self.m68k.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.sub_z180 = Z80Cpu::new_z180();
         self.sub_z180.reset();

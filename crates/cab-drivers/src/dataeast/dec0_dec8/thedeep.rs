@@ -932,7 +932,7 @@ impl ThedeepBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            main_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
             mcu: Mcs51Cpu::new(Mcs51Model::I8751),
             audio_cpu: Cpu6502::new(Cpu6502Variant::Cmos65sc02),
             state,
@@ -1045,7 +1045,7 @@ impl ArcadeDriver for ThedeepBoard {
 
     fn reset(&mut self) {
         self.state.reset();
-        self.main_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
         self.mcu = Mcs51Cpu::new(Mcs51Model::I8751);
         self.audio_cpu = Cpu6502::new(Cpu6502Variant::Cmos65sc02);
         self.mixer.reset();

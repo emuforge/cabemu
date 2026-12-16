@@ -81,7 +81,7 @@ impl T5182 {
     pub fn new(clock_hz: u32, internal_rom: Vec<u8>, external_rom: Vec<u8>) -> Self {
         let has_internal_rom = internal_rom.iter().any(|&b| b != 0);
         let mut s = Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             clock_hz: clock_hz.max(1),
             internal_rom,
             has_internal_rom,

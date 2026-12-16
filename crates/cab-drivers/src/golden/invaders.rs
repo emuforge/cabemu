@@ -1176,8 +1176,10 @@ impl ArcadeDriver for Mw8080bwDriver {
         let (in0, in1, in2) = self.build_inputs(input);
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let frame_cycles = (CYCLES_PER_FRAME * speed) / 100;
-        let mid_cycles = (MID_IRQ_LINE * CYCLES_PER_LINE * speed) / 100;
-        let vblank_cycles = (VBLANK_IRQ_LINE * CYCLES_PER_LINE * speed) / 100;
+        // A frame starts as vertical blank starts (line 224), with RST 2 (`crate::frame`),
+        // so RST 1 at line 96 comes 134 lines in.
+        let mid_cycles =
+            ((TOTAL_LINES - VBLANK_IRQ_LINE + MID_IRQ_LINE) * CYCLES_PER_LINE * speed) / 100;
 
         // Exact fractional audio samples per frame (`44_100 * 33_536 / 1_996_800 ~= 740.65`).
         self.audio.sample_frac += u64::from(DEFAULT_SAMPLE_RATE) * CYCLES_PER_FRAME;
@@ -1189,7 +1191,7 @@ impl ArcadeDriver for Mw8080bwDriver {
             self.scratch_mono.reserve(samples_this_frame);
         }
 
-        let start = self.cpu.cycles();
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_cycles);
         let mut bus = InvadersBus {
             rom: &self.rom,
             ram: &mut self.ram,
@@ -1197,7 +1199,7 @@ impl ArcadeDriver for Mw8080bwDriver {
             audio: &mut self.audio,
             scratch_mono: &mut self.scratch_mono,
             render_audio,
-            frame_start: start,
+            frame_start: crate::frame::at(start, 0),
             frame_cycles,
             samples_this_frame,
             samples_emitted: 0,
@@ -1207,16 +1209,24 @@ impl ArcadeDriver for Mw8080bwDriver {
             flip_screen: &mut self.flip_screen,
         };
 
-        // Run to mid-screen scanline 96 and deliver RST 1 (0x0008).
-        self.cpu.run(&mut bus, start + mid_cycles);
-        self.cpu.rst(1);
-
-        // Run to vblank scanline 224 and deliver RST 2 (0x0010).
-        self.cpu.run(&mut bus, start + vblank_cycles);
-        self.cpu.rst(2);
+        // Vblank: RST 2 (0x0010); mid-screen scanline 96: RST 1 (0x0008). The interrupt
+        // flip-flop is held clear while the 8080's INTE output is low, so an interrupt due
+        // while interrupts are disabled is lost, not kept for later.
+        let raise = |cpu: &mut Cpu, vector: u8| {
+            if cpu.inte {
+                cpu.rst(vector);
+            } else {
+                cpu.clear_interrupt();
+            }
+        };
+        if start >= 0 {
+            raise(&mut self.cpu, 2);
+        }
+        self.cpu.run(&mut bus, crate::frame::at(start, mid_cycles));
+        raise(&mut self.cpu, 1);
 
         // Finish remaining scanlines to end of frame and catch up audio deterministically.
-        self.cpu.run(&mut bus, start + frame_cycles);
+        self.cpu.run(&mut bus, end);
         bus.sync_audio_to(samples_this_frame);
 
         if render_video {

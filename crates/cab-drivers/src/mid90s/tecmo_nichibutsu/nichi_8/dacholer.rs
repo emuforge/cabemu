@@ -477,8 +477,8 @@ impl DacholerBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             shared,
             fg_tiles,
             bg_tiles,
@@ -628,8 +628,8 @@ impl ArcadeDriver for DacholerBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
         self.shared.reset();
         self.mixer.reset();
         self.main_frac = 0.0;

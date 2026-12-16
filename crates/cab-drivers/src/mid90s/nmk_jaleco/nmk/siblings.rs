@@ -142,7 +142,7 @@ impl CulturesDriver {
         let mut d = Self {
             desc,
             config: *config,
-            cpu: Z80::new(),
+            cpu: crate::z80::power_on(),
             main_rom,
             bg0_rom,
             bg1_rom,
@@ -1050,7 +1050,7 @@ impl QuizDnaDriver {
             desc,
             variant,
             config: *config,
-            cpu: Z80::new(),
+            cpu: crate::z80::power_on(),
             main_rom,
             fg_rom,
             bg_rom,

@@ -257,7 +257,7 @@ impl GomokuBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             state,
             chars,
             bg_x,
@@ -363,7 +363,7 @@ impl ArcadeDriver for GomokuBoard {
     }
 
     fn reset(&mut self) {
-        self.cpu = Z80Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.state.reset();
         self.mixer.reset();
         self.cpu_frac = 0.0;

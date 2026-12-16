@@ -829,7 +829,7 @@ impl PgmBoard {
             let mut bus = PgmM68kBus(&mut hw);
             m68k.reset(&mut bus);
         }
-        let mut z80 = Z80Cpu::new();
+        let mut z80 = crate::z80::power_on();
         z80.reset();
 
         Ok(Self {

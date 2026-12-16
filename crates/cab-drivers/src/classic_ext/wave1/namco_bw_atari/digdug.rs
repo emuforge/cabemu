@@ -358,9 +358,9 @@ impl DigDugDriver {
             palette_32,
             sprite_lut,
             bg_lut,
-            main_cpu: Cpu::new(),
-            sub_cpu: Cpu::new(),
-            sub2_cpu: Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sub_cpu: crate::z80::power_on(),
+            sub2_cpu: crate::z80::power_on(),
             shared,
             fb: Framebuffer::new(288, 224),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -693,9 +693,9 @@ impl ArcadeDriver for DigDugDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Cpu::new();
-        self.sub_cpu = Cpu::new();
-        self.sub2_cpu = Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sub_cpu = crate::z80::power_on();
+        self.sub2_cpu = crate::z80::power_on();
         self.shared.videoram.fill(0);
         self.shared.share1.fill(0);
         self.shared.objram.fill(0);

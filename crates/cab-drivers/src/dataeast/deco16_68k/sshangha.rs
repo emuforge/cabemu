@@ -136,7 +136,7 @@ struct SshanghaAudio {
 impl SshanghaAudio {
     fn new(rom: Vec<u8>, oki_rom: Vec<u8>) -> Self {
         Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             oki_rom,
             ram: [0; 0x7F8],
@@ -170,7 +170,7 @@ impl SshanghaAudio {
     }
 
     fn run_until(&mut self, target: u64, shared: &mut [u16; 8]) {
-        let mut cpu = core::mem::replace(&mut self.cpu, Z80Cpu::new());
+        let mut cpu = core::mem::replace(&mut self.cpu, crate::z80::power_on());
         {
             let mut bus = SshanghaZ80Bus { audio: self, shared };
             cpu.run(&mut bus, target);

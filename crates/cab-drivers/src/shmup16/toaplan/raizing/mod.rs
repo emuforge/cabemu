@@ -1755,7 +1755,7 @@ impl RaizingBoard {
         let mut board = Self {
             desc: rom_set.desc,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -1938,7 +1938,7 @@ impl ArcadeDriver for RaizingBoard {
             let mut bus = M68kBusView { st: &mut self.state, m68k_clock_hz };
             self.m68k.reset(&mut bus);
         }
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();
         self.audio_sample_rem = 0;

@@ -2235,9 +2235,9 @@ impl TaitoLDriver {
         Ok(Self {
             desc,
             config: *config,
-            main_cpu: Z80Cpu::new(),
-            slave_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            slave_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -2447,9 +2447,9 @@ impl ArcadeDriver for TaitoLDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.slave_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.slave_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
         self.state.reset();
         self.mixer.reset();
         self.main_cycle_rem = 0.0;

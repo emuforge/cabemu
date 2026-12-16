@@ -1116,9 +1116,9 @@ impl GalagaDriver {
             palette_32,
             char_lut,
             sprite_lut,
-            main_cpu: Cpu::new(),
-            sub_cpu: Cpu::new(),
-            sub2_cpu: Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sub_cpu: crate::z80::power_on(),
+            sub2_cpu: crate::z80::power_on(),
             shared,
             starfield: Starfield05xx::new(),
             fb: Framebuffer::new(288, 224),
@@ -1333,7 +1333,8 @@ impl ArcadeDriver for GalagaDriver {
 
         for line in 0..TOTAL_LINES {
             // 1. Main CPU slice
-            let main_target = self.main_cpu.cycles() + slice_cycles;
+            // Targets fall on the board's clock (see `pacman`), not where the CPU's last run ended.
+            let main_target = (self.main_cpu.cycles() / slice_cycles + 1) * slice_cycles;
             {
                 let mut bus =
                     GalagaCpuBus { cpu_idx: 0, rom: &self.rom_main, shared: &mut self.shared };
@@ -1354,14 +1355,14 @@ impl ArcadeDriver for GalagaDriver {
 
             // 2. Sub CPU and Sound CPU slices (only while released from reset)
             if self.shared.sub_reset_n {
-                let sub_target = self.sub_cpu.cycles() + slice_cycles;
+                let sub_target = (self.sub_cpu.cycles() / slice_cycles + 1) * slice_cycles;
                 {
                     let mut bus =
                         GalagaCpuBus { cpu_idx: 1, rom: &self.rom_sub, shared: &mut self.shared };
                     self.sub_cpu.run(&mut bus, sub_target);
                 }
 
-                let sub2_target = self.sub2_cpu.cycles() + slice_cycles;
+                let sub2_target = (self.sub2_cpu.cycles() / slice_cycles + 1) * slice_cycles;
                 {
                     let mut bus =
                         GalagaCpuBus { cpu_idx: 2, rom: &self.rom_sub2, shared: &mut self.shared };
@@ -1405,9 +1406,9 @@ impl ArcadeDriver for GalagaDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Cpu::new();
-        self.sub_cpu = Cpu::new();
-        self.sub2_cpu = Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sub_cpu = crate::z80::power_on();
+        self.sub2_cpu = crate::z80::power_on();
         self.shared.videoram.fill(0);
         self.shared.ram1.fill(0);
         self.shared.ram2.fill(0);

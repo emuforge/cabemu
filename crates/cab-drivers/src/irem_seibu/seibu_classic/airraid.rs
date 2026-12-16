@@ -1224,7 +1224,7 @@ impl AirraidBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             bus,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

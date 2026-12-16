@@ -1333,7 +1333,7 @@ impl Cps1Board {
         let mut board = Self {
             desc: rom_set.desc,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_WIDTH, SCREEN_HEIGHT),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -1586,7 +1586,7 @@ impl ArcadeDriver for Cps1Board {
             self.m68k.reset(&mut bus);
         }
         self.m68k.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.mixer.reset();
         self.frame_count = 0;

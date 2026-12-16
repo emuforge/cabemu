@@ -434,8 +434,8 @@ impl Cop01Board {
 
         let mut board = Self {
             desc: rom_set.desc,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             main,
             audio,
             chars,
@@ -615,8 +615,8 @@ impl ArcadeDriver for Cop01Board {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
         self.main.reset();
         self.audio.reset();
         self.mixer.reset();

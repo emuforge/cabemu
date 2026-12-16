@@ -595,7 +595,7 @@ impl SeibuSound {
     ) -> Self {
         let sei80bu = if encrypted_sei80bu { Some(Sei80buRom::new(&rom, 0x2000)) } else { None };
         let mut s = Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             z80_clock_hz: z80_clock_hz.max(1),
             rom,
             sei80bu,

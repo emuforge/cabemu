@@ -758,8 +758,8 @@ impl RoundupDriver {
         let hw = RoundupHw::new(rom_set)?;
         let mut drv = Self {
             desc: rom_set.desc,
-            main_cpu: CpuZ80::new(),
-            audio_cpu: CpuZ80::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             hw,
             fb: Framebuffer::new(SCREEN_W as u32, SCREEN_H as u32),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -1652,10 +1652,10 @@ impl TsamuraiDriver {
         let hw = TsamuraiHw::new(rom_set)?;
         let mut drv = Self {
             desc: rom_set.desc,
-            main_cpu: CpuZ80::new(),
-            audio1_cpu: CpuZ80::new(),
-            audio2_cpu: CpuZ80::new(),
-            audio3_cpu: CpuZ80::new(),
+            main_cpu: crate::z80::power_on(),
+            audio1_cpu: crate::z80::power_on(),
+            audio2_cpu: crate::z80::power_on(),
+            audio3_cpu: crate::z80::power_on(),
             hw,
             fb: Framebuffer::new(SCREEN_W as u32, SCREEN_H as u32),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -2742,7 +2742,7 @@ impl SuperQixDriver {
         let hw = SuperQixHw::new(rom_set)?;
         let mut drv = Self {
             desc: rom_set.desc,
-            main_cpu: CpuZ80::new(),
+            main_cpu: crate::z80::power_on(),
             mcs51_cpu: Cpu8051::new(Model8051::I8051),
             m6805_cpu: Cpu6805::new(Model6805::Mc68705P3),
             hw,
@@ -3697,8 +3697,8 @@ impl LkageDriver {
         let hw = LkageHw::new(rom_set)?;
         let mut drv = Self {
             desc: rom_set.desc,
-            main_cpu: CpuZ80::new(),
-            audio_cpu: CpuZ80::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             mcu_cpu: Cpu6805::new(Model6805::Mc68705P3),
             hw,
             fb: Framebuffer::new(SCREEN_W as u32, SCREEN_H as u32),

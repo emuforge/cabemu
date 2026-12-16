@@ -390,8 +390,8 @@ impl ClshroadBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             shared,
             sprites,
             layer0,
@@ -578,8 +578,8 @@ impl ArcadeDriver for ClshroadBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
         self.shared.reset();
         self.mixer.reset();
         self.frame_number = 0;
@@ -646,7 +646,7 @@ impl ArcadeDriver for ClshroadBoard {
 
             if self.shared.audio_reset_pulse {
                 self.shared.audio_reset_pulse = false;
-                self.audio_cpu = Z80Cpu::new();
+                self.audio_cpu = crate::z80::power_on();
             }
 
             self.audio_frac += audio_per_slice;

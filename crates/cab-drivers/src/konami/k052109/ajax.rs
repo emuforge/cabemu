@@ -387,7 +387,7 @@ impl AjaxDriver {
             desc: rom_set.desc,
             main_cpu: Hd6309::with_variant(Variant::Konami052001),
             sub_cpu: Hd6309::with_variant(Variant::Hd6309),
-            sound_cpu: Z80::new(),
+            sound_cpu: crate::z80::power_on(),
             shared,
             sound,
             tile_gfx,

@@ -1403,7 +1403,7 @@ impl PacmanExtDriver {
             clock_tiles,
             palette_32,
             color_lut,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
             vram: [0; 0x0400],
             cram: [0; 0x0400],
@@ -2269,7 +2269,7 @@ impl ArcadeDriver for PacmanExtDriver {
     }
 
     fn reset(&mut self) {
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.s2650 = S2650Cpu::new();
         self.vram.fill(0);
         self.cram.fill(0);

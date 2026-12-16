@@ -438,7 +438,7 @@ impl SeicrossBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            main_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
             mcu,
             state,
             chars,
@@ -578,7 +578,7 @@ impl ArcadeDriver for SeicrossBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
         self.state.reset();
         self.mcu.halted = true;
         self.mixer.reset();

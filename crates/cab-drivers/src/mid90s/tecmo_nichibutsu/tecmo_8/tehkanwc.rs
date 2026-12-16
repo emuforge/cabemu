@@ -1028,9 +1028,9 @@ impl TehkanwcBoard {
 
         let mut board = Self {
             rom_set: roms.desc,
-            main_cpu: Z80Cpu::new(),
-            sub_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sub_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             state,
             framebuffer: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
             audio_mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

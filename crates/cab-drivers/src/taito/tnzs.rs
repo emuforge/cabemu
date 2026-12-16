@@ -2507,10 +2507,10 @@ impl TnzsDriver {
         Ok(Self {
             desc,
             config: *config,
-            main_cpu: Z80Cpu::new(),
-            sub_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
-            sample_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sub_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
+            sample_cpu: crate::z80::power_on(),
             board,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -2711,10 +2711,10 @@ impl ArcadeDriver for TnzsDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.sub_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
-        self.sample_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sub_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
+        self.sample_cpu = crate::z80::power_on();
         self.board.reset();
         self.mixer.reset();
         self.z80_cycle_rem = 0.0;

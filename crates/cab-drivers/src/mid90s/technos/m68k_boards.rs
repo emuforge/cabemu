@@ -1633,7 +1633,7 @@ impl Ddragon3Board {
             desc: rom_set.desc,
             state,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             fb: Framebuffer::new(320, 240),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_sample_rem: 0,
@@ -1731,7 +1731,7 @@ impl ArcadeDriver for Ddragon3Board {
             self.m68k.reset(&mut bus);
         }
         self.m68k.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();
@@ -2246,7 +2246,7 @@ impl WwfsstarBoard {
             desc: rom_set.desc,
             state,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             fb: Framebuffer::new(256, 240),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_sample_rem: 0,
@@ -2345,7 +2345,7 @@ impl ArcadeDriver for WwfsstarBoard {
             self.m68k.reset(&mut bus);
         }
         self.m68k.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();
@@ -2993,7 +2993,7 @@ impl ShadfrceBoard {
             desc: rom_set.desc,
             state,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             fb: Framebuffer::new(320, 240),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_sample_rem: 0,
@@ -3105,7 +3105,7 @@ impl ArcadeDriver for ShadfrceBoard {
             self.m68k.reset(&mut bus);
         }
         self.m68k.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();
@@ -3525,7 +3525,7 @@ impl BlockoutBoard {
             desc: rom_set.desc,
             state,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             fb: Framebuffer::new(320, 240),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_sample_rem: 0,
@@ -3606,7 +3606,7 @@ impl ArcadeDriver for BlockoutBoard {
             self.m68k.reset(&mut bus);
         }
         self.m68k.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();

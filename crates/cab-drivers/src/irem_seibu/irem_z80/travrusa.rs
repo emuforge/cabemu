@@ -386,7 +386,7 @@ impl TravrusaDriver {
             tiles,
             sprites,
             palette,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             vram: [0; 0x1000],
             spriteram: [0; 0x0200],
             work_ram: [0; 0x1000],
@@ -754,7 +754,7 @@ impl ArcadeDriver for TravrusaDriver {
     }
 
     fn reset(&mut self) {
-        self.cpu = Z80Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.vram.fill(0);
         self.spriteram.fill(0);
         self.work_ram.fill(0);

@@ -2630,7 +2630,7 @@ impl NemesisDriver {
     pub fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let mut state = NemesisState::new(rom_set, config)?;
         let mut m68k = M68kCpu::new();
-        let mut z80 = Z80Cpu::new();
+        let mut z80 = crate::z80::power_on();
         if !state.bubsys_standalone_hle {
             m68k.reset(&mut state);
             z80.reset();
@@ -2910,7 +2910,7 @@ impl ArcadeDriver for NemesisDriver {
     fn reset(&mut self) {
         self.state.reset_memory_and_chips();
         self.m68k = M68kCpu::new();
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         if !self.state.bubsys_standalone_hle {
             self.m68k.reset(&mut self.state);
             self.z80.reset();

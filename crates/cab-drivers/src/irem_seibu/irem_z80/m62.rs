@@ -1772,7 +1772,7 @@ pub fn create(
     let mut drv = M62Driver {
         desc: rom_set.desc,
         variant,
-        cpu: Z80Cpu::new(),
+        cpu: crate::z80::power_on(),
         main_rom,
         work_ram: [0; 0x1000],
         tile_ram: [0; 0x2000],

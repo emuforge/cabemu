@@ -1097,7 +1097,7 @@ fn create_driver(
 
     let mut driver = DarkmistDriver {
         desc: rom_set.desc,
-        cpu: Z80Cpu::new(),
+        cpu: crate::z80::power_on(),
         bus: DarkmistBus {
             decrypted_data,
             decrypted_opcodes,

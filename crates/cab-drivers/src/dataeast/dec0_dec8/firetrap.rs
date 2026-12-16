@@ -1639,7 +1639,7 @@ impl FiretrapDriver {
         };
 
         let mut drv = Self {
-            main_cpu: CpuZ80::new(),
+            main_cpu: crate::z80::power_on(),
             audio_cpu: Cpu6502::new(Variant6502::Nmos),
             mcu_cpu: CpuMcs51::new(ModelMcs51::I8751),
             hw,

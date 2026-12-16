@@ -459,7 +459,7 @@ impl SpyDriver {
         let mut drv = Self {
             desc: rom_set.desc,
             main_cpu: M6809::new(),
-            sound_cpu: Z80::new(),
+            sound_cpu: crate::z80::power_on(),
             main,
             sound,
             tile_gfx,

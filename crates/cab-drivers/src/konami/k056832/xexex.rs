@@ -140,7 +140,7 @@ pub fn create_driver(
 
     let mut main_cpu = M68kCpu::new();
     main_cpu.reset(&mut main_bus);
-    let mut sound_cpu = Z80Cpu::new();
+    let mut sound_cpu = crate::z80::power_on();
     sound_cpu.reset();
 
     Ok(Box::new(XexexDriver {

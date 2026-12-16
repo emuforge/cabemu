@@ -1138,7 +1138,8 @@ impl ArcadeDriver for Mw8080bwExtDriver {
         let mid_cycles = (MID_IRQ_LINE * CYCLES_PER_LINE * speed) / 100;
         let vblank_cycles = (VBLANK_IRQ_LINE * CYCLES_PER_LINE * speed) / 100;
         let samples_this_frame = self.audio.samples_for_frame();
-        let frame_start = self.cpu.cycles();
+        // Frames start on the board's clock (see `pacman`): not where the CPU's last run ended.
+        let frame_start = self.cpu.cycles() / frame_cycles * frame_cycles;
 
         self.scratch_mono.clear();
         {

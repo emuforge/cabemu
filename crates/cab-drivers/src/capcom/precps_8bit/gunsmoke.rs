@@ -623,7 +623,7 @@ pub fn create_driver(
         char_clut,
         tile_clut,
         sprite_clut,
-        main_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
         main_bank: 0,
         videoram: [0; 0x400],
         colorram: [0; 0x400],

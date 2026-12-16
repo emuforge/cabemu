@@ -524,9 +524,9 @@ impl AirbustrBoard {
             input: FrameInput::default(),
         };
         st.reset();
-        let mut main_z80 = Z80Cpu::new();
-        let mut sub_z80 = Z80Cpu::new();
-        let mut audio_z80 = Z80Cpu::new();
+        let mut main_z80 = crate::z80::power_on();
+        let mut sub_z80 = crate::z80::power_on();
+        let mut audio_z80 = crate::z80::power_on();
         main_z80.reset();
         sub_z80.reset();
         audio_z80.reset();
@@ -1194,9 +1194,9 @@ impl DjboyBoard {
             input: FrameInput::default(),
         };
         st.reset();
-        let mut main_z80 = Z80Cpu::new();
-        let mut sub_z80 = Z80Cpu::new();
-        let mut sound_z80 = Z80Cpu::new();
+        let mut main_z80 = crate::z80::power_on();
+        let mut sub_z80 = crate::z80::power_on();
+        let mut sound_z80 = crate::z80::power_on();
         let mut beast = Mcs51Cpu::new(Mcs51Model::I8051);
         main_z80.reset();
         sub_z80.reset();
@@ -2747,9 +2747,9 @@ impl HvyunitBoard {
             input: FrameInput::default(),
         };
         st.reset();
-        let mut main_z80 = Z80Cpu::new();
-        let mut sub_z80 = Z80Cpu::new();
-        let mut sound_z80 = Z80Cpu::new();
+        let mut main_z80 = crate::z80::power_on();
+        let mut sub_z80 = crate::z80::power_on();
+        let mut sound_z80 = crate::z80::power_on();
         let mut mermaid = Mcs51Cpu::new(Mcs51Model::I8751);
         main_z80.reset();
         sub_z80.reset();
@@ -3276,7 +3276,7 @@ impl SandscrpBoard {
         };
         st.reset();
         let mut m68k = M68kCpu::new();
-        let mut z80 = Z80Cpu::new();
+        let mut z80 = crate::z80::power_on();
         m68k.reset(&mut st);
         z80.reset();
 

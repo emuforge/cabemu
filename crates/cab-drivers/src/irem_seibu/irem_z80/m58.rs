@@ -330,7 +330,7 @@ impl M58Driver {
             tiles,
             sprites,
             palette,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             vram: [0; 0x1000],
             panel_ram: [0; 0x1000],
             spriteram: [0; 0x0060],
@@ -638,7 +638,7 @@ impl ArcadeDriver for M58Driver {
     }
 
     fn reset(&mut self) {
-        self.cpu = Z80Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.vram.fill(0);
         self.panel_ram.fill(0);
         self.spriteram.fill(0);

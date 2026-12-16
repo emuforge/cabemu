@@ -134,7 +134,7 @@ struct DblewingAudio {
 impl DblewingAudio {
     fn new(rom: Vec<u8>, oki_rom: Vec<u8>) -> Self {
         Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             oki_rom,
             ram: [0; 0x800],
@@ -168,7 +168,7 @@ impl DblewingAudio {
     }
 
     fn run_until(&mut self, target: u64, deco104: &mut DecoProtChip) {
-        let mut cpu = core::mem::replace(&mut self.cpu, Z80Cpu::new());
+        let mut cpu = core::mem::replace(&mut self.cpu, crate::z80::power_on());
         {
             let mut bus = DblewingZ80Bus { audio: self, deco104 };
             cpu.run(&mut bus, target);

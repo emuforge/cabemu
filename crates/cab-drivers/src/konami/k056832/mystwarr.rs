@@ -2634,7 +2634,7 @@ impl MystwarrDriver {
         let mut drv = Self {
             desc,
             main_cpu: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             board,
             surface,
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

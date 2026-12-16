@@ -1222,8 +1222,8 @@ pub struct Sys1Driver {
 
 impl Sys1Driver {
     fn reset_inner(&mut self) {
-        self.main_cpu = Z80::new();
-        self.sound_cpu = Z80::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sound_cpu = crate::z80::power_on();
         if let Some(mcu) = &mut self.mcu_cpu {
             *mcu = Mcs51::new(Mcs51Model::I8051);
         }
@@ -1748,8 +1748,8 @@ fn create_sys1_from_regions(
 
     let mut drv = Sys1Driver {
         rom_desc: desc,
-        main_cpu: Z80::new(),
-        sound_cpu: Z80::new(),
+        main_cpu: crate::z80::power_on(),
+        sound_cpu: crate::z80::power_on(),
         mcu_cpu,
         state,
         framebuffer: vec![0; SCREEN_W * SCREEN_H * 4],

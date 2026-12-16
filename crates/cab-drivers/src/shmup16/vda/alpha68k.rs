@@ -2011,7 +2011,7 @@ fn create_alpha68k_driver(
     let mut mbus = Alpha68kM68kBus(&mut board);
     maincpu.reset(&mut mbus);
 
-    let mut soundcpu = Z80Cpu::new();
+    let mut soundcpu = crate::z80::power_on();
     soundcpu.reset();
 
     Ok(Box::new(Alpha68kDriver {
@@ -2683,7 +2683,7 @@ fn create_alpha68k_i_driver(
     let mut maincpu = M68kCpu::new();
     let mut mbus = Alpha68kIM68kBus(&mut board);
     maincpu.reset(&mut mbus);
-    let mut soundcpu = Z80Cpu::new();
+    let mut soundcpu = crate::z80::power_on();
     soundcpu.reset();
 
     Ok(Box::new(Alpha68kIDriver {
@@ -3489,7 +3489,7 @@ fn create_alpha68k_n_driver(
     let mut maincpu = M68kCpu::new();
     let mut mbus = Alpha68kNM68kBus(&mut board);
     maincpu.reset(&mut mbus);
-    let mut soundcpu = Z80Cpu::new();
+    let mut soundcpu = crate::z80::power_on();
     soundcpu.reset();
     let mut alpha8511 = Mcs48Cpu::new(Mcs48Model::I8048);
     alpha8511.reset();
@@ -4147,7 +4147,7 @@ fn create_meijinsn_driver(
     let mut maincpu = M68kCpu::new();
     let mut mbus = MeijinsnM68kBus(&mut board);
     maincpu.reset(&mut mbus);
-    let mut soundcpu = Z80Cpu::new();
+    let mut soundcpu = crate::z80::power_on();
     soundcpu.reset();
 
     Ok(Box::new(MeijinsnDriver {

@@ -56,6 +56,22 @@ together.
    cycle budgets: scanline and VBlank interrupts fire at hardware scanline
    boundaries, and main-to-sound command latches synchronize sound CPUs and audio
    chips before mutating latch state.
+   Boards place their frames with `cab_drivers::frame` (the Pac-Man, Galaxian,
+   Frogger/Scramble, Space Invaders and Donkey Kong boards so far; the others
+   follow):
+   - A frame starts as vertical blank starts, as the raster does at power on,
+     with the vertical-blank interrupt; the visible lines follow, and the picture
+     is drawn at the frame's end. No interrupt is raised at power on.
+   - Frames and scanline slices are counted on the board's clock, never from where
+     a CPU's last run stopped: a CPU ends each run a few cycles past its target, at
+     the end of an instruction, and counting from there lengthens every frame.
+   - The grid sits one cycle before whole frames (frame `k` starts at
+     `k * frame - 1`), where MAME, the reference cabemu is compared with, puts its
+     deadlines.
+   - Z80s start with MAME's power-on registers (`cab_drivers::z80::power_on`); a
+     real chip leaves most of them undefined.
+   - A device that holds a Z80 off the bus (Donkey Kong's 8257 sprite DMA) answers
+     `forge_z80::Bus::bus_request`.
 3. Video renders into a pre-allocated RGBA8888 framebuffer; `cab_sched::Rotator`
    applies `RotationMode` (`Auto`, `0`, `90 CW`, `90 CCW`, `180`, `TATE`) with
    zero copies when effective rotation is `0` degrees.

@@ -582,7 +582,7 @@ impl KonamiSportsAudio {
             rom,
             vlm_rom,
             ram: [0; 0x1000],
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             sn: Sn76489::new(SnKind::Ti),
             sn_clock_pos: 0,
             sn_latch: 0,
@@ -1266,7 +1266,7 @@ impl TrackfldBoard {
                 TrackfldCpu::M6809(Konami1Cpu::new(false, 0x0000))
             }
             TrackfldVariant::Wizzquiz => TrackfldCpu::M6800(M6800Cpu::new(M6800Variant::M6800)),
-            TrackfldVariant::Reaktor => TrackfldCpu::Z80(Z80Cpu::new()),
+            TrackfldVariant::Reaktor => TrackfldCpu::Z80(crate::z80::power_on()),
         };
 
         // Sound subsystem selection
@@ -3245,7 +3245,7 @@ impl PingpongBoard {
             questions_rom,
             question_banks: [0, 1, 2, 3, 4, 5, 6, 7],
             question_addr_high: 0,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             sn: Sn76489Stream::new(sn_clk),
             sn_base_clocks_per_frame,
             nvram: [0; 0x400],

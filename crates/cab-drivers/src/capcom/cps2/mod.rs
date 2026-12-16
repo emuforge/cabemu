@@ -1092,7 +1092,7 @@ impl Cps2Board {
         let mut board = Self {
             rom_set: rom_set.desc,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_WIDTH, SCREEN_HEIGHT),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -1134,7 +1134,7 @@ impl Cps2Board {
 
             if self.state.z80_reset_pulse {
                 self.state.z80_reset_pulse = false;
-                self.z80 = Z80Cpu::new();
+                self.z80 = crate::z80::power_on();
                 self.z80.reset();
                 self.z80_cycle_offset = z80_total;
                 self.state.z80_irq_pending = false;
@@ -1203,7 +1203,7 @@ impl ArcadeDriver for Cps2Board {
             self.m68k.reset(&mut bus);
         }
         self.m68k.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();

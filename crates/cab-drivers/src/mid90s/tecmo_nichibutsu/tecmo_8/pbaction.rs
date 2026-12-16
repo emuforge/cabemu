@@ -587,7 +587,7 @@ impl PbActionBoard {
             bgchars,
             sprites_16,
             sprites_32,
-            main_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
             work_ram: [0; 0x1000],
             fg_videoram: [0; 0x400],
             fg_colorram: [0; 0x400],
@@ -601,7 +601,7 @@ impl PbActionBoard {
             flip_screen: false,
             scroll: 0,
             pc_est: 0,
-            sound_cpu: Z80Cpu::new(),
+            sound_cpu: crate::z80::power_on(),
             audio_ram: [0; 0x800],
             sound_latch: SoundLatch::default(),
             ctc: Z80Ctc::default(),
@@ -828,7 +828,7 @@ impl ArcadeDriver for PbActionBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
         self.work_ram.fill(0);
         self.fg_videoram.fill(0);
         self.fg_colorram.fill(0);
@@ -843,7 +843,7 @@ impl ArcadeDriver for PbActionBoard {
         self.scroll = 0;
         self.pc_est = 0;
 
-        self.sound_cpu = Z80Cpu::new();
+        self.sound_cpu = crate::z80::power_on();
         self.audio_ram.fill(0);
         self.sound_latch.clear();
         self.ctc.reset();

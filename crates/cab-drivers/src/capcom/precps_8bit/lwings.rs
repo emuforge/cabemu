@@ -604,9 +604,9 @@ impl LwingsDriver {
             bg1_gfx,
             spr_gfx,
             bg2_gfx,
-            main_cpu: Z80Cpu::new(),
-            adpcm_cpu: Z80Cpu::new(),
-            fball_snd_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            adpcm_cpu: crate::z80::power_on(),
+            fball_snd_cpu: crate::z80::power_on(),
             mcu_cpu: Mcs51Cpu::new(Mcs51Model::I8751),
             sound,
             work_ram: [0; 0x1E00],
@@ -923,7 +923,7 @@ impl ArcadeDriver for LwingsDriver {
 
             let target_abs = self.main_cpu.cycles().saturating_add(delta);
             {
-                let mut cpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+                let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
                 let mut bus = LwingsMainBus { drv: self, input, in_vblank };
                 cpu.run(&mut bus, target_abs);
                 self.main_cpu = cpu;
@@ -966,7 +966,7 @@ impl ArcadeDriver for LwingsDriver {
                 let d = rel - prev;
                 prev = rel;
                 let target = self.fball_snd_cpu.cycles().saturating_add(d);
-                let mut cpu = std::mem::replace(&mut self.fball_snd_cpu, Z80Cpu::new());
+                let mut cpu = std::mem::replace(&mut self.fball_snd_cpu, crate::z80::power_on());
                 let mut bus = FballSoundBus {
                     rom: &self.fball_snd_rom,
                     ram: &mut self.fball_snd_ram,
@@ -1016,7 +1016,7 @@ impl ArcadeDriver for LwingsDriver {
                     let d = rel - prev;
                     prev = rel;
                     let target = self.adpcm_cpu.cycles().saturating_add(d);
-                    let mut acpu = std::mem::replace(&mut self.adpcm_cpu, Z80Cpu::new());
+                    let mut acpu = std::mem::replace(&mut self.adpcm_cpu, crate::z80::power_on());
                     let mut abus = AdpcmBus {
                         rom: &self.adpcm_rom,
                         latch: self.adpcm_latch,

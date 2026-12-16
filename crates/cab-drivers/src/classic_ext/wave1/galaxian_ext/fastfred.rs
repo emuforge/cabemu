@@ -560,8 +560,8 @@ impl FastfredDriver {
 
         let mut driver = Self {
             desc: rom_set.desc,
-            main_cpu: Cpu::new(),
-            sound_cpu: Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sound_cpu: crate::z80::power_on(),
             main_bus: MainBusState {
                 kind,
                 input_tag,
@@ -872,8 +872,8 @@ impl ArcadeDriver for FastfredDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Cpu::new();
-        self.sound_cpu = Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sound_cpu = crate::z80::power_on();
         self.main_bus.work_ram.fill(0);
         self.main_bus.videoram.fill(0);
         self.main_bus.imago_fg_vram.fill(0);

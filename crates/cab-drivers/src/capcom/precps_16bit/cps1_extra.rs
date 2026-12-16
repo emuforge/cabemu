@@ -1282,7 +1282,7 @@ impl Cps1ExtraBoard {
         let mut board = Self {
             desc: rom_set.desc,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             gamecpu,
             state,
             fb: Framebuffer::new(SCREEN_WIDTH, SCREEN_HEIGHT),

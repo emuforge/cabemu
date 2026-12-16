@@ -834,7 +834,7 @@ pub struct SysEDriver {
 
 impl SysEDriver {
     fn reset_inner(&mut self) {
-        self.cpu = Z80::new();
+        self.cpu = crate::z80::power_on();
         self.board.ram.fill(0);
         self.board.vram.fill(0);
         self.board.bank_reg = 0;
@@ -1079,7 +1079,7 @@ fn create_syse_from_regions(
 
     let mut drv = SysEDriver {
         rom_desc: desc,
-        cpu: Z80::new(),
+        cpu: crate::z80::power_on(),
         board,
         framebuffer: vec![0; SCREEN_W * SCREEN_H * 4],
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

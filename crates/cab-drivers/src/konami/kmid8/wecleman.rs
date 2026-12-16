@@ -1568,7 +1568,7 @@ impl WeclemanDriver {
             config: *config,
             main_cpu: M68kCpu::new(),
             sub_cpu: M68kCpu::new(),
-            z80_cpu: Z80Cpu::new(),
+            z80_cpu: crate::z80::power_on(),
             m6809_cpu: M6809Cpu::new(),
             shared,
             z80_audio,

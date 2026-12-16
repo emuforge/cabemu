@@ -2174,7 +2174,7 @@ impl TumblebBoard {
             rom_set: rom_set.desc,
             cpu_speed_percent: config.cpu_speed_percent.clamp(25, 400),
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             mcu: Mcs51Cpu::new(Mcs51Model::I8052),
             st,
             tile_8x8,

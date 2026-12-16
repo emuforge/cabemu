@@ -346,8 +346,8 @@ impl WipingBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             shared,
             chars,
             sprites,
@@ -484,8 +484,8 @@ impl ArcadeDriver for WipingBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
         self.shared.reset();
         self.mixer.reset();
         self.out_sample_frac = 0.0;
@@ -550,7 +550,7 @@ impl ArcadeDriver for WipingBoard {
 
             if self.shared.audio_reset_pulse {
                 self.shared.audio_reset_pulse = false;
-                self.audio_cpu = Z80Cpu::new();
+                self.audio_cpu = crate::z80::power_on();
             }
 
             // Step Audio Z80 when out of reset.

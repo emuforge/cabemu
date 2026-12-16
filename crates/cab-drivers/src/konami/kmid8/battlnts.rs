@@ -295,7 +295,7 @@ impl BattlntsDriver {
         let mut drv = Self {
             desc: rom_set.desc,
             main_cpu: Hd6309Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             st,
             tile_gfx,
             spr_gfx,

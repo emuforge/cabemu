@@ -409,7 +409,7 @@ impl HexionDriver {
 
         let mut drv = Self {
             desc: rom_set.desc,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             st,
             tile_gfx,
             palette_rgba,

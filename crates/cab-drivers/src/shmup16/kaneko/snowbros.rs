@@ -1348,7 +1348,7 @@ impl SnowBrosBoard {
         };
 
         let mut m68k = M68kCpu::new();
-        let mut z80 = Z80Cpu::new();
+        let mut z80 = crate::z80::power_on();
         let mut mcu = Mcs51Cpu::new(Mcs51Model::I8052);
         st.reset();
         m68k.reset(&mut st);

@@ -858,7 +858,7 @@ pub fn create_driver(
     let mut drv = XmenDriver {
         desc: rom_set.desc,
         m68k: M68kCpu::new(),
-        z80: Z80Cpu::new(),
+        z80: crate::z80::power_on(),
         state,
         surface,
         surface_6p,

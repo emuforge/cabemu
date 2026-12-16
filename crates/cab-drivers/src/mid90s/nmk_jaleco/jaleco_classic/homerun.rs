@@ -149,7 +149,7 @@ pub fn create_driver(
         d7756_rom,
         tiles_gfx,
         sprites_gfx,
-        cpu: Z80Cpu::new(),
+        cpu: crate::z80::power_on(),
         videoram: [0; 0x2000],
         spriteram: [0; 0x100],
         paletteram: [0; 0x40],

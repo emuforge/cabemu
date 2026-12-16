@@ -255,7 +255,7 @@ impl M57Driver {
             tiles,
             sprites,
             palette,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             vram: [0; 0x0800],
             scrollram: [0; 0x0200],
             spriteram: [0; 0x00E0],
@@ -538,7 +538,7 @@ impl ArcadeDriver for M57Driver {
     }
 
     fn reset(&mut self) {
-        self.cpu = Z80Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.vram.fill(0);
         self.scrollram.fill(0);
         self.spriteram.fill(0);

@@ -59,7 +59,7 @@ impl SpbactnAudio {
         let samples_per_frame_q16 =
             ((f64::from(DEFAULT_SAMPLE_RATE) / refresh_hz) * 65536.0).round() as u64;
         Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             oki_rom,
             ram: [0; 0x0800],
@@ -103,7 +103,7 @@ impl SpbactnAudio {
     }
 
     fn run_until(&mut self, target: u64) {
-        let mut cpu = std::mem::replace(&mut self.cpu, Z80Cpu::new());
+        let mut cpu = std::mem::replace(&mut self.cpu, crate::z80::power_on());
         {
             let mut bus = SpbactnZ80Bus { audio: self };
             cpu.run(&mut bus, target);

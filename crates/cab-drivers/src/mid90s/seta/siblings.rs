@@ -283,7 +283,7 @@ impl ChampbwlDriver {
         let mut drv = Self {
             rom_set: rom_set.desc,
             config: *config,
-            cpu: CpuZ80::new(),
+            cpu: crate::z80::power_on(),
             hw,
             tiles,
             palette,
@@ -821,7 +821,7 @@ impl Srmp2Driver {
             rom_set: rom_set.desc,
             config: *config,
             cpu_68k: Cpu68k::new(),
-            cpu_z80: CpuZ80::new(),
+            cpu_z80: crate::z80::power_on(),
             hw,
             tiles,
             coins: CoinImpulse::default(),
@@ -1418,7 +1418,7 @@ impl St0016Driver {
         let mut drv = Self {
             rom_set: rom_set.desc,
             config: *config,
-            cpu: CpuZ80::new(),
+            cpu: crate::z80::power_on(),
             hw: St0016Hw::new(rom_set),
             spr_dx,
             spr_dy,
@@ -2189,7 +2189,7 @@ impl ClassicDriver {
         let mut drv = Self {
             rom_set: rom_set.desc,
             config: *config,
-            cpu: CpuZ80::new(),
+            cpu: crate::z80::power_on(),
             hw,
             tiles,
             coins: CoinImpulse::default(),

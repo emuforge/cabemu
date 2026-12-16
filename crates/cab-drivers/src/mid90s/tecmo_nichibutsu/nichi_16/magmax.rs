@@ -750,7 +750,7 @@ impl MagmaxBoard {
         let mut board = Self {
             desc: rom_set.desc,
             main_cpu: M68kCpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_W as u32, SCREEN_H as u32),
             prio_bg: vec![0; SCREEN_W * SCREEN_H],

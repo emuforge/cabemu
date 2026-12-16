@@ -801,7 +801,7 @@ impl DooyongAudio {
         ym1.set_port_a(0);
         ym2.set_port_a(0);
         Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             ram: [0; 0x800],
             z80_clock_hz,
@@ -830,7 +830,7 @@ impl DooyongAudio {
         oki_clock_hz: u64,
     ) -> Self {
         Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             ram: [0; 0x800],
             z80_clock_hz,
@@ -1539,7 +1539,7 @@ fn create_z80_driver(
         config: *config,
         vis_y,
         vis_h,
-        main_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
         main_rom,
         work_ram: [0; 0x1000],
         scratch_ram: [0; 0x0400],
@@ -2243,7 +2243,7 @@ impl ArcadeDriver for DooyongZ80Board {
             let audio_target = audio_start
                 + (audio_cycles_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
 
-            let mut main_cpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+            let mut main_cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
             {
                 let mut bus = Z80MainBus { board: self, input, p1, p2, dswa, dswb };
                 main_cpu.run(&mut bus, main_target);

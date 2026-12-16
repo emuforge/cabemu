@@ -470,8 +470,8 @@ impl RallyxDriver {
             desc: rom_set.desc,
             variant,
             screen_w,
-            main_cpu: Z80::new(),
-            sound_cpu: Z80::new(),
+            main_cpu: crate::z80::power_on(),
+            sound_cpu: crate::z80::power_on(),
             main_rom,
             sound_rom,
             videoram: [0; 0x1000],
@@ -1054,8 +1054,8 @@ impl ArcadeDriver for RallyxDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80::new();
-        self.sound_cpu = Z80::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sound_cpu = crate::z80::power_on();
         self.videoram.fill(0);
         self.workram.fill(0);
         self.sound_ram.fill(0);

@@ -598,9 +598,9 @@ impl BublboblBoard {
             audio_rom,
             tiles,
             timing_prom,
-            main_cpu: Z80Cpu::new(),
-            sub_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sub_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             tokio_mcu,
             mcu_6801,
             mcu_68705,
@@ -702,7 +702,7 @@ impl BublboblBoard {
         }
         self.audio_reset = asserted;
         if !asserted && was_reset {
-            self.audio_cpu = Z80Cpu::new();
+            self.audio_cpu = crate::z80::power_on();
         }
     }
 
@@ -711,7 +711,7 @@ impl BublboblBoard {
 
         let sub_rst = (data & 0x10) == 0;
         if !sub_rst && self.sub_reset {
-            self.sub_cpu = Z80Cpu::new();
+            self.sub_cpu = crate::z80::power_on();
             self.sub_irq_pending = false;
         }
         self.sub_reset = sub_rst;
@@ -1722,9 +1722,9 @@ impl ArcadeDriver for BublboblBoard {
         self.audio_ram.fill(0);
         self.rebuild_palette();
 
-        self.main_cpu = Z80Cpu::new();
-        self.sub_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sub_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
         self.ym2203.reset();
         self.ym3526.reset();
 
@@ -1802,7 +1802,7 @@ impl ArcadeDriver for BublboblBoard {
                 let main_target = main_line_start + (line_main * frac) / SLICES_PER_LINE;
 
                 // 1. Main Z80.
-                let mut mcpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+                let mut mcpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
                 {
                     let mut bus = BubMainBus { board: self };
                     mcpu.run(&mut bus, main_target);
@@ -1812,7 +1812,7 @@ impl ArcadeDriver for BublboblBoard {
 
                 // 2. Sub Z80 (relative slice stepping prevents burst after mid-frame reset).
                 if !self.sub_reset {
-                    let mut scpu = std::mem::replace(&mut self.sub_cpu, Z80Cpu::new());
+                    let mut scpu = std::mem::replace(&mut self.sub_cpu, crate::z80::power_on());
                     let target = scpu.cycles() + slice_sub;
                     {
                         let mut bus = BubSubBus { board: self };
@@ -1869,7 +1869,7 @@ impl ArcadeDriver for BublboblBoard {
 
                 // 4. Audio Z80 + FM/OPL synthesis.
                 if !self.audio_reset {
-                    let mut acpu = std::mem::replace(&mut self.audio_cpu, Z80Cpu::new());
+                    let mut acpu = std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
                     let target = acpu.cycles() + slice_audio;
                     {
                         let mut bus = BubAudioBus { board: self };

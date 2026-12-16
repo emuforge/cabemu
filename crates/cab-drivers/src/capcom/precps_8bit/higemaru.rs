@@ -231,7 +231,7 @@ impl HigemaruBoard {
             spr_clut,
             chars: decode_chars(chars_rom),
             sprites: decode_sprites(sprites_rom),
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             work_ram: [0; 0x1000],
             videoram: [0; 0x400],
             colorram: [0; 0x400],

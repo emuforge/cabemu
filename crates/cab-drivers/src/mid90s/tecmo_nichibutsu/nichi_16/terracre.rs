@@ -890,7 +890,7 @@ impl TerracreBoard {
         let mut board = Self {
             desc: rom_set.desc,
             main_cpu: M68kCpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_W as u32, SCREEN_H as u32),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),

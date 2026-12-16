@@ -10,6 +10,7 @@ pub mod classic;
 pub mod classic_ext;
 pub mod cps1;
 pub mod dataeast;
+pub mod frame;
 pub mod golden;
 pub mod igs;
 pub mod irem_seibu;
@@ -22,6 +23,8 @@ pub mod sega16;
 pub mod shmup16;
 pub mod taito;
 pub mod test_board;
+pub mod trace;
+pub mod z80;
 
 use cab_rom::RomSetDesc;
 use forge_state::{StateIo, Stateful};

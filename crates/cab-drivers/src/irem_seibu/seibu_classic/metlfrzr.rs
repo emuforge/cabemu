@@ -764,7 +764,7 @@ fn create_driver(
 
     let mut driver = MetlfrzrDriver {
         desc: rom_set.desc,
-        cpu: Z80Cpu::new(),
+        cpu: crate::z80::power_on(),
         bus: MetlfrzrBus {
             decrypted_data,
             decrypted_opcodes,

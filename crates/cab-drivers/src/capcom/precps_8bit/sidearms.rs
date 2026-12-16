@@ -143,7 +143,7 @@ impl WhizzSoundBoard {
     fn new(rom: Vec<u8>) -> Self {
         Self {
             rom,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             ram: [0; 0x800],
             ym: Ym2151::new(),
             soundlatch: 0,
@@ -1327,7 +1327,7 @@ pub fn create_driver(
         chars,
         tiles,
         sprites,
-        main_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
         bank: 0,
         palram: [0; 0x400],
         palram_ext: [0; 0x400],

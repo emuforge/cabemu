@@ -897,7 +897,7 @@ pub fn create_driver(
         desc: rom_set.desc,
         cpu_a: M68kCpu::new(),
         cpu_b: M68kCpu::new(),
-        z80: Z80Cpu::new(),
+        z80: crate::z80::power_on(),
         state,
         surface: KonamiSurface::new(320, 224, 0, 16),
         mixer: new_mixer(),

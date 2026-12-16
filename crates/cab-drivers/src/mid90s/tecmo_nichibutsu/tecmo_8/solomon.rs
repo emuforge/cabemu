@@ -149,8 +149,8 @@ impl SolomonBoard {
             fg_gfx,
             bg_gfx,
             spr_gfx,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             work_ram: [0; 0x1000],
             color_ram: [[0; 0x0400]; 2],
             video_ram: [[0; 0x0400]; 2],
@@ -595,8 +595,8 @@ impl ArcadeDriver for SolomonBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.audio_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.audio_cpu = crate::z80::power_on();
         self.work_ram.fill(0);
         self.color_ram[0].fill(0);
         self.color_ram[1].fill(0);

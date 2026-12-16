@@ -1011,8 +1011,8 @@ impl SfBoard {
         let mut board = Self {
             desc: rom_set.desc,
             m68k: M68kCpu::new(),
-            z80_1: Z80Cpu::new(),
-            z80_2: Z80Cpu::new(),
+            z80_1: crate::z80::power_on(),
+            z80_2: crate::z80::power_on(),
             prot_mcu,
             state,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),

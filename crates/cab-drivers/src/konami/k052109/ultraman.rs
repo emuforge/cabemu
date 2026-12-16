@@ -620,7 +620,7 @@ pub fn create_driver(
     let mut drv = UltramanDriver {
         desc: rom_set.desc,
         m68k: M68kCpu::new(),
-        z80: Z80Cpu::new(),
+        z80: crate::z80::power_on(),
         state,
         surface: KonamiSurface::new(288, 224, 16, 16),
         mixer: new_mixer(),

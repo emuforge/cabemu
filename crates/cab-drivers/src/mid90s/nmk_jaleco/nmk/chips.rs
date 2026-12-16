@@ -1183,7 +1183,7 @@ impl SeibuAudio {
     pub fn new(rom: Vec<u8>, oki_rom: Vec<u8>, cpu_hz: u32, ym_hz: u32, oki_hz: u32) -> Self {
         let oki = Oki6295::new(false);
         Self {
-            cpu: Z80::new(),
+            cpu: crate::z80::power_on(),
             rom,
             ram: vec![0u8; 0x800],
             ym3812: Opl::ym3812(),

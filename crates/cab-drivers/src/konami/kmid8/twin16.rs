@@ -1028,7 +1028,7 @@ impl Twin16Driver {
             config: *config,
             main_cpu: M68kCpu::new(),
             sub_cpu: M68kCpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             shared,
             audio,
             fixed_gfx,

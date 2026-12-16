@@ -1859,7 +1859,7 @@ pub fn create_driver(
     Ok(Box::new(M72Driver {
         desc: rom_set.desc,
         main_cpu: V30::with_model(main_model),
-        sound_cpu: Z80Cpu::new(),
+        sound_cpu: crate::z80::power_on(),
         mcu,
         state,
         fb: vec![0; SCREEN_W * SCREEN_H * 4],

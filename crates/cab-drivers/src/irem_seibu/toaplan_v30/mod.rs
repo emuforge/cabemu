@@ -1876,7 +1876,7 @@ impl ToaplanV30Board {
         let z80 = if matches!(profile.variant, BoardVariant::Ghox | BoardVariant::Tekipaki) {
             Z80Cpu::new_z180()
         } else {
-            Z80Cpu::new()
+            crate::z80::power_on()
         };
 
         let mut board = Self {

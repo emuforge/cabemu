@@ -3012,7 +3012,7 @@ impl ArcadeDriver for VballDriver {
             let mut bus = VballMainBus(&mut self.board);
             self.main_cpu.step(&mut bus);
         }
-        self.audio_cpu = Z80Cpu::new();
+        self.audio_cpu = crate::z80::power_on();
         self.audio_cpu.reset();
         self.z80_clk_acc = 0;
         self.ym_clk_acc = 0;
@@ -3099,7 +3099,7 @@ fn create_vball(
         desc: rom_set.desc,
         config: *config,
         main_cpu: M6502Cpu::new(M6502Variant::Nmos),
-        audio_cpu: Z80Cpu::new(),
+        audio_cpu: crate::z80::power_on(),
         board: VballBoard::new(is_4p, main_rom, audio_rom, oki_rom, color_proms),
         bg_gfx,
         bg_count,

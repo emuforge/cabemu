@@ -35,8 +35,6 @@ const SCREEN_H: u32 = 224;
 const VTOTAL: usize = 264;
 /// First visible scanline (`VBEND`).
 const VBEND: usize = 16;
-/// First VBlank scanline (`VBSTART`), where VBlank NMI triggers.
-const VBSTART: usize = 240;
 /// Z80 T-states per scanline (`3_072_000 / (6_144_000 / 384) = 192`).
 const Z80_CYCLES_PER_LINE: u64 = 192;
 /// I8035 machine cycles per scanline (`400_000 / 16_000 = 25`, exact `6_600` per frame).
@@ -839,6 +837,9 @@ struct DkongHw {
     sprite_ram: [u8; 0x0400],
     video_ram: [u8; 0x0400],
     dma: Dma8257,
+    /// Cycles for which the 8257 holds the Z80 off the bus (`/BUSREQ`), from the write
+    /// that started a transfer; asked once at the end of that instruction.
+    dma_hold: u64,
     /// `ls175.3d` sound command latch written by Z80 at `$7C00`.
     sound_cmd: u8,
     /// `ls259.6h` 8-bit addressable sound/trigger latch (`$7D00-$7D07`).
@@ -968,6 +969,9 @@ impl DkongHw {
         self.dma.addr[0] = src;
         self.dma.addr[1] = dst;
         self.dma.status |= 0x03;
+        // Each byte is read on channel 0 and written on channel 1, four 1H clocks (the Z80's
+        // clock) for each transfer, while the 8257 holds the bus.
+        self.dma_hold = count as u64 * 2 * 4;
     }
 
     fn dkong_tune_r(&self, offset: u8) -> u8 {
@@ -983,6 +987,9 @@ impl DkongHw {
 }
 
 impl Z80Bus for DkongHw {
+    fn bus_request(&mut self, _at: u64) -> u64 {
+        std::mem::take(&mut self.dma_hold)
+    }
     fn read(&mut self, address: u16, _at: u64) -> u8 {
         self.read_mem(address)
     }
@@ -1157,7 +1164,7 @@ impl DkongBoard {
 
         let mut board = Self {
             desc: rom_set.desc,
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             hw: DkongHw {
                 main_rom,
@@ -1166,6 +1173,7 @@ impl DkongBoard {
                 sprite_ram: [0; 0x0400],
                 video_ram: [0; 0x0400],
                 dma: Dma8257::default(),
+                dma_hold: 0,
                 sound_cmd: 0,
                 latch_6h: 0,
                 vp2: 0xFF,
@@ -1383,14 +1391,23 @@ impl ArcadeDriver for DkongBoard {
         let z80_speed = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
         let mut samples_emitted = 0usize;
 
-        // Step scanline-by-scanline (264 lines) so Z80 <-> I8035 communication,
-        // VBlank NMI at scanline 240, and DAC audio timing stay tightly synchronized.
+        // Step scanline-by-scanline (264 lines) so Z80 <-> I8035 communication and DAC
+        // audio timing stay tightly synchronized. A frame starts as vertical blank starts
+        // (scanline 240), with the VBlank NMI (`crate::frame`); the visible lines are its last.
+        let z80_due = (Z80_CYCLES_PER_LINE * z80_speed) / 100;
+        let (start, end) = crate::frame::bounds(self.z80.cycles(), z80_due * VTOTAL as u64);
+        if start >= 0 && self.hw.nmi_mask {
+            self.z80.nmi();
+        }
         for line in 0..VTOTAL {
-            let z80_due = (Z80_CYCLES_PER_LINE * z80_speed) / 100;
-            let z80_target = self.z80.cycles().saturating_add(z80_due);
-            self.z80.run(&mut self.hw, z80_target);
+            let z80_target = if line + 1 == VTOTAL {
+                end
+            } else {
+                crate::frame::at(start, (line as u64 + 1) * z80_due)
+            };
+            crate::trace::run_z80(&mut self.z80, &mut self.hw, z80_target);
 
-            let mcu_start = self.mcu.cycles();
+            let mcu_start = self.mcu.cycles() / MCU_CYCLES_PER_LINE * MCU_CYCLES_PER_LINE;
             let target_samples = ((line + 1) * samples_this_frame) / VTOTAL;
             let samples_now = target_samples.saturating_sub(samples_emitted);
 
@@ -1407,10 +1424,6 @@ impl ArcadeDriver for DkongBoard {
                     }
                 }
                 samples_emitted = target_samples;
-            }
-
-            if line + 1 == VBSTART && self.hw.nmi_mask {
-                self.z80.nmi();
             }
         }
 

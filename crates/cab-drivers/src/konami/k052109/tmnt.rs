@@ -1105,7 +1105,7 @@ pub fn create_driver(
     let mut drv = TmntDriver {
         desc: rom_set.desc,
         m68k: M68kCpu::new(),
-        z80: Z80Cpu::new(),
+        z80: crate::z80::power_on(),
         state,
         surface: KonamiSurface::new(width, height, origin_x, origin_y),
         mixer: new_mixer(),

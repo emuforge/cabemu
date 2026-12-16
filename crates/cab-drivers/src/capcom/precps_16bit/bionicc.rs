@@ -775,7 +775,7 @@ impl BioniccBoard {
         let mut board = Self {
             desc: rom_set.desc,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             mcu: Mcs51Cpu::new(Mcs51Model::I8751),
             state,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
@@ -909,7 +909,7 @@ impl ArcadeDriver for BioniccBoard {
             let mut bus = BioniccM68kBus(&mut self.state);
             self.m68k.reset(&mut bus);
         }
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.mcu = Mcs51Cpu::new(Mcs51Model::I8751);
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();
@@ -1049,7 +1049,7 @@ mod tests {
         let mut board = BioniccBoard {
             desc: &TEST_BIONICC_DESC,
             m68k: M68kCpu::new(),
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             mcu: Mcs51Cpu::new(Mcs51Model::I8751),
             state,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),

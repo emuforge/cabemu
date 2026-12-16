@@ -432,9 +432,9 @@ impl DivebombDriver {
 
         let mut drv = Self {
             desc: rom_set.desc,
-            fg_cpu: Z80Cpu::new(),
-            spr_cpu: Z80Cpu::new(),
-            roz_cpu: Z80Cpu::new(),
+            fg_cpu: crate::z80::power_on(),
+            spr_cpu: crate::z80::power_on(),
+            roz_cpu: crate::z80::power_on(),
             st,
             fg_gfx,
             spr_gfx,

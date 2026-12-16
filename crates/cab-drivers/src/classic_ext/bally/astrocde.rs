@@ -263,7 +263,7 @@ pub fn create_driver(
         desc: rom_set.desc,
         game,
         video_config,
-        main_cpu: Z80Cpu::new(),
+        main_cpu: crate::z80::power_on(),
         main_rom,
         banks_rom,
         eprom_rom,
@@ -1562,7 +1562,7 @@ impl ArcadeDriver for AstrocadeDriver {
             }
 
             let target = start_cycle + ((scanline as u64 + 1) * frame_cycles) / (TOTAL_H as u64);
-            let mut cpu = core::mem::replace(&mut bus.drv.main_cpu, Z80Cpu::new());
+            let mut cpu = core::mem::replace(&mut bus.drv.main_cpu, crate::z80::power_on());
             cpu.run(&mut bus, target);
             bus.drv.main_cpu = cpu;
             bus.sync_audio(target);

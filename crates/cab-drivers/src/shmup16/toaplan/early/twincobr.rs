@@ -770,7 +770,7 @@ impl TwincobrDriver {
             main_rom,
             audio_rom,
             main_cpu: M68kCpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             dsp,
             opl,
             video,
@@ -1170,7 +1170,7 @@ impl ArcadeDriver for TwincobrDriver {
                 // Run Audio Z80 + OPL in lockstep.
                 if audio_slice > 0 {
                     let target = self.audio_cpu.cycles() + audio_slice;
-                    let mut cpu = std::mem::replace(&mut self.audio_cpu, Z80Cpu::new());
+                    let mut cpu = std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
                     {
                         let mut bus = TwincobrAudioBus { drv: self };
                         cpu.run(&mut bus, target);
@@ -1349,8 +1349,8 @@ impl WardnerDriver {
             shortname,
             main_rom,
             audio_rom,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             dsp,
             opl: Opl::ym3812(),
             video,
@@ -1719,7 +1719,7 @@ impl ArcadeDriver for WardnerDriver {
 
                 if !self.main_halted && main_slice > 0 {
                     let target = self.main_cpu.cycles() + main_slice;
-                    let mut cpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+                    let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
                     while !self.main_halted && cpu.cycles() < target {
                         let mut bus = WardnerMainBus { drv: self };
                         cpu.step(&mut bus);
@@ -1735,7 +1735,7 @@ impl ArcadeDriver for WardnerDriver {
 
                 if audio_slice > 0 {
                     let target = self.audio_cpu.cycles() + audio_slice;
-                    let mut cpu = std::mem::replace(&mut self.audio_cpu, Z80Cpu::new());
+                    let mut cpu = std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
                     {
                         let mut bus = WardnerAudioBus { drv: self };
                         cpu.run(&mut bus, target);

@@ -29,8 +29,6 @@ pub const DRIVER_ID: &str = "galaxian";
 
 /// Z80 T-states per frame (`3,072,000 / 60.606061 = 50,688`).
 pub(crate) const GALAXIAN_CYCLES_PER_FRAME: u64 = 50_688;
-/// Z80 T-states until VBLANK (`224 / 264` of frame).
-pub(crate) const GALAXIAN_VBLANK_CYCLES: u64 = 43_008;
 /// Stereo audio frames per video frame at `44,100 Hz`.
 pub(crate) const GALAXIAN_SAMPLES_PER_FRAME: usize = 728;
 /// Period of Galaxian's 17-bit LFSR starfield (`2^17 - 1`).
@@ -1062,7 +1060,7 @@ impl GalaxianDriver {
             sprites,
             palette,
             star_table: GalaxianStarTable::build(),
-            cpu: Cpu::new(),
+            cpu: crate::z80::power_on(),
             ram: [0; 0x0400],
             vram: [0; 0x0400],
             objram: [0; 0x0100],
@@ -1156,9 +1154,9 @@ impl ArcadeDriver for GalaxianDriver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         let (in0, in1, in2) = self.build_inputs(input);
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let vblank_at = (GALAXIAN_VBLANK_CYCLES * speed) / 100;
         let frame_total = (GALAXIAN_CYCLES_PER_FRAME * speed) / 100;
-        let start = self.cpu.cycles();
+        // A frame starts as vertical blank starts, with its NMI (`crate::frame`).
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_total);
 
         let mut bus = GalaxianBus {
             rom: &self.rom,
@@ -1176,11 +1174,10 @@ impl ArcadeDriver for GalaxianDriver {
             in2,
         };
 
-        self.cpu.run(&mut bus, start + vblank_at);
-        if *bus.irq_enable {
+        if start >= 0 && *bus.irq_enable {
             self.cpu.nmi();
         }
-        self.cpu.run(&mut bus, start + frame_total);
+        crate::trace::run_z80(&mut self.cpu, &mut bus, end);
 
         // Advance hardware starfield origin by 1 pixel per frame
         if self.flip_x {
@@ -1221,7 +1218,7 @@ impl ArcadeDriver for GalaxianDriver {
     }
 
     fn reset(&mut self) {
-        self.cpu = Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.ram.fill(0);
         self.vram.fill(0);
         self.objram.fill(0);

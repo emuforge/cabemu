@@ -2944,7 +2944,7 @@ impl TaitoZ80Sound {
         f2_map: bool,
     ) -> Self {
         let mut s = Self {
-            z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
             z80_clock_hz: z80_clock_hz.max(1),
             synth_clock_hz: synth_clock_hz.max(1),
             chip,
@@ -3039,7 +3039,7 @@ impl TaitoZ80Sound {
             return;
         }
         let target = self.z80.cycles() + z80_cycles;
-        let mut z80 = std::mem::replace(&mut self.z80, Z80Cpu::new());
+        let mut z80 = std::mem::replace(&mut self.z80, crate::z80::power_on());
         {
             let mut bus = TaitoSoundZ80Bus { snd: self };
             z80.run(&mut bus, target);

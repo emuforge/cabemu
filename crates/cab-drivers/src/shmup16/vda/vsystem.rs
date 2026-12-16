@@ -5091,7 +5091,7 @@ impl VSystemBoard {
 
         let mut main_cpu = M68kCpu::new();
         let mut sub_cpu = M68kCpu::new();
-        let mut z80_cpu = Z80Cpu::new();
+        let mut z80_cpu = crate::z80::power_on();
         main_cpu.reset(&mut MainM68kBus(&mut hw));
         if profile.has_sub_m68k {
             sub_cpu.reset(&mut SubM68kBus(&mut hw));

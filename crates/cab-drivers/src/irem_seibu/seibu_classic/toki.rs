@@ -76,7 +76,7 @@ impl TokibSound {
         msm.set_prescaler_code(0); // /96 -> 4 kHz at 384 kHz
         msm.set_reset(true);
         Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             ram: [0; 0x800],
             bank: 0,

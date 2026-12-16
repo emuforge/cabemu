@@ -271,7 +271,7 @@ impl CaveAudio {
             oki_gain_q8: oki_gains,
             nmk112: Nmk112::new(nmk_page_mask),
             oki_banked: [OkiBanked::new(), OkiBanked::new()],
-            z80: if has_z80 { Some(Z80Cpu::new()) } else { None },
+            z80: if has_z80 { Some(crate::z80::power_on()) } else { None },
             z80_rom,
             z80_ram: vec![0u8; 0x4000],
             z80_bank: 0,

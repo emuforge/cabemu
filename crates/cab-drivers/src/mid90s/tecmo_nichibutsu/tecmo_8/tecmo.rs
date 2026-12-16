@@ -339,8 +339,8 @@ impl TecmoBoard {
             fg_gfx,
             bg_gfx,
             spr_gfx,
-            main_cpu: Z80Cpu::new(),
-            sound_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sound_cpu: crate::z80::power_on(),
             work_ram: [0; 0x1000],
             tx_ram: [0; 0x0800],
             fg_ram: [0; 0x0400],
@@ -1275,8 +1275,8 @@ impl ArcadeDriver for TecmoBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
-        self.sound_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sound_cpu = crate::z80::power_on();
         self.work_ram.fill(0);
         self.tx_ram.fill(0);
         self.fg_ram.fill(0);

@@ -1056,7 +1056,7 @@ impl KonamiSoundBoard {
     /// Creates a new Konami sound board.
     #[must_use]
     pub fn new(kind: KonamiSoundKind, rom: Vec<u8>) -> Self {
-        Self { cpu: Cpu::new(), bus: KonamiSoundBus::new(kind, rom) }
+        Self { cpu: crate::z80::power_on(), bus: KonamiSoundBus::new(kind, rom) }
     }
 
     /// Resets sound CPU and bus.

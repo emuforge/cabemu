@@ -546,7 +546,7 @@ impl VendettaDriver {
             is_2p,
             has_4p_service,
             main_cpu: Hd6309::with_variant(Variant::Konami052001),
-            sound_cpu: Z80::new(),
+            sound_cpu: crate::z80::power_on(),
             main,
             sound,
             tile_gfx,

@@ -323,7 +323,7 @@ struct M80Sound {
 impl M80Sound {
     fn new(sound_rom: Vec<u8>, sample_rom: Vec<u8>) -> Self {
         let mut snd = Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             sound_rom,
             sample_rom,
             sound_ram: [0; 0x0300],
@@ -607,7 +607,7 @@ impl M80Driver {
         let mut drv = Self {
             desc: rom_set.desc,
             config: *config,
-            main_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
             main_rom,
             work_ram: [0; 0x2000],
             videoram: [0; 0x1000],

@@ -2729,8 +2729,8 @@ impl Early68kBoard {
             state,
             cpua: M68kCpu::new(),
             cpub: M68kCpu::new(),
-            z80: Z80Cpu::new(),
-            sub_z80: Z80Cpu::new(),
+            z80: crate::z80::power_on(),
+            sub_z80: crate::z80::power_on(),
             indexed: vec![0u16; w * h],
             pri_buf: vec![0u8; w * h],
             fb: Framebuffer::new(w as u32, h as u32),
@@ -3848,9 +3848,9 @@ impl ArcadeDriver for Early68kBoard {
             self.cpub.reset(&mut bus);
         }
         self.cpub.set_cycles(0);
-        self.z80 = Z80Cpu::new();
+        self.z80 = crate::z80::power_on();
         self.z80.reset();
-        self.sub_z80 = Z80Cpu::new();
+        self.sub_z80 = crate::z80::power_on();
         self.sub_z80.reset();
         self.mixer.reset();
         self.audio_sample_rem = 0;

@@ -147,7 +147,7 @@ impl TecmoSysAudio {
         let samples_per_frame_q16 =
             ((f64::from(DEFAULT_SAMPLE_RATE) / refresh_hz) * 65536.0).round() as u64;
         let mut s = Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             oki_rom,
             oki_window: vec![0u8; 0x40000],
@@ -239,7 +239,7 @@ impl TecmoSysAudio {
     }
 
     fn run_until(&mut self, target: u64) {
-        let mut cpu = std::mem::replace(&mut self.cpu, Z80Cpu::new());
+        let mut cpu = std::mem::replace(&mut self.cpu, crate::z80::power_on());
         {
             let mut bus = TecmoSysZ80Bus { audio: self };
             cpu.run(&mut bus, target);

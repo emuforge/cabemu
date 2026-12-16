@@ -1166,7 +1166,7 @@ fn create_driver(
 
     let mut driver = KncljoeDriver {
         desc: rom_set.desc,
-        cpu: Z80Cpu::new(),
+        cpu: crate::z80::power_on(),
         bus: KncljoeBus {
             main_rom,
             videoram: [0; 0x1000],

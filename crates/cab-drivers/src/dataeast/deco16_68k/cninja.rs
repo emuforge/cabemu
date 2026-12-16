@@ -318,7 +318,7 @@ struct BootlegZ80Sound {
 impl BootlegZ80Sound {
     fn new(rom: Vec<u8>, oki_rom: Vec<u8>) -> Self {
         let mut s = Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             ram: vec![0u8; 0x800],
             ym2151: Ym2151::new(),

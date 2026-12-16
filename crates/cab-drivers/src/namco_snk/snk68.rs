@@ -607,7 +607,7 @@ impl Snk68State {
         self.rotary_pos = [0; 2];
         self.rotary_ccw_hold = [0; 2];
         self.rotary_cw_hold = [0; 2];
-        self.audio_cpu = Z80Cpu::new();
+        self.audio_cpu = crate::z80::power_on();
         self.audio.reset();
         self.line_m68k_start = 0;
         self.line_z80_start = 0;
@@ -1291,7 +1291,7 @@ impl Snk68Board {
             rotary_pos: [0; 2],
             rotary_ccw_hold: [0; 2],
             rotary_cw_hold: [0; 2],
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             audio: Snk68Audio::new(sound_rom, upd_rom, profile.has_upd),
             line_m68k_start: 0,
             line_z80_start: 0,
@@ -1497,7 +1497,7 @@ mod tests {
             rotary_pos: [0, 9],
             rotary_ccw_hold: [0; 2],
             rotary_cw_hold: [0; 2],
-            audio_cpu: Z80Cpu::new(),
+            audio_cpu: crate::z80::power_on(),
             audio: Snk68Audio::new(vec![0; 0x10000], Vec::new(), false),
             line_m68k_start: 0,
             line_z80_start: 0,

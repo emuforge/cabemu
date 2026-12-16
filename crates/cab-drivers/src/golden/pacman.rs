@@ -27,8 +27,6 @@ pub const DRIVER_ID: &str = "pacman";
 
 /// Z80 T-states per video frame (`3,072,000 / 60.606061 = 50,688`).
 const CYCLES_PER_FRAME: u64 = 50_688;
-/// Z80 T-states until VBLANK (`224 / 264` of frame).
-const VBLANK_CYCLES: u64 = 43_008;
 /// Stereo audio frames per video frame at `44,100 Hz` (`44100 / 60.606061 ~= 728`).
 const SAMPLES_PER_FRAME: usize = 728;
 
@@ -477,7 +475,7 @@ impl PacmanDriver {
             sprites,
             palette_32,
             color_lut,
-            cpu: Cpu::new(),
+            cpu: crate::z80::power_on(),
             aux_bank: variant == PacmanVariant::MsPacman,
             vram: [0; 0x0400],
             cram: [0; 0x0400],
@@ -660,9 +658,9 @@ impl ArcadeDriver for PacmanDriver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         let (in0, in1, dsw1, dsw2) = self.build_inputs(input);
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let vblank_at = (VBLANK_CYCLES * speed) / 100;
         let frame_total = (CYCLES_PER_FRAME * speed) / 100;
-        let start = self.cpu.cycles();
+        // A frame starts as vertical blank starts, with its interrupt (`crate::frame`).
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_total);
 
         let mut bus = PacmanBus {
             variant: self.variant,
@@ -684,11 +682,10 @@ impl ArcadeDriver for PacmanDriver {
             dsw2,
         };
 
-        self.cpu.run(&mut bus, start + vblank_at);
-        if *bus.irq_enable {
+        if start >= 0 && *bus.irq_enable {
             *bus.irq_pending = true;
         }
-        self.cpu.run(&mut bus, start + frame_total);
+        crate::trace::run_z80(&mut self.cpu, &mut bus, end);
 
         if render_video {
             self.render_video();
@@ -706,7 +703,7 @@ impl ArcadeDriver for PacmanDriver {
     }
 
     fn reset(&mut self) {
-        self.cpu = Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.aux_bank = self.variant == PacmanVariant::MsPacman;
         self.vram.fill(0);
         self.cram.fill(0);

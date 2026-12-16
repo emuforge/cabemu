@@ -574,7 +574,7 @@ impl SsioBoard {
     #[must_use]
     pub fn new(rom: Vec<u8>, suspended: bool) -> Self {
         Self {
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             rom,
             ram: [0; 0x400],
             ay0: Ym2149::ay38910(),

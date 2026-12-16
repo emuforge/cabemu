@@ -375,7 +375,7 @@ impl LvCardsBoard {
             data_rom,
             tiles,
             palette,
-            cpu: Z80Cpu::new(),
+            cpu: crate::z80::power_on(),
             nvram: [nvram_fill; 0x800],
             videoram: [0; 0x400],
             colorram: [0; 0x400],
@@ -594,7 +594,7 @@ impl ArcadeDriver for LvCardsBoard {
     }
 
     fn reset(&mut self) {
-        self.cpu = Z80Cpu::new();
+        self.cpu = crate::z80::power_on();
         self.videoram.fill(0);
         self.colorram.fill(0);
         self.irq_pending = false;

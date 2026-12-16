@@ -805,7 +805,7 @@ impl SenjyoBoard {
             bgtiles,
             sprites_16,
             sprites_32,
-            main_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
             work_ram: [0; 0x1000],
             fg_videoram: [0; 0x400],
             fg_colorram: [0; 0x400],
@@ -825,7 +825,7 @@ impl SenjyoBoard {
             coin1_pulse: 0,
             coin2_prev: false,
             coin2_pulse: 0,
-            sub_cpu: Z80Cpu::new(),
+            sub_cpu: crate::z80::power_on(),
             sub_ram: [0; 0x400],
             sub_extra_ram: [0; 0x1000],
             ctc: SenjyoCtc::default(),
@@ -1206,7 +1206,7 @@ impl ArcadeDriver for SenjyoBoard {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Z80Cpu::new();
+        self.main_cpu = crate::z80::power_on();
         self.work_ram.fill(0);
         self.fg_videoram.fill(0);
         self.fg_colorram.fill(0);
@@ -1229,7 +1229,7 @@ impl ArcadeDriver for SenjyoBoard {
         self.coin2_prev = false;
         self.coin2_pulse = 0;
 
-        self.sub_cpu = Z80Cpu::new();
+        self.sub_cpu = crate::z80::power_on();
         self.sub_ram.fill(0);
         self.sub_extra_ram.fill(0);
         self.ctc.reset();

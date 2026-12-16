@@ -799,7 +799,7 @@ impl M63Driver {
             desc: rom_set.desc,
             variant,
             config: *config,
-            main_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
             main_rom,
             work_ram: [0; 0x1000],
             extra_ram: [0; 0x0200],

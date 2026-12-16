@@ -580,8 +580,8 @@ impl SlapfghtDriver {
             gfx2_count,
             gfx3_sprites,
             gfx3_count,
-            main_cpu: Z80Cpu::new(),
-            audio_cpu: Z80Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            audio_cpu: crate::z80::power_on(),
             mcu,
             ay1: Ym2149::ay38910(),
             ay2: Ym2149::ay38910(),
@@ -1440,7 +1440,7 @@ impl ArcadeDriver for SlapfghtDriver {
                 // Run Main Z80 slice.
                 if main_slice > 0 {
                     let target = self.main_cpu.cycles() + main_slice;
-                    let mut cpu = std::mem::replace(&mut self.main_cpu, Z80Cpu::new());
+                    let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
                     if is_getstar_kludge {
                         while cpu.cycles() < target {
                             self.last_main_bc = cpu.bc;
@@ -1472,7 +1472,8 @@ impl ArcadeDriver for SlapfghtDriver {
 
                     if !self.sound_reset {
                         let target = self.audio_cpu.cycles() + audio_slice;
-                        let mut cpu = std::mem::replace(&mut self.audio_cpu, Z80Cpu::new());
+                        let mut cpu =
+                            std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
                         {
                             let mut bus = SlapfghtAudioBus { drv: self };
                             cpu.run(&mut bus, target);
