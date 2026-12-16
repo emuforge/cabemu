@@ -121,7 +121,7 @@ local function dump_ram()
         local sh = e.share and shares[":" .. e.share]
         if sh and sh.size < e.address_end - e.address_start + 1 then sh = nil end
         table.insert(ram_ranges, { e.address_start, e.address_end, sh })
-        list:write(string.format("%x %x\n", e.address_start, e.address_end))
+        list:write(string.format("%x %x %s\n", e.address_start, e.address_end, e.share or "-"))
       end
     end
     list:close()

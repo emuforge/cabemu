@@ -30,6 +30,8 @@ pub struct Frame {
 pub struct Run {
     /// The main CPU's RAM ranges, inclusive.
     pub ranges: Vec<(u32, u32)>,
+    /// The memory share of each range, `-` for none.
+    pub shares: Vec<String>,
     /// Bytes of RAM a frame (all ranges).
     pub per: usize,
     /// RAM after each frame, `per` bytes each.
@@ -49,7 +51,8 @@ pub struct Run {
 }
 
 impl Run {
-    /// MAME's RAM addresses around the main CPU's stack, from frame 60 on: what lies there
+    /// MAME's RAM addresses around the main CPU's stack (512 bytes below its lowest value, 256
+    /// above its highest), from frame 60 on: what lies there
     /// depends on where the CPU was when the frame was sampled.
     pub fn stack(&self) -> std::collections::HashSet<u32> {
         let in_ram = |a: u32| self.ranges.iter().any(|(s, e)| (*s..=*e).contains(&a));
@@ -81,8 +84,23 @@ impl Run {
             if hi - lo > 0x1000 {
                 continue;
             }
-            out.extend((lo.saturating_sub(512)..hi.saturating_add(64)).filter(|&a| in_ram(a)));
+            out.extend((lo.saturating_sub(512)..hi.saturating_add(256)).filter(|&a| in_ram(a)));
         }
+        // The same bytes where their share is mapped again.
+        let alias: Vec<u32> = out
+            .iter()
+            .flat_map(|&a| {
+                let k = self.ranges.iter().position(|(s, e)| (*s..=*e).contains(&a));
+                let (s0, sh) = k.map(|k| (self.ranges[k].0, &self.shares[k])).unzip();
+                self.ranges
+                    .iter()
+                    .zip(&self.shares)
+                    .filter(move |(_, other)| sh.is_some_and(|sh| sh != "-" && sh == *other))
+                    .map(move |((s, _), _)| s + (a - s0.unwrap_or(0)))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        out.extend(alias);
         out
     }
 }
@@ -135,7 +153,7 @@ impl Mame {
             self.once(game, roms, work, warm, &[], &[], false)?;
         }
         let stdout = self.once(game, roms, work, total, spans, checkpoints, true)?;
-        let ranges: Vec<(u32, u32)> = fs::read_to_string(work.join("ram.txt"))
+        let listed: Vec<(u32, u32, String)> = fs::read_to_string(work.join("ram.txt"))
             .map_err(|_| format!("MAME did not run {game}"))?
             .lines()
             .filter_map(|l| {
@@ -143,9 +161,12 @@ impl Mame {
                 Some((
                     u32::from_str_radix(it.next()?, 16).ok()?,
                     u32::from_str_radix(it.next()?, 16).ok()?,
+                    it.next().unwrap_or("-").to_string(),
                 ))
             })
             .collect();
+        let ranges: Vec<(u32, u32)> = listed.iter().map(|(s, e, _)| (*s, *e)).collect();
+        let shares: Vec<String> = listed.into_iter().map(|(.., sh)| sh).collect();
         let per = ranges.iter().map(|(s, e)| (e - s + 1) as usize).sum();
         let ram = fs::read(work.join("ram.bin")).unwrap_or_default();
         if per > 0 && ram.len() < per * total as usize {
@@ -183,7 +204,7 @@ impl Mame {
             .lines()
             .map(|l| l.split(' ').filter_map(|v| u32::from_str_radix(v, 16).ok()).collect())
             .collect();
-        Ok(Run { ranges, per, ram, frames, wav, matched, ports, fields, sp })
+        Ok(Run { ranges, shares, per, ram, frames, wav, matched, ports, fields, sp })
     }
 
     #[allow(clippy::too_many_arguments)]
