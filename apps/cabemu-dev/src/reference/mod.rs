@@ -53,7 +53,13 @@ const USAGE: &str = "usage:
   cabemu-dev reference shot --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
       GAME FRAME...
       both emulators' pictures at each FRAME with nothing pressed, lossless at their own
-      size: DIR/GAME-FRAME.png, cabemu left and MAME right";
+      size: DIR/GAME-FRAME.png, cabemu left and MAME right
+  cabemu-dev reference trace --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
+      GAME FROM TO
+      both emulators from power on with nothing pressed, the main CPU traced instruction by
+      instruction in frames FROM..=TO (a board that runs it through cab_drivers::trace):
+      the first instruction where the address, the registers or the cycles taken differ,
+      with those before it; both traces are kept in DIR";
 
 /// Runs `cabemu-dev reference ...`.
 pub fn cmd(args: &[String]) -> Result<(), String> {
@@ -110,6 +116,12 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
                 .map(|f| f.parse::<i64>().map_err(|_| format!("invalid frame {f}")))
                 .collect::<Result<Vec<_>, _>>()?;
             shot(&o, g, &frames)
+        }
+        Some("trace") => {
+            let o = parse(&args[1..])?;
+            let (g, range) = o.games.split_first().ok_or(USAGE)?;
+            let n = |i: usize| range.get(i).and_then(|v| v.parse::<i64>().ok()).ok_or(USAGE);
+            trace(&o, g, n(0)?, n(1)?)
         }
         Some("report") => {
             let out = args.iter().skip_while(|a| *a != "--out").nth(1).ok_or(USAGE)?;
@@ -754,5 +766,84 @@ fn report(out: &Path) -> Result<(), String> {
         tot[7],
         tot[8]
     );
+    Ok(())
+}
+
+/// One traced instruction: its address, its registers and the cycle count before it, and
+/// MAME's disassembly when it has one.
+struct Step {
+    regs: Vec<String>,
+    cycles: i64,
+    text: String,
+}
+
+/// A trace line of either emulator in `cab_drivers::trace`'s layout. MAME's 68000 `pc` is
+/// ahead by its prefetch, so the address of its disassembly is taken instead.
+fn step(line: &str) -> Option<Step> {
+    let toks: Vec<&str> = line.split_whitespace().collect();
+    // cabemu marks interrupt entries, which MAME does not trace.
+    if toks.last() == Some(&"int") {
+        return None;
+    }
+    let end = toks.iter().position(|t| t.ends_with(':')).unwrap_or(toks.len());
+    let mut vals: Vec<String> = toks[..end].iter().map(|t| (*t).to_string()).collect();
+    let cycles = vals.pop()?.parse().ok()?;
+    if end < toks.len() && vals.len() == 18 {
+        vals[0] = format!("{:0>6}", toks[end].trim_end_matches(':'));
+    }
+    Some(Step { regs: vals, cycles, text: toks[end.min(toks.len())..].join(" ") })
+}
+
+/// Traces both emulators' main CPU in frames `from..=to` and prints where they first differ.
+fn trace(o: &Opts, g: &str, from: i64, to: i64) -> Result<(), String> {
+    let work = o.work.join(format!("{g}-trace"));
+    let _ = fs::remove_dir_all(&work);
+    let mame = o.mame.trace(g, &o.roms, &work, from, to);
+    let _ = fs::remove_dir_all(&work);
+    let mame = mame?;
+    fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
+    let mpath = o.out.join(format!("{g}.mame.tr"));
+    let cpath = o.out.join(format!("{g}.cab.tr"));
+    fs::write(&mpath, &mame).map_err(|e| e.to_string())?;
+    cab::trace(&o.roms.join(format!("{g}.zip")), &cpath, from, to)?;
+    let cab = fs::read_to_string(&cpath).map_err(|e| e.to_string())?;
+    let m: Vec<Step> = mame.lines().filter_map(step).collect();
+    let c: Vec<Step> = cab.lines().filter_map(step).collect();
+    println!(
+        "MAME {} instructions, cabemu {} ({} and {})",
+        m.len(),
+        c.len(),
+        mpath.display(),
+        cpath.display()
+    );
+    let (Some(m0), Some(c0)) = (m.first(), c.first()) else {
+        return Err(
+            "a trace is empty: does the board run its CPU through cab_drivers::trace?".into()
+        );
+    };
+    let skew = c0.cycles - m0.cycles;
+    println!("cabemu's cycles are MAME's {skew:+} at the first instruction");
+    for i in 0..m.len().min(c.len()) {
+        let (a, b) = (&m[i], &c[i]);
+        let taken = |s: &[Step]| s.get(i + 1).map(|n| n.cycles - s[i].cycles);
+        let why = if a.regs != b.regs {
+            Some("registers")
+        } else if b.cycles - a.cycles != skew {
+            Some("cycles")
+        } else if taken(&m) != taken(&c) && i + 1 < m.len().min(c.len()) {
+            Some("cycles taken")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            println!("instruction {i} differs ({why}):");
+            for k in i.saturating_sub(4)..=(i + 1).min(m.len().min(c.len()) - 1) {
+                println!("  MAME   {} {} {}", m[k].regs.join(" "), m[k].cycles, m[k].text);
+                println!("  cabemu {} {}", c[k].regs.join(" "), c[k].cycles);
+            }
+            return Ok(());
+        }
+    }
+    println!("the same for all {} instructions both traced", m.len().min(c.len()));
     Ok(())
 }

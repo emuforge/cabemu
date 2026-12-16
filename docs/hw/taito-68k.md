@@ -75,9 +75,11 @@ C-Chip external bus contract so no external `cchip.zip` ROM archive is required:
 | FM + ADPCM synth | Yamaha YM2610 (`forge-ym2610`) | 8.0 MHz (24 MHz / 3) | 4-ch FM, 3-ch SSG, 6-ch ADPCM-A, 1-ch Delta-T ADPCM-B; Timer A/B drives Z80 `/INT` |
 | Video timing | Raster CRT | 320x224 visible @ 60.0 Hz (`y = 16..239`) | Horizontal or vertical (`Rotate90`/`Rotate270`) per game |
 
-At VBlank, the F2 board asserts MC68000 **IPL 5** (autovector 29), runs 500 68000
-cycles, and then asserts **IPL 6** (autovector 30). Most F2 games use IPL 5 for
-sprite/video latching and IPL 6 for main loop synchronization.
+A frame is 256 lines at 60 Hz and starts at VBlank (line 240). At VBlank the F2 board
+asserts MC68000 **IPL 5** (autovector 29) and, 500 68000 cycles later, **IPL 6**
+(autovector 30); each is held until acknowledged. Most F2 games use IPL 5 for
+sprite/video latching and IPL 6 for main loop synchronization. Each `TC0140SYT` comm
+access from the 68000 lets the Z80 catch up to the 68000's time before the 68000 goes on.
 
 ### F2 sprite engine and priority mixing
 
@@ -124,7 +126,10 @@ RAM (`xRGB555` / `xBGR555`), and a Z80 + `YM2610` (or `YM2203` on early boards) 
 subsystem connected through `TC0140SYT`. The `TC0180VCU` renders 16x16 zoomed sprites
 into a double-buffered 512x256 8-bit pixel framebuffer during VBlank and composites
 the framebuffer between its variable-block-scrolled BG/FG tilemaps and banked 8x8
-text layer.
+text layer. A frame is 256 lines at 60 Hz and starts at VBlank (line 240): the
+`TC0180VCU` raises INTH there and, 8 lines later, drops it and raises INTL (each board
+wires them to its own 68000 levels; both held until acknowledged). The Z80 catches up
+with the 68000 every 1/600 s and after each `TC0140SYT` comm access.
 
 ### Taito Z-System (`taito_z`)
 

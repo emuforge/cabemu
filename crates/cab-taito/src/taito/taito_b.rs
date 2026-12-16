@@ -11,6 +11,8 @@
 //! (`src/mame/taito/taito_b.cpp`, `taito_b.h`, `taito_b_v.cpp` [GPL-2.0+];
 //! `tc0180vcu.cpp`, `tc0180vcu.h`, `taitoio.cpp` [BSD-3-Clause]).
 
+use std::cell::Cell;
+
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -32,9 +34,9 @@ pub const DRIVER_ID: &str = "taito_b";
 const SCREEN_WIDTH: usize = 320;
 const SCREEN_HEIGHT: usize = 224;
 const VIS_Y: i32 = 16;
-const SCANLINES_PER_FRAME: u32 = 262;
-const VBLANK_INTH_LINE: u32 = 240;
-const VBLANK_INTL_LINE: u32 = 248;
+/// Lines a frame (`taito_b.cpp`: 64*8 x 32*8 at 60 Hz) and from INTH to INTL.
+const FRAME_LINES: u64 = 256;
+const INTL_LINES: u64 = 8;
 
 /// Memory map and hardware personality variant for Taito B-System boards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,14 +199,18 @@ struct TaitoBState {
     oki_rom: Vec<u8>,
     synth_cycle_rem: u64,
     last_z80_cycle: u64,
+    /// Board time on the Z80 clock less the Z80's cycles: time passes while it is held in reset.
+    z80_skew: u64,
+    /// Set by a `TC0140SYT` comm access: the Z80 catches up before the 68000 goes on.
+    sync_req: bool,
     oki_cycle_rem: u64,
     render_audio: bool,
     stereo_buf: Vec<i16>,
     oki_buf: Vec<i16>,
 
     // Pending 68000 IRQ levels and live inputs.
-    irq_inth_pending: bool,
-    irq_intl_pending: bool,
+    /// The 68000's interrupt lines (INTH and INTL at the board's levels).
+    irqs: crate::m68k::Irqs,
     z80_reset_requested: bool,
     syt_prev_nmi: bool,
     input: FrameInput,
@@ -257,12 +263,13 @@ impl TaitoBState {
             oki_rom,
             synth_cycle_rem: 0,
             last_z80_cycle: 0,
+            z80_skew: 0,
+            sync_req: false,
             oki_cycle_rem: 0,
             render_audio: false,
             stereo_buf: Vec::with_capacity(2048),
             oki_buf: Vec::with_capacity(1024),
-            irq_inth_pending: false,
-            irq_intl_pending: false,
+            irqs: crate::m68k::Irqs::default(),
             z80_reset_requested: false,
             syt_prev_nmi: false,
             input: FrameInput::default(),
@@ -301,11 +308,12 @@ impl TaitoBState {
         self.oki.reset();
         self.synth_cycle_rem = 0;
         self.last_z80_cycle = 0;
+        self.z80_skew = 0;
+        self.sync_req = false;
         self.oki_cycle_rem = 0;
         self.stereo_buf.clear();
         self.oki_buf.clear();
-        self.irq_inth_pending = false;
-        self.irq_intl_pending = false;
+        self.irqs = crate::m68k::Irqs::default();
         self.z80_reset_requested = false;
         self.syt_prev_nmi = false;
         self.track_x = [0; 2];
@@ -512,6 +520,8 @@ impl TaitoBState {
     }
 
     fn read_syt(&mut self, byte_off: u32) -> u16 {
+        // MAME lets the sound CPU catch up after a comm access (`taitosnd.cpp`).
+        self.sync_req |= (byte_off & 2) != 0;
         if (byte_off & 2) != 0 { u16::from(self.syt.master_comm_r()) << 8 } else { 0xFFFF }
     }
 
@@ -519,6 +529,7 @@ impl TaitoBState {
         if (mask & 0xFF00) == 0 {
             return;
         }
+        self.sync_req |= (byte_off & 2) != 0;
         let b = (data >> 8) as u8;
         if (byte_off & 2) == 0 {
             self.syt.master_port_w(b);
@@ -1018,16 +1029,31 @@ impl TaitoBState {
     }
 }
 
-struct TaitoBM68kBus<'a>(&'a mut TaitoBState);
+/// The 68000's bus; the cell, when given, is raised after a `TC0140SYT` comm access.
+struct TaitoBM68kBus<'a>(&'a mut TaitoBState, Option<&'a Cell<bool>>);
+
+impl TaitoBM68kBus<'_> {
+    fn after_access(&mut self) {
+        if self.0.sync_req {
+            self.0.sync_req = false;
+            if let Some(s) = self.1 {
+                s.set(true);
+            }
+        }
+    }
+}
 
 impl M68kBus for TaitoBM68kBus<'_> {
     fn read_byte(&mut self, addr: u32, _at: u64) -> u8 {
         let w = self.0.read_m68k_word(addr & !1);
+        self.after_access();
         if (addr & 1) == 0 { (w >> 8) as u8 } else { w as u8 }
     }
 
     fn read_word(&mut self, addr: u32, _at: u64) -> u16 {
-        self.0.read_m68k_word(addr)
+        let w = self.0.read_m68k_word(addr);
+        self.after_access();
+        w
     }
 
     fn write_byte(&mut self, addr: u32, val: u8, _at: u64) {
@@ -1036,28 +1062,28 @@ impl M68kBus for TaitoBM68kBus<'_> {
         } else {
             self.0.write_m68k_word(addr & !1, u16::from(val), 0x00FF);
         }
+        self.after_access();
     }
 
     fn write_word(&mut self, addr: u32, val: u16, _at: u64) {
         self.0.write_m68k_word(addr, val, 0xFFFF);
+        self.after_access();
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        let hi = if self.0.irq_inth_pending { self.0.spec.inth_irq } else { 0 };
-        let lo = if self.0.irq_intl_pending { self.0.spec.intl_irq } else { 0 };
-        hi.max(lo)
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.0.irqs.ipl(at.saturating_sub(4))
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.0.irqs.ipl(sample)
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.0.irq_inth_pending || self.0.irq_intl_pending { at } else { u64::MAX }
+        self.0.irqs.next(at)
     }
 
     fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
-        if level == self.0.spec.inth_irq && self.0.irq_inth_pending {
-            self.0.irq_inth_pending = false;
-        } else if level == self.0.spec.intl_irq && self.0.irq_intl_pending {
-            self.0.irq_intl_pending = false;
-        }
+        self.0.irqs.clear(level);
         None
     }
 }
@@ -1073,7 +1099,7 @@ impl Z80Bus for TaitoBZ80Bus<'_> {
             SoundTopology::Ym2610 => match address {
                 0xC000..=0xDFFF => self.0.z80_ram[usize::from(address - 0xC000)],
                 0xE000..=0xE003 => {
-                    self.0.catch_up_audio(at);
+                    self.0.catch_up_audio(at + self.0.z80_skew);
                     self.0.ym2610.read_port((address & 3) as u8)
                 }
                 0xE201 => {
@@ -1089,7 +1115,7 @@ impl Z80Bus for TaitoBZ80Bus<'_> {
             SoundTopology::Ym2203 | SoundTopology::Ym2203Oki => match address {
                 0x8000..=0x8FFF => self.0.z80_ram[usize::from(address - 0x8000)],
                 0x9000..=0x9001 => {
-                    self.0.catch_up_audio(at);
+                    self.0.catch_up_audio(at + self.0.z80_skew);
                     self.0.ym2203.read_port((address & 1) as u8)
                 }
                 0xA001 => {
@@ -1100,7 +1126,7 @@ impl Z80Bus for TaitoBZ80Bus<'_> {
                     v
                 }
                 0xB000..=0xB001 if self.0.spec.sound == SoundTopology::Ym2203Oki => {
-                    self.0.catch_up_audio(at);
+                    self.0.catch_up_audio(at + self.0.z80_skew);
                     self.0.oki.read_status()
                 }
                 _ => 0xFF,
@@ -1113,7 +1139,7 @@ impl Z80Bus for TaitoBZ80Bus<'_> {
             SoundTopology::Ym2610 => match address {
                 0xC000..=0xDFFF => self.0.z80_ram[usize::from(address - 0xC000)] = value,
                 0xE000..=0xE003 => {
-                    self.0.catch_up_audio(at);
+                    self.0.catch_up_audio(at + self.0.z80_skew);
                     self.0.ym2610.write_port((address & 3) as u8, value);
                 }
                 0xE200 => self.0.syt.slave_port_w(value),
@@ -1124,7 +1150,7 @@ impl Z80Bus for TaitoBZ80Bus<'_> {
             SoundTopology::Ym2203 | SoundTopology::Ym2203Oki => match address {
                 0x8000..=0x8FFF => self.0.z80_ram[usize::from(address - 0x8000)] = value,
                 0x9000..=0x9001 => {
-                    self.0.catch_up_audio(at);
+                    self.0.catch_up_audio(at + self.0.z80_skew);
                     let port = (address & 1) as u8;
                     if port == 1 && self.0.ym2203.addr == 0x0E {
                         self.0.z80_bank = value & 0x03;
@@ -1134,7 +1160,7 @@ impl Z80Bus for TaitoBZ80Bus<'_> {
                 0xA000 => self.0.syt.slave_port_w(value),
                 0xA001 => self.0.syt.slave_comm_w(value),
                 0xB000..=0xB001 if self.0.spec.sound == SoundTopology::Ym2203Oki => {
-                    self.0.catch_up_audio(at);
+                    self.0.catch_up_audio(at + self.0.z80_skew);
                     self.0.oki.write(value, &self.0.oki_rom);
                 }
                 _ => {}
@@ -1151,7 +1177,7 @@ impl Z80Bus for TaitoBZ80Bus<'_> {
     }
 
     fn int(&mut self, at: u64) -> bool {
-        self.0.catch_up_audio(at);
+        self.0.catch_up_audio(at + self.0.z80_skew);
         self.0.z80_irq()
     }
 
@@ -1214,6 +1240,50 @@ impl TaitoBBoard {
         Ok(board)
     }
 
+    /// The Z80 clock's time at 68000 cycle `m68k` (both count from power on).
+    fn z80_time_of(&self, m68k: u64, clock: u64) -> u64 {
+        (u128::from(m68k) * u128::from(self.state.spec.z80_clock_hz) / u128::from(clock)) as u64
+    }
+
+    /// Runs the 68000 to `until` in MAME's 1/600 s scheduling quanta (`taito_b.cpp`), the Z80
+    /// catching up after each and after every `TC0140SYT` comm access (`taitosnd.cpp`).
+    fn run_m68k(&mut self, until: u64, clock: u64) {
+        let sync = Cell::new(false);
+        while self.m68k.cycles() < until {
+            let (_, quantum) = crate::frame::bounds_rate(self.m68k.cycles(), clock, 600, 1);
+            sync.set(false);
+            {
+                let mut bus = TaitoBM68kBus(&mut self.state, Some(&sync));
+                crate::trace::run_m68k(&mut self.m68k, &mut bus, until.min(quantum), |_| {
+                    !sync.get()
+                });
+            }
+            let now = self.z80_time_of(self.m68k.cycles(), clock);
+            self.run_z80_to(now);
+        }
+    }
+
+    /// Runs the Z80 to board time `target` on its clock; held in reset, its time passes
+    /// without it.
+    fn run_z80_to(&mut self, target: u64) {
+        if self.state.z80_reset_requested {
+            self.state.z80_reset_requested = false;
+            self.z80.reset();
+            self.state.z80_bank = 0;
+            self.state.syt_prev_nmi = false;
+        }
+        let now = self.z80.cycles() + self.state.z80_skew;
+        if self.state.z80_rom.is_empty() || self.state.syt.sound_reset {
+            self.state.z80_skew += target.saturating_sub(now);
+        } else if target > now {
+            let until = target - self.state.z80_skew;
+            let mut zbus = TaitoBZ80Bus(&mut self.state);
+            self.z80.run(&mut zbus, until);
+        }
+        let at = self.z80.cycles() + self.state.z80_skew;
+        self.state.catch_up_audio(at);
+    }
+
     fn render_video(&mut self) {
         if (self.state.vcu.video_control & 0x20) == 0 {
             self.indexed.fill(0);
@@ -1264,63 +1334,27 @@ impl ArcadeDriver for TaitoBBoard {
             self.state.track_y[0] = self.state.track_y[0].wrapping_add(input.pointer.dy as i16);
         }
 
-        let m68k_per_frame =
-            (self.state.spec.m68k_clock_hz * u64::from(self.cpu_speed_percent)) / (60 * 100);
-        let z80_per_frame = self.state.spec.z80_clock_hz / 60;
-        let has_z80 = !self.state.z80_rom.is_empty();
-
-        let m68k_start = self.m68k.cycles();
-        let mut z80_acc = 0u64;
-
-        for line in 0..SCANLINES_PER_FRAME {
-            if line == VBLANK_INTH_LINE {
-                self.state.vcu.vblank_update(SCREEN_WIDTH, SCREEN_HEIGHT + VIS_Y as usize);
-                if render_video {
-                    self.render_video();
-                }
-                self.state.irq_inth_pending = true;
-                self.m68k.invalidate_irq_cache();
-            } else if line == VBLANK_INTL_LINE {
-                self.state.irq_inth_pending = false;
-                self.state.irq_intl_pending = true;
-                self.m68k.invalidate_irq_cache();
-            }
-
-            let m68k_target = m68k_start
-                + (m68k_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
-            if self.m68k.cycles() < m68k_target {
-                let mut bus = TaitoBM68kBus(&mut self.state);
-                self.m68k.run(&mut bus, m68k_target);
-            }
-
-            if self.state.z80_reset_requested {
-                self.state.z80_reset_requested = false;
-                self.z80.reset();
-                self.state.z80_bank = 0;
-                self.state.last_z80_cycle = 0;
-                self.state.synth_cycle_rem = 0;
-                self.state.oki_cycle_rem = 0;
-                self.state.syt_prev_nmi = false;
-            }
-
-            let next_z80_acc =
-                (z80_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
-            let z80_slice = next_z80_acc - z80_acc;
-            z80_acc = next_z80_acc;
-            if has_z80 && !self.state.syt.sound_reset && z80_slice > 0 {
-                let z80_target = self.z80.cycles() + z80_slice;
-                let mut zbus = TaitoBZ80Bus(&mut self.state);
-                self.z80.run(&mut zbus, z80_target);
-            }
+        // 60 Hz, 256 lines (`taito_b.cpp`); a frame starts at VBLANK (`crate::frame`). The
+        // TC0180VCU raises INTH at VBLANK and drops it for INTL 8 lines later (`tc0180vcu.cpp`).
+        let clock = self.state.spec.m68k_clock_hz * u64::from(self.cpu_speed_percent) / 100;
+        let (start, end) = crate::frame::bounds_rate(self.m68k.cycles(), clock, 60, 1);
+        if start >= 0 {
+            self.state.vcu.vblank_update(SCREEN_WIDTH, SCREEN_HEIGHT + VIS_Y as usize);
+            let (inth, intl) = (self.state.spec.inth_irq, self.state.spec.intl_irq);
+            self.state.irqs.raise(inth, crate::frame::at(start, 0));
+            self.m68k.invalidate_irq_cache();
+            let frame = end - start as u64;
+            let intl_at = crate::frame::at(start, frame * INTL_LINES / FRAME_LINES);
+            self.run_m68k(intl_at, clock);
+            self.state.irqs.clear(inth);
+            self.state.irqs.raise(intl, intl_at);
+            self.m68k.invalidate_irq_cache();
         }
-
-        // Catch up sound to exact end of frame.
-        let z80_end = if has_z80 && !self.state.syt.sound_reset {
-            self.z80.cycles()
-        } else {
-            self.state.last_z80_cycle + z80_per_frame
-        };
-        self.state.catch_up_audio(z80_end);
+        self.run_m68k(end, clock);
+        self.run_z80_to(self.z80_time_of(end + 1, clock));
+        if render_video {
+            self.render_video();
+        }
 
         self.audio_sample_rem += u64::from(DEFAULT_SAMPLE_RATE);
         let out_frames = (self.audio_sample_rem / 60) as usize;
@@ -1340,10 +1374,9 @@ impl ArcadeDriver for TaitoBBoard {
         self.state.reset();
         self.m68k = M68kCpu::new();
         {
-            let mut bus = TaitoBM68kBus(&mut self.state);
-            self.m68k.reset(&mut bus);
+            let mut bus = TaitoBM68kBus(&mut self.state, None);
+            crate::m68k::reset(&mut self.m68k, &mut bus);
         }
-        self.m68k.set_cycles(0);
         self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.mixer.reset();
@@ -1364,7 +1397,7 @@ impl ArcadeDriver for TaitoBBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TAIB", 1, |io, _| {
+        io.section(*b"TAIB", 2, |io, v| {
             self.m68k.state(io);
             self.z80.state(io);
             io.bytes(&mut self.state.main_ram);
@@ -1387,12 +1420,32 @@ impl ArcadeDriver for TaitoBBoard {
             self.state.synth_cycle_rem.state(io);
             self.state.last_z80_cycle.state(io);
             self.state.oki_cycle_rem.state(io);
-            self.state.irq_inth_pending.state(io);
-            self.state.irq_intl_pending.state(io);
+            if v >= 2 {
+                self.state.irqs.held.state(io);
+                for t in &mut self.state.irqs.at {
+                    t.state(io);
+                }
+            } else {
+                let (mut inth, mut intl) = (false, false);
+                inth.state(io);
+                intl.state(io);
+                self.state.irqs = crate::m68k::Irqs::default();
+                if inth {
+                    self.state.irqs.raise(self.state.spec.inth_irq, 0);
+                }
+                if intl {
+                    self.state.irqs.raise(self.state.spec.intl_irq, 0);
+                }
+            }
             self.state.z80_reset_requested.state(io);
             self.state.syt_prev_nmi.state(io);
             self.audio_sample_rem.state(io);
             self.mixer.state(io);
+            if v >= 2 {
+                self.state.z80_skew.state(io);
+            } else {
+                self.state.z80_skew = 0;
+            }
         });
     }
 

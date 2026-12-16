@@ -1,9 +1,9 @@
 //! Developer instruction trace, for comparing a board's CPU with a reference
 //! emulator's trace instruction by instruction (`cabemu-dev --trace`).
 //!
-//! Off unless a developer tool starts it. Inside the frame window, [`run_z80`] steps the CPU
-//! one instruction at a time and writes `PC AF BC DE HL IX IY SP` (hexadecimal) and the cycle
-//! count before each, the layout `docs/development.md` gives for MAME's trace.
+//! Off unless a developer tool starts it. Inside the frame window, [`run_z80`] and [`run_m68k`]
+//! step the CPU one instruction at a time and write its registers (hexadecimal) and the cycle
+//! count before each, the layouts `docs/development.md` gives for MAME's trace.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -111,6 +111,48 @@ pub fn run_z80(cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u
             && ((cpu.pc == 0x0066 && took == 11) || (cpu.pc == 0x0038 && took == 13) || took == 19);
         lines.push_str(&line);
         lines.push_str(if entry { " int\n" } else { "\n" });
+    }
+    if let Ok(mut sink) = SINK.lock()
+        && let Some(s) = sink.as_mut()
+    {
+        let _ = s.out.write_all(lines.as_bytes());
+    }
+}
+
+/// Runs a 68000 until `until` or until `keep_running` says stop, as
+/// [`forge_m68000::Cpu::run_while`] does, writing a line before each instruction while the trace
+/// is active: `PC SR D0-D7 A0-A7 cycles` (hexadecimal but the cycles; A7 is the active stack
+/// pointer). Interrupt entries are marked `int` (the line is the instruction it held back).
+pub fn run_m68k<B: forge_m68000::Bus, F: Fn(&forge_m68000::Cpu) -> bool>(
+    cpu: &mut forge_m68000::Cpu,
+    bus: &mut B,
+    until: u64,
+    keep_running: F,
+) {
+    if !active() {
+        cpu.run_while(bus, until, keep_running);
+        return;
+    }
+    let mut lines = String::new();
+    while cpu.cycles() < until && keep_running(cpu) {
+        use std::fmt::Write as _;
+        let (stopped, sr, sp) = (cpu.stopped, cpu.sr, cpu.a(7));
+        if !stopped {
+            let _ = write!(lines, "{:06X} {:04X}", cpu.pc & 0x00FF_FFFF, cpu.sr);
+            for r in cpu.d {
+                let _ = write!(lines, " {r:08X}");
+            }
+            for r in 0..8 {
+                let _ = write!(lines, " {:08X}", cpu.a(r));
+            }
+            let _ = write!(lines, " {}", cpu.cycles());
+        }
+        cpu.step(bus);
+        if !stopped {
+            // An interrupt entry raises the mask and stacks 6 bytes.
+            let entry = (cpu.sr & 0x0700) > (sr & 0x0700) && cpu.a(7) == sp.wrapping_sub(6);
+            lines.push_str(if entry { " int\n" } else { "\n" });
+        }
     }
     if let Ok(mut sink) = SINK.lock()
         && let Some(s) = sink.as_mut()

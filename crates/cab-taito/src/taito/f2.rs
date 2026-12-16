@@ -5,6 +5,8 @@
 //! are derived from audited MAME `mame0289` (`src/mame/taito/taito_f2.cpp`,
 //! `taito_f2.h`, and `taito_f2_v.cpp`, `BSD-3-Clause`).
 
+use std::cell::Cell;
+
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -17,6 +19,7 @@ use crate::taito::chips::{
     decode_16x16_6bpp_f2, sext, state_u16_slice,
 };
 use crate::taito::f2_roms::{F2Machine, f2_machine_for};
+use crate::taito::ports::Ports;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Driver family identifier registered in `cab-drivers`.
@@ -32,8 +35,11 @@ const F2_DRIVEOUT_M68K_CLOCK_HZ: u64 = 14_000_000;
 const F2_Z80_CLOCK_HZ: u64 = 4_000_000;
 const F2_YM2610_CLOCK_HZ: u64 = 8_000_000;
 const F2_REFRESH_HZ: u64 = 60;
-const F2_CYCLES_PER_FRAME: u64 = F2_M68K_CLOCK_HZ / F2_REFRESH_HZ;
 const F2_INT6_DELAY_CYCLES: u64 = 500;
+
+/// The input ports `f2_input_ports.tsv` lists, in its column order.
+const F2_PORT_TAGS: [&str; 7] = ["DSWA", "DSWB", "IN0", "IN1", "IN2", "IN3", "IN4"];
+const F2_PORTS: &str = include_str!("f2_input_ports.tsv");
 
 /// Registry constructor for [`TaitoF2Board`].
 ///
@@ -412,7 +418,10 @@ struct F2State {
     spriteblendmode: u8,
 
     // Interrupt & misc state
-    irq_pending: u8,
+    /// 68000 interrupt lines held until acknowledged.
+    irqs: crate::m68k::Irqs,
+    /// Set by a `TC0140SYT` comm access: the sound CPU catches up before the 68000 goes on.
+    sync_req: bool,
     mjnquest_input: u8,
     te7750_latch: [u8; 16],
     rtc_ram: [u8; 16],
@@ -421,6 +430,8 @@ struct F2State {
     // Input & config
     input: FrameInput,
     driver_cfg: DriverConfig,
+    /// The game's input ports as MAME defines them (`f2_input_ports.tsv`), when listed.
+    ports: Option<Ports>,
 }
 
 impl F2State {
@@ -457,7 +468,8 @@ impl F2State {
         self.sprites_master_scrolly = 0;
         self.sprites_flipscreen = false;
         self.prepare_sprites = false;
-        self.irq_pending = 0;
+        self.irqs = crate::m68k::Irqs::default();
+        self.sync_req = false;
         self.mjnquest_input = 0;
         self.te7750_latch = [0; 16];
         self.paddle = [0; 2];
@@ -466,7 +478,7 @@ impl F2State {
     // --- Input port builders (active-low Taito F2 JAMMA wiring) ---
 
     fn read_dswa(&self) -> u8 {
-        let mut v = 0xFFu8;
+        let mut v = self.ports.as_ref().map_or(0xFF, |p| p.read(0, &self.input));
         if self.driver_cfg.dip_a != 0 {
             v ^= self.driver_cfg.dip_a;
         }
@@ -477,7 +489,7 @@ impl F2State {
     }
 
     fn read_dswb(&self) -> u8 {
-        let mut v = 0xFFu8;
+        let mut v = self.ports.as_ref().map_or(0xFF, |p| p.read(1, &self.input));
         if self.driver_cfg.dip_b != 0 {
             v ^= self.driver_cfg.dip_b;
         }
@@ -495,6 +507,11 @@ impl F2State {
     }
 
     fn read_player(&self, player: usize) -> u8 {
+        // MAME's IN0, IN1, IN3, IN4.
+        let port = if player < 2 { 2 + player } else { 3 + player };
+        if let Some(p) = self.ports.as_ref().filter(|p| p.has(port)) {
+            return p.read(port, &self.input);
+        }
         let p = self.input.pads[player.min(3)];
         let mut v = 0xFFu8;
         if p.has(ArcadePad::UP) {
@@ -525,6 +542,9 @@ impl F2State {
     }
 
     fn read_in2(&self) -> u8 {
+        if let Some(p) = self.ports.as_ref().filter(|p| p.has(4)) {
+            return p.read(4, &self.input);
+        }
         let p1 = self.input.pads[0];
         let p2 = self.input.pads[1];
         let mut v = 0xFFu8;
@@ -670,8 +690,15 @@ impl F2State {
         self.spriteram[idx] = (self.spriteram[idx] & !mask) | (data & mask);
     }
 
+    /// `TC0140SYT` comm read: MAME lets the sound CPU catch up after it (`taitosnd.cpp`).
+    fn syt_comm_r(&mut self) -> u8 {
+        self.sync_req = true;
+        self.sound.syt.master_comm_r()
+    }
+
     fn write_syt(&mut self, is_comm: bool, data: u8) {
         if is_comm {
+            self.sync_req = true;
             if self.sound.syt.master_comm_w(data) {
                 self.sound.pulse_z80_reset();
             }
@@ -688,7 +715,7 @@ impl F2State {
                 0x10_0000..=0x10_FFFE => self.read_ram_word((a - 0x10_0000) as usize),
                 0x20_0000..=0x20_0006 => self.palette.word_r(((a - 0x20_0000) >> 1) as usize),
                 0x30_0000..=0x30_000E => self.read_ioc(((a - 0x30_0000) >> 1) as usize, false),
-                0x32_0002 => u16::from(self.sound.syt.master_comm_r()),
+                0x32_0002 => u16::from(self.syt_comm_r()),
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -703,7 +730,7 @@ impl F2State {
                     let ch = (((a - 0x30_0018) >> 1) & 1) as usize;
                     self.paddle[ch]
                 }
-                0x32_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x32_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x80_0000..=0x81_3FFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -714,7 +741,7 @@ impl F2State {
             },
             F2Machine::Megab => match a {
                 0x00_0000..=0x07_FFFE => self.read_rom_word(a),
-                0x10_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x10_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x12_0000..=0x12_000E => self.read_ioc(((a - 0x12_0000) >> 1) as usize, false),
                 0x18_0000..=0x18_07FE => {
                     let b = self
@@ -741,7 +768,7 @@ impl F2State {
                 0x00_0000..=0x07_FFFE => self.read_rom_word(a),
                 0x10_0000..=0x10_1FFE => self.palette.direct_r(((a - 0x10_0000) >> 1) as usize),
                 0x20_0000..=0x20_000E => self.read_ioc(((a - 0x20_0000) >> 1) as usize, false),
-                0x22_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x22_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x30_0000..=0x30_FFFE => self.read_ram_word((a - 0x30_0000) as usize),
                 0x40_0000..=0x40_FFFE => self.scn0.ram_r(((a - 0x40_0000) >> 1) as usize),
                 0x42_0000..=0x42_000E => self.scn0.ctrl_r(((a - 0x42_0000) >> 1) as usize),
@@ -759,7 +786,7 @@ impl F2State {
                 0x10_0000..=0x10_FFFE => self.read_ram_word((a - 0x10_0000) as usize),
                 0x20_0000..=0x20_0006 => self.palette.word_r(((a - 0x20_0000) >> 1) as usize),
                 0x50_0000..=0x50_000E => self.read_ioc(((a - 0x50_0000) >> 1) as usize, false),
-                0x60_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x60_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -770,7 +797,7 @@ impl F2State {
                 0x10_0000..=0x10_FFFE => self.read_ram_word((a - 0x10_0000) as usize),
                 0x20_0000..=0x20_1FFE => self.palette.direct_r(((a - 0x20_0000) >> 1) as usize),
                 0x30_0000..=0x30_000E => self.read_ioc(((a - 0x30_0000) >> 1) as usize, false),
-                0x32_0002 => u16::from(self.sound.syt.master_comm_r()),
+                0x32_0002 => u16::from(self.syt_comm_r()),
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -785,7 +812,7 @@ impl F2State {
                 0x58_0000 => u16::from(self.read_dswa()),
                 0x58_0002 => u16::from(self.read_player(1)),
                 0x58_0004 => u16::from(self.read_in2()),
-                0x60_0002 => u16::from(self.sound.syt.master_comm_r()),
+                0x60_0002 => u16::from(self.syt_comm_r()),
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -796,7 +823,7 @@ impl F2State {
                 0x10_0000..=0x10_000E => self.read_ioc(((a - 0x10_0000) >> 1) as usize, false),
                 0x20_0000..=0x20_FFFE => self.read_ram_word((a - 0x20_0000) as usize),
                 0x30_0000..=0x30_1FFE => self.palette.direct_r(((a - 0x30_0000) >> 1) as usize),
-                0x40_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x40_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x60_0000..=0x60_FFFE => self.scn0.ram_r(((a - 0x60_0000) >> 1) as usize),
                 0x62_0000..=0x62_000E => self.scn0.ctrl_r(((a - 0x62_0000) >> 1) as usize),
                 0x80_0000..=0x80_FFFE => self.read_spriteram((a - 0x80_0000) as usize),
@@ -807,7 +834,7 @@ impl F2State {
                 0x10_0000..=0x10_FFFE => self.read_ram_word((a - 0x10_0000) as usize),
                 0x20_0000..=0x20_1FFE => self.palette.direct_r(((a - 0x20_0000) >> 1) as usize),
                 0x30_0000..=0x30_000E => self.read_ioc(((a - 0x30_0000) >> 1) as usize, true),
-                0x32_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x32_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -822,7 +849,7 @@ impl F2State {
                 0x32_0000 => u16::from(self.read_player(0)),
                 0x32_0002 => u16::from(self.read_player(1)),
                 0x32_0004 => u16::from(self.read_in2()),
-                0x40_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x40_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x50_8000..=0x50_800E => u16::from(self.read_player(2)),
                 0x50_C000..=0x50_C00E => u16::from(self.read_player(3)),
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
@@ -846,7 +873,7 @@ impl F2State {
                     }
                 }
                 0x31_0000 => u16::from(self.read_in2()),
-                0x36_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x36_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x40_0000..=0x40_FFFE => self.scn0.ram_r(((a - 0x40_0000) >> 1) as usize),
                 0x42_0000..=0x42_000E => self.scn0.ctrl_r(((a - 0x42_0000) >> 1) as usize),
                 0x50_0000..=0x50_FFFE => self.read_spriteram((a - 0x50_0000) as usize),
@@ -871,7 +898,7 @@ impl F2State {
                 }
                 0x80_0000 => 0,
                 0xA0_0002 => {
-                    let b = self.sound.syt.master_comm_r();
+                    let b = self.syt_comm_r();
                     if matches!(self.machine, F2Machine::Deadconx | F2Machine::Deadconxj) {
                         u16::from(b) << 8
                     } else {
@@ -885,7 +912,7 @@ impl F2State {
                 0x10_0000..=0x10_FFFE => self.read_ram_word((a - 0x10_0000) as usize),
                 0x20_0000..=0x20_1FFE => self.palette.direct_r(((a - 0x20_0000) >> 1) as usize),
                 0x30_0000..=0x30_000E => self.read_ioc(((a - 0x30_0000) >> 1) as usize, false),
-                0x32_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x32_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -894,7 +921,7 @@ impl F2State {
             F2Machine::Yuyugogo => match a {
                 0x00_0000..=0x03_FFFE => self.read_rom_word(a),
                 0x20_0000..=0x20_000E => self.read_ioc(((a - 0x20_0000) >> 1) as usize, false),
-                0x40_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x40_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -910,7 +937,7 @@ impl F2State {
                 0x30_0000..=0x30_001E => {
                     u16::from(self.read_te7750(((a - 0x30_0000) >> 1) as usize, true)) << 8
                 }
-                0x40_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x40_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
                 0x82_0000..=0x82_000E => self.scn0.ctrl_r(((a - 0x82_0000) >> 1) as usize),
                 0x90_0000..=0x90_FFFE => self.read_spriteram((a - 0x90_0000) as usize),
@@ -919,7 +946,7 @@ impl F2State {
             F2Machine::Qzquest | F2Machine::Qzchikyu => match a {
                 0x00_0000..=0x17_FFFE => self.read_rom_word(a),
                 0x20_0000..=0x20_000E => self.read_ioc(((a - 0x20_0000) >> 1) as usize, false),
-                0x30_0002 => u16::from(self.sound.syt.master_comm_r()),
+                0x30_0002 => u16::from(self.syt_comm_r()),
                 0x40_0000..=0x40_1FFE => self.palette.direct_r(((a - 0x40_0000) >> 1) as usize),
                 0x50_0000..=0x50_FFFE => self.read_ram_word((a - 0x50_0000) as usize),
                 0x60_0000..=0x60_FFFE => self.read_spriteram((a - 0x60_0000) as usize),
@@ -929,7 +956,7 @@ impl F2State {
             },
             F2Machine::Pulirula | F2Machine::Driftout | F2Machine::Driveout => match a {
                 0x00_0000..=0x0F_FFFE => self.read_rom_word(a),
-                0x20_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x20_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x30_0000..=0x30_FFFE => self.read_ram_word((a - 0x30_0000) as usize),
                 0x40_0000..=0x40_1FFE => {
                     self.roz.as_ref().map_or(0, |r| r.ram_r(((a - 0x40_0000) >> 1) as usize))
@@ -955,7 +982,7 @@ impl F2State {
                 }
                 0x70_0000..=0x70_3FFE => self.palette.direct_r(((a - 0x70_0000) >> 1) as usize),
                 0x80_0000..=0x80_000E => self.read_ioc(((a - 0x80_0000) >> 1) as usize, true),
-                0x90_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x90_0002 => u16::from(self.syt_comm_r()) << 8,
                 _ => 0xFFFF,
             },
             F2Machine::Yesnoj => match a {
@@ -968,7 +995,7 @@ impl F2State {
                 0x70_0000..=0x70_001E => {
                     u16::from(self.rtc_ram[((a - 0x70_0000) >> 1) as usize & 15])
                 }
-                0x80_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x80_0002 => u16::from(self.syt_comm_r()) << 8,
                 0xA0_0000 => u16::from(self.read_player(0)),
                 0xA0_0002 => u16::from(self.read_player(1)),
                 0xA0_0004 => u16::from(self.read_in2()),
@@ -983,12 +1010,12 @@ impl F2State {
                 0x80_0000..=0x80_FFFE => self.read_spriteram((a - 0x80_0000) as usize),
                 0x90_0000..=0x90_FFFE => self.scn0.ram_r(((a - 0x90_0000) >> 1) as usize),
                 0x92_0000..=0x92_000E => self.scn0.ctrl_r(((a - 0x92_0000) >> 1) as usize),
-                0xA0_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0xA0_0002 => u16::from(self.syt_comm_r()) << 8,
                 _ => 0xFFFF,
             },
             F2Machine::Qjinsei => match a {
                 0x00_0000..=0x1F_FFFE => self.read_rom_word(a),
-                0x20_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x20_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x30_0000..=0x30_FFFE => self.read_ram_word((a - 0x30_0000) as usize),
                 0x70_0000..=0x70_1FFE => self.palette.direct_r(((a - 0x70_0000) >> 1) as usize),
                 0x80_0000..=0x80_FFFE => self.scn0.ram_r(((a - 0x80_0000) >> 1) as usize),
@@ -1001,7 +1028,7 @@ impl F2State {
                 0x00_0000..=0x07_FFFE => self.read_rom_word(a),
                 0x10_0000..=0x10_FFFE => self.read_ram_word((a - 0x10_0000) as usize),
                 0x30_0000..=0x3F_FFFE => self.read_extra_word((a - 0x30_0000) as usize),
-                0x50_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0x50_0002 => u16::from(self.syt_comm_r()) << 8,
                 0x70_0000..=0x70_1FFE => self.palette.direct_r(((a - 0x70_0000) >> 1) as usize),
                 0x80_0000..=0x80_FFFE => self.read_spriteram((a - 0x80_0000) as usize),
                 0x90_0000..=0x90_FFFE => self.scn0.ram_r(((a - 0x90_0000) >> 1) as usize),
@@ -1018,7 +1045,7 @@ impl F2State {
                 0x52_0000..=0x52_000E => self.scn0.ctrl_r(((a - 0x52_0000) >> 1) as usize),
                 0x60_0000..=0x67_FFFE => self.read_extra_word((a - 0x60_0000) as usize),
                 0x70_0000..=0x70_000E => self.read_ioc(((a - 0x70_0000) >> 1) as usize, false),
-                0xA0_0002 => u16::from(self.sound.syt.master_comm_r()) << 8,
+                0xA0_0002 => u16::from(self.syt_comm_r()) << 8,
                 _ => 0xFFFF,
             },
         }
@@ -2415,16 +2442,32 @@ impl F2State {
 
 struct F2M68kBus<'a> {
     st: &'a mut F2State,
+    /// Raised after a `TC0140SYT` comm access, to end the run there.
+    sync: Option<&'a Cell<bool>>,
+}
+
+impl F2M68kBus<'_> {
+    fn after_access(&mut self) {
+        if self.st.sync_req {
+            self.st.sync_req = false;
+            if let Some(s) = self.sync {
+                s.set(true);
+            }
+        }
+    }
 }
 
 impl M68kBus for F2M68kBus<'_> {
     fn read_byte(&mut self, addr: u32, _at: u64) -> u8 {
         let w = self.st.read_word(addr & !1);
+        self.after_access();
         if (addr & 1) == 0 { (w >> 8) as u8 } else { w as u8 }
     }
 
     fn read_word(&mut self, addr: u32, _at: u64) -> u16 {
-        self.st.read_word(addr)
+        let w = self.st.read_word(addr);
+        self.after_access();
+        w
     }
 
     fn write_byte(&mut self, addr: u32, val: u8, _at: u64) {
@@ -2433,20 +2476,28 @@ impl M68kBus for F2M68kBus<'_> {
         } else {
             self.st.write_word(addr & !1, u16::from(val), 0x00FF);
         }
+        self.after_access();
     }
 
     fn write_word(&mut self, addr: u32, val: u16, _at: u64) {
         self.st.write_word(addr, val, 0xFFFF);
+        self.after_access();
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        self.st.irq_pending
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.st.irqs.ipl(at.saturating_sub(4))
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.st.irqs.ipl(sample)
+    }
+
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        self.st.irqs.next(at)
     }
 
     fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
-        if self.st.irq_pending == level {
-            self.st.irq_pending = 0;
-        }
+        self.st.irqs.clear(level);
         None
     }
 }
@@ -2581,13 +2632,16 @@ impl TaitoF2Board {
             tilepri: [0; 6],
             spritepri: [0; 4],
             spriteblendmode: 0,
-            irq_pending: 0,
+            irqs: crate::m68k::Irqs::default(),
+            sync_req: false,
             mjnquest_input: 0,
             te7750_latch: [0; 16],
             rtc_ram: [0; 16],
             paddle: [0; 2],
             input: FrameInput::default(),
             driver_cfg: *config,
+            ports: Ports::find(F2_PORTS, &F2_PORT_TAGS, rom_set.desc.shortname)
+                .or_else(|| Ports::find(F2_PORTS, &F2_PORT_TAGS, rom_set.desc.parent?)),
         };
 
         let mut board = Self {
@@ -2623,6 +2677,27 @@ impl TaitoF2Board {
     }
 }
 
+impl TaitoF2Board {
+    /// Runs the 68000 to `until`; after each `TC0140SYT` comm access the sound CPU catches up to
+    /// it (`tc0140syt_device::master_comm_r/w` synchronize).
+    fn run_m68k(&mut self, until: u64, clock: u64) {
+        let sync = Cell::new(false);
+        while self.m68k.cycles() < until {
+            sync.set(false);
+            {
+                let mut bus = F2M68kBus { st: &mut self.state, sync: Some(&sync) };
+                crate::trace::run_m68k(&mut self.m68k, &mut bus, until, |_| !sync.get());
+            }
+            if sync.get() {
+                let z80_at = (u128::from(self.m68k.cycles())
+                    * u128::from(self.state.profile.z80_clock_hz)
+                    / u128::from(clock)) as u64;
+                self.state.sound.run_until(z80_at);
+            }
+        }
+    }
+}
+
 impl ArcadeDriver for TaitoF2Board {
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
@@ -2651,50 +2726,34 @@ impl ArcadeDriver for TaitoF2Board {
         self.update_paddles(input);
         self.state.sound.begin_frame(render_audio);
 
+        // 60 Hz, 256 lines (`taito_f2.cpp`); a frame starts at VBLANK (`crate::frame`).
         let speed = u64::from(self.state.driver_cfg.cpu_speed_percent.clamp(25, 400));
-        let frame_m68k = (self.state.profile.m68k_clock_hz / F2_REFRESH_HZ) * speed / 100;
-        let frame_z80 = self.state.profile.z80_clock_hz / F2_REFRESH_HZ;
+        let clock = self.state.profile.m68k_clock_hz * speed / 100;
+        let (start, end) = crate::frame::bounds_rate(self.m68k.cycles(), clock, F2_REFRESH_HZ, 1);
 
-        // Run active display in 4 slices interleaved with Z80 audio for tight TC0140SYT handshake.
-        let slices = 4u64;
-        let m68k_slice = frame_m68k / slices;
-        let z80_slice = frame_z80 / slices;
-
-        for s in 0..slices {
-            if s == slices - 1 {
-                // VBlank edge: sprite buffering, C-Chip tick, and IRQ 5 -> +500c IRQ 6.
-                self.state.vblank_sprite_buffer();
-                if self.state.cchip.is_some() {
-                    let p0 = self.state.read_player(0);
-                    let p1 = self.state.read_player(1);
-                    let p2 = self.state.read_in2();
-                    let da = self.state.read_dswa();
-                    let db = self.state.read_dswb();
-                    if let Some(cchip) = &mut self.state.cchip {
-                        cchip.vblank_tick(p0, p1, p2, da, db, 0x80, 0x80);
-                    }
+        if start >= 0 {
+            self.state.vblank_sprite_buffer();
+            if self.state.cchip.is_some() {
+                let p0 = self.state.read_player(0);
+                let p1 = self.state.read_player(1);
+                let p2 = self.state.read_in2();
+                let da = self.state.read_dswa();
+                let db = self.state.read_dswb();
+                if let Some(cchip) = &mut self.state.cchip {
+                    cchip.vblank_tick(p0, p1, p2, da, db, 0x80, 0x80);
                 }
-
-                // Trigger IRQ 5, run 500 cycles, then trigger IRQ 6 for the remainder of the slice.
-                self.state.irq_pending = 5;
-                let t5 = self.m68k.cycles() + F2_INT6_DELAY_CYCLES;
-                {
-                    let mut bus = F2M68kBus { st: &mut self.state };
-                    self.m68k.run(&mut bus, t5);
-                }
-                self.state.irq_pending = 6;
-                let t6 = self.m68k.cycles() + m68k_slice.saturating_sub(F2_INT6_DELAY_CYCLES);
-                {
-                    let mut bus = F2M68kBus { st: &mut self.state };
-                    self.m68k.run(&mut bus, t6);
-                }
-            } else {
-                let target = self.m68k.cycles() + m68k_slice;
-                let mut bus = F2M68kBus { st: &mut self.state };
-                self.m68k.run(&mut bus, target);
             }
-            self.state.sound.run_cycles(z80_slice);
+            // IRQ 5 at VBLANK, IRQ 6 from a timer 500 cycles later (`taitof2_state::interrupt`).
+            self.state.irqs.raise(5, crate::frame::at(start, 0));
+            self.m68k.invalidate_irq_cache();
+            self.run_m68k(crate::frame::at(start, F2_INT6_DELAY_CYCLES), clock);
+            self.state.irqs.raise(6, crate::frame::at(start, F2_INT6_DELAY_CYCLES));
+            self.m68k.invalidate_irq_cache();
         }
+        self.run_m68k(end, clock);
+        let z80_end = (u128::from(end + 1) * u128::from(self.state.profile.z80_clock_hz)
+            / u128::from(clock)) as u64;
+        self.state.sound.run_until(z80_end);
 
         if render_video {
             self.state.render_frame(&mut self.fb);
@@ -2721,8 +2780,8 @@ impl ArcadeDriver for TaitoF2Board {
 
     fn reset(&mut self) {
         self.state.reset();
-        let mut bus = F2M68kBus { st: &mut self.state };
-        self.m68k.reset(&mut bus);
+        let mut bus = F2M68kBus { st: &mut self.state, sync: None };
+        crate::m68k::reset(&mut self.m68k, &mut bus);
         self.mixer.reset();
         self.frame_count = 0;
         self.audio_sample_rem = 0;
@@ -2745,7 +2804,7 @@ impl ArcadeDriver for TaitoF2Board {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TF2B", 1, |io, _| {
+        io.section(*b"TF2B", 2, |io, v| {
             self.m68k.state(io);
             io.bytes(&mut self.state.main_ram);
             io.bytes(&mut self.state.sram);
@@ -2782,14 +2841,25 @@ impl ArcadeDriver for TaitoF2Board {
             self.state.sprites_master_scrolly.state(io);
             self.state.sprites_flipscreen.state(io);
             self.state.prepare_sprites.state(io);
-            self.state.irq_pending.state(io);
+            if v >= 2 {
+                self.state.irqs.held.state(io);
+                for t in &mut self.state.irqs.at {
+                    t.state(io);
+                }
+            } else {
+                let mut level = 0u8;
+                level.state(io);
+                self.state.irqs = crate::m68k::Irqs::default();
+                if level != 0 {
+                    self.state.irqs.raise(level, 0);
+                }
+            }
             self.state.mjnquest_input.state(io);
             io.bytes(&mut self.state.te7750_latch);
             io.bytes(&mut self.state.rtc_ram);
             state_u16_slice(io, &mut self.state.paddle);
             self.frame_count.state(io);
             self.audio_sample_rem.state(io);
-            let _ = F2_CYCLES_PER_FRAME;
         });
     }
 
