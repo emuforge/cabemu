@@ -463,6 +463,8 @@ pub struct Mcr68Driver {
     control_word: u16,
     protection_data: [u8; 5],
     irq1_493: bool,
+    /// The cycles where the 493 interrupt (level 1) is raised and dropped this frame.
+    irq493_window: (u64, u64),
     sprite_clip: i32,
     sprite_xoffset: i32,
     timing_493_eclocks: u32,
@@ -570,6 +572,7 @@ pub fn create_driver(
         control_word: 0,
         protection_data: [0; 5],
         irq1_493: false,
+        irq493_window: (u64::MAX, u64::MAX),
         sprite_clip,
         sprite_xoffset,
         timing_493_eclocks,
@@ -1786,7 +1789,32 @@ impl M68kBus for Mcr68MainBus<'_> {
     }
 
     fn ipl(&mut self, at: u64) -> u8 {
+        self.level_at(at)
+    }
+
+    // MAME's 68000 latches the level at the start of the instruction's last bus cycle.
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.level_at(sample)
+    }
+
+    fn wait_cycles(&mut self, addr: u32, _at: u64) -> u64 {
+        // Zwackery PTM read timing calibration (bally/zwackery.cpp ptm_r).
+        if self.drv.game == Mcr68Game::Zwackery
+            && (0x100000..=0x10000F).contains(&(addr & 0xFF_FFFF))
+        {
+            14
+        } else {
+            0
+        }
+    }
+}
+
+impl Mcr68MainBus<'_> {
+    /// The interrupt level the board drives at cycle `at`.
+    fn level_at(&mut self, at: u64) -> u8 {
         self.sync_ptm(at);
+        let (on, off) = self.drv.irq493_window;
+        self.drv.irq1_493 = (on..off).contains(&at);
         if self.drv.game == Mcr68Game::Zwackery {
             if self.drv.ptm.irq() {
                 6
@@ -1799,17 +1827,6 @@ impl M68kBus for Mcr68MainBus<'_> {
             2
         } else if self.drv.irq1_493 {
             1
-        } else {
-            0
-        }
-    }
-
-    fn wait_cycles(&mut self, addr: u32, _at: u64) -> u64 {
-        // Zwackery PTM read timing calibration (bally/zwackery.cpp ptm_r).
-        if self.drv.game == Mcr68Game::Zwackery
-            && (0x100000..=0x10000F).contains(&(addr & 0xFF_FFFF))
-        {
-            14
         } else {
             0
         }
@@ -1843,21 +1860,25 @@ impl ArcadeDriver for Mcr68Driver {
         let base_hz = if self.game == Mcr68Game::Zwackery { ZWACKERY_CPU_HZ } else { MCR68_CPU_HZ };
         let scaled_hz = (base_hz * u64::from(self.config.cpu_speed_percent.clamp(25, 400))) / 100;
         let frame_cycles = (scaled_hz as f64 / REFRESH_HZ).round() as u64;
+        // Frames lie on the clock's grid and start with the beam at line 0, where VSYNC clocks
+        // the PTM (`mcr68.cpp`: 480 lines, all shown, at 30 Hz).
         let start_cycle = self.main_cpu.cycles();
+        let (fstart, fend) = crate::frame::bounds(start_cycle, frame_cycles);
 
-        // Compute exact CPU cycle window for MCR68 level-1 493 interrupt (1 scanline wide).
+        // The 493 interrupt (level 1) rises a set time before the next frame and lasts a line
+        // (`mcr68_493_callback`, `mcr68_493_off_callback`).
         let irq493_offset = u64::from(self.timing_493_eclocks) * 10;
         let scan_cycles = (frame_cycles / SCANLINES as u64).max(1);
         let (irq493_on, irq493_off) = if self.game != Mcr68Game::Zwackery
             && self.timing_493_eclocks > 0
             && frame_cycles > irq493_offset
         {
-            let on = start_cycle + frame_cycles - irq493_offset;
-            let off = (on + scan_cycles).min(start_cycle + frame_cycles);
-            (on, off)
+            let on = crate::frame::at(fstart, frame_cycles - irq493_offset);
+            (on, on + scan_cycles)
         } else {
             (u64::MAX, u64::MAX)
         };
+        self.irq493_window = (irq493_on, irq493_off);
 
         let mut bus = Mcr68MainBus {
             drv: self,
@@ -1884,8 +1905,12 @@ impl ArcadeDriver for Mcr68Driver {
             }
             bus.drv.ptm.pulse_ext_clock(2); // C3 = HSYNC
 
-            let sl_start = start_cycle + (scanline as u64 * frame_cycles) / (SCANLINES as u64);
-            let sl_end = start_cycle + ((scanline as u64 + 1) * frame_cycles) / (SCANLINES as u64);
+            let sl_start = bus.drv.main_cpu.cycles();
+            let sl_end = if scanline + 1 == SCANLINES {
+                fend
+            } else {
+                crate::frame::at(fstart, (scanline as u64 + 1) * frame_cycles / SCANLINES as u64)
+            };
 
             let mut cur = sl_start;
             while cur < sl_end {
@@ -1909,7 +1934,8 @@ impl ArcadeDriver for Mcr68Driver {
             }
         }
 
-        let end_cycle = start_cycle + frame_cycles;
+        // The next frame counts from where the CPU stopped: the PTM and sound catch up to it.
+        let end_cycle = fend.max(bus.drv.main_cpu.cycles());
         bus.drv.irq1_493 = false;
         bus.sync_ptm(end_cycle);
         bus.sync_audio(end_cycle);
@@ -1965,7 +1991,7 @@ impl ArcadeDriver for Mcr68Driver {
             snd_rem1: 0,
             snd_rem2: 0,
         };
-        cpu.reset(&mut bus);
+        crate::m68k::reset(&mut cpu, &mut bus);
         self.main_cpu = cpu;
     }
 
