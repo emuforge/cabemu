@@ -148,11 +148,26 @@ struct SupbtimeBoard {
     mixer: AudioMixer,
     screen: DecoScreen,
     vblank_irq: bool,
+    /// The cycle `vblank_irq` was raised at (`crate::m68k::Irqs` timing).
+    vblank_at: u64,
     in_vblank: bool,
+    /// The cycle this frame's VBLANK ends at.
+    vblank_until: u64,
+    /// The cycle this frame ends at.
+    frame_until: u64,
     frame_number: u64,
 }
 
 impl SupbtimeBoard {
+    /// The held IRQ6, as the 68000 latches it.
+    fn irqs(&self) -> crate::m68k::Irqs {
+        let mut irqs = crate::m68k::Irqs::default();
+        if self.vblank_irq {
+            irqs.raise(6, self.vblank_at);
+        }
+        irqs
+    }
+
     fn build_inputs(&self, input: &FrameInput) -> (u16, u16, u16) {
         let p1 = input.pads[0];
         let p2 = input.pads[1];
@@ -352,6 +367,13 @@ struct SupbtimeBus<'a> {
 }
 
 impl SupbtimeBus<'_> {
+    /// The SYSTEM port's VBLANK bit at the cycle `at` of the access: MAME's screen answers
+    /// for the time of the read, not of the line.
+    fn vblank_bit(&mut self, at: u64) {
+        let vblank = at < self.board.vblank_until || at >= self.board.frame_until;
+        self.system = (self.system & !0x0008) | if vblank { 0x0008 } else { 0 };
+    }
+
     fn read_w(&mut self, a: u32) -> u16 {
         match self.board.variant {
             SupbtimeVariant::Supbtime => match a {
@@ -380,7 +402,7 @@ impl SupbtimeBus<'_> {
                 0x342000..=0x3427FE => {
                     read_word_ram(&self.board.rowscroll1, ((a - 0x342000) >> 1) as usize)
                 }
-                _ => 0xFFFF,
+                _ => 0,
             },
             SupbtimeVariant::Chinatwn => match a {
                 0x000000..=0x03FFFE => read_rom_u16(&self.board.main_rom, a as usize),
@@ -408,7 +430,7 @@ impl SupbtimeBus<'_> {
                 0x342000..=0x3427FE => {
                     read_word_ram(&self.board.rowscroll1, ((a - 0x342000) >> 1) as usize)
                 }
-                _ => 0xFFFF,
+                _ => 0,
             },
             SupbtimeVariant::Tumblep => match a {
                 0x000000..=0x07FFFE => read_rom_u16(&self.board.main_rom, a as usize),
@@ -436,7 +458,8 @@ impl SupbtimeBus<'_> {
                 0x342000..=0x3427FE => {
                     read_word_ram(&self.board.rowscroll1, ((a - 0x342000) >> 1) as usize)
                 }
-                _ => 0xFFFF,
+                // Unmapped: MAME's address space reads 0 there.
+                _ => 0,
             },
         }
     }
@@ -601,16 +624,18 @@ impl SupbtimeBus<'_> {
 }
 
 impl M68kBus for SupbtimeBus<'_> {
-    fn read_byte(&mut self, addr: u32, _at: u64) -> u8 {
+    fn read_byte(&mut self, addr: u32, at: u64) -> u8 {
         let a = addr & 0xFF_FFFF;
         if a < self.board.main_rom.len() as u32 {
             return read_rom_u8(&self.board.main_rom, a as usize);
         }
+        self.vblank_bit(at);
         let w = self.read_w(a & !1);
         if (a & 1) == 0 { (w >> 8) as u8 } else { (w & 0xFF) as u8 }
     }
 
-    fn read_word(&mut self, addr: u32, _at: u64) -> u16 {
+    fn read_word(&mut self, addr: u32, at: u64) -> u16 {
+        self.vblank_bit(at);
         self.read_w(addr & 0xFF_FFFE)
     }
 
@@ -627,12 +652,16 @@ impl M68kBus for SupbtimeBus<'_> {
         self.write_w(addr & 0xFF_FFFE, val, 0xFFFF);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        if self.board.vblank_irq { 6 } else { 0 }
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.board.irqs().ipl(at.saturating_sub(4))
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.board.irqs().ipl(sample)
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.board.vblank_irq { at } else { u64::MAX }
+        self.board.irqs().next(at)
     }
 }
 
@@ -659,12 +688,16 @@ impl ArcadeDriver for SupbtimeBoard {
             442 * u64::from(TOTAL_SCANLINES),
         );
         let span = end as i64 - start;
+        // 34 lines of 274 are VBLANK (lines 248 to 7).
+        self.vblank_until = (start + span * 34 / i64::from(TOTAL_SCANLINES)).max(0) as u64;
+        self.frame_until = end;
 
         for l in 0..TOTAL_SCANLINES {
             let line = (VIS_BOTTOM + l) % TOTAL_SCANLINES;
             self.in_vblank = !(VIS_TOP..VIS_BOTTOM).contains(&line);
             if l == 0 && start >= 0 {
                 self.vblank_irq = true;
+                self.vblank_at = start as u64;
                 self.main_cpu.invalidate_irq_cache();
             }
             let (inputs, system, dsw) = self.build_inputs(input);
@@ -672,7 +705,7 @@ impl ArcadeDriver for SupbtimeBoard {
             let mut cpu = core::mem::replace(&mut self.main_cpu, M68kCpu::new());
             {
                 let mut bus = SupbtimeBus { board: self, inputs, system, dsw };
-                cpu.run(&mut bus, target);
+                crate::trace::run_m68k(&mut cpu, &mut bus, target, |_| true);
             }
             self.main_cpu = cpu;
         }
@@ -706,7 +739,7 @@ impl ArcadeDriver for SupbtimeBoard {
         let mut cpu = core::mem::replace(&mut self.main_cpu, M68kCpu::new());
         {
             let mut bus = SupbtimeBus { board: self, inputs: 0xFFFF, system: 0xFFF7, dsw: 0xFEFF };
-            cpu.reset(&mut bus);
+            crate::m68k::reset(&mut cpu, &mut bus);
         }
         self.main_cpu = cpu;
     }
@@ -724,7 +757,7 @@ impl ArcadeDriver for SupbtimeBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"DSBT", 1, |io, _| {
+        io.section(*b"DSBT", 2, |io, v| {
             self.main_cpu.state(io);
             io.bytes(&mut self.work_ram);
             self.spriteram.state(io);
@@ -739,6 +772,9 @@ impl ArcadeDriver for SupbtimeBoard {
             self.sound.state(io);
             self.mixer.state(io);
             self.vblank_irq.state(io);
+            if v >= 2 {
+                self.vblank_at.state(io);
+            }
             self.in_vblank.state(io);
             self.frame_number.state(io);
         });
@@ -828,7 +864,10 @@ pub fn create_driver(
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         screen: DecoScreen::new(SCREEN_W, SCREEN_H),
         vblank_irq: false,
+        vblank_at: 0,
         in_vblank: false,
+        vblank_until: 0,
+        frame_until: 0,
         frame_number: 0,
     };
     board.reset();
