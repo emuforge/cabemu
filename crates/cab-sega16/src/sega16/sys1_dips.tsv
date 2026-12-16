@@ -1,0 +1,29 @@
+# Each game's SWA and SWB as MAME 0.289 reads them with nothing set: its DIP switch defaults.
+# `cabemu-dev reference ports --tags SWA,SWB`.
+4dwarrio	ff	fe
+blockgal	ff	d6
+brain	ff	fc
+bullfgt	ff	fc
+choplift	dc	ff
+flicky	ff	fe
+gardia	ff	7c
+hvymetal	ff	7c
+imsorry	ff	fc
+mrviking	ff	fc
+myhero	ff	fc
+nob	2f	ff
+pitfall2	ff	dc
+raflesia	ff	fc
+regulus	ff	7e
+seganinj	ff	dc
+shtngmst	fd	ff
+spatter	ff	fc
+starjack	ff	f6
+swat	ff	fe
+teddybb	ff	fe
+tokisens	fc	ff
+ufosensi	8d	ff
+upndown	ff	fe
+wbml	fe	ff
+wboy	ff	ec
+wmatch	ff	fc
