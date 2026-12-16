@@ -2606,7 +2606,7 @@ impl TaitoF2Board {
             sprite_gfx,
             sprite_tile_count,
             sprite_6bpp,
-            main_ram: vec![0; 0x1_1000],
+            main_ram: vec![0; 0x1_0000],
             sram: vec![0; 0x1_0000],
             spriteram: vec![0; 0x8000],
             spriteram_delayed: vec![0; 0x8000],
@@ -2804,9 +2804,16 @@ impl ArcadeDriver for TaitoF2Board {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TF2B", 2, |io, v| {
+        io.section(*b"TF2B", 3, |io, v| {
             self.m68k.state(io);
-            io.bytes(&mut self.state.main_ram);
+            if v >= 3 {
+                io.bytes(&mut self.state.main_ram);
+            } else {
+                // Versions 1 and 2 kept 4 KiB more that nothing addressed.
+                let mut old = vec![0u8; 0x1_1000];
+                io.bytes(&mut old);
+                self.state.main_ram.copy_from_slice(&old[..0x1_0000]);
+            }
             io.bytes(&mut self.state.sram);
             state_u16_slice(io, &mut self.state.spriteram);
             state_u16_slice(io, &mut self.state.spriteram_delayed);
