@@ -321,6 +321,12 @@ pub trait ArcadeDriver: Send {
         None
     }
 
+    /// Optional primary work RAM of a 16-bit board, a word per even address, when it is not
+    /// kept as bytes.
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        None
+    }
+
     /// Optional BIOS / MCU firmware override for `--features firmware` boundary watching.
     fn set_firmware_override(&mut self, _bytes: Vec<u8>) {}
 }

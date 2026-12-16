@@ -36,7 +36,7 @@ pub fn run(
         CoreSettings { save_nvram: false, rotation: RotationMode::Rot0, ..CoreSettings::default() };
     let mut console = Console::load_file(zip, settings)?;
     let driver = console.rom_set().driver_id;
-    let size = console.system_ram().map_or(0, |r| r.len());
+    let size = console.work_ram().map_or(0, |r| r.len());
     let mut ram = Vec::with_capacity(size * total as usize);
     let mut frames = BTreeMap::new();
     let mut audio = Vec::with_capacity(total as usize * 1600);
@@ -45,8 +45,8 @@ pub fn run(
         let picture = pictures.contains(&f);
         console.step_frame_opts(&input, picture, true);
         audio.extend_from_slice(console.audio_samples());
-        if let Some(r) = console.system_ram() {
-            ram.extend_from_slice(r);
+        if let Some(r) = console.work_ram() {
+            ram.extend_from_slice(&r);
         }
         if picture {
             let (w, h, rgba) = console.video_output();
