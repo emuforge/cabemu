@@ -1,0 +1,145 @@
+-- Drives MAME for `cabemu-dev reference`: the input schedule, the main CPU's RAM after every
+-- frame, and the screen's raw pixels at the checkpoints.
+local total_frames = @TOTAL@
+local checkpoints = { @CHECKPOINTS@ }
+local spans = {
+@SPANS@
+}
+local record = @RECORD@
+local root = "@ROOT@"
+
+local tracked = {
+  "COIN1", "START1",
+  "P1_JOYSTICK_UP", "P1_JOYSTICK_DOWN", "P1_JOYSTICK_LEFT", "P1_JOYSTICK_RIGHT",
+  "P1_BUTTON1", "P1_BUTTON2", "P1_BUTTON3"
+}
+
+local name_fallback = {
+  ["coin 1"] = "COIN1",
+  ["1 player start"] = "START1",
+  ["p1 up"] = "P1_JOYSTICK_UP",
+  ["p1 down"] = "P1_JOYSTICK_DOWN",
+  ["p1 left"] = "P1_JOYSTICK_LEFT",
+  ["p1 right"] = "P1_JOYSTICK_RIGHT",
+  ["p1 button 1"] = "P1_BUTTON1",
+  ["p1 button 2"] = "P1_BUTTON2",
+  ["p1 button 3"] = "P1_BUTTON3",
+  ["p1 attack"] = "P1_BUTTON1",
+  ["p1 jump"] = "P1_BUTTON2",
+  ["p1 light punch"] = "P1_BUTTON1",
+  ["p1 medium punch"] = "P1_BUTTON2",
+  ["p1 heavy punch"] = "P1_BUTTON3",
+  ["p1 punch"] = "P1_BUTTON1",
+  ["p1 kick"] = "P1_BUTTON2",
+}
+
+local fields_by_type = {}
+local function add_field(tok, field)
+  if not fields_by_type[tok] then fields_by_type[tok] = {} end
+  for _, existing in ipairs(fields_by_type[tok]) do
+    if existing == field then return end
+  end
+  table.insert(fields_by_type[tok], field)
+end
+
+local function index_inputs()
+  local ioport = manager.machine.ioport
+  local tok_to_type = {}
+  for _, tok in ipairs(tracked) do
+    local ok, ipt, ply = pcall(function() return ioport:token_to_input_type(tok) end)
+    if ok and ipt then tok_to_type[tok] = { ipt = ipt, ply = ply or 0 } end
+  end
+  for _, port in pairs(ioport.ports) do
+    for _, field in pairs(port.fields) do
+      local matched = nil
+      local ok_t, tok = pcall(function() return ioport:input_type_to_token(field.type, field.player) end)
+      if ok_t and type(tok) == "string" and #tok > 0 then matched = tok end
+      if not matched then
+        local ok_tn, tn = pcall(function() return field.type_name end)
+        if ok_tn and type(tn) == "string" and #tn > 0 then matched = tn end
+      end
+      if not matched then
+        for t, spec in pairs(tok_to_type) do
+          if field.type == spec.ipt and (field.player or 0) == spec.ply then
+            matched = t
+            break
+          end
+        end
+      end
+      if not matched and field.name then matched = name_fallback[string.lower(field.name)] end
+      if matched then add_field(matched, field) end
+    end
+  end
+  local found = {}
+  for _, tok in ipairs(tracked) do
+    if fields_by_type[tok] then table.insert(found, tok) end
+  end
+  print("MAME_MATCHED=" .. table.concat(found, ","))
+end
+
+local function apply_inputs(f)
+  local active = {}
+  for _, sp in ipairs(spans) do
+    if f >= sp.s and f < sp.e then
+      for _, tn in ipairs(sp.b) do active[tn] = true end
+    end
+  end
+  for _, tn in ipairs(tracked) do
+    local list = fields_by_type[tn]
+    if list then
+      local v = active[tn] and 1 or 0
+      for _, field in ipairs(list) do field:set_value(v) end
+    end
+  end
+end
+
+-- Every RAM range of the main CPU below 128 KiB, after each frame: ram.bin, listed in ram.txt.
+local ram_ranges, ram_out, ram_space = {}, nil, nil
+local function dump_ram()
+  if not ram_out then
+    ram_space = manager.machine.devices[":maincpu"].spaces["program"]
+    local list = io.open(root .. "/ram.txt", "w")
+    for _, e in ipairs(ram_space.map.entries) do
+      if e.read and e.read.handlertype == "ram" and (e.address_end - e.address_start) < 0x20000 then
+        table.insert(ram_ranges, { e.address_start, e.address_end })
+        list:write(string.format("%x %x\n", e.address_start, e.address_end))
+      end
+    end
+    list:close()
+    ram_out = io.open(root .. "/ram.bin", "wb")
+  end
+  for _, r in ipairs(ram_ranges) do ram_out:write(ram_space:read_range(r[1], r[2], 8)) end
+end
+
+-- The screen's raw pixels (native orientation, 32-bit) after a frame/width/height header. At
+-- the frame callback the bitmap holds the frame before's picture, so it is labelled so.
+local frames_out, screen = nil, nil
+for _, s in pairs(manager.machine.screens) do screen = s break end
+local function dump_frame(f)
+  if not frames_out then frames_out = io.open(root .. "/frames.bin", "wb") end
+  local px, w, h = screen:pixels()
+  frames_out:write(string.pack("<I4I2I2", f - 1, w, h))
+  frames_out:write(px)
+end
+
+local initialized = false
+local frame = 0
+emu.register_frame_done(function()
+  if not initialized then
+    index_inputs()
+    initialized = true
+  end
+  if record then
+    if checkpoints[frame] then dump_frame(frame) end
+    dump_ram()
+  end
+  frame = frame + 1
+  if frame >= total_frames then
+    apply_inputs(-1)
+    if ram_out then ram_out:close() end
+    if frames_out then frames_out:close() end
+    manager.machine:exit()
+    return
+  end
+  apply_inputs(frame)
+end)

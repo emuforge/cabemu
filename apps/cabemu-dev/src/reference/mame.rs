@@ -1,0 +1,246 @@
+//! Runs MAME, the reference, and reads back what it recorded.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::schedule::{self, Span};
+use super::sound::Wav;
+
+/// The MAME version the reference must be.
+pub const VERSION: &str = "0.289";
+
+/// How MAME is started: a Docker image (as in `tools/mame-ref.Dockerfile`) or a local binary.
+#[derive(Clone, Debug)]
+pub enum Mame {
+    Docker(String),
+    Local(PathBuf),
+}
+
+/// A picture: width, height and RGB bytes.
+#[derive(Clone, Debug)]
+pub struct Frame {
+    pub w: usize,
+    pub h: usize,
+    pub rgb: Vec<u8>,
+}
+
+/// What one MAME run recorded.
+pub struct Run {
+    /// The main CPU's RAM ranges, inclusive.
+    pub ranges: Vec<(u32, u32)>,
+    /// Bytes of RAM a frame (all ranges).
+    pub per: usize,
+    /// RAM after each frame, `per` bytes each.
+    pub ram: Vec<u8>,
+    /// Pictures by frame.
+    pub frames: BTreeMap<i64, Frame>,
+    /// Its sound.
+    pub wav: Option<Wav>,
+    /// The inputs the script found.
+    pub matched: Vec<String>,
+}
+
+impl Mame {
+    /// MAME's version, as `-version` gives it.
+    pub fn version(&self) -> Result<String, String> {
+        let out = self.command(None, &["-version"]).output().map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(text.split_whitespace().next().unwrap_or("").to_string())
+    }
+
+    fn command(&self, mounts: Option<(&Path, &Path)>, args: &[&str]) -> Command {
+        match self {
+            Mame::Docker(image) => {
+                let mut c = Command::new("docker");
+                c.args(["run", "--rm", "--network=none", "--user", &user_ids()]);
+                if let Some((roms, work)) = mounts {
+                    c.arg("-v").arg(format!("{}:/roms:ro", roms.display()));
+                    c.arg("-v").arg(format!("{}:/work:rw", work.display()));
+                }
+                c.args([image.as_str(), "mame"]).args(args);
+                c
+            }
+            Mame::Local(bin) => {
+                let mut c = Command::new(bin);
+                c.args(args);
+                c
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Runs `game` once untouched for `warm` frames (so it starts with the NVRAM a first boot
+    /// writes), then for `total` frames with `spans`, recording RAM every frame and the
+    /// screen at `checkpoints`, into `work`.
+    pub fn run(
+        &self,
+        game: &str,
+        roms: &Path,
+        work: &Path,
+        warm: i64,
+        total: i64,
+        spans: &[Span],
+        checkpoints: &[i64],
+    ) -> Result<Run, String> {
+        fs::create_dir_all(work.join("nvram")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
+        if warm > 0 {
+            self.once(game, roms, work, warm, &[], &[], false)?;
+        }
+        let stdout = self.once(game, roms, work, total, spans, checkpoints, true)?;
+        let ranges: Vec<(u32, u32)> = fs::read_to_string(work.join("ram.txt"))
+            .map_err(|_| format!("MAME did not run {game}"))?
+            .lines()
+            .filter_map(|l| {
+                let mut it = l.split_whitespace();
+                Some((
+                    u32::from_str_radix(it.next()?, 16).ok()?,
+                    u32::from_str_radix(it.next()?, 16).ok()?,
+                ))
+            })
+            .collect();
+        let per = ranges.iter().map(|(s, e)| (e - s + 1) as usize).sum();
+        let ram = fs::read(work.join("ram.bin")).unwrap_or_default();
+        let frames = read_frames(&work.join("frames.bin"));
+        let wav = fs::read(work.join("mame.wav")).ok().and_then(|b| Wav::parse(&b));
+        let matched = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("MAME_MATCHED="))
+            .map(|s| s.split(',').filter(|x| !x.is_empty()).map(String::from).collect())
+            .unwrap_or_default();
+        Ok(Run { ranges, per, ram, frames, wav, matched })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn once(
+        &self,
+        game: &str,
+        roms: &Path,
+        work: &Path,
+        total: i64,
+        spans: &[Span],
+        checkpoints: &[i64],
+        record: bool,
+    ) -> Result<String, String> {
+        let root = match self {
+            Mame::Docker(_) => "/work".to_string(),
+            Mame::Local(_) => work.display().to_string(),
+        };
+        let rom_path = match self {
+            Mame::Docker(_) => "/roms".to_string(),
+            Mame::Local(_) => roms.display().to_string(),
+        };
+        fs::write(work.join("driver.lua"), lua(total, spans, checkpoints, record, &root))
+            .map_err(|e| e.to_string())?;
+        let seconds = (total / 50 + 15).max(30).to_string();
+        let script = format!("{root}/driver.lua");
+        let nvram = format!("{root}/nvram");
+        let cfg = format!("{root}/cfg");
+        let wav = format!("{root}/mame.wav");
+        let mut args = vec![
+            game,
+            "-rompath",
+            &rom_path,
+            "-homepath",
+            &root,
+            "-noreadconfig",
+            "-video",
+            "none",
+            "-sound",
+            "none",
+            "-nothrottle",
+            "-skip_gameinfo",
+            "-nvram_directory",
+            &nvram,
+            "-cfg_directory",
+            &cfg,
+            "-autoboot_delay",
+            "0",
+            "-autoboot_script",
+            &script,
+            "-seconds_to_run",
+            &seconds,
+        ];
+        if record {
+            args.extend(["-wavwrite", &wav]);
+        }
+        let out = self
+            .command(Some((roms, work)), &args)
+            .output()
+            .map_err(|e| format!("cannot start MAME: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        if record && !work.join("ram.txt").exists() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let tail: String =
+                err.lines().filter(|l| !l.contains("Fontconfig")).collect::<Vec<_>>().join(" ");
+            return Err(tail
+                .chars()
+                .rev()
+                .take(300)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect());
+        }
+        Ok(stdout)
+    }
+}
+
+/// The uid:gid of this process, so files MAME writes in Docker belong to the caller.
+fn user_ids() -> String {
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .and_then(|v| v.split_whitespace().next())
+            .unwrap_or("0")
+            .to_string()
+    };
+    format!("{}:{}", field("Uid:"), field("Gid:"))
+}
+
+fn lua(total: i64, spans: &[Span], checkpoints: &[i64], record: bool, root: &str) -> String {
+    let cps: Vec<String> = checkpoints.iter().map(|f| format!("[{f}] = true")).collect();
+    let sp: Vec<String> = spans
+        .iter()
+        .map(|s| {
+            let b: Vec<String> =
+                s.buttons.iter().map(|b| format!("\"{}\"", schedule::mame_token(b))).collect();
+            format!("  {{ s = {}, e = {}, b = {{ {} }} }},", s.start, s.end, b.join(", "))
+        })
+        .collect();
+    include_str!("mame.lua")
+        .replace("@TOTAL@", &total.to_string())
+        .replace("@CHECKPOINTS@", &cps.join(", "))
+        .replace("@SPANS@", &sp.join("\n"))
+        .replace("@RECORD@", if record { "true" } else { "false" })
+        .replace("@ROOT@", root)
+}
+
+/// The raw frames file: a little-endian u32 frame, u16 width and u16 height, then width *
+/// height 32-bit pixels (B, G, R, A in memory).
+fn read_frames(path: &Path) -> BTreeMap<i64, Frame> {
+    let mut out = BTreeMap::new();
+    let Ok(data) = fs::read(path) else { return out };
+    let mut pos = 0;
+    while pos + 8 <= data.len() {
+        let frame = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap_or([0; 4]));
+        let w = usize::from(u16::from_le_bytes([data[pos + 4], data[pos + 5]]));
+        let h = usize::from(u16::from_le_bytes([data[pos + 6], data[pos + 7]]));
+        pos += 8;
+        let n = w * h * 4;
+        if pos + n > data.len() {
+            break;
+        }
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for px in data[pos..pos + n].as_chunks::<4>().0 {
+            rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+        }
+        out.insert(i64::from(frame), Frame { w, h, rgb });
+        pos += n;
+    }
+    out
+}

@@ -126,16 +126,13 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   verified AND interactive controls confirmed working (acceleration/steering,
   movement/firing, shifting, etc.).
 - **Visual and Idle-Audio Completion Audit:** When finishing any new board
-  family (or modifying video/audio hardware), use the two-tier QA toolbox in
-  `tools/mame_audit.py`: run Tier 1 (`tools/mame_audit.py smoke` /
-  `cabemu-dev probe`) to check audio health telemetry (`dc_offset`, `ac_rms`,
-  `clip_ratio`, `lr_ratio`, `zcr_hz`, `onset_delay_frames`, and `flags`), and
-  run Tier 2 (`tools/mame_audit.py deep`) on flagship or flagged titles to
-  capture and inspect matched attract/title and active-gameplay PNGs plus
-  side-by-side diff heatmaps (catching upside-down screens, garbled
-  tiles/sprites, corrupt columns, or swapped color channels) and compare idle
-  and in-game WAVs (catching stuck noise gates, DC offsets, onset delays, or
-  pitch/tempo skew) against closed-box `/usr/games/mame` reference captures.
+  family (or modifying video/audio hardware), run `cabemu-dev probe` for audio
+  health telemetry (`dc_offset`, `ac_rms`, `clip_ratio`, `lr_ratio`, `zcr_hz`,
+  `onset_delay_frames`, and `flags`) and `cabemu-dev reference sweep` on the
+  family's games against MAME 0.289 (`docs/development.md`): RAM frame by frame,
+  pictures (catching upside-down screens, garbled tiles or sprites, corrupt
+  columns, swapped colour channels, palettes) and sound (stuck noise, DC offset,
+  onset delays, pitch or tempo skew).
 - **Finish each wave cleanly:** Every wave MUST pass Coin + Start + Gameplay +
   Audio probes, modern-gamepad control checks, and savestate determinism before
   moving on to the next wave.

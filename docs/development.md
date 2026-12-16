@@ -66,91 +66,78 @@ matched frames and audio during `run` or `probe`. Pass `--coin-start` and
 `--require-audio` to `run` for the same input schedule and silence gate on a
 single run.
 
-## Two-tier audio/video QA (`tools/mame_audit.py`)
+## Comparing with MAME (`cabemu-dev reference`)
 
-`tools/mame_audit.py` is a Python 3 tool (stdlib only, except `parity`, which needs numpy and Pillow) for automated audio and
-video regression hunting against closed-box `/usr/games/mame` reference runs:
+MAME 0.289 is the reference cabemu is measured against. It runs in Docker, built
+once from `tools/mame-ref.Dockerfile` (the full `mame` binary at tag `mame0289`):
 
 ```text
-# Tier 1: fast family sweep across one parent per board family (no MAME needed)
-python3 tools/mame_audit.py smoke --rom-dir /path/to/roms --out /tmp/smoke --shots /tmp/smoke/shots
-python3 tools/mame_audit.py smoke --rom-dir /path/to/roms --games pacman,sf2ce,tmnt2 --out /tmp/smoke
-
-# Tier 2: deep closed-box MAME reference diff (WAV + matched screenshots + diff heatmaps)
-python3 tools/mame_audit.py deep --rom-dir /path/to/roms --out /tmp/deep tmnt2 sf2ce
-
-# Tier 2 with a pinned local MAME 0.289 binary or Docker container (strict version gate)
-python3 tools/mame_audit.py deep --mame-bin /path/to/mame0289 --strict-mame-version \
-  --rom-dir /path/to/roms --out /tmp/deep tmnt2
 docker build -f tools/mame-ref.Dockerfile -t cabemu-mame-ref:0.289 tools/
-python3 tools/mame_audit.py deep --mame-docker cabemu-mame-ref:0.289 --strict-mame-version \
-  --rom-dir /path/to/roms --out /tmp/deep tmnt2
-
-# Parity: frame-by-frame comparison with MAME 0.289 from power on (needs numpy and Pillow)
-python3 tools/mame_audit.py parity --mame-docker cabemu-mame-ref:0.289 \
-  --rom-dir /path/to/roms --out /path/to/parity --jobs 16 --games-file games.txt
-
-# Pure-Python DSP and image codec unit tests (no ROMs required)
-python3 tools/mame_audit.py self-test
 ```
 
-- **Tier 1 (`smoke`)** queries `cabemu-dev catalog --json`, runs `cabemu-dev probe --frames 900 --fast-boot` in parallel across board families, and writes ranked `smoke_report.json` and `smoke_report.tsv` tables listing every flagged title (`silent`, `high_dc`, `clipping`, `stuck_idle_noise`, `dead_channel`, `delayed_audio`, `no_input_delta`, `low_video`).
-- **Tier 2 (`deep`)** drives both `cabemu-dev` and closed-box MAME (via a generated `-autoboot_script` Lua driver with `-video none -sound none -wavwrite`) through the same `COIN`, `START`, and active gameplay movement/action schedule. It checks `<mame> -version` against `EXPECTED_MAME_VERSION` (`0.289`, matching `cabemu`'s audited ROM baseline, overridable via `--expected-mame-version`) and records `mame_version`, `expected_mame_version`, `mame_version_match`, `mame_runner` (`local` or `docker`), and `cabemu_commit` in every `report.json` and `report.md`. Local dev runs default to `$CABEMU_MAME_BIN` or `/usr/games/mame` and emit a `mame_version_mismatch` notice if the host MAME version differs; pass `--mame-docker IMAGE` (or `$CABEMU_MAME_DOCKER`, built from `tools/mame-ref.Dockerfile`, running with `--network=none`, `:ro` ROM mount, and `:rw` temporary workdir) and `--strict-mame-version` for reproducible `0.289` runs. It saves `cabemu.wav`, `mame.wav`, matched checkpoint PNGs, 3-panel side-by-side + diff-heatmap PNGs (`compare_*.png`), and structured `report.json` / `report.md` diagnostics comparing idle/in-game RMS, DC offset, clipping, L/R balance, post-coin onset latency delta, octave-band spectrum, spectral centroid, ZCR, envelope modulation tempo, and aligned video MAE/histogram/orientation/color-swap checks.
-
-- **Parity (`parity`)** is how cabemu is measured against MAME. Both start from
-  power on with the normal boot (no `--fast-boot`); MAME first boots once,
-  untouched, so that it starts with the NVRAM that a first boot writes (a
-  Williams board's factory settings, a Neo Geo's backup RAM), as cabemu does.
-  Both run 1,800 frames untouched
-  (attract mode), then 1,800 frames of coin, start and play. MAME's picture is
-  taken every 30 frames and cabemu's every 5. The pictures are lined up by
-  scaling a dimension that is a whole multiple of the other (Galaxian's
-  3x-wide screen) and by cropping a small difference (Space Invaders' 260 lines
-  against 256); then each pair is compared for shape (pixels lit in one picture
-  only) and colour (lit pixels whose colour differs). When cabemu's attract mode
-  runs ahead of MAME's, as on boards where our own BIOS skips the RAM check,
-  the offset is found to the frame and cabemu runs again with its inputs moved
-  by it; MAME's frames from before cabemu's start are not counted. Each game
-  gets a verdict (`EXACT`, `SAME`, `PLAY_DIFFERS`, `PARTLY`, `DIFFERENT`,
-  `BLANK`, with `+COLOUR` and `+AUDIO` when those differ), shares of matching
-  frames, the first frame that differs and one picture pair of it, in
-  `parity.tsv`, `parity.json` and a folder for each game. MAME's version must be
-  0.289.
-
-- **Sync (`sync`)** compares the game's RAM with MAME's, frame by frame, and is
-  the first test to run on a board. Both run from power on: once untouched, to
-  find where cabemu's RAM sits in MAME's address space (as a whole, or page by
-  page when the board's buffer is larger or in pieces) and the sync point, the
-  first frame after cold boot from which the two stay equal; then with coin,
-  start and play, given at the same frames counted from that point. Each game
-  gets `LOCKSTEP` (equal to the end), `CONTAINED` (a few bytes differ and never
-  spread), `ATTRACT_DIVERGES` or `PLAY_DIVERGES` (with the first frame, the bytes
-  and their recent values, and the frame where differences spread), `NO_SYNC` (the
-  closest frame and what differs) or `NOT_FOUND`. One-frame differences that come
-  back are counted as blips. `tools/sync-mask.tsv` leaves out bytes that no correct
-  emulator can match because MAME's own scheduling decides them (Donkey Kong's
-  random numbers). All Phase 1 games take about 3 minutes with 16 jobs.
+`cabemu-dev reference sweep` compares each game with it, from power on, in one
+pass: RAM frame by frame, pictures and sound. Working files go under
+`--work-dir`, which is best a ramdisk (a 64 KiB board writes about 235 MB of RAM
+a minute there), and are removed after each game.
 
 ```text
-python3 tools/mame_audit.py sync --mame-docker cabemu-mame-ref:0.289 \
-  --rom-dir /path/to/roms --out /path/to/sync --jobs 16 --games-file games.txt
+cabemu-dev reference sweep --mame-docker cabemu-mame-ref:0.289 \
+  --rom-dir /path/to/roms --out /path/to/results --work-dir /path/to/ramdisk \
+  --jobs 16 --games-file games.txt
+cabemu-dev reference report --out /path/to/results
 ```
 
-- **Instruction traces** find the cause once `sync` has found the frame. A board
-  that runs its Z80 through `cab_drivers::trace::run_z80` writes one line before
-  each instruction (`PC AF BC DE HL IX IY SP cycles`, interrupt entries marked
-  `int`, halted steps left out):
+For each game, MAME boots once untouched (so it starts with the NVRAM a first
+boot writes, such as a Williams board's factory settings), then runs 1,800
+frames untouched and 1,800 frames of coin, start and play, keeping its RAM after
+every frame, its screen's raw pixels every 30 frames and its sound. cabemu runs
+in the same process, untouched and then with the same inputs, and is compared
+as it goes:
+
+- **RAM:** where cabemu's work RAM sits in MAME's address space (as a whole, or
+  page by page when the board's buffer is larger or in pieces), the sync point
+  (the first frame after cold boot from which the two stay equal), and, with
+  inputs given at the same frames counted from that point, the first frame
+  from which they part. `LOCKSTEP` is equal to the end; `CONTAINED` differs in
+  a few bytes that never spread (registers saved before they were set);
+  `ATTRACT_DIVERGES` and `PLAY_DIVERGES` give the frame, the bytes with their
+  recent values and the frame where the difference spreads; `NO_SYNC` gives the
+  frame where most bytes agree and what differs there. A difference that is
+  gone again within 8 frames is counted as a blip.
+- **Pictures:** each of MAME's pictures against cabemu's at the same frame
+  (moved by the sync's offset), lined up by scaling a dimension that is a whole
+  multiple of the other (MAME draws Galaxian 3x wide) and cropping a small
+  difference. A frame is the same (0.1% of pixels or fewer differ), near (2%),
+  a palette difference (one consistent colour mapping explains 90% of what
+  differs) or different. Games get `EXACT`, `SAME`, `CLOSE`, `PARTLY`,
+  `DIFFERENT` or `BLANK`, and up to six differing pairs as JPEG.
+- **Sound:** level, DC offset, clipping, balance, onset after the coin and the
+  octave-band spectrum before and after the first input, with symptoms such as
+  `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`.
+
+Each game's folder has `report.json`; the results folder has `reference.json`,
+`reference.tsv` and `families.tsv`, the families ranked by what fixing them
+could gain (blank pictures, wrong pictures, wrong sound, games not in step).
+`apps/cabemu-dev/src/reference/mask.tsv` leaves out bytes that no correct
+emulator can match because MAME's own scheduling decides them (Donkey Kong's
+random numbers). A game that MAME cannot run (a chip's ROM missing from the
+library) is listed as not compared; its pictures are looked at instead.
+
+**Instruction traces** find the cause once the RAM comparison has found the
+frame. A board that runs its Z80 through `cab_drivers::trace::run_z80` writes
+one line before each instruction (`PC AF BC DE HL IX IY SP cycles`, interrupt
+entries marked `int`, halted steps left out):
 
 ```text
 cabemu-dev probe --frames 120 --inputs-json none.json --ram-dump ram.bin \
   --trace cabemu.tr --trace-frames 40-60 game.zip
 ```
 
-  MAME writes the same layout from its debugger (`-debug -debugger none`, and a
-  Lua script that runs `trace FILE,maincpu,noloop,{tracelog "%04X %02X%02X %04X
-  %04X %04X %04X %04X %04X %d ",pc,a,f,bc,de,hl,ix,iy,sp,totalcycles}`), and the
-  first line that differs in address, registers or cycles is the cause.
-  `--ram-dump PATH` writes the board's work RAM after every frame.
+MAME writes the same layout from its debugger (`-debug -debugger none`, and a
+Lua script that runs `trace FILE,maincpu,noloop,{tracelog "%04X %02X%02X %04X
+%04X %04X %04X %04X %04X %d ",pc,a,f,bc,de,hl,ix,iy,sp,totalcycles}`), and the
+first line that differs in address, registers or cycles is the cause.
+`--ram-dump PATH` writes the board's work RAM after every frame.
 
 Neo Geo is left out of cabemu's lab and parity sweeps. Its core is ngemu's,
 which is measured and published there; cabemu adds only the encrypted

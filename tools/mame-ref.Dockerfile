@@ -1,11 +1,9 @@
-# Minimal headless MAME 0.289 reference container for deterministic cabemu Tier 2 QA.
+# Headless MAME 0.289, the reference cabemu is compared with.
 # Pinned to upstream MAME tag mame0289 (commit f34f02505e32c1993c6a782b6814232cbfc74e36).
 #
 # Build:
 #   docker build -f tools/mame-ref.Dockerfile -t cabemu-mame-ref:0.289 tools/
-# Run via mame_audit.py:
-#   python3 tools/mame_audit.py deep --mame-docker cabemu-mame-ref:0.289 \
-#       --strict-mame-version --rom-dir /path/to/roms --out /tmp/deep tmnt2
+# Used by `cabemu-dev reference sweep --mame-docker cabemu-mame-ref:0.289` (docs/development.md).
 
 FROM debian:bookworm-slim AS builder
 

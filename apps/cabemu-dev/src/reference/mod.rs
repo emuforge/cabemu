@@ -1,0 +1,440 @@
+//! `cabemu-dev reference`: each game against MAME 0.289, the reference, from power on: its
+//! RAM frame by frame, its pictures and its sound, in one pass.
+
+mod cab;
+mod mame;
+mod pictures;
+mod schedule;
+mod sound;
+mod sync;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
+
+use serde_json::{Value, json};
+
+use mame::Mame;
+use sync::Rows;
+
+/// MAME runs this long untouched first, so it starts with the NVRAM a first boot writes.
+const WARM: i64 = 1200;
+/// MAME's picture is kept every this many frames.
+const EVERY: i64 = 30;
+
+struct Opts {
+    roms: PathBuf,
+    out: PathBuf,
+    work: PathBuf,
+    mame: Mame,
+    jobs: usize,
+    attract: i64,
+    play: i64,
+    games: Vec<String>,
+}
+
+const USAGE: &str = "usage:
+  cabemu-dev reference sweep --rom-dir DIR --out DIR [--work-dir DIR] [--jobs N]
+      [--mame-docker IMAGE | --mame PATH] [--attract N] [--play N] [--games-file FILE] [GAME...]
+      each game against MAME 0.289 from power on: RAM frame by frame, pictures and sound;
+      a folder for each game, reference.json, reference.tsv and families.tsv in DIR
+  cabemu-dev reference report --out DIR
+      families.tsv again from the games' reports in DIR";
+
+/// Runs `cabemu-dev reference ...`.
+pub fn cmd(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("sweep") => sweep(parse(&args[1..])?),
+        Some("report") => {
+            let out = args.iter().skip_while(|a| *a != "--out").nth(1).ok_or(USAGE)?;
+            report(Path::new(out))
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn parse(args: &[String]) -> Result<Opts, String> {
+    let mut roms = None;
+    let mut out = None;
+    let mut work = None;
+    let mut mame = None;
+    let mut jobs = 8;
+    let mut attract = 1800;
+    let mut play = 1800;
+    let mut games = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--rom-dir" => roms = Some(PathBuf::from(val()?)),
+            "--out" => out = Some(PathBuf::from(val()?)),
+            "--work-dir" => work = Some(PathBuf::from(val()?)),
+            "--mame-docker" => mame = Some(Mame::Docker(val()?)),
+            "--mame" => mame = Some(Mame::Local(PathBuf::from(val()?))),
+            "--jobs" => jobs = val()?.parse().map_err(|_| "invalid --jobs")?,
+            "--attract" => attract = val()?.parse().map_err(|_| "invalid --attract")?,
+            "--play" => play = val()?.parse().map_err(|_| "invalid --play")?,
+            "--games-file" => {
+                let text = fs::read_to_string(val()?).map_err(|e| e.to_string())?;
+                games.extend(
+                    text.lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                        .map(String::from),
+                );
+            }
+            g if !g.starts_with("--") => games.push(g.to_string()),
+            other => return Err(format!("unknown option {other}\n{USAGE}")),
+        }
+    }
+    let out = out.ok_or(USAGE)?;
+    let work = work
+        .or_else(|| std::env::var_os("CABEMU_WORK").map(PathBuf::from))
+        .unwrap_or_else(|| out.join("work"));
+    let mame = mame
+        .or_else(|| std::env::var("CABEMU_MAME_DOCKER").ok().map(Mame::Docker))
+        .unwrap_or(Mame::Local(PathBuf::from("/usr/games/mame")));
+    Ok(Opts { roms: roms.ok_or(USAGE)?, out, work, mame, jobs: jobs.max(1), attract, play, games })
+}
+
+fn sweep(o: Opts) -> Result<(), String> {
+    let version = o.mame.version()?;
+    if version != mame::VERSION {
+        return Err(format!("MAME {version}: the reference is {}", mame::VERSION));
+    }
+    fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
+    let games: Vec<String> =
+        o.games.iter().filter(|g| o.roms.join(format!("{g}.zip")).exists()).cloned().collect();
+    println!("reference: {} games, MAME {version}, {} at a time", games.len(), o.jobs);
+    let queue = Arc::new(Mutex::new(games.iter().cloned().collect::<VecDeque<_>>()));
+    let (tx, rx) = mpsc::channel();
+    let o = Arc::new(o);
+    let mut workers = Vec::new();
+    for _ in 0..o.jobs.min(games.len().max(1)) {
+        let (queue, tx, o) = (Arc::clone(&queue), tx.clone(), Arc::clone(&o));
+        workers.push(std::thread::spawn(move || {
+            while let Some(g) = next(&queue) {
+                let r = game(&o, &g);
+                let _ = fs::write(
+                    o.out.join(&g).join("report.json"),
+                    serde_json::to_string_pretty(&r).unwrap_or_default(),
+                );
+                if tx.send(r).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    drop(tx);
+    let mut results = Vec::new();
+    for (n, r) in rx.iter().enumerate() {
+        println!(
+            "[{}/{}] {:<10} {:<16} ram {:<16} pictures {:<10} sound {}",
+            n + 1,
+            games.len(),
+            r["game"].as_str().unwrap_or(""),
+            r["driver"].as_str().unwrap_or(""),
+            r["sync"]["verdict"].as_str().unwrap_or("-"),
+            r["pictures"]["verdict"].as_str().unwrap_or("-"),
+            r["sound"]["symptoms"].as_array().map_or("-".into(), |s| if s.is_empty() {
+                "ok".into()
+            } else {
+                s.len().to_string() + " symptoms"
+            })
+        );
+        results.push(r);
+    }
+    for w in workers {
+        let _ = w.join();
+    }
+    results.sort_by(|a, b| {
+        (a["driver"].as_str(), a["game"].as_str()).cmp(&(b["driver"].as_str(), b["game"].as_str()))
+    });
+    fs::write(
+        o.out.join("reference.json"),
+        serde_json::to_string_pretty(&json!({"games": results})).unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
+    write_tsv(&o.out.join("reference.tsv"), &results)?;
+    report(&o.out)
+}
+
+fn next(queue: &Mutex<VecDeque<String>>) -> Option<String> {
+    queue.lock().ok()?.pop_front()
+}
+
+fn game(o: &Opts, g: &str) -> Value {
+    let out = o.out.join(g);
+    let work = o.work.join(g);
+    let _ = fs::remove_dir_all(&out);
+    let _ = fs::create_dir_all(&out);
+    let _ = fs::remove_dir_all(&work);
+    let mut r = json!({"game": g});
+    if let Err(e) = game_into(o, g, &out, &work, &mut r) {
+        r["error"] = json!(e);
+    }
+    let _ = fs::remove_dir_all(&work);
+    r
+}
+
+fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Result<(), String> {
+    let zip = o.roms.join(format!("{g}.zip"));
+    let total = o.attract + o.play;
+    let spans = schedule::build(total, o.attract);
+    let cps: Vec<i64> = (EVERY - 1..total).step_by(EVERY as usize).collect();
+    let m = match o.mame.run(g, &o.roms, work, WARM, total, &spans, &cps) {
+        Ok(m) => m,
+        Err(e) => {
+            r["sync"] = json!({"verdict": "MAME_FAILED", "error": e});
+            r["pictures"] = json!({"verdict": "MAME_FAILED"});
+            // cabemu still runs, for its driver name.
+            if let Ok(q) = cab::run(&zip, 1, &[], &BTreeSet::new()) {
+                r["driver"] = json!(q.driver);
+            }
+            return Ok(());
+        }
+    };
+    r["mame_inputs_matched"] = json!(m.matched);
+    let quiet = cab::run(&zip, total, &[], &BTreeSet::new())?;
+    r["driver"] = json!(quiet.driver);
+    let (offset, lead, run) = ram_sync(o, g, &zip, &m, &quiet, &spans, r)?;
+
+    // Pictures and sound from the run with inputs.
+    let shots: BTreeMap<i64, mame::Frame> = m
+        .frames
+        .keys()
+        .filter_map(|f| run.frames.get(&(f + offset)).map(|p| (*f, p.clone())))
+        .collect();
+    r["pictures"] = pictures::compare(&shots, &m.frames, o.attract, out);
+    r["pictures"]["offset"] = json!(offset);
+    r["pictures"]["input_lead"] = json!(lead);
+    if let Some(mw) = &m.wav {
+        r["sound"] =
+            sound::compare(&sound::Wav::from_interleaved(run.rate, &run.audio), mw, o.attract);
+    } else {
+        r["sound"] = json!({"symptoms": ["AUDIO_MISSING_WAV"]});
+    }
+    Ok(())
+}
+
+/// The RAM comparison; returns the offset and input lead found and the run with inputs.
+fn ram_sync(
+    o: &Opts,
+    g: &str,
+    zip: &Path,
+    m: &mame::Run,
+    quiet: &cab::Run,
+    spans: &[schedule::Span],
+    r: &mut Value,
+) -> Result<(i64, i64, cab::Run), String> {
+    let total = o.attract + o.play;
+    let pictures_at = |offset: i64| -> BTreeSet<i64> {
+        m.frames.keys().map(|f| f + offset).filter(|f| *f >= 0).collect()
+    };
+    let with_inputs = |offset: i64, lead: i64| {
+        cab::run(
+            zip,
+            total + offset.max(0),
+            &schedule::shift(spans, offset - lead),
+            &pictures_at(offset),
+        )
+    };
+    let mut s = json!({"cabemu_ram_bytes": quiet.size});
+    let mrows = Rows { data: m.ram.clone(), width: m.per };
+    let crows = Rows { data: quiet.ram.clone(), width: quiet.size };
+    let map = if quiet.size == 0 { None } else { sync::map_columns(&crows, &mrows, &m.ranges) };
+    let Some(map) = map else {
+        s["verdict"] = json!(if quiet.size == 0 { "NO_RAM" } else { "NOT_FOUND" });
+        r["sync"] = s;
+        return Ok((0, 0, with_inputs(0, 0)?));
+    };
+    let masked = sync::mask(g);
+    let keep: Vec<usize> = (0..map.cab.len())
+        .filter(|&k| !masked.contains(&sync::address_of(&m.ranges, map.mame[k])))
+        .collect();
+    let addrs: Vec<u32> = keep.iter().map(|&k| sync::address_of(&m.ranges, map.mame[k])).collect();
+    s["ram_map"] = json!(map.how);
+    s["ram_address"] = json!(format!("{:#06x}", addrs.first().copied().unwrap_or(0)));
+    s["ram_compared_bytes"] = json!(keep.len());
+    s["masked_bytes"] = json!(map.cab.len() - keep.len());
+    let (qc, mm) = sync::align(&crows, &mrows, &map, &keep);
+    s["pattern"] = sync::pattern(&qc, &mm, 600);
+    let Some((cj, mi)) = sync::find_sync(&qc, &mm, o.attract as usize) else {
+        s["verdict"] = json!("NO_SYNC");
+        s["closest"] = sync::closest(&qc, &mm, o.attract as usize, &addrs);
+        r["sync"] = s;
+        return Ok((0, 0, with_inputs(0, 0)?));
+    };
+    let offset = cj as i64 - mi as i64;
+    s["sync_cabemu"] = json!(cj);
+    s["sync_mame"] = json!(mi);
+    s["offset"] = json!(offset);
+    s["attract"] =
+        sync::divergence(&qc, &mm, offset, cj, (o.attract + offset - 2).max(0) as usize, &addrs);
+    // Lead 0 first; 1 and 2 only when lead 0 parts within two seconds of the first input.
+    let mut best: Option<(i64, i64, Value, cab::Run)> = None;
+    for lead in [0, 1, 2] {
+        if let Some((parted, ..)) = &best
+            && !(o.attract..o.attract + 120).contains(parted)
+        {
+            break;
+        }
+        let run = with_inputs(offset, lead)?;
+        let rc =
+            sync::align(&Rows { data: run.ram.clone(), width: run.size }, &mrows, &map, &keep).0;
+        let div = sync::divergence(&rc, &mm, offset, cj, (total + offset) as usize, &addrs);
+        let parted = div["spread"]["mame_frame"].as_i64().unwrap_or(if div["first"].is_null() {
+            i64::MAX
+        } else {
+            i64::MAX - 1
+        });
+        if best.as_ref().is_none_or(|b| parted > b.0) {
+            best = Some((parted, lead, div, run));
+        }
+    }
+    let (_, lead, play, run) = best.ok_or("no run")?;
+    let parts = play["spread"]["mame_frame"].as_i64();
+    s["verdict"] = json!(match (play["first"].is_null(), parts) {
+        (true, _) => "LOCKSTEP",
+        (false, None) => "CONTAINED",
+        (false, Some(f)) if f < o.attract => "ATTRACT_DIVERGES",
+        _ => "PLAY_DIVERGES",
+    });
+    s["input_lead"] = json!(lead);
+    s["play"] = play;
+    r["sync"] = s;
+    Ok((offset, lead, run))
+}
+
+fn write_tsv(path: &Path, results: &[Value]) -> Result<(), String> {
+    let mut t = String::from(
+        "game\tdriver\tram\tsync\toffset\tlead\tparts\tparts_sample\tpictures\tsame\tattract_same\tplay_same\tpalette_off\tsound\terror\n",
+    );
+    for r in results {
+        let s = &r["sync"];
+        let p = &r["pictures"];
+        let sample = s["play"]["spread"]["sample"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .take(6)
+                    .map(|x| {
+                        format!(
+                            "{}:{}/{}",
+                            x["address"].as_str().unwrap_or(""),
+                            x["cabemu"].as_str().unwrap_or(""),
+                            x["mame"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        let sym = r["sound"]["symptoms"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; "))
+            .unwrap_or_default();
+        let cell = |v: &Value| match v {
+            Value::Null => String::new(),
+            Value::String(s) => s.replace(['\t', '\n'], " "),
+            other => other.to_string(),
+        };
+        t.push_str(
+            &[
+                cell(&r["game"]),
+                cell(&r["driver"]),
+                cell(&s["verdict"]),
+                cell(&s["sync_mame"]),
+                cell(&s["offset"]),
+                cell(&s["input_lead"]),
+                cell(&s["play"]["spread"]["mame_frame"]),
+                sample,
+                cell(&p["verdict"]),
+                cell(&p["same"]),
+                cell(&p["attract_same"]),
+                cell(&p["play_same"]),
+                cell(&p["palette_off"]),
+                sym,
+                cell(&r["error"]),
+            ]
+            .join("\t"),
+        );
+        t.push('\n');
+    }
+    fs::write(path, t).map_err(|e| e.to_string())
+}
+
+/// families.tsv: the games' results by board family, the family with most to gain first.
+fn report(out: &Path) -> Result<(), String> {
+    let mut fams: BTreeMap<String, [i64; 9]> = BTreeMap::new(); // games, in step, parts, no sync, not compared, blank, pictures, palette, sound
+    let mut examples: BTreeMap<String, BTreeMap<&str, String>> = BTreeMap::new();
+    for entry in fs::read_dir(out).map_err(|e| e.to_string())?.flatten() {
+        let Ok(text) = fs::read_to_string(entry.path().join("report.json")) else { continue };
+        let Ok(r) = serde_json::from_str::<Value>(&text) else { continue };
+        let g = r["game"].as_str().unwrap_or("").to_string();
+        let d = r["driver"].as_str().unwrap_or("unknown").to_string();
+        let f = fams.entry(d.clone()).or_insert([0; 9]);
+        let ex = examples.entry(d).or_default();
+        f[0] += 1;
+        match r["sync"]["verdict"].as_str().unwrap_or("") {
+            "LOCKSTEP" | "CONTAINED" => f[1] += 1,
+            "NO_SYNC" => f[3] += 1,
+            "MAME_FAILED" | "NOT_FOUND" | "NO_RAM" | "" => {
+                f[4] += 1;
+                ex.entry("not_compared").or_insert(g.clone());
+            }
+            _ => f[2] += 1,
+        }
+        match r["pictures"]["verdict"].as_str().unwrap_or("") {
+            "BLANK" => {
+                f[5] += 1;
+                ex.entry("blank").or_insert(g.clone());
+            }
+            "PARTLY" | "DIFFERENT" => {
+                f[6] += 1;
+                ex.entry("pictures").or_insert(g.clone());
+            }
+            _ => {}
+        }
+        if r["pictures"]["palette_off"].as_bool() == Some(true) {
+            f[7] += 1;
+            ex.entry("palette").or_insert(g.clone());
+        }
+        if r["sound"]["symptoms"].as_array().is_some_and(|s| !s.is_empty()) {
+            f[8] += 1;
+            ex.entry("sound").or_insert(g.clone());
+        }
+    }
+    let score = |f: &[i64; 9]| f[5] * 3 + f[6] * 2 + f[8] + f[7] + (f[0] - f[1] - f[4]);
+    let mut order: Vec<_> = fams.iter().collect();
+    order.sort_by(|a, b| score(b.1).cmp(&score(a.1)).then(a.0.cmp(b.0)));
+    let mut t = String::from(
+        "family\tgames\tin_step\tparts\tno_sync\tnot_compared\tblank\tpictures_off\tpalette\tsound_off\tscore\texamples\n",
+    );
+    for (name, f) in &order {
+        let ex =
+            examples[*name].iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" ");
+        t.push_str(&format!(
+            "{name}\t{}\t{}\t{ex}\n",
+            f.iter().map(i64::to_string).collect::<Vec<_>>().join("\t"),
+            score(f)
+        ));
+    }
+    fs::write(out.join("families.tsv"), t).map_err(|e| e.to_string())?;
+    let tot: Vec<i64> = (0..9).map(|k| fams.values().map(|f| f[k]).sum()).collect();
+    println!(
+        "{} games in {} families: in step {}, parting {}, no sync {}, not compared {}, blank {}, pictures off {}, palette {}, sound off {}",
+        tot[0],
+        fams.len(),
+        tot[1],
+        tot[2],
+        tot[3],
+        tot[4],
+        tot[5],
+        tot[6],
+        tot[7],
+        tot[8]
+    );
+    Ok(())
+}

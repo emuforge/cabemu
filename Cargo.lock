@@ -282,6 +282,8 @@ dependencies = [
  "cabemu-core",
  "forge-firmware",
  "forge-state",
+ "jpeg-encoder",
+ "serde_json",
 ]
 
 [[package]]

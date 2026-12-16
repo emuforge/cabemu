@@ -5,6 +5,8 @@
 //! boundary hooks.
 #![forbid(unsafe_code)]
 
+mod reference;
+
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -60,6 +62,7 @@ fn main() {
         "verify" => cmd_verify(&args[1..]),
         "core" => cmd_core(&args[1..]),
         "reload" => cmd_reload(&args[1..]),
+        "reference" => reference::cmd(&args[1..]).map_err(DevErr::Fatal),
         #[cfg(feature = "firmware")]
         "firmware-id" => cmd_firmware_id(&args[1..]),
         other => Err(DevErr::Fatal(format!("unknown subcommand: {other}"))),
