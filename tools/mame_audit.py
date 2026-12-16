@@ -502,25 +502,23 @@ def write_compare_png(
 # ---------------------------------------------------------------------------
 
 
-def read_wav_stereo(path: Path) -> tuple[int, list[float], list[float]]:
-    """Read 16-bit PCM WAV (mono or stereo) into (sample_rate, left, right)."""
+def read_wav_stereo(path: Path):
+    """Read 16-bit PCM WAV (mono or stereo) into (sample_rate, left, right) float arrays."""
+    import numpy as np
+
     with wave.open(str(path), "rb") as wf:
         channels = wf.getnchannels()
         sampwidth = wf.getsampwidth()
         sr = wf.getframerate()
-        nframes = wf.getnframes()
-        raw = wf.readframes(nframes)
+        raw = wf.readframes(wf.getnframes())
     if sampwidth != 2:
         raise ValueError(f"{path}: expected 16-bit PCM WAV, got {sampwidth * 8}-bit")
-    count = len(raw) // 2
-    samples = struct.unpack(f"<{count}h", raw)
+    data = np.frombuffer(raw, dtype="<i2").astype(np.float64)
     if channels == 1:
-        vals = [float(s) for s in samples]
-        return sr, vals, list(vals)
+        return sr, data, data
     if channels == 2:
-        left = [float(samples[i]) for i in range(0, len(samples) - 1, 2)]
-        right = [float(samples[i + 1]) for i in range(0, len(samples) - 1, 2)]
-        return sr, left, right
+        n = len(data) // 2
+        return sr, data[0 : 2 * n : 2], data[1 : 2 * n : 2]
     raise ValueError(f"{path}: unsupported channel count {channels}")
 
 
@@ -543,146 +541,69 @@ def write_wav_stereo(
         wf.writeframes(struct.pack(f"<{len(interleaved)}h", *interleaved))
 
 
-def _ac_rms_list(vals: list[float]) -> tuple[float, float]:
-    n = len(vals)
-    if n == 0:
-        return 0.0, 0.0
-    mean = sum(vals) / n
-    var = sum((v - mean) * (v - mean) for v in vals) / n
-    return mean, math.sqrt(max(0.0, var))
-
-
-def phase_audio_metrics(
-    sr: int, left: list[float], right: list[float]
-) -> dict:
+def phase_audio_metrics(sr: int, left, right) -> dict:
     """Compute DC offset, AC RMS, peak, clipping, L/R balance, and ZCR Hz."""
+    import numpy as np
+
+    left = np.asarray(left, dtype=np.float64)
+    right = np.asarray(right, dtype=np.float64)
     n = min(len(left), len(right))
     if n == 0:
-        return {
-            "duration_s": 0.0,
-            "peak": 0,
-            "dc_offset": 0.0,
-            "rms": 0.0,
-            "ac_rms": 0.0,
-            "clip_count": 0,
-            "clip_ratio": 0.0,
-            "lr_ratio": 1.0,
-            "zcr_hz": 0.0,
-        }
-    l_mean, l_ac = _ac_rms_list(left[:n])
-    r_mean, r_ac = _ac_rms_list(right[:n])
-    dc = 0.5 * (l_mean + r_mean)
-    sq_sum = 0.0
-    ac_sq_sum = 0.0
-    peak = 0.0
-    clips = 0
-    zcr = 0
-    last_sign = 0
-    for i in range(n):
-        lv = left[i]
-        rv = right[i]
-        al = abs(lv)
-        ar = abs(rv)
-        if al > peak:
-            peak = al
-        if ar > peak:
-            peak = ar
-        if al >= 32760.0:
-            clips += 1
-        if ar >= 32760.0:
-            clips += 1
-        sq_sum += lv * lv + rv * rv
-        dl = lv - dc
-        dr = rv - dc
-        ac_sq_sum += dl * dl + dr * dr
-        mono = dl + dr
-        if mono > 0.0:
-            if last_sign < 0:
-                zcr += 1
-            last_sign = 1
-        elif mono < 0.0:
-            if last_sign > 0:
-                zcr += 1
-            last_sign = -1
-
+        return {"duration_s": 0.0, "peak": 0, "dc_offset": 0.0, "rms": 0.0, "ac_rms": 0.0,
+                "clip_count": 0, "clip_ratio": 0.0, "lr_ratio": 1.0, "zcr_hz": 0.0}
+    l, r = left[:n], right[:n]
+    l_ac, r_ac = l.std(), r.std()
+    dc = 0.5 * (l.mean() + r.mean())
     total = n * 2
-    rms = math.sqrt(sq_sum / total)
-    ac_rms = math.sqrt(ac_sq_sum / total)
+    rms = math.sqrt(float((l * l).sum() + (r * r).sum()) / total)
+    dl, dr = l - dc, r - dc
+    ac_rms = math.sqrt(float((dl * dl).sum() + (dr * dr).sum()) / total)
+    peak = float(max(np.abs(l).max(), np.abs(r).max()))
+    clips = int((np.abs(l) >= 32760.0).sum() + (np.abs(r) >= 32760.0).sum())
+    sign = np.sign(dl + dr)
+    sign = sign[sign != 0]
+    zcr = int((sign[1:] != sign[:-1]).sum())
     hi_lr = max(l_ac, r_ac)
     lr_ratio = 1.0 if hi_lr < 1e-6 else min(l_ac, r_ac) / hi_lr
     zcr_hz = (zcr * sr) / (2.0 * n) if n > 1 else 0.0
     return {
         "duration_s": round(n / max(1, sr), 3),
         "peak": int(round(peak)),
-        "dc_offset": round(dc, 1),
+        "dc_offset": round(float(dc), 1),
         "rms": round(rms, 1),
         "ac_rms": round(ac_rms, 1),
         "clip_count": clips,
         "clip_ratio": round(clips / total, 4),
-        "lr_ratio": round(lr_ratio, 4),
+        "lr_ratio": round(float(lr_ratio), 4),
         "zcr_hz": round(zcr_hz, 1),
     }
 
 
-def detect_onset_ms(
-    sr: int,
-    left: list[float],
-    right: list[float],
-    start_sec: float,
-    idle_ac_rms: float,
-) -> float | None:
+def _frame_ac_rms(mono, win: int):
+    """AC RMS of each whole window of `win` samples."""
+    import numpy as np
+
+    k = len(mono) // win
+    if k == 0:
+        return np.zeros(0)
+    return mono[: k * win].reshape(k, win).std(axis=1)
+
+
+def detect_onset_ms(sr: int, left, right, start_sec: float, idle_ac_rms: float) -> float | None:
     """Detect first 1/60s window after start_sec where AC audio exceeds noise floor."""
+    import numpy as np
+
     start_idx = max(0, int(round(start_sec * sr)))
     win = max(64, int(round(sr / 60.0)))
     n = min(len(left), len(right))
     if start_idx >= n:
         return None
     thresh = max(30.0, idle_ac_rms * 2.5) if idle_ac_rms < 150.0 else 30.0
-    pos = start_idx
-    while pos + win <= n:
-        mono = [0.5 * (left[i] + right[i]) for i in range(pos, pos + win)]
-        _, ac = _ac_rms_list(mono)
-        if ac > thresh:
-            return round(((pos - start_idx) * 1000.0) / sr, 1)
-        pos += win
-    return None
-
-
-def radix2_fft(re: list[float], im: list[float]) -> None:
-    """In-place iterative Cooley-Tukey radix-2 FFT (length must be power of two)."""
-    n = len(re)
-    j = 0
-    for i in range(1, n):
-        bit = n >> 1
-        while j & bit:
-            j ^= bit
-            bit >>= 1
-        j ^= bit
-        if i < j:
-            re[i], re[j] = re[j], re[i]
-            im[i], im[j] = im[j], im[i]
-    length = 2
-    while length <= n:
-        half = length >> 1
-        ang = -2.0 * math.pi / length
-        w_re = math.cos(ang)
-        w_im = math.sin(ang)
-        for i in range(0, n, length):
-            cur_re = 1.0
-            cur_im = 0.0
-            for k in range(half):
-                u_re = re[i + k]
-                u_im = im[i + k]
-                v_re = re[i + k + half] * cur_re - im[i + k + half] * cur_im
-                v_im = re[i + k + half] * cur_im + im[i + k + half] * cur_re
-                re[i + k] = u_re + v_re
-                im[i + k] = u_im + v_im
-                re[i + k + half] = u_re - v_re
-                im[i + k + half] = u_im - v_im
-                nxt_re = cur_re * w_re - cur_im * w_im
-                cur_im = cur_re * w_im + cur_im * w_re
-                cur_re = nxt_re
-        length <<= 1
+    mono = 0.5 * (np.asarray(left[start_idx:n]) + np.asarray(right[start_idx:n]))
+    hits = np.flatnonzero(_frame_ac_rms(mono, win) > thresh)
+    if hits.size == 0:
+        return None
+    return round((int(hits[0]) * win * 1000.0) / sr, 1)
 
 
 OCTAVE_BANDS: list[tuple[str, float, float]] = [
@@ -697,104 +618,66 @@ OCTAVE_BANDS: list[tuple[str, float, float]] = [
 ]
 
 
-def spectral_and_envelope_metrics(
-    sr: int, left: list[float], right: list[float], start_sec: float
-) -> dict:
+def spectral_and_envelope_metrics(sr: int, left, right, start_sec: float) -> dict:
     """Compute octave-band spectrum, spectral centroid Hz, HF ratio, and envelope tempo Hz."""
+    import numpy as np
+
+    empty = {"active_seconds": 0.0, "spectral_centroid_hz": 0.0, "hf_energy_ratio": 0.0,
+             "envelope_tempo_hz": 0.0, "band_energy": {name: 0.0 for name, _, _ in OCTAVE_BANDS}}
     start_idx = max(0, int(round(start_sec * sr)))
     n = min(len(left), len(right))
-    mono = [0.5 * (left[i] + right[i]) for i in range(start_idx, n)]
+    mono = 0.5 * (np.asarray(left[start_idx:n], dtype=np.float64) + np.asarray(right[start_idx:n], dtype=np.float64))
     if len(mono) < 1024:
-        return {
-            "active_seconds": 0.0,
-            "spectral_centroid_hz": 0.0,
-            "hf_energy_ratio": 0.0,
-            "envelope_tempo_hz": 0.0,
-            "band_energy": {name: 0.0 for name, _, _ in OCTAVE_BANDS},
-        }
-
-    # 60 Hz frame RMS envelope
+        return empty
     frame_len = max(64, int(round(sr / 60.0)))
-    env: list[float] = []
-    active_offsets: list[int] = []
-    for pos in range(0, len(mono) - frame_len + 1, frame_len):
-        _, ac = _ac_rms_list(mono[pos : pos + frame_len])
-        env.append(ac)
-        if ac > 25.0 and pos + 1024 <= len(mono):
-            active_offsets.append(pos)
+    env = _frame_ac_rms(mono, frame_len)
+    offsets = np.arange(len(env)) * frame_len
+    active_offsets = offsets[(env > 25.0) & (offsets + 1024 <= len(mono))]
+    if active_offsets.size == 0:
+        return empty
+    active_seconds = active_offsets.size / 60.0
 
-    active_seconds = len(active_offsets) / 60.0
-    if not active_offsets:
-        return {
-            "active_seconds": 0.0,
-            "spectral_centroid_hz": 0.0,
-            "hf_energy_ratio": 0.0,
-            "envelope_tempo_hz": 0.0,
-            "band_energy": {name: 0.0 for name, _, _ in OCTAVE_BANDS},
-        }
-
-    # Sample up to 24 evenly spaced active 1024-sample Hann-windowed FFT blocks
     fft_n = 1024
     half = fft_n // 2
-    hann = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / (fft_n - 1))) for i in range(fft_n)]
     max_blocks = 24
-    if len(active_offsets) <= max_blocks:
+    if active_offsets.size <= max_blocks:
         chosen = active_offsets
     else:
-        step = len(active_offsets) / max_blocks
-        chosen = [active_offsets[int(i * step)] for i in range(max_blocks)]
-
-    power = [0.0] * half
-    for off in chosen:
-        seg = mono[off : off + fft_n]
-        mean = sum(seg) / fft_n
-        re = [(seg[i] - mean) * hann[i] for i in range(fft_n)]
-        im = [0.0] * fft_n
-        radix2_fft(re, im)
-        for k in range(1, half):
-            power[k] += re[k] * re[k] + im[k] * im[k]
-
-    bin_hz = sr / fft_n
-    total_p = sum(power[1:])
+        step = active_offsets.size / max_blocks
+        chosen = active_offsets[(np.arange(max_blocks) * step).astype(int)]
+    hann = 0.5 * (1.0 - np.cos(2.0 * np.pi * np.arange(fft_n) / (fft_n - 1)))
+    blocks = np.stack([mono[o : o + fft_n] for o in chosen])
+    blocks = (blocks - blocks.mean(axis=1, keepdims=True)) * hann
+    power = (np.abs(np.fft.fft(blocks, axis=1)[:, :half]) ** 2).sum(axis=0)
+    power[0] = 0.0
+    freqs = np.arange(half) * (sr / fft_n)
+    total_p = float(power[1:].sum())
     if total_p <= 1e-12:
-        centroid = 0.0
-        hf_ratio = 0.0
+        centroid, hf_ratio = 0.0, 0.0
         bands = {name: 0.0 for name, _, _ in OCTAVE_BANDS}
     else:
-        centroid = sum(k * bin_hz * power[k] for k in range(1, half)) / total_p
-        hf_p = sum(power[k] for k in range(1, half) if k * bin_hz >= 2000.0)
-        hf_ratio = hf_p / total_p
-        bands = {}
-        for name, lo, hi in OCTAVE_BANDS:
-            bp = sum(power[k] for k in range(1, half) if lo <= k * bin_hz < hi)
-            bands[name] = round(bp / total_p, 4)
+        centroid = float((freqs[1:] * power[1:]).sum() / total_p)
+        hf_ratio = float(power[1:][freqs[1:] >= 2000.0].sum() / total_p)
+        bands = {
+            name: round(float(power[1:][(freqs[1:] >= lo) & (freqs[1:] < hi)].sum() / total_p), 4)
+            for name, lo, hi in OCTAVE_BANDS
+        }
 
-    # Amplitude-envelope modulation centroid in 0.5..25 Hz (detects tempo/rate slowdown)
-    env_active = [v for v in env if v > 15.0]
+    env_active = env[env > 15.0]
     env_tempo_hz = 0.0
-    if len(env_active) >= 32:
+    if env_active.size >= 32:
         env_n = 1
-        while env_n < len(env_active) and env_n < 1024:
+        while env_n < env_active.size and env_n < 1024:
             env_n <<= 1
         seg = env_active[:env_n]
-        emean = sum(seg) / len(seg)
-        re = [0.0] * env_n
-        im = [0.0] * env_n
-        for i, v in enumerate(seg):
-            w = 0.5 * (1.0 - math.cos(2.0 * math.pi * i / max(1, len(seg) - 1)))
-            re[i] = (v - emean) * w
-        radix2_fft(re, im)
-        ebin_hz = 60.0 / env_n
-        ep_sum = 0.0
-        ef_sum = 0.0
-        for k in range(1, env_n // 2):
-            f_hz = k * ebin_hz
-            if 0.5 <= f_hz <= 25.0:
-                p = re[k] * re[k] + im[k] * im[k]
-                ep_sum += p
-                ef_sum += f_hz * p
-        if ep_sum > 1e-12:
-            env_tempo_hz = ef_sum / ep_sum
+        w = 0.5 * (1.0 - np.cos(2.0 * np.pi * np.arange(seg.size) / max(1, seg.size - 1)))
+        buf = np.zeros(env_n)
+        buf[: seg.size] = (seg - seg.mean()) * w
+        p = np.abs(np.fft.fft(buf)[: env_n // 2]) ** 2
+        f = np.arange(env_n // 2) * (60.0 / env_n)
+        sel = (np.arange(env_n // 2) >= 1) & (f >= 0.5) & (f <= 25.0)
+        if p[sel].sum() > 1e-12:
+            env_tempo_hz = float((f[sel] * p[sel]).sum() / p[sel].sum())
 
     return {
         "active_seconds": round(active_seconds, 2),
@@ -1143,7 +1026,7 @@ local ram_thread = nil
 
 def generate_mame_lua(
     total_frames: int, spans: list[dict], checkpoint_frames: list[int], ram_root: str | None = None,
-    ram_point: str = "frame",
+    ram_point: str = "frame", frames_root: str | None = None,
 ) -> str:
     """Generate a MAME -autoboot_script Lua driver matching the exact cabemu schedule.
 
@@ -1158,6 +1041,17 @@ def generate_mame_lua(
             f"  {{ s = {sp['start']}, e = {sp['end']}, b = {{ {btn_lua} }} }},"
         )
     cp_lua = ", ".join(f"[{f}] = true" for f in checkpoint_frames)
+    if frames_root:
+        # The screen's raw pixels (native orientation, 32-bit) after a frame/width/height header.
+        # At the frame callback the bitmap holds the frame before's picture, so it is labelled so.
+        shot = (
+            "if not frames_out then frames_out = io.open('" + frames_root + "/frames.bin', 'wb') end "
+            "local scr = nil; for _, s in pairs(manager.machine.screens) do scr = s break end "
+            "local px, w, h = scr:pixels(); frames_out:write(string.pack('<I4I2I2', frame - 1, w, h)); "
+            "frames_out:write(px); frames_out:flush()"
+        )
+    else:
+        shot = "manager.machine.video:snapshot()"
     ram_lua = RAM_DUMP_LUA.format(root=ram_root, point=ram_point) if ram_root else ""
     if not ram_root:
         ram_call = ""
@@ -1292,7 +1186,7 @@ emu.register_frame_done(function()
     initialized = true
   end
   if checkpoints[frame] then
-    manager.machine.video:snapshot()
+    {shot}
   end
   {ram_call}
   frame = frame + 1
@@ -1865,6 +1759,7 @@ def run_mame_reference(
     warm_frames: int = 0,
     ram_dump: bool = False,
     ram_point: str = "frame",
+    raw_frames: bool = False,
 ) -> tuple[list[Path], Path, list[str], str]:
     """Run MAME with the input schedule and save a snapshot at each checkpoint.
 
@@ -1885,7 +1780,11 @@ def run_mame_reference(
     lua = work / "mame_driver.lua"
     watchdog = max(30, int(math.ceil(total_frames / 50.0)) + 15)
     root = "/work" if mame_docker else str(work)
-    lua.write_text(generate_mame_lua(total_frames, spans, cp_frames, root if ram_dump else None, ram_point), encoding="utf-8")
+    lua.write_text(
+        generate_mame_lua(total_frames, spans, cp_frames, root if ram_dump else None, ram_point,
+                          root if raw_frames else None),
+        encoding="utf-8",
+    )
     if mame_docker:
         prefix = [
             "docker", "run", "--rm", "--network=none",
@@ -2051,13 +1950,35 @@ def _choose_geometry(cab_frames: dict, mame_frames: dict):
     return min(geos, key=lambda g: sum(_distances(c, m, g)[0] for c, m in pairs))
 
 
-def _run_cabemu(dev: str, rom_path: Path, total: int, spans: list[dict], cps: list[int], work: Path, wav: Path | None):
+def read_raw_frames(path: Path) -> dict:
+    """MAME's raw frames from the Lua script: {frame: (h, w, 3) RGB array}."""
+    import numpy as np
+
+    out = {}
+    if not path.exists():
+        return out
+    data = path.read_bytes()
+    pos = 0
+    while pos + 8 <= len(data):
+        frame, w, h = struct.unpack_from("<IHH", data, pos)
+        pos += 8
+        n = w * h * 4
+        if pos + n > len(data):
+            break
+        px = np.frombuffer(data, dtype=np.uint8, count=n, offset=pos).reshape(h, w, 4)
+        out[frame] = px[:, :, 2::-1].copy()
+        pos += n
+    return out
+
+
+def _run_cabemu(dev: str, rom_path: Path, total: int, spans: list[dict], cps: list[int], work: Path,
+                wav: Path | None, rotation: str = "auto"):
     """Run cabemu-dev probe with an input schedule; return ({frame: picture}, stdout, stderr)."""
     work.mkdir(parents=True, exist_ok=True)
     inputs = work / "inputs.json"
     inputs.write_text(json.dumps(spans) + "\n", encoding="utf-8")
     shots = work / "shots"
-    cmd = [dev, "probe", "--frames", str(total), "--inputs-json", str(inputs),
+    cmd = [dev, "probe", "--frames", str(total), "--inputs-json", str(inputs), "--rotation", rotation,
            "--screenshot-dir", str(shots), "--checkpoints", ",".join(str(f) for f in sorted(set(cps)))]
     if wav is not None:
         cmd += ["--wav", str(wav)]
@@ -2068,7 +1989,7 @@ def _run_cabemu(dev: str, rom_path: Path, total: int, spans: list[dict], cps: li
         ppm = shots / f"frame_{f:04d}.ppm"
         if ppm.exists():
             frames[f] = _load_rgb(ppm)
-    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(shots, ignore_errors=True)
     return frames, proc.stdout, proc.stderr
 
 
@@ -2085,53 +2006,56 @@ def run_parity_game(
     driver: str,
     rom_dir: str,
     out_dir: str,
+    work_root: str,
     dev: str,
     mame_bin: str,
     mame_docker: str | None,
     attract_frames: int,
     play_frames: int,
-    window: int,
+    offset: int = 0,
+    lead: int = PARITY_INPUT_LEAD,
 ) -> dict:
-    """Compare one game with MAME from power on.
+    """Compare one game's pictures and sound with MAME's from power on.
 
-    MAME runs once with the input schedule, and its picture is kept every
-    PARITY_EVERY frames. cabemu runs with the same schedule, its picture every
-    PARITY_STEP frames. When cabemu's attract mode runs ahead of or behind
-    MAME's (a boot of another length, as with our own BIOS), the offset is
-    found to the frame, and cabemu runs again with its inputs moved by it."""
+    MAME's picture is taken every PARITY_EVERY frames, raw; cabemu's at the same frames
+    moved by `offset` (cabemu frame minus MAME frame, from `sync`), in one run whose inputs
+    come `lead` frames earlier. Working files go under `work_root`."""
     import numpy as np
     from PIL import Image
 
     game_out = Path(out_dir) / game
-    if game_out.exists():
-        shutil.rmtree(game_out)
+    work = Path(work_root) / game
+    for d in (game_out, work):
+        if d.exists():
+            shutil.rmtree(d)
     game_out.mkdir(parents=True)
+    work.mkdir(parents=True)
     rom_path = Path(rom_dir) / f"{game}.zip"
     total = attract_frames + play_frames
     _, spans, _ = build_deep_schedule(total, False, attract=attract_frames)
     mame_cps = list(range(PARITY_EVERY - 1, total, PARITY_EVERY))
-    result: dict = {"game": game, "driver": driver, "frames": total, "attract_frames": attract_frames}
+    result: dict = {"game": game, "driver": driver, "frames": total, "attract_frames": attract_frames,
+                    "offset": offset, "input_lead": lead}
     try:
-        snaps, mame_wav, matched, mame_err = run_mame_reference(
-            game, Path(rom_dir), game_out / "mame", total, spans, mame_cps,
-            Path(mame_bin), mame_docker, warm_frames=PARITY_WARM,
+        _, _, matched, mame_err = run_mame_reference(
+            game, Path(rom_dir), work / "mame", total, spans, mame_cps, Path(mame_bin), mame_docker,
+            warm_frames=PARITY_WARM, raw_frames=True,
         )
         result["mame_inputs_matched"] = matched
-        if not snaps:
+        mame_frames = read_raw_frames(work / "mame" / "frames.bin")
+        if not mame_frames:
             result["verdict"] = "MAME_FAILED"
             result["error"] = mame_err[-400:]
             return result
-        mame_frames = {f: _load_rgb(p) for f, p in zip(mame_cps, snaps)}
-        if mame_wav.exists():
-            shutil.copy2(mame_wav, game_out / "mame.wav")
-        mame_wav = game_out / "mame.wav"
-
-        # Pass 1: the same schedule, cabemu's picture every PARITY_STEP frames.
-        cab_wav = game_out / "cabemu.wav"
-        step_cps = list(range(PARITY_STEP - 1, total, PARITY_STEP))
-        cab_spans = _shift_spans(spans, -PARITY_INPUT_LEAD)
-        cab_frames, out1, err1 = _run_cabemu(dev, rom_path, total, cab_spans, step_cps, game_out / "cab1", cab_wav)
+        mame_wav = work / "mame" / "mame.wav"
+        cab_wav = work / "cabemu.wav"
+        mame_cps = sorted(mame_frames)
+        cab_total = total + max(0, offset)
+        cab_cps = [f + offset for f in mame_cps if 0 <= f + offset < cab_total]
+        shots, out1, err1 = _run_cabemu(dev, rom_path, cab_total, _shift_spans(spans, offset - lead),
+                                        cab_cps, work / "cab", cab_wav, rotation="0")
         result["cabemu_probe"] = parse_last_json_line(out1) or {}
+        cab_frames = {f - offset: c for f, c in shots.items()}
         if not cab_frames:
             result["verdict"] = "CABEMU_FAILED"
             result["error"] = err1[-400:]
@@ -2145,88 +2069,26 @@ def run_parity_game(
             return result
         result["geometry"] = list(geo)
 
-        # Coarse offset: where attract-mode pictures that differ at the same frame match best.
-        votes: dict[int, int] = {}
-        for f, m in mame_frames.items():
-            if f >= attract_frames or (m.max(axis=2) > 32).mean() < 0.01:
-                continue
-            c = cab_frames.get(f)
-            if c is not None and _distances(c, m, geo)[0] <= PARITY_NEAR:
-                votes[0] = votes.get(0, 0) + 1
-                continue
-            best = None
-            for k in range(-window, window + 1, PARITY_STEP):
-                c2 = cab_frames.get(f + k)
-                if c2 is None:
-                    continue
-                d = _distances(c2, m, geo)[0]
-                if best is None or d < best[0]:
-                    best = (d, k)
-            if best and best[0] <= 0.1:
-                votes[best[1]] = votes.get(best[1], 0) + 1
-        coarse = max(votes.items(), key=lambda x: x[1])[0] if votes else 0
-        offset = 0
-        if coarse != 0:
-            # Find the offset to the frame, around the coarse one, from attract mode alone.
-            attract_mame = [f for f in mame_frames if f < attract_frames]
-            fine_cps = [f + coarse + j for f in attract_mame for j in range(-PARITY_STEP, PARITY_STEP + 1)
-                        if 0 <= f + coarse + j < total]
-            fine, _, _ = _run_cabemu(dev, rom_path, total, [], fine_cps, game_out / "cab2", None)
-            scores = {}
-            for j in range(-PARITY_STEP, PARITY_STEP + 1):
-                ds = [
-                    _distances(fine[f + coarse + j], mame_frames[f], geo)[0]
-                    for f in attract_mame
-                    if f + coarse + j in fine and (mame_frames[f].max(axis=2) > 32).mean() > 0.01
-                ]
-                if ds:
-                    scores[j] = sum(d <= PARITY_NEAR for d in ds) / len(ds)
-            if scores:
-                offset = coarse + max(scores.items(), key=lambda x: x[1])[0]
-            # Pass 3: the schedule moved by the offset, so coins land at the same point.
-            shifted = _shift_spans(spans, offset - PARITY_INPUT_LEAD)
-            cps3 = [f + offset for f in step_cps if 0 <= f + offset < total + max(0, offset)]
-            total3 = total + max(0, offset)
-            frames3, _, err3 = _run_cabemu(dev, rom_path, total3, shifted, cps3, game_out / "cab3", cab_wav)
-            cab_frames = {f - offset: c for f, c in frames3.items()}
-        result["offset"] = offset
-
         rows = []
-        unmatched = 0
-        for f, m in mame_frames.items():
-            c = cab_frames.get(f)
-            if c is None:
-                # MAME is still booting where cabemu had not started yet (a shorter boot).
-                unmatched += 1
+        for f in mame_cps:
+            m, c = mame_frames.get(f), cab_frames.get(f)
+            if m is None or c is None:
                 continue
             pixels, palette = _distances(c, m, geo)
-            best, best_k = pixels, 0
-            if pixels > PARITY_NEAR and palette < 0.9:
-                for k in range(-60, 61, PARITY_STEP):
-                    c2 = cab_frames.get(f + k)
-                    if k == 0 or c2 is None:
-                        continue
-                    d = _distances(c2, m, geo)[0]
-                    if d < best:
-                        best, best_k = d, k
             if pixels <= PARITY_SAME:
                 state = "same"
             elif pixels <= PARITY_NEAR:
                 state = "near"
             elif palette >= 0.9:
                 state = "palette"
-            elif best <= PARITY_NEAR:
-                state = "drift"
             else:
                 state = "different"
             rows.append({
                 "frame": f, "state": state, "pixels": round(pixels, 4), "palette": round(palette, 3),
-                "best": round(best, 4), "drift": best_k,
                 "cab_lit": round(float((c.max(axis=2) > 32).mean()), 3),
                 "mame_lit": round(float((m.max(axis=2) > 32).mean()), 3),
             })
         result["checkpoints"] = rows
-        result["unmatched"] = unmatched
 
         def share(pred, rs):
             return round(sum(1 for r in rs if pred(r)) / max(1, len(rs)), 3)
@@ -2236,17 +2098,15 @@ def run_parity_game(
         play_rows = [r for r in rows if r["frame"] >= attract_frames]
         result["exact"] = share(lambda r: r["pixels"] == 0.0, rows)
         result["same"] = share(same, rows)
+        result["strictly_same"] = share(lambda r: r["state"] == "same", rows)
+        result["near"] = share(lambda r: r["state"] == "near", rows)
+        result["palette"] = share(lambda r: r["state"] == "palette", rows)
         result["attract_same"] = share(same, attract_rows)
         result["play_same"] = share(same, play_rows)
-        result["palette"] = share(lambda r: r["state"] == "palette", rows)
-        result["near"] = share(lambda r: r["state"] == "near", rows)
-        result["strictly_same"] = share(lambda r: r["state"] == "same", rows)
-        result["drifting"] = share(lambda r: r["state"] == "drift", rows)
         first = next((r for r in rows if not same(r)), None)
         result["first_divergence"] = first["frame"] if first else None
         blank = sum(1 for r in rows if r["cab_lit"] < 0.01 and r["mame_lit"] > 0.05)
 
-        # Keep up to six picture pairs that differ, spread over the run, for a person to look at.
         differing = [r for r in rows if r["state"] not in ("same", "near")] or [r for r in rows if r["state"] == "near"]
         for r in differing[:: max(1, len(differing) // 6)][:6]:
             f = r["frame"]
@@ -2285,10 +2145,7 @@ def run_parity_game(
         result["error"] = f"{type(exc).__name__}: {exc}"[-400:]
         return result
     finally:
-        for sub in ("cab1", "cab2", "cab3", "mame"):
-            shutil.rmtree(game_out / sub, ignore_errors=True)
-        (game_out / "cabemu.wav").unlink(missing_ok=True)
-        (game_out / "mame.wav").unlink(missing_ok=True)
+        shutil.rmtree(work, ignore_errors=True)
         (game_out / "report.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 
@@ -2312,14 +2169,21 @@ def cmd_parity(args: argparse.Namespace) -> int:
     games = [g for g in games if (rom_dir / f"{g}.zip").exists()]
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
+    work_root = Path(args.work_dir or os.environ.get("CABEMU_WORK") or out_dir / "work")
+    timing: dict[str, tuple[int, int]] = {}
+    if args.sync:
+        for g in json.loads(Path(args.sync).read_text())["games"]:
+            if g.get("offset") is not None:
+                timing[g["game"]] = (int(g["offset"]), int(g.get("input_lead") if g.get("input_lead") is not None else 0))
     commit = detect_cabemu_commit()
     print(f"parity: {len(games)} games, cabemu {commit}, MAME {version} ({runner}), {args.jobs} at a time", flush=True)
     results = []
     with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, args.jobs)) as ex:
         futs = {
             ex.submit(
-                run_parity_game, g, driver_of.get(g, "unknown"), str(rom_dir), str(out_dir),
-                str(dev), str(mame_bin), mame_docker, args.attract, args.play, args.window,
+                run_parity_game, g, driver_of.get(g, "unknown"), str(rom_dir), str(out_dir), str(work_root),
+                str(dev), str(mame_bin), mame_docker, args.attract, args.play,
+                *timing.get(g, (0, PARITY_INPUT_LEAD)),
             ): g
             for g in games
         }
@@ -2333,8 +2197,8 @@ def cmd_parity(args: argparse.Namespace) -> int:
                   flush=True)
     results.sort(key=lambda r: (r["driver"], r["game"]))
     (out_dir / "parity.json").write_text(json.dumps({"cabemu": commit, "mame": version, "games": results}, indent=2) + "\n", encoding="utf-8")
-    cols = ["game", "driver", "verdict", "exact", "strictly_same", "near", "same", "attract_same", "play_same", "drifting",
-            "palette", "offset", "first_divergence", "sizes", "geometry", "audio_symptoms", "error"]
+    cols = ["game", "driver", "verdict", "exact", "strictly_same", "near", "same", "attract_same", "play_same",
+            "palette", "offset", "input_lead", "first_divergence", "sizes", "geometry", "audio_symptoms", "error"]
     with (out_dir / "parity.tsv").open("w", encoding="utf-8") as fh:
         fh.write("\t".join(cols) + "\n")
         for r in results:
@@ -2483,7 +2347,7 @@ def map_columns(cab: RamDump, mame: RamDump, ranges: list[tuple[int, int]]):
     loc = locate_ram(cab, mame, ranges)
     if loc is not None and loc[2]:
         pos, swap, _ = loc
-        return np.arange(cab.size), np.arange(pos, pos + cab.size), swap, "whole"
+        return slice(0, cab.size), slice(pos, pos + cab.size), swap, "whole"
     best = None
     for swap in (False, True):
         c = _matrix(cab, swap)
@@ -2514,7 +2378,7 @@ def map_columns(cab: RamDump, mame: RamDump, ranges: list[tuple[int, int]]):
         return np.array(best[0]), np.array(best[1]), best[2], "pages"
     if loc is not None:
         pos, swap, _ = loc
-        return np.arange(cab.size), np.arange(pos, pos + cab.size), swap, "closest"
+        return slice(0, cab.size), slice(pos, pos + cab.size), swap, "closest"
     return None
 
 
@@ -2680,8 +2544,10 @@ def calibrate_sample_line(
 def run_sync_game(
     game: str, driver: str, rom_dir: str, out_dir: str, dev: str, mame_bin: str,
     mame_docker: str | None, attract_frames: int, play_frames: int, keep: bool = False,
+    work_root: str | None = None,
 ) -> dict:
-    """RAM lockstep of one game with MAME 0.289. With `keep`, the dumps stay in work/."""
+    """RAM lockstep of one game with MAME 0.289. Dumps go under `work_root` (a ramdisk), or
+    the game's folder; with `keep` they stay."""
     game_out = Path(out_dir) / game
     if game_out.exists():
         shutil.rmtree(game_out)
@@ -2690,7 +2556,7 @@ def run_sync_game(
     total = attract_frames + play_frames
     _, spans, _ = build_deep_schedule(total, False, attract=attract_frames)
     result: dict = {"game": game, "driver": driver, "attract_frames": attract_frames, "frames": total}
-    work = game_out / "work"
+    work = (Path(work_root) / game) if work_root else game_out / "work"
     try:
         _, _, matched, mame_err = run_mame_reference(
             game, Path(rom_dir), work / "mame", total, spans, [], Path(mame_bin), mame_docker,
@@ -2731,16 +2597,21 @@ def run_sync_game(
             result["verdict"] = "NOT_FOUND"
             return result
         cab_cols, mame_cols, swap, how = cmap
-        addrs = [_address_of(ranges, int(k)) for k in mame_cols]
+        import numpy as np
+
+        mame_idx = np.arange(mame.size)[mame_cols]
+        addrs = [_address_of(ranges, int(k)) for k in mame_idx]
         masked = sync_mask(game)
         if masked:
+            cab_cols = np.arange(quiet.size)[cab_cols]
+            mame_cols = mame_idx
             keep = [i for i, a in enumerate(addrs) if a not in masked]
             result["masked_bytes"] = len(addrs) - len(keep)
             cab_cols, mame_cols = cab_cols[keep], mame_cols[keep]
             addrs = [addrs[i] for i in keep]
         result["ram_map"] = how
         result["ram_address"] = f"{addrs[0]:#06x}"
-        result["ram_compared_bytes"] = len(cab_cols)
+        result["ram_compared_bytes"] = len(addrs)
         result["byteswap"] = bool(swap)
         m_all = _matrix(mame)[:, mame_cols]
         qc = _matrix(quiet, swap)[:, cab_cols]
@@ -2773,8 +2644,11 @@ def run_sync_game(
 
         # Pass 2: inputs at the same frames counted from sync. Which input lead keeps
         # the two together longest after the first input?
+        # Lead 0 first; the others only when lead 0 parts within two seconds of the first input.
         best = None
-        for lead in (1, 0, 2):
+        for lead in (0, 1, 2):
+            if best is not None and not (attract_frames <= best[0] < attract_frames + 120):
+                break
             run = cab_run(_shift_spans(spans, offset - lead), f"lead{lead}")
             if run is None:
                 continue
@@ -2837,7 +2711,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
     with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, args.jobs)) as ex:
         futs = [
             ex.submit(run_sync_game, g, driver_of.get(g, "unknown"), str(rom_dir), str(out_dir), str(dev),
-                      str(mame_bin), mame_docker, args.attract, args.play, args.keep)
+                      str(mame_bin), mame_docker, args.attract, args.play, args.keep,
+                      args.work_dir or os.environ.get("CABEMU_WORK"))
             for g in games
         ]
         for n, fut in enumerate(concurrent.futures.as_completed(futs), 1):
@@ -2876,6 +2751,75 @@ def cmd_sync(args: argparse.Namespace) -> int:
     for r in results:
         tally[r.get("verdict", "?")] = tally.get(r.get("verdict", "?"), 0) + 1
     print("verdicts:", ", ".join(f"{k} {v}" for k, v in sorted(tally.items(), key=lambda x: -x[1])))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Report: sync and parity results by board family
+# ---------------------------------------------------------------------------
+
+SYNC_GOOD = {"LOCKSTEP", "CONTAINED"}
+NOT_COMPARED = {"MAME_FAILED", "NOT_FOUND", "ERROR", "CABEMU_FAILED", "ORIENTATION"}
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    """Groups `sync.json` and `parity.json` by board family, worst first."""
+    sync = {}
+    parity = {}
+    if args.sync and Path(args.sync).exists():
+        sync = {g["game"]: g for g in json.loads(Path(args.sync).read_text())["games"]}
+    if args.parity and Path(args.parity).exists():
+        parity = {g["game"]: g for g in json.loads(Path(args.parity).read_text())["games"]}
+    games = sorted(set(sync) | set(parity))
+    fams: dict[str, dict] = {}
+    for g in games:
+        s, p = sync.get(g, {}), parity.get(g, {})
+        drv = s.get("driver") or p.get("driver") or "unknown"
+        f = fams.setdefault(drv, {"games": 0, "in_step": 0, "parts": 0, "no_sync": 0, "not_compared": 0,
+                                   "blank": 0, "picture_off": 0, "palette": 0, "sound_off": 0, "examples": {}})
+        f["games"] += 1
+        sv = s.get("verdict") or ""
+        if sv in SYNC_GOOD:
+            f["in_step"] += 1
+        elif sv in NOT_COMPARED or (p.get("verdict") or "").split("+")[0] in NOT_COMPARED:
+            f["not_compared"] += 1
+            f["examples"].setdefault("not_compared", g)
+        elif sv == "NO_SYNC":
+            f["no_sync"] += 1
+        elif sv:
+            f["parts"] += 1
+        pv = p.get("verdict") or ""
+        base = pv.split("+")[0]
+        if base == "BLANK":
+            f["blank"] += 1
+            f["examples"].setdefault("blank", g)
+        elif base in ("PARTLY", "DIFFERENT"):
+            f["picture_off"] += 1
+            f["examples"].setdefault("picture_off", g)
+        if "PALETTE" in pv:
+            f["palette"] += 1
+            f["examples"].setdefault("palette", g)
+        if "AUDIO" in pv:
+            f["sound_off"] += 1
+            f["examples"].setdefault("sound_off", g)
+    for f in fams.values():
+        # What fixing the family could gain: games not in step, with blank and wrong pictures weighing most.
+        f["score"] = (f["blank"] * 3 + f["picture_off"] * 2 + f["sound_off"] + f["palette"]
+                      + (f["games"] - f["in_step"] - f["not_compared"]))
+    order = sorted(fams.items(), key=lambda x: (-x[1]["score"], x[0]))
+    cols = ["family", "games", "in_step", "parts", "no_sync", "not_compared", "blank", "picture_off",
+            "palette", "sound_off", "score", "examples"]
+    out = Path(args.out)
+    with out.open("w", encoding="utf-8") as fh:
+        fh.write("\t".join(cols) + "\n")
+        for name, f in order:
+            ex = " ".join(f"{k}:{v}" for k, v in f["examples"].items())
+            fh.write("\t".join([name] + [str(f[c]) for c in cols[1:-1]] + [ex]) + "\n")
+    tot = {c: sum(f[c] for f in fams.values()) for c in cols[1:-2]}
+    print(f"{len(games)} games in {len(fams)} families: " + ", ".join(f"{k} {v}" for k, v in tot.items()))
+    for name, f in order[: args.top]:
+        print(f"{name:<24} {f['games']:>4} games  in step {f['in_step']:>3}  blank {f['blank']:>3}  "
+              f"picture {f['picture_off']:>3}  sound {f['sound_off']:>3}  not compared {f['not_compared']:>3}  score {f['score']}")
     return 0
 
 
@@ -3042,7 +2986,8 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--expected-mame-version", default=EXPECTED_MAME_VERSION, help="Required MAME version.")
     pp.add_argument("--attract", type=int, default=1800, help="Frames run untouched from power on (default 1800).")
     pp.add_argument("--play", type=int, default=1800, help="Frames of coin, start and play after that (default 1800).")
-    pp.add_argument("--window", type=int, default=600, help="Largest shift in time searched, in frames (default 600).")
+    pp.add_argument("--sync", help="sync.json from `sync`: each game's frame offset and input lead.")
+    pp.add_argument("--work-dir", help="Where working files go (a ramdisk; default $CABEMU_WORK or OUT/work).")
     pp.add_argument("--jobs", type=int, default=8, help="Games compared at a time.")
     pp.add_argument("--games-file", help="File with one shortname per line.")
     pp.add_argument("games", nargs="*", help="Game shortnames.")
@@ -3057,9 +3002,16 @@ def build_parser() -> argparse.ArgumentParser:
     sy.add_argument("--attract", type=int, default=1800, help="Frames run untouched from power on (default 1800).")
     sy.add_argument("--play", type=int, default=1800, help="Frames of coin, start and play after that (default 1800).")
     sy.add_argument("--jobs", type=int, default=8, help="Games at a time.")
-    sy.add_argument("--keep", action="store_true", help="Keep the RAM dumps (work/ in each game's folder).")
+    sy.add_argument("--keep", action="store_true", help="Keep the RAM dumps.")
+    sy.add_argument("--work-dir", help="Where the RAM dumps go (a ramdisk; default $CABEMU_WORK or each game's folder).")
     sy.add_argument("--games-file", help="File with one shortname per line.")
     sy.add_argument("games", nargs="*", help="Game shortnames.")
+
+    rp = sub.add_parser("report", help="Sync and parity results by board family, worst first.")
+    rp.add_argument("--sync", help="sync.json from `sync`.")
+    rp.add_argument("--parity", help="parity.json from `parity`.")
+    rp.add_argument("--out", required=True, help="TSV to write.")
+    rp.add_argument("--top", type=int, default=30, help="Families to print.")
 
     sub.add_parser("self-test", help="Run pure-Python signal and image unit tests.")
     return p
@@ -3076,6 +3028,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_parity(args)
     if args.cmd == "sync":
         return cmd_sync(args)
+    if args.cmd == "report":
+        return cmd_report(args)
     if args.cmd == "self-test":
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestMameAuditSignals)
         res = unittest.TextTestRunner(verbosity=2).run(suite)
