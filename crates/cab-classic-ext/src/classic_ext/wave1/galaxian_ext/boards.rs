@@ -2749,7 +2749,6 @@ impl Stateful for GalaxianExtDriver {
         self.main.zigzag_swap.state(io);
         self.main.gfxbank.state(io);
         self.main.irq_enable.state(io);
-        self.main.irq0_pending.state(io);
         self.main.flip_x.state(io);
         self.main.flip_y.state(io);
         self.main.stars_enabled.state(io);
@@ -2783,6 +2782,10 @@ impl Stateful for GalaxianExtDriver {
         state_f64(&mut self.main_ay_dc_in, io);
         state_f64(&mut self.main_ay_dc_out, io);
         self.mixer.state(io);
+        // Added later: a state saved before ends here, and the IRQ stays clear.
+        if io.has_more() {
+            self.main.irq0_pending.state(io);
+        }
         if io.loading() {
             self.render_frame();
         }

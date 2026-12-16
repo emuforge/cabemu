@@ -242,4 +242,69 @@ mod tests {
         drv.step_frame(&input, true, true);
         assert_eq!(fb_expected, drv.video_frame().rgba);
     }
+
+    #[test]
+    fn galaxian_ext_loads_a_state_saved_before_new_sinbad_7s_irq_was_kept() {
+        use cab_rom::{
+            EmptyRomSource, RomEntry, RomFlags, RomRegionDesc, build_stored_zip, load_rom_set,
+        };
+        use forge_state::StateIo;
+
+        use crate::{ArcadeDriver, DriverConfig, FrameInput};
+
+        static MAIN_ENT: &[RomEntry] = &[RomEntry {
+            name: "main.rom",
+            size: 0x1000,
+            crc32: 0,
+            offset: 0,
+            flags: RomFlags::NONE,
+        }];
+        static GFX_ENT: &[RomEntry] = &[RomEntry {
+            name: "gfx.rom",
+            size: 0x3000,
+            crc32: 0,
+            offset: 0,
+            flags: RomFlags::NONE,
+        }];
+        static PROM_ENT: &[RomEntry] = &[RomEntry {
+            name: "prom.rom",
+            size: 0x20,
+            crc32: 0,
+            offset: 0,
+            flags: RomFlags::NONE,
+        }];
+        static REGS: &[RomRegionDesc] = &[
+            RomRegionDesc { name: "maincpu", total_size: 0x10000, fill_byte: 0, entries: MAIN_ENT },
+            RomRegionDesc {
+                name: "audiocpu",
+                total_size: 0x10000,
+                fill_byte: 0,
+                entries: MAIN_ENT,
+            },
+            RomRegionDesc { name: "gfx1", total_size: 0x3000, fill_byte: 0, entries: GFX_ENT },
+            RomRegionDesc { name: "proms", total_size: 0x20, fill_byte: 0, entries: PROM_ENT },
+        ];
+        let mut desc = *crate::classic_ext::rom_sets()
+            .into_iter()
+            .find(|d| d.shortname == "newsin7")
+            .expect("newsin7 is listed");
+        desc.regions = REGS;
+        let desc: &'static RomSetDesc = Box::leak(Box::new(desc));
+        let rom = vec![0u8; 0x1000];
+        let gfx = vec![0u8; 0x3000];
+        let prom = vec![0u8; 0x20];
+        let zip = build_stored_zip(&[("main.rom", &rom), ("gfx.rom", &gfx), ("prom.rom", &prom)]);
+        let loaded = load_rom_set(desc, &zip, &EmptyRomSource).expect("load synthetic newsin7");
+        let mut drv = boards::GalaxianExtDriver::new(&loaded, &DriverConfig::default()).unwrap();
+        drv.step_frame(&FrameInput::default(), false, false);
+
+        let mut io = StateIo::save();
+        ArcadeDriver::state(&mut drv, &mut io);
+        let mut bytes = io.into_bytes();
+        // The state as it was saved before the IRQ was kept: without its last byte.
+        bytes.pop();
+        let mut io = StateIo::load(bytes);
+        ArcadeDriver::state(&mut drv, &mut io);
+        assert_eq!(io.failed(), None);
+    }
 }
