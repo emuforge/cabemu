@@ -905,6 +905,10 @@ impl ArcadeDriver for ScudHammDriver {
         }
         self.sync_nvram_bytes();
     }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.st.main_ram)
+    }
 }
 
 /// Constructs a Jaleco `scudhamm` family board driver instance.
