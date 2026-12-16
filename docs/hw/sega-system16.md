@@ -148,6 +148,8 @@ and 4 tile layers with window/linescroll, `315-5293` linked-list tile-based spri
 - Analog steering, throttle/brake, flight yokes, light guns, and trackballs on Super
   Scalers, System 16/18 special cabinets (`sdi`, `dunkshot`, `lghost`, `wwally`), and
   System 24 (`hotrod`, `roughrac`) read from `FrameInput::axes` and `FrameInput::pointer`.
+- The two DIP switch banks of System 16A, 16B and 18 default to MAME's settings for each set
+  (`dips.tsv`: `DSW1`/`DSW2`, on System 18 `COINAGE`/`DSW`).
 - Complete board state (all CPUs, FD1094 state, mappers, I/O chips, math ASICs,
   tilemaps, road/rotate RAM, VDP VRAM/CRAM/VSRAM, FM/PCM/ADPCM audio chips, and audio
   mixers) serializes deterministically through `forge-state`.

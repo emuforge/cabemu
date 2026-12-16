@@ -269,6 +269,28 @@ struct SegaPortState {
     analog_y1: u8,
     analog_x2: u8,
     analog_y2: u8,
+    /// The two DIP switch banks with nothing set: MAME's defaults (`dips.tsv`), else 1 coin 1
+    /// credit and demo sounds on.
+    dsw_default: [u8; 2],
+}
+
+/// `game`'s two DIP switch banks as MAME 0.289 reads them with nothing set (`dips.tsv`).
+fn mame_dips(game: &str) -> Option<[u8; 2]> {
+    include_str!("dips.tsv").lines().filter(|l| !l.starts_with('#')).find_map(|l| {
+        let mut f = l.split('\t');
+        if f.next()? != game {
+            return None;
+        }
+        let a = u8::from_str_radix(f.next()?, 16).ok()?;
+        let b = u8::from_str_radix(f.next()?, 16).ok()?;
+        Some([a, b])
+    })
+}
+
+impl SegaPortState {
+    fn for_game(game: &str) -> Self {
+        Self { dsw_default: mame_dips(game).unwrap_or([0xFF, 0xFD]), ..Self::default() }
+    }
 }
 
 impl Default for SegaPortState {
@@ -285,6 +307,7 @@ impl Default for SegaPortState {
             analog_y1: 0x80,
             analog_x2: 0x80,
             analog_y2: 0x80,
+            dsw_default: [0xFF, 0xFD],
         }
     }
 }
@@ -369,7 +392,7 @@ impl SegaPortState {
         } else if config.dip_a != 0 {
             !config.dip_a
         } else {
-            0xFF
+            self.dsw_default[0]
         };
         if config.free_play {
             dsw1 &= 0xF0;
@@ -378,12 +401,8 @@ impl SegaPortState {
             !input.dip_b
         } else if config.dip_b != 0 {
             !config.dip_b
-        } else if is_s18 {
-            // Demo sounds ON (bit 1 = 0), Normal difficulty.
-            0xFD
         } else {
-            // Upright cabinet, Demo sounds ON, Normal difficulty.
-            0xFD
+            self.dsw_default[1]
         };
         match config.difficulty {
             Difficulty::Default => {}
@@ -1430,7 +1449,7 @@ impl SegaS16ADriver {
             read_port: 0,
             mj_input_num: 0,
             io_mode,
-            ports: SegaPortState::default(),
+            ports: SegaPortState::for_game(desc.shortname),
         };
 
         let mut drv = Self {
@@ -2966,7 +2985,7 @@ impl SegaS16BDriver {
             tiles_chunky,
             sprite_rom,
             isgsm,
-            ports: SegaPortState::default(),
+            ports: SegaPortState::for_game(desc.shortname),
         };
         board.reset_sprite_banks();
 
@@ -3943,7 +3962,7 @@ impl SegaS18Driver {
             lghost_adc_shift: 0,
             num_tile_banks_max,
             num_sprite_banks_max,
-            ports: SegaPortState::default(),
+            ports: SegaPortState::for_game(desc.shortname),
         };
 
         let mut drv = Self {
