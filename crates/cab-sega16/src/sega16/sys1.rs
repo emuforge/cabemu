@@ -1384,7 +1384,7 @@ impl ArcadeDriver for Sys1Driver {
             }
 
             // Sound IRQ at 32V, 96V, 160V and 224V, held until taken (MAME system1.cpp).
-            if line >= 32 && ((line - 32) % 64) == 0 && (line != 224 || snd_start >= 0) {
+            if line >= 32 && (line - 32).is_multiple_of(64) && (line != 224 || snd_start >= 0) {
                 self.state.sound_irq_pending = true;
             }
 
