@@ -1,0 +1,5 @@
+# Boards whose MAME run is compared from a later frame than power on: the first frame after
+# the main CPU's PC is below the address (hexadecimal), or after the most frames, whichever
+# comes first.
+# driver	pc_below	max_frames	why
+decocass	f000	20000	MAME's DECO Cassette BIOS ($F000-$FFFF) loads the tape for up to ~2.5 minutes before it jumps to the game; cabemu's loader starts the game at power on

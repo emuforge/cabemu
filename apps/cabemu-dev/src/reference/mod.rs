@@ -230,6 +230,20 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
         .unwrap_or_else(|| json!({"game": g, "error": "the game's run ended without a report"}))
 }
 
+/// Where MAME's run of the game in `zip` starts being compared, for a board `start.tsv` lists.
+fn start_of(zip: &Path) -> Option<mame::Start> {
+    let driver = driver_of(zip);
+    include_str!("start.tsv").lines().filter(|l| !l.starts_with('#')).find_map(|l| {
+        let mut f = l.split('\t');
+        if f.next()? != driver {
+            return None;
+        }
+        let pc_below = u32::from_str_radix(f.next()?, 16).ok()?;
+        let max_frames = f.next()?.parse().ok()?;
+        Some(mame::Start { pc_below, max_frames })
+    })
+}
+
 fn driver_of(zip: &Path) -> String {
     let settings =
         cabemu_core::CoreSettings { save_nvram: false, ..cabemu_core::CoreSettings::default() };
@@ -306,7 +320,7 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
     let zip = o.roms.join(format!("{g}.zip"));
     let work = o.work.join(g);
     let _ = fs::remove_dir_all(&work);
-    let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &[], &[]);
+    let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &[], &[], start_of(&zip));
     let _ = fs::remove_dir_all(&work);
     let m = m?;
     let q = cab::run(&zip, o.attract + offset.max(0), &[], &BTreeSet::new())?;
@@ -388,7 +402,7 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
     let _ = fs::remove_dir_all(&work);
     // MAME's picture at a frame's end is the frame before's.
     let after: Vec<i64> = frames.iter().map(|f| f + 1).collect();
-    let m = o.mame.run(g, &o.roms, &work, WARM, total, &[], &after);
+    let m = o.mame.run(g, &o.roms, &work, WARM, total, &[], &after, start_of(&zip));
     let _ = fs::remove_dir_all(&work);
     let m = m?;
     let q = cab::run(&zip, total, &[], &frames.iter().copied().collect())?;
@@ -437,7 +451,7 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
     let total = o.attract + o.play;
     let spans = schedule::build(total, o.attract);
     let cps: Vec<i64> = (EVERY - 1..total).step_by(EVERY as usize).collect();
-    let m = match o.mame.run(g, &o.roms, work, WARM, total, &spans, &cps) {
+    let m = match o.mame.run(g, &o.roms, work, WARM, total, &spans, &cps, start_of(&zip)) {
         Ok(m) => m,
         Err(e) => {
             r["sync"] = json!({"verdict": "MAME_FAILED", "error": e});

@@ -7,6 +7,10 @@ local spans = {
 }
 local record = @RECORD@
 local root = "@ROOT@"
+-- The compared run starts after the first frame whose end finds the main CPU's PC below
+-- start_pc (nil: at power on), or after start_max frames.
+local start_pc = @STARTPC@
+local start_max = @STARTMAX@
 
 local tracked = {
   "COIN1", "START1",
@@ -168,6 +172,8 @@ end
 
 local initialized = false
 local frame = 0
+local started = start_pc == nil
+local waited = 0
 emu.register_frame_done(function()
   if not initialized then
     index_inputs()
@@ -189,6 +195,17 @@ emu.register_frame_done(function()
       ports:close()
       fields:close()
     end
+  end
+  if not started then
+    waited = waited + 1
+    if main_cpu().state["PC"].value < start_pc or waited >= start_max then
+      started = true
+      local f = io.open(root .. "/start.txt", "w")
+      f:write(string.format("%.9f\n", manager.machine.time:as_double()))
+      f:close()
+      apply_inputs(0)
+    end
+    return
   end
   if record then
     if checkpoints[frame] then dump_frame(frame) end

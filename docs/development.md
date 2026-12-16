@@ -147,6 +147,11 @@ could gain (blank pictures, wrong pictures, wrong sound, games not in step).
 emulator can match because MAME's own scheduling decides them (Donkey Kong's
 random numbers). A game that MAME cannot run (a chip's ROM missing from the
 library) is listed as not compared; its pictures are looked at instead.
+`apps/cabemu-dev/src/reference/start.tsv` lists boards whose MAME run is compared
+from a later frame than power on: the first frame after the main CPU's PC is below
+an address, or after at most so many frames. The DECO Cassette's BIOS loads the tape
+for up to two and a half minutes before it starts the game, where cabemu's loader
+starts it at once; MAME's sound before that frame is left out too.
 
 **What is compared.** MAME's RAM is read through each range's memory share, so a board
 whose mapper moves RAM at run time (Sega's 315-5195) is read where the game uses it. The
