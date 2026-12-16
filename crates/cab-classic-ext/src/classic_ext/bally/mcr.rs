@@ -1994,6 +1994,8 @@ struct McrMainBus<'a> {
     ssio_rem: u64,
     last_sec_cycle: u64,
     sec_rem: u64,
+    /// The last opcode fetch read `ED`: a `4D` next is `RETI`, which the CTC watches for.
+    after_ed: bool,
 }
 
 impl McrMainBus<'_> {
@@ -2071,6 +2073,15 @@ impl McrMainBus<'_> {
 }
 
 impl Z80Bus for McrMainBus<'_> {
+    fn fetch(&mut self, address: u16, at: u64) -> u8 {
+        let v = self.read(address, at);
+        if self.after_ed && v == 0x4D {
+            self.sync_ctc(at);
+            self.drv.ctc.reti();
+        }
+        self.after_ed = v == 0xED && !self.after_ed;
+        v
+    }
     fn read(&mut self, address: u16, _at: u64) -> u8 {
         match self.drv.board {
             McrBoard::Mcr90009 => match address {
@@ -2298,7 +2309,7 @@ impl Z80Bus for McrMainBus<'_> {
             }
             0x24 | 0x28 | 0x2C if self.drv.profile == McrGameProfile::DrawPoker => 0xFF,
             0xF0..=0xF3 => {
-                self.sync_ctc(at);
+                self.sync_ctc(at.saturating_sub(2));
                 self.drv.ctc.read(p & 3)
             }
             _ => 0xFF,
@@ -2309,7 +2320,7 @@ impl Z80Bus for McrMainBus<'_> {
         let p = (port & 0xFF) as u8;
         if self.drv.board == McrBoard::McrMono {
             if p >= 0xF0 {
-                self.sync_ctc(at);
+                self.sync_ctc(at.saturating_sub(2));
                 self.drv.ctc.write(p & 3, value);
                 return 0;
             }
@@ -2421,7 +2432,7 @@ impl Z80Bus for McrMainBus<'_> {
                 _ => {}
             },
             0xF0..=0xF3 => {
-                self.sync_ctc(at);
+                self.sync_ctc(at.saturating_sub(2));
                 self.drv.ctc.write(p & 3, value);
             }
             _ => {}
@@ -2430,7 +2441,9 @@ impl Z80Bus for McrMainBus<'_> {
     }
 
     fn int(&mut self, at: u64) -> bool {
-        self.sync_ctc(at);
+        // A CTC interrupt due at T is taken by an instruction that ends at T, as MAME's timer
+        // falls just below the whole cycle (frame rule 3).
+        self.sync_ctc(at + 1);
         self.drv.ctc.irq_pending()
     }
 
@@ -2471,7 +2484,10 @@ impl ArcadeDriver for McrDriver {
         let scaled_hz = (base_hz * u64::from(self.config.cpu_speed_percent.clamp(25, 400))) / 100;
         let frame_cycles = (scaled_hz as f64 / REFRESH_HZ).round() as u64;
 
+        // Frames lie on the clock's grid and start with the beam at line 0, where VBLANK's
+        // CTC triggers fire (`mcr.cpp`: 480 lines, all shown, at 30 Hz).
         let start_cycle = self.main_cpu.cycles();
+        let (fstart, fend) = crate::frame::bounds(start_cycle, frame_cycles);
         let mut bus = McrMainBus {
             drv: self,
             ip,
@@ -2483,6 +2499,7 @@ impl ArcadeDriver for McrDriver {
             ssio_rem: 0,
             last_sec_cycle: start_cycle,
             sec_rem: 0,
+            after_ed: false,
         };
 
         // Run in 480 scanline slices, pulsing CTC TRG2 at scanline 0 & 240 and TRG3 at scanline 0.
@@ -2493,16 +2510,22 @@ impl ArcadeDriver for McrDriver {
             if scanline == 0 {
                 bus.drv.ctc.pulse_trigger(3);
             }
-            let target = start_cycle + ((scanline as u64 + 1) * frame_cycles) / (SCANLINES as u64);
+            let target = if scanline + 1 == SCANLINES {
+                fend
+            } else {
+                crate::frame::at(fstart, (scanline as u64 + 1) * frame_cycles / (SCANLINES as u64))
+            };
             // Execute main CPU up to scanline target.
             let mut cpu = core::mem::replace(&mut bus.drv.main_cpu, crate::z80::power_on());
-            cpu.run(&mut bus, target);
+            crate::trace::run_z80(&mut cpu, &mut bus, target);
             bus.drv.main_cpu = cpu;
             bus.sync_ctc(target);
             bus.sync_audio(target);
         }
 
-        let end_cycle = start_cycle + frame_cycles;
+        // The next frame counts from where the Z80 stopped, past the frame's end: the CTC and
+        // the sound boards catch up to it here, or those cycles would be lost.
+        let end_cycle = fend.max(bus.drv.main_cpu.cycles());
         bus.sync_ctc(end_cycle);
         bus.sync_audio(end_cycle);
 
@@ -2524,7 +2547,7 @@ impl ArcadeDriver for McrDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu.reset();
+        self.main_cpu = crate::z80::power_on();
         self.extra_ram.fill(0);
         self.spriteram.fill(0);
         self.videoram.fill(0);
@@ -2745,6 +2768,7 @@ mod tests {
                     ssio_rem: 0,
                     last_sec_cycle: 0,
                     sec_rem: 0,
+                    after_ed: false,
                 };
                 // Writes to 0xF000..=0xF7FF must land in spriteram (0x1600 mirror of 0xE000..=0xE1FF),
                 // never in videoram.

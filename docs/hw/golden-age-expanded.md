@@ -160,7 +160,9 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 ## Bally Midway MCR 1/2/3/68k and Astrocade (`bally/`)
 
 - **MCR 1/2/3 (`bally_mcr`)**: Zilog Z80 (`forge-z80`, 2.5-5 MHz) with Z80 CTC
-  IM2 timers, tilemap + 16x16/32x32 sprite engine, and authentic Bally Midway
+  IM2 timers on the Z80 daisy chain (a channel in service holds off lower ones until
+  `RETI`, which the CTC reads off the data bus), frames of 30 Hz on the clock's grid,
+  tilemap + 16x16/32x32 sprite engine, and authentic Bally Midway
   sound boards with **zero external `midssio.zip` dependency**: SSIO (Z80 + dual
   AY-3-8910 `forge-ym2149` + duty-cycle volume curve), Cheap Squeak Deluxe
   (`forge-m68000` + PIA + 10-bit DAC), Turbo Cheap Squeak (`forge-m6809` + PIA +
