@@ -32,6 +32,7 @@ pub const DRIVER_ID_FIRESHRK: &str = "fireshrk";
 pub const DRIVER_ID_PIPIBIBS: &str = "pipibibs";
 
 const M68K_CLOCK_HZ: u64 = 10_000_000;
+const PIXEL_CLOCK_HZ: u64 = 7_000_000;
 const Z80_CLOCK_28_HZ: u64 = 3_500_000;
 const Z80_CLOCK_27_HZ: u64 = 3_375_000;
 const HD647180_PHI_HZ: u64 = 5_000_000;
@@ -86,6 +87,14 @@ impl Toaplan1Variant {
         match self {
             Self::Rallybik | Self::Demonwld | Self::Outzone | Self::OutzoneCv => 282,
             _ => 270,
+        }
+    }
+
+    /// The lines VBLANK ends and starts at (MAME `toaplan1.cpp` `VBEND`, `VBSTART`).
+    const fn vblank_lines(self) -> (u32, u32) {
+        match self {
+            Self::Hellfire | Self::Zerowing | Self::Demonwld => (16, 256),
+            _ => (0, 240),
         }
     }
 
@@ -1182,27 +1191,29 @@ impl ArcadeDriver for Toaplan1Driver {
 
         let refresh_hz = self.desc.screen.refresh_hz.max(30.0);
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let m68k_frame_cycles = ((M68K_CLOCK_HZ as f64 / refresh_hz) as u64 * speed_pct) / 100;
         let audio_frame_cycles = (self.bus.audio_clock_hz as f64 / refresh_hz) as u64;
         let dsp_frame_cycles = (DSP_INST_HZ as f64 / refresh_hz) as u64;
 
         let total_lines = self.bus.variant.total_scanlines();
-        let vblank_slice = ((240 * SLICES_PER_FRAME as u32) / total_lines) as usize;
-        let m68k_per_slice = (m68k_frame_cycles / SLICES_PER_FRAME as u64).max(1);
+        let (vbend, vbstart) = self.bus.variant.vblank_lines();
+        // The frame starts at VBLANK, on the 68000's clock: `HTOTAL` 450 pixels at 7 MHz a line
+        // (MAME `toaplan1.cpp`).
+        let clock = M68K_CLOCK_HZ * speed_pct / 100;
+        let (start, end) = crate::frame::bounds_rate(
+            self.m68k.cycles(),
+            clock,
+            PIXEL_CLOCK_HZ,
+            450 * u64::from(total_lines),
+        );
+        let frame_len = (end as i64 - start) as u64;
+        let vblank_lines = total_lines - vbstart + vbend;
+        let vblank_end_slice = ((vblank_lines * SLICES_PER_FRAME as u32) / total_lines) as usize;
         let audio_per_slice = (audio_frame_cycles / SLICES_PER_FRAME as u64).max(1);
         let dsp_per_slice = (dsp_frame_cycles / SLICES_PER_FRAME as u64).max(1);
 
-        let mut video_drawn = false;
-        self.bus.in_vblank = false;
-
         for slice in 0..SLICES_PER_FRAME {
-            if slice == vblank_slice {
-                // VIDEO_UPDATE_BEFORE_VBLANK: render frame just before VBLANK latches sprites.
-                if render_video {
-                    self.render_video_frame();
-                    video_drawn = true;
-                }
-                self.bus.in_vblank = true;
+            self.bus.in_vblank = slice < vblank_end_slice;
+            if slice == 0 && start >= 0 {
                 if let Some(fcu) = &mut self.bus.fcu {
                     fcu.vblank_latch();
                 }
@@ -1217,8 +1228,11 @@ impl ArcadeDriver for Toaplan1Driver {
                 }
             }
 
-            if !self.bus.main_halted_by_dsp {
-                let target = self.m68k.cycles().wrapping_add(m68k_per_slice);
+            let target =
+                crate::frame::at(start, frame_len * (slice as u64 + 1) / SLICES_PER_FRAME as u64);
+            if self.bus.main_halted_by_dsp {
+                self.m68k.set_cycles(self.m68k.cycles().max(target));
+            } else {
                 self.m68k.run(&mut self.bus, target);
             }
             self.service_pending_controls();
@@ -1243,7 +1257,8 @@ impl ArcadeDriver for Toaplan1Driver {
             }
         }
 
-        if render_video && !video_drawn {
+        // VIDEO_UPDATE_BEFORE_VBLANK: drawn as the next VBLANK starts, before it latches sprites.
+        if render_video {
             self.render_video_frame();
         }
 
