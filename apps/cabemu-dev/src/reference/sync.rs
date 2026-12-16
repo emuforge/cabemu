@@ -284,6 +284,17 @@ pub fn find_sync(c: &Rows, m: &Rows, limit: usize) -> Option<(usize, usize)> {
             }
         }
     }
+    // RAM that barely changes (a quiz board waiting for a coin) never shows three different
+    // states; equal from power on in every frame of attract mode, with at least one change,
+    // it is in step.
+    let n = c.len().min(m.len()).min(limit);
+    if best.is_none()
+        && n >= HOLD
+        && (0..n).all(|k| c.row(k) == m.row(k))
+        && (1..n).any(|k| m.row(k) != m.row(0))
+    {
+        return Some((0, 0));
+    }
     best.map(|(j, i, _)| (j, i))
 }
 
