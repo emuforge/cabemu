@@ -41,6 +41,9 @@ const SCREEN_H: usize = 224;
 const TOTAL_LINES: usize = 262;
 const M68K_CLOCK_HZ: u64 = 10_000_000;
 const S16_FRAME_HZ_NUM: u64 = 60;
+/// System 16B's pixel clock (25 MHz / 4) and pixel clocks a frame (400 x 262).
+const S16B_PIXEL_HZ: u64 = 6_250_000;
+const S16B_FRAME_CLOCKS: u64 = 400 * 262;
 const AUDIO_FRAMES_PER_VIDEO: usize = (DEFAULT_SAMPLE_RATE as usize) / 60;
 
 // ---------------------------------------------------------------------------
@@ -2981,20 +2984,18 @@ impl SegaS16BDriver {
         self.board.crypto.apply_reset_vectors(&mut self.maincpu, &self.board.main_rom);
     }
 
-    fn step_m68k_cycles(&mut self, slice_cycles: u64) {
+    fn step_m68k_to(&mut self, until: u64) {
         if self.board.use_mapper && self.board.mapper.cpu_reset_held {
             return;
         }
-        let mut run_cycles = slice_cycles;
         if self.board.main_spin_cycles > 0 {
-            let consume = run_cycles.min(self.board.main_spin_cycles);
+            let consume =
+                until.saturating_sub(self.maincpu.cycles()).min(self.board.main_spin_cycles);
             self.board.main_spin_cycles -= consume;
-            run_cycles -= consume;
+            if self.board.main_spin_cycles > 0 {
+                return;
+            }
         }
-        if run_cycles == 0 {
-            return;
-        }
-        let until = self.maincpu.cycles().saturating_add(run_cycles);
         if self.board.crypto.is_fd1094() {
             while self.maincpu.cycles() < until {
                 self.board.crypto.begin_instruction(self.maincpu.pc);
@@ -3066,33 +3067,38 @@ impl ArcadeDriver for SegaS16BDriver {
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let m68k_clock =
             if self.board.romboard == S16BRomBoard::Isgsm { 16_000_000 } else { M68K_CLOCK_HZ };
-        let m68k_frame = (m68k_clock / S16_FRAME_HZ_NUM) * speed_pct / 100;
-        let z80_frame: u64 = 5_000_000 / S16_FRAME_HZ_NUM;
-        let mcu_frame: u64 = 8_000_000 / 12 / S16_FRAME_HZ_NUM;
-        let ym_total_samples: usize = if self.board.is_korean_ym2413 { 829 } else { 1042 };
+        // A frame is 400 x 262 pixel clocks at 25 MHz / 4 (59.637 Hz), as MAME's screen.
+        let m68k_frame = (m68k_clock * S16B_FRAME_CLOCKS / S16B_PIXEL_HZ) * speed_pct / 100;
+        let z80_frame: u64 = 5_000_000 * S16B_FRAME_CLOCKS / S16B_PIXEL_HZ;
+        let mcu_frame: u64 = 8_000_000 / 12 * S16B_FRAME_CLOCKS / S16B_PIXEL_HZ;
+        let ym_total_samples: usize = if self.board.is_korean_ym2413 { 829 } else { 1048 };
         let upd_total_clocks: u32 = 640_000 / 60;
         self.ym_buf.clear();
         self.upd_buf.clear();
 
         let slices: usize = if self.board.has_mcu { TOTAL_LINES } else { 128 };
-        let z80_start = self.soundcpu.cycles();
+        let (m68k_start, m68k_end) = crate::frame::bounds(self.maincpu.cycles(), m68k_frame);
+        let (z80_start, z80_end) = crate::frame::bounds(self.soundcpu.cycles(), z80_frame);
         let mcu_start = self.mcu.cycles();
-        let vblank_slice = (slices * 224) / TOTAL_LINES;
+        // The frame starts at VBLANK (line 224, `crate::frame`): IRQ 4, then the blank's lines.
+        let vblank_slices = (slices * (TOTAL_LINES - 224)) / TOTAL_LINES;
+        if m68k_start >= 0 {
+            if self.board.mcu_sim != S16BMcuSim::None {
+                self.board.run_mcu_sim_vblank();
+            } else if !self.board.has_mcu {
+                self.board.main_irq_level = 4;
+            }
+        }
 
         for s in 0..slices {
-            let m68k_prev = (m68k_frame * (s as u64)) / (slices as u64);
-            let m68k_next = (m68k_frame * (s as u64 + 1)) / (slices as u64);
-            let z80_target = z80_start + (z80_frame * (s as u64 + 1)) / (slices as u64);
-            let mcu_target = mcu_start + (mcu_frame * (s as u64 + 1)) / (slices as u64);
-            let in_vblank = s >= vblank_slice;
-
-            if s == vblank_slice {
-                if self.board.mcu_sim != S16BMcuSim::None {
-                    self.board.run_mcu_sim_vblank();
-                } else if !self.board.has_mcu {
-                    self.board.main_irq_level = 4;
-                }
-            }
+            let last = s + 1 == slices;
+            let part = |n: u64| (n * (s as u64 + 1)) / (slices as u64);
+            let m68k_target =
+                if last { m68k_end } else { crate::frame::at(m68k_start, part(m68k_frame)) };
+            let z80_target =
+                if last { z80_end } else { crate::frame::at(z80_start, part(z80_frame)) };
+            let mcu_target = mcu_start + part(mcu_frame);
+            let in_vblank = s < vblank_slices;
 
             if self.board.is_korean_ym2413 {
                 self.board.korean_irq_count = self.board.korean_irq_count.wrapping_add(1);
@@ -3113,7 +3119,7 @@ impl ArcadeDriver for SegaS16BDriver {
                 }
             }
 
-            self.step_m68k_cycles(m68k_next - m68k_prev);
+            self.step_m68k_to(m68k_target);
 
             if !self.board.is_korean_ym2413 && !self.board.sound_halted {
                 let mut zbus = S16BZ80Bus(&mut self.board);
