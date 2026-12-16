@@ -115,6 +115,8 @@ struct Sys1Profile {
     sn1_cycles_per_line: u64,
     default_sw_b: u8,
     sw_ab_swapped: bool,
+    /// MAME's SWA and SWB with nothing set (its DIP switch defaults), from `sys1_dips.tsv`.
+    mame_dips: Option<(u8, u8)>,
 }
 
 fn build_indirect_palette(color_proms: Option<&[u8]>) -> [[u8; 4]; 256] {
@@ -238,6 +240,10 @@ struct Sys1State {
     sound_nmi_pending: bool,
     sound_irq_pending: bool,
     main_irq_pending: bool,
+    /// The main Z80's clock divider phase: each M1 cycle adds 2/5 of a cycle (`refresh`).
+    m1_phase: u8,
+    /// Wait states of the video RAM access just made, for the main Z80 to take.
+    vram_waits: u32,
 
     /// PPI (8255) & PIO (Z80 PIO) register state.
     ppi_out: [u8; 3],
@@ -288,6 +294,22 @@ struct Sys1State {
 
 impl Sys1State {
     fn compute_dips(&mut self) {
+        if self.config.dip_a == 0
+            && self.config.dip_b == 0
+            && let Some((sw_a, sw_b)) = self.profile.mame_dips
+        {
+            self.sw_a = sw_a;
+            self.sw_b = sw_b;
+            if self.config.free_play {
+                // Coinage is SWA on System 1 and SWB on System 2.
+                if self.profile.sw_ab_swapped {
+                    self.sw_b = 0x00;
+                } else {
+                    self.sw_a = 0x00;
+                }
+            }
+            return;
+        }
         let mut coinage = if self.config.dip_a != 0 { !self.config.dip_a } else { 0xFF };
         if self.config.free_play {
             coinage = 0x00;
@@ -534,6 +556,17 @@ impl Sys1State {
         let bank_pairs = (self.tilemap_pages / 2).max(1);
         let bank = usize::from(self.videoram_bank >> 1) % bank_pairs;
         (bank * 0x1000) | usize::from(offset & 0x0FFF)
+    }
+
+    /// A main Z80 access to video RAM stops its clock until the next FIXST, every 3.2 CPU
+    /// cycles (four 5 MHz pixel clocks), half a period from cycle 0 (MAME system1_v.cpp, from a
+    /// dump of the 315-5137 PAL). `at` is the cycle's second T-state.
+    fn vram_wait(&mut self, addr: u16, at: u64) {
+        if (0xE000..=0xEFFF).contains(&addr) {
+            let tenths = (at - 1) * 10;
+            let until_fixst = 32 - ((tenths + 16) % 32);
+            self.vram_waits = ((until_fixst + 5) / 10) as u32;
+        }
     }
 
     fn main_read_mem(&mut self, addr: u16, is_fetch: bool) -> u8 {
@@ -946,7 +979,8 @@ impl Sys1State {
 
         for x in 0..INTERNAL_W {
             let fg_x = (x >> 1) & 0xFF;
-            let bgx = ((x as i32 - bgxscroll).div_euclid(2)) & 0x1FF;
+            // Division truncates toward zero, as MAME system1_v.cpp computes it.
+            let bgx = ((x as i32 - bgxscroll) / 2) & 0x1FF;
             let bg_page = bg_pages[bg_row_quad + ((bgx >> 8) as usize)];
             let fgpix = self.sample_tilemap_page(fg_page, fg_x, fg_py);
             let bgpix = self.sample_tilemap_page(bg_page, (bgx & 0xFF) as usize, bg_py);
@@ -985,15 +1019,32 @@ impl Sys1State {
 struct MainZ80Bus<'a>(&'a mut Sys1State);
 
 impl Z80Bus for MainZ80Bus<'_> {
+    /// The 20 MHz clock is divided by 6 instead of 5 while /M1 is low: two 20 MHz clocks more
+    /// for each M1 cycle, a whole CPU cycle on two fetches of five (MAME system1.cpp).
+    fn refresh(&mut self, _at: u64) -> u32 {
+        self.0.m1_phase = (self.0.m1_phase + 2) % 5;
+        u32::from(self.0.m1_phase <= 1)
+    }
+
+    fn memory_waits(&mut self) -> u32 {
+        std::mem::take(&mut self.0.vram_waits)
+    }
+
+    fn has_waits(&self) -> bool {
+        true
+    }
+
     fn fetch(&mut self, address: u16, _at: u64) -> u8 {
         self.0.main_read_mem(address, true)
     }
 
-    fn read(&mut self, address: u16, _at: u64) -> u8 {
+    fn read(&mut self, address: u16, at: u64) -> u8 {
+        self.0.vram_wait(address, at);
         self.0.main_read_mem(address, false)
     }
 
-    fn write(&mut self, address: u16, value: u8, _at: u64) {
+    fn write(&mut self, address: u16, value: u8, at: u64) {
+        self.0.vram_wait(address, at);
         self.0.main_write_mem(address, value);
     }
 
@@ -1245,6 +1296,7 @@ impl Sys1Driver {
         self.state.sound_nmi_pending = false;
         self.state.sound_irq_pending = false;
         self.state.main_irq_pending = false;
+        self.state.m1_phase = 0;
         self.state.ppi_out = [0x00, 0x40, 0x80];
         self.state.ppi_ctrl = 0;
         self.state.ppi_pc6_ack = true;
@@ -1302,54 +1354,73 @@ impl ArcadeDriver for Sys1Driver {
         self.state.sn1.clear();
 
         let speed_pct = u64::from(self.state.config.cpu_speed_percent.clamp(25, 400));
-        let main_cycles_line = (MAIN_Z80_CYCLES_PER_LINE * speed_pct / 100).max(64);
-        let sound_cycles_line = self.state.profile.sound_cpu_cycles_per_line;
+        let lines = u64::from(SCANLINES_PER_FRAME);
+        let main_frame = MAIN_Z80_CYCLES_PER_LINE * lines * speed_pct / 100;
+        let sound_frame = self.state.profile.sound_cpu_cycles_per_line * lines;
         let sn0_line = self.state.profile.sn0_cycles_per_line;
         let sn1_line = self.state.profile.sn1_cycles_per_line;
+        let (main_start, main_end) = crate::frame::bounds(self.main_cpu.cycles(), main_frame);
+        let (snd_start, snd_end) = crate::frame::bounds(self.sound_cpu.cycles(), sound_frame);
+        // The i8751 runs at 8 MHz / 12; a frame is 640 x 260 pixels at 10 MHz (MAME system1.cpp).
+        let (mcu_start, mcu_end) = match &self.mcu_cpu {
+            Some(mcu) => crate::frame::bounds_rate(mcu.cycles(), 8_000_000, 120_000_000, 166_400),
+            None => (0, 0),
+        };
+        let mcu_frame = mcu_end as i64 - mcu_start;
 
-        for line in 0..SCANLINES_PER_FRAME {
-            // VBlank starts at line 224.
+        // A frame starts at VBLANK, line 224 (`crate::frame`).
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (224 + i) % SCANLINES_PER_FRAME;
+            let last = i + 1 == SCANLINES_PER_FRAME;
+            let part = |n: u64| n * u64::from(i + 1) / lines;
             if line == 224 {
                 if self.state.profile.mcu_kind == McuKind::Sys2BusMaster {
                     self.state.mcu_vblank_int0 = true;
-                } else {
+                } else if main_start >= 0 {
                     self.state.main_irq_pending = true;
                 }
             } else if line == 0 {
                 self.state.mcu_vblank_int0 = false;
             }
 
-            // Periodic Sound Z80 IRQ at scanlines 32, 96, 160, 224.
-            if line >= 32 && ((line - 32) % 64) == 0 {
+            // Sound IRQ at 32V, 96V, 160V and 224V, held until taken (MAME system1.cpp).
+            if line >= 32 && ((line - 32) % 64) == 0 && (line != 224 || snd_start >= 0) {
                 self.state.sound_irq_pending = true;
             }
 
-            // Run Main Z80 (interleaved with i8751 MCU when present).
+            let main_target =
+                if last { main_end } else { crate::frame::at(main_start, part(main_frame)) };
             if let Some(mcu) = &mut self.mcu_cpu {
                 const SLICES: u64 = 8;
-                let main_slice = (main_cycles_line / SLICES).max(16);
-                let mcu_slice: u64 = 6; // ~43 machine cycles/line (8 MHz / 12)
-                for _ in 0..SLICES {
+                let line_from = if i == 0 { main_start.max(0) as u64 } else { self.main_cpu.cycles() };
+                let mcu_line_end = if last {
+                    mcu_end
+                } else {
+                    crate::frame::at(mcu_start, mcu_frame as u64 * u64::from(i + 1) / lines)
+                };
+                let mcu_from = mcu.cycles();
+                for k in 1..=SLICES {
+                    let main_slice =
+                        line_from + main_target.saturating_sub(line_from) * k / SLICES;
                     if !self.state.z80_busreq {
-                        let target = self.main_cpu.cycles() + main_slice;
                         let mut bus = MainZ80Bus(&mut self.state);
-                        self.main_cpu.run(&mut bus, target);
+                        self.main_cpu.run(&mut bus, main_slice);
                     }
-                    let mcu_target = mcu.cycles() + mcu_slice;
+                    let mcu_target = mcu_from + mcu_line_end.saturating_sub(mcu_from) * k / SLICES;
                     let mut mbus = McuBus(&mut self.state);
                     mcu.run(&mut mbus, mcu_target);
                 }
             } else {
-                let target = self.main_cpu.cycles() + main_cycles_line;
                 let mut bus = MainZ80Bus(&mut self.state);
-                self.main_cpu.run(&mut bus, target);
+                self.main_cpu.run(&mut bus, main_target);
             }
 
-            // Run Sound Z80 for this scanline.
+            // Sound Z80 for this line; the SN76489s follow its clock.
             self.state.sound_line_z80_start = self.sound_cpu.cycles();
             self.state.sound_line_sn0_start = self.sn0_total_cycles;
             self.state.sound_line_sn1_start = self.sn1_total_cycles;
-            let snd_target = self.state.sound_line_z80_start + sound_cycles_line;
+            let snd_target =
+                if last { snd_end } else { crate::frame::at(snd_start, part(sound_frame)) };
             {
                 let mut sbus = SoundZ80Bus(&mut self.state);
                 self.sound_cpu.run(&mut sbus, snd_target);
@@ -1357,9 +1428,9 @@ impl ArcadeDriver for Sys1Driver {
             self.sn0_total_cycles += sn0_line;
             self.sn1_total_cycles += sn1_line;
 
-            // Always render active scanlines for accurate hardware collision latches!
-            if (line as usize) < SCREEN_H {
-                let y = line as usize;
+            // Visible lines are drawn as they pass: the collision latches depend on it.
+            if usize::from(line) < SCREEN_H {
+                let y = usize::from(line);
                 if render_video {
                     let row_off = y * SCREEN_W * 4;
                     self.state.render_scanline(
@@ -1403,7 +1474,7 @@ impl ArcadeDriver for Sys1Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SYS1", 1, |io, _| {
+        io.section(*b"SYS1", 2, |io, version| {
             self.main_cpu.state(io);
             self.sound_cpu.state(io);
             if let Some(mcu) = &mut self.mcu_cpu {
@@ -1456,12 +1527,28 @@ impl ArcadeDriver for Sys1Driver {
             self.sn0_total_cycles.state(io);
             self.sn1_total_cycles.state(io);
             self.mixer.state(io);
+            if version >= 2 {
+                self.state.m1_phase.state(io);
+            }
         });
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
         Some(&mut self.state.ram)
     }
+}
+
+/// `game`'s SWA and SWB as MAME 0.289 reads them with nothing set, from `sys1_dips.tsv`.
+fn mame_dips(game: &str) -> Option<(u8, u8)> {
+    include_str!("sys1_dips.tsv").lines().filter(|l| !l.starts_with('#')).find_map(|l| {
+        let mut f = l.split('\t');
+        if f.next()? != game {
+            return None;
+        }
+        let sw_a = u8::from_str_radix(f.next()?, 16).ok()?;
+        let sw_b = u8::from_str_radix(f.next()?, 16).ok()?;
+        Some((sw_a, sw_b))
+    })
 }
 
 /// Resolves encryption chip name for `machine`, if Sega 315/317 Z80 encryption is used.
@@ -1567,6 +1654,7 @@ fn build_profile(machine: &str, input_tag: &str, init: &str, has_mcu_region: boo
         sn1_cycles_per_line,
         default_sw_b,
         sw_ab_swapped,
+        mame_dips: None,
     }
 }
 
@@ -1629,7 +1717,8 @@ fn create_sys1_from_regions(
         apply_myherok_pre_descramble(&mut raw_main, &mut tiles_rom);
     }
 
-    let profile = build_profile(machine, input_tag, init, !mcu_rom.is_empty());
+    let mut profile = build_profile(machine, input_tag, init, !mcu_rom.is_empty());
+    profile.mame_dips = mame_dips(shortname);
 
     let (main_opcodes, main_data, banked_opcodes, fixed_op_base, bank_op_base) =
         if let Some(chip) = sega_crypt_chip(machine) {
@@ -1712,6 +1801,8 @@ fn create_sys1_from_regions(
         sound_nmi_pending: false,
         sound_irq_pending: false,
         main_irq_pending: false,
+        m1_phase: 0,
+        vram_waits: 0,
         ppi_out: [0x00, 0x40, 0x80],
         ppi_ctrl: 0,
         ppi_pc6_ack: true,

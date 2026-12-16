@@ -49,6 +49,13 @@ This document describes three Sega 2D arcade hardware families emulated in
 | `$F800-$FBFF` | 1 KiB | R/W | Sprite-sprite collision RAM (`32x32` matrix; bit 0 = pair, bit 7 = summary; write clears entry) |
 | `$FC00-$FFFF` | 1 KiB | W | Clears sprite-sprite collision summary latch |
 
+The main Z80's clock is the 20 MHz crystal divided by 5, or by 6 while /M1 is low: each M1
+cycle (opcode, prefix or halted NOP fetch) adds 2/5 of a cycle, a whole cycle on two fetches
+of five. An access to `$E000-$EFFF` holds the CPU until the next FIXST, every 3.2 CPU cycles
+(four 5 MHz pixel clocks). Both come from MAME `system1.cpp` and `system1_v.cpp`. A frame starts
+at VBLANK (line 224), with the main Z80's IRQ (held until taken) and the sound Z80's 224V IRQ.
+DIP switches default to MAME's settings for each set (`sys1_dips.tsv`).
+
 Main Z80 I/O ports decode the low 5 bits (`$00-$1F`): `$00-$03` P1 inputs,
 `$04-$07` P2 inputs, `$08-$0B` coin/start/service, `$0C/$0E` DIP bank A,
 `$0D/$0F/$10-$13` DIP bank B, `$14-$17` Intel 8255 PPI (PPI System 1 and all
@@ -136,6 +143,9 @@ Interrupt wiring differs from the Mega Drive:
   315-5313's Z80 V-Int output, so it asserts unconditionally at line 224 and
   clears on IPL 6 acknowledge).
 
+The VDP raises IPL 4 and IPL 6 32 ticks of its clock / 4 (128 XL2 clocks, about 21 68000 cycles)
+after the line starts (MAME `315_5313.cpp`). A frame starts at VBLANK, line 224.
+
 ### External palette RAM and protection
 
 System C/C2 bypasses the 315-5313's internal 64-entry CRAM and feeds the VDP's
@@ -184,7 +194,12 @@ Every protected System C/C2 title implements its exact EPM5032 boolean equation
 I/O ports map `$7B` VDP1 PSG write, `$7E/$7F` VDP2 PSG write and VDP1 V/H
 counter read, `$BA/$BB` VDP1 data/control, `$BE/$BF` VDP2 data/control (only
 VDP2 `/INT` connects to Z80 `/INT`), `$E0-$E2` cabinet and P1/P2 inputs,
-`$F2-$F3` DIP switches, `$F7` banking register, and `$F8-$FB` 8255 PPI.
+`$F2-$F3` DIP switches, `$F7` banking register, and `$F8-$FB` 8255 PPI. `$E1`/`$E2` read 0 on
+boards without those joysticks (*Hang-On Jr.*, the dial boards, P2 on single-player sets).
+
+The 315-5124 acts at fixed pixels of each 342-pixel line (pixel clock = CPU clock): its line
+timer at 2, the V counter changes at 23, VINT (line 193 of the active-display count) at 24 and
+the line interrupt at 26 (MAME `315_5124.cpp`). A frame starts at VBLANK, line 192.
 
 ### Dual-VDP compositing
 

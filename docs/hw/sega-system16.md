@@ -139,6 +139,8 @@ an external 3.5-inch floppy controller (`floppy` region) or ROM-board mapper, an
 `segaic24` 496x384 video chipset (`315-5292` tile generator with 128 KiB 4bpp char RAM
 and 4 tile layers with window/linescroll, `315-5293` linked-list tile-based sprites,
 `315-5294` priority mixer, and `315-5242` 4096-entry 15-bit palette).
+A frame is 424 lines of 656 pixels and starts at VBLANK, line 384, with the VBLANK interrupt;
+the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
 
 ## Controls, DIP switches, and savestates
 
@@ -148,6 +150,8 @@ and 4 tile layers with window/linescroll, `315-5293` linked-list tile-based spri
 - Analog steering, throttle/brake, flight yokes, light guns, and trackballs on Super
   Scalers, System 16/18 special cabinets (`sdi`, `dunkshot`, `lghost`, `wwally`), and
   System 24 (`hotrod`, `roughrac`) read from `FrameInput::axes` and `FrameInput::pointer`.
+- The two DIP switch banks of System 16A, 16B and 18 default to MAME's settings for each set
+  (`dips.tsv`: `DSW1`/`DSW2`, on System 18 `COINAGE`/`DSW`).
 - Complete board state (all CPUs, FD1094 state, mappers, I/O chips, math ASICs,
   tilemaps, road/rotate RAM, VDP VRAM/CRAM/VSRAM, FM/PCM/ADPCM audio chips, and audio
   mixers) serializes deterministically through `forge-state`.

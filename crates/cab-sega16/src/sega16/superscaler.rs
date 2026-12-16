@@ -1046,14 +1046,22 @@ impl HangOnState {
                     0x00,
                     0xFF,
                 ),
-                2 => analog_centered(
-                    ax[1],
-                    p.has(ArcadePad::DOWN),
-                    p.has(ArcadePad::UP),
-                    0x20,
-                    0xE0,
-                    true,
-                ),
+                // Bank up/down rests at 0x20 over the full 0x00-0xFF range (MAME segahang.cpp).
+                2 => {
+                    let v = analog_centered(
+                        ax[1],
+                        p.has(ArcadePad::DOWN),
+                        p.has(ArcadePad::UP),
+                        0x20,
+                        0xE0,
+                        true,
+                    );
+                    if v < 0x80 {
+                        (u16::from(v - 0x20) * 0x20 / 0x60) as u8
+                    } else {
+                        (0x20 + u16::from(v - 0x80) * 0xDF / 0x60) as u8
+                    }
+                }
                 _ => analog_centered(
                     ax[0],
                     p.has(ArcadePad::LEFT),
@@ -2160,27 +2168,33 @@ impl ArcadeDriver for SegaHangOnBoard {
         self.state.fm_stereo_buf.clear();
         self.state.pcm_buf.clear();
 
-        // Pixel clock = 25.1748 MHz / 4 = 6.2937 MHz, 400 * 262 = 104,800 pixels/frame (~60.054 Hz)
-        let main_frame_cyc = scaled_cycles(
-            self.state.cpu_clock_hz * 104_800 / 6_293_700,
-            self.state.driver_cfg.cpu_speed_percent,
-        );
-        let sub_frame_cyc = self.state.cpu_clock_hz * 104_800 / 6_293_700;
-        let z80_frame_cyc: u64 = 4_000_000 * 104_800 / 6_293_700;
-        let mcu_frame_cyc: u64 = (8_000_000 / 12) * 104_800 / 6_293_700;
-
-        let main_start = self.maincpu.cycles();
-        let sub_start = self.subcpu.cycles();
-        let z80_start = self.soundcpu.cycles();
-        let mcu_start = self.mcu.cycles();
+        // Pixel clock = 25.1748 MHz / 4 = 6.2937 MHz, 400 * 262 = 104,800 pixels a frame
+        // (~60.054 Hz, MAME segahang.cpp); frames are counted on each CPU's clock.
+        let rate = |cycles: u64, clock: u64| {
+            let (s, e) = crate::frame::bounds_rate(cycles, clock, 6_293_700, 104_800);
+            (s, e, e - (s + 1) as u64)
+        };
+        let main_clock = self.state.cpu_clock_hz
+            * u64::from(self.state.driver_cfg.cpu_speed_percent.clamp(25, 400))
+            / 100;
+        let (main_start, main_end, main_frame_cyc) = rate(self.maincpu.cycles(), main_clock);
+        let (sub_start, sub_end, sub_frame_cyc) =
+            rate(self.subcpu.cycles(), self.state.cpu_clock_hz);
+        let (z80_start, z80_end, z80_frame_cyc) = rate(self.soundcpu.cycles(), 4_000_000);
+        // The i8751 runs at 8 MHz, a machine cycle every 12 clocks.
+        let (mcu_start, mcu_end) =
+            crate::frame::bounds_rate(self.mcu.cycles(), 8_000_000, 6_293_700 * 12, 104_800);
+        let mcu_frame_cyc = mcu_end - (mcu_start + 1) as u64;
         let has_sub_fd = self.state.sub_fd1094.is_some();
         let sub_slices = if self.state.has_mcu { 4u32 } else { 1u32 };
         let total_slices = SCANLINES_PER_FRAME * sub_slices;
 
-        for line in 0..SCANLINES_PER_FRAME {
+        // A frame starts at VBLANK, line 224 (`crate::frame`).
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (224 + i) % SCANLINES_PER_FRAME;
             if line == 224 {
                 self.state.in_vblank = true;
-                if !self.state.has_mcu {
+                if !self.state.has_mcu && main_start >= 0 {
                     self.state.main_irq_hold = 4;
                     self.maincpu.invalidate_irq_cache();
                 }
@@ -2189,10 +2203,19 @@ impl ArcadeDriver for SegaHangOnBoard {
             }
 
             for sub in 0..sub_slices {
-                let slice_idx = u64::from(line * sub_slices + sub + 1);
-                let main_tgt = main_start + (main_frame_cyc * slice_idx) / u64::from(total_slices);
-                let sub_tgt = sub_start + (sub_frame_cyc * slice_idx) / u64::from(total_slices);
-                let z80_tgt = z80_start + (z80_frame_cyc * slice_idx) / u64::from(total_slices);
+                let slice_idx = u64::from(i * sub_slices + sub + 1);
+                let last = slice_idx == u64::from(total_slices);
+                let tgt = |start: i64, end: u64, frame: u64| {
+                    if last {
+                        end
+                    } else {
+                        crate::frame::at(start, frame * slice_idx / u64::from(total_slices))
+                    }
+                };
+                let main_tgt = tgt(main_start, main_end, main_frame_cyc);
+                let sub_tgt = tgt(sub_start, sub_end, sub_frame_cyc);
+                let z80_tgt = tgt(z80_start, z80_end, z80_frame_cyc);
+                let mcu_tgt = tgt(mcu_start, mcu_end, mcu_frame_cyc);
 
                 {
                     let mut mbus = HangOnMainBus(&mut self.state);
@@ -2229,7 +2252,6 @@ impl ArcadeDriver for SegaHangOnBoard {
                 }
 
                 if self.state.has_mcu {
-                    let mcu_tgt = mcu_start + (mcu_frame_cyc * slice_idx) / u64::from(total_slices);
                     let mut mcu_bus =
                         HangOnMcuBus { st: &mut self.state, main_cycle: self.maincpu.cycles() };
                     self.mcu.run(&mut mcu_bus, mcu_tgt);

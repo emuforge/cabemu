@@ -1245,18 +1245,39 @@ impl ArcadeDriver for SysC2Driver {
             self.framebuffer.resize(expected_fb_len, 0);
         }
 
-        for line in 0..SCANLINES_PER_FRAME {
+        let lines = u64::from(SCANLINES_PER_FRAME);
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), cycles_per_line * lines);
+        // The VDP raises its interrupts 32 of its clock / 4 ticks (128 XL2 clocks, 21.3 68000
+        // cycles) after the line starts (MAME 315_5313.cpp, `m_irq6_on_timer`, `m_irq4_on_timer`).
+        const IRQ_DELAY: u64 = 22;
+
+        // A frame starts at VBLANK, line 224 (`crate::frame`).
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (224 + i) % SCANLINES_PER_FRAME;
+            let base = u64::from(i) * cycles_per_line;
+            let hint_before = self.board.vdp.hint_pending;
             self.board.vdp.begin_scanline(line);
-            if line == 224 {
+            let hint_now = self.board.vdp.hint_pending && !hint_before;
+            if hint_now {
+                self.board.vdp.hint_pending = false;
+            }
+
+            self.board.line_m68k_start = crate::frame::at(start, base);
+            self.board.line_psg_start = self.psg_total_cycles;
+            self.cpu.run(&mut self.board, crate::frame::at(start, base + IRQ_DELAY));
+            if hint_now {
+                self.board.vdp.hint_pending = true;
+            }
+            if line == 224 && start >= 0 {
                 // On System C/C2, the 315-5313 Z80 V-Int pin drives 68k IPL 6 unconditionally.
                 self.board.vint_irq_latch = true;
             }
-
-            self.board.line_m68k_start = self.cpu.cycles();
-            self.board.line_psg_start = self.psg_total_cycles;
-            // Re-evaluate external IPL (VBlank, HBlank, YM3438 timer) on each scanline.
             self.cpu.invalidate_irq_cache();
-            let target = self.board.line_m68k_start + cycles_per_line;
+            let target = if i + 1 == SCANLINES_PER_FRAME {
+                end
+            } else {
+                crate::frame::at(start, base + cycles_per_line)
+            };
             self.cpu.run(&mut self.board, target);
 
             // Step YM3438 FM synth + timers (exact rational XL2 clock ratio).

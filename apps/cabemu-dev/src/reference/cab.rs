@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Mutex;
 
 use cabemu_core::{Console, CoreSettings, RawInput, RotationMode};
 
@@ -32,9 +33,16 @@ pub fn run(
     spans: &[Span],
     pictures: &BTreeSet<i64>,
 ) -> Result<Run, String> {
-    let settings =
-        CoreSettings { save_nvram: false, rotation: RotationMode::Rot0, ..CoreSettings::default() };
+    let nvram = warm_nvram(zip);
+    let settings = CoreSettings {
+        save_nvram: nvram.is_some(),
+        rotation: RotationMode::Rot0,
+        ..CoreSettings::default()
+    };
     let mut console = Console::load_file(zip, settings)?;
+    if let Some(bytes) = &nvram {
+        console.load_battery(bytes);
+    }
     let driver = console.rom_set().driver_id;
     let size = console.work_ram().map_or(0, |r| r.len());
     let mut ram = Vec::with_capacity(size * total as usize);
@@ -76,4 +84,25 @@ pub fn trace(zip: &Path, path: &Path, from: i64, to: i64) -> Result<(), String> 
     }
     cab_drivers::trace::finish();
     Ok(())
+}
+
+/// The NVRAM that `super::WARM` frames untouched from power on leave, as MAME's runs start with
+/// the NVRAM its first boot wrote; `None` for a board without any. Kept for the process's game.
+fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
+    static WARMED: Mutex<Option<(std::path::PathBuf, Option<Vec<u8>>)>> = Mutex::new(None);
+    let mut warmed = WARMED.lock().ok()?;
+    if let Some((path, nvram)) = warmed.as_ref()
+        && path == zip
+    {
+        return nvram.clone();
+    }
+    let settings = CoreSettings { save_nvram: true, ..CoreSettings::default() };
+    let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
+        for _ in 0..super::WARM {
+            console.step_frame_opts(&RawInput::default(), false, false);
+        }
+        console.battery().map(<[u8]>::to_vec)
+    });
+    *warmed = Some((zip.to_path_buf(), nvram.clone()));
+    nvram
 }
