@@ -68,7 +68,7 @@ single run.
 
 ## Two-tier audio/video QA (`tools/mame_audit.py`)
 
-`tools/mame_audit.py` is a stdlib-only Python 3 tool for automated audio and
+`tools/mame_audit.py` is a Python 3 tool (stdlib only, except `parity`, which needs numpy and Pillow) for automated audio and
 video regression hunting against closed-box `/usr/games/mame` reference runs:
 
 ```text
@@ -86,12 +86,36 @@ docker build -f tools/mame-ref.Dockerfile -t cabemu-mame-ref:0.289 tools/
 python3 tools/mame_audit.py deep --mame-docker cabemu-mame-ref:0.289 --strict-mame-version \
   --rom-dir /path/to/roms --out /tmp/deep tmnt2
 
+# Parity: frame-by-frame comparison with MAME 0.289 from power on (needs numpy and Pillow)
+python3 tools/mame_audit.py parity --mame-docker cabemu-mame-ref:0.289 \
+  --rom-dir /path/to/roms --out /path/to/parity --jobs 16 --games-file games.txt
+
 # Pure-Python DSP and image codec unit tests (no ROMs required)
 python3 tools/mame_audit.py self-test
 ```
 
 - **Tier 1 (`smoke`)** queries `cabemu-dev catalog --json`, runs `cabemu-dev probe --frames 900 --fast-boot` in parallel across board families, and writes ranked `smoke_report.json` and `smoke_report.tsv` tables listing every flagged title (`silent`, `high_dc`, `clipping`, `stuck_idle_noise`, `dead_channel`, `delayed_audio`, `no_input_delta`, `low_video`).
 - **Tier 2 (`deep`)** drives both `cabemu-dev` and closed-box MAME (via a generated `-autoboot_script` Lua driver with `-video none -sound none -wavwrite`) through the same `COIN`, `START`, and active gameplay movement/action schedule. It checks `<mame> -version` against `EXPECTED_MAME_VERSION` (`0.289`, matching `cabemu`'s audited ROM baseline, overridable via `--expected-mame-version`) and records `mame_version`, `expected_mame_version`, `mame_version_match`, `mame_runner` (`local` or `docker`), and `cabemu_commit` in every `report.json` and `report.md`. Local dev runs default to `$CABEMU_MAME_BIN` or `/usr/games/mame` and emit a `mame_version_mismatch` notice if the host MAME version differs; pass `--mame-docker IMAGE` (or `$CABEMU_MAME_DOCKER`, built from `tools/mame-ref.Dockerfile`, running with `--network=none`, `:ro` ROM mount, and `:rw` temporary workdir) and `--strict-mame-version` for reproducible `0.289` runs. It saves `cabemu.wav`, `mame.wav`, matched checkpoint PNGs, 3-panel side-by-side + diff-heatmap PNGs (`compare_*.png`), and structured `report.json` / `report.md` diagnostics comparing idle/in-game RMS, DC offset, clipping, L/R balance, post-coin onset latency delta, octave-band spectrum, spectral centroid, ZCR, envelope modulation tempo, and aligned video MAE/histogram/orientation/color-swap checks.
+
+- **Parity (`parity`)** is how cabemu is measured against MAME. Both start from
+  power on with the normal boot (no `--fast-boot`); MAME first boots once,
+  untouched, so that it starts with the NVRAM that a first boot writes (a
+  Williams board's factory settings, a Neo Geo's backup RAM), as cabemu does.
+  Both run 1,800 frames untouched
+  (attract mode), then 1,800 frames of coin, start and play. MAME's picture is
+  taken every 30 frames and cabemu's every 5. The pictures are lined up by
+  scaling a dimension that is a whole multiple of the other (Galaxian's
+  3x-wide screen) and by cropping a small difference (Space Invaders' 260 lines
+  against 256); then each pair is compared for shape (pixels lit in one picture
+  only) and colour (lit pixels whose colour differs). When cabemu's attract mode
+  runs ahead of MAME's, as on boards where our own BIOS skips the RAM check,
+  the offset is found to the frame and cabemu runs again with its inputs moved
+  by it; MAME's frames from before cabemu's start are not counted. Each game
+  gets a verdict (`EXACT`, `SAME`, `PLAY_DIFFERS`, `PARTLY`, `DIFFERENT`,
+  `BLANK`, with `+COLOUR` and `+AUDIO` when those differ), shares of matching
+  frames, the first frame that differs and one picture pair of it, in
+  `parity.tsv`, `parity.json` and a folder for each game. MAME's version must be
+  0.289.
 
 For boundary-only BIOS/MCU watching on a developer's own hardware dump (per
 [the harness's firmware rules](https://github.com/emuforge/harness/blob/main/guides/firmware.md)),

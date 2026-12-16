@@ -31,7 +31,6 @@ RUN git init mame \
 
 WORKDIR /src/mame
 RUN make -j"${BUILD_JOBS}" \
-    SUBTARGET=arcade \
     NOWERROR=1 \
     NO_OPENGL=1 \
     NO_BGFX=1 \
@@ -41,7 +40,7 @@ RUN make -j"${BUILD_JOBS}" \
     NO_USE_PIPEWIRE=1 \
     USE_QTDEBUG=0 \
     REGENIE=1 \
-    && strip mamearcade
+    && strip mame
 
 FROM debian:bookworm-slim AS runtime
 
@@ -51,7 +50,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsdl2-ttf-2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /src/mame/mamearcade /usr/local/bin/mame
+COPY --from=builder /src/mame/mame /usr/local/bin/mame
 RUN chmod 0755 /usr/local/bin/mame && /usr/local/bin/mame -version
 
 WORKDIR /work

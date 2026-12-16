@@ -998,9 +998,14 @@ def diagnose_symptoms(audio_cmp: dict, video_cmps: dict[str, dict]) -> list[str]
 # ---------------------------------------------------------------------------
 
 
-def build_deep_schedule(total_frames: int, fast_boot: bool) -> tuple[int, list[dict], list[tuple[str, int]]]:
-    """Return (attract_frames, input_spans, labeled_checkpoints) shared by cabemu and MAME."""
-    attract = 240 if fast_boot else min(420, max(120, int(total_frames * 0.35)))
+def build_deep_schedule(
+    total_frames: int, fast_boot: bool, attract: int | None = None
+) -> tuple[int, list[dict], list[tuple[str, int]]]:
+    """Return (attract_frames, input_spans, labeled_checkpoints) shared by cabemu and MAME.
+
+    `attract` overrides how many frames run untouched before the first coin."""
+    if attract is None:
+        attract = 240 if fast_boot else min(420, max(120, int(total_frames * 0.35)))
     spans: list[dict] = [
         # Wave 1: coin-up and initial start/confirm
         {"start": attract, "end": attract + 8, "buttons": ["coin"]},
@@ -1477,6 +1482,8 @@ def run_deep_game(
                 "run",
                 "--rm",
                 "--network=none",
+                "--user",
+                f"{os.getuid()}:{os.getgid()}",
                 "-v",
                 f"{rom_dir.resolve()}:/roms:ro",
                 "-v",
@@ -1734,6 +1741,479 @@ def cmd_deep(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Parity: frame-by-frame comparison with MAME from power on
+# ---------------------------------------------------------------------------
+
+PARITY_EVERY = 30
+# cabemu's pictures are taken this often, to find a shift in time.
+PARITY_STEP = 5
+# MAME boots this long first, to write the NVRAM that a first boot sets up.
+PARITY_WARM = 1200
+# A pixel differs when one channel is off by more than this (palette rounding).
+PARITY_PIXEL_TOLERANCE = 24
+# Share of differing pixels below which two frames count as the same picture.
+PARITY_SAME = 0.002
+PARITY_NEAR = 0.02
+
+
+def run_mame_reference(
+    game: str,
+    rom_dir: Path,
+    work: Path,
+    total_frames: int,
+    spans: list[dict],
+    cp_frames: list[int],
+    mame_bin: Path,
+    mame_docker: str | None,
+    warm_frames: int = 0,
+) -> tuple[list[Path], Path, list[str], str]:
+    """Run MAME with the input schedule and save a snapshot at each checkpoint.
+
+    With `warm_frames`, MAME first runs that long untouched and exits, so that
+    the run compared starts with the NVRAM a first boot writes (a Williams
+    board's factory settings, a Neo Geo's backup RAM), as cabemu does.
+
+    Returns (snapshots in checkpoint order, WAV path, matched inputs, stderr)."""
+    work.mkdir(parents=True, exist_ok=True)
+    if warm_frames > 0:
+        warm = work / "warm"
+        run_mame_reference(game, rom_dir, warm, warm_frames, [], [], mame_bin, mame_docker)
+        if (warm / "nvram").exists():
+            shutil.copytree(warm / "nvram", work / "nvram", dirs_exist_ok=True)
+        shutil.rmtree(warm, ignore_errors=True)
+    for sub in ("nvram", "cfg", "snap"):
+        (work / sub).mkdir(exist_ok=True)
+    lua = work / "mame_driver.lua"
+    lua.write_text(generate_mame_lua(total_frames, spans, cp_frames), encoding="utf-8")
+    watchdog = max(30, int(math.ceil(total_frames / 50.0)) + 15)
+    if mame_docker:
+        prefix = [
+            "docker", "run", "--rm", "--network=none",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "-v", f"{rom_dir.resolve()}:/roms:ro",
+            "-v", f"{work.resolve()}:/work:rw",
+            mame_docker, "mame",
+        ]
+        root, roms = "/work", "/roms"
+    else:
+        prefix = [str(mame_bin)]
+        root, roms = str(work), str(rom_dir)
+    cmd = prefix + [
+        game, "-rompath", roms, "-homepath", root, "-noreadconfig",
+        "-video", "none", "-sound", "none", "-nothrottle", "-skip_gameinfo",
+        "-nvram_directory", f"{root}/nvram", "-cfg_directory", f"{root}/cfg",
+        "-snapshot_directory", f"{root}/snap", "-snapname", "%i",
+        "-wavwrite", f"{root}/mame.wav",
+        "-autoboot_delay", "0", "-autoboot_script", f"{root}/mame_driver.lua",
+        "-seconds_to_run", str(watchdog),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    matched: list[str] = []
+    for line in proc.stdout.splitlines():
+        if line.startswith("MAME_AUDIT_MATCHED="):
+            matched = [x for x in line.split("=", 1)[1].strip().split(",") if x]
+    snaps = sorted((work / "snap").rglob("*.png"))
+    return snaps, work / "mame.wav", matched, proc.stderr.strip()
+
+
+def _load_rgb(path: Path):
+    """Load a PPM or PNG as a numpy uint8 array (h, w, 3)."""
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(path) as im:
+        return np.asarray(im.convert("RGB"), dtype=np.uint8)
+
+
+def _geometries(cab_shape, mame_shape) -> list[tuple]:
+    """Ways to line cabemu's picture up with MAME's: (scale_y, scale_x, dy, dx).
+
+    A dimension that is a whole multiple of the other is scaled; a small
+    difference is a crop, tried at every offset."""
+    ch, cw = cab_shape[:2]
+    mh, mw = mame_shape[:2]
+    if (cw > ch) != (mw > mh) and cw != ch and mw != mh:
+        return []
+
+    def axis(c: int, m: int) -> list[tuple[int, int]]:
+        if c == m:
+            return [(1, 0)]
+        if m % c == 0:
+            return [(m // c, 0)]
+        if c % m == 0:
+            return [(-(c // m), 0)]
+        if abs(c - m) <= 24:
+            return [(1, d) for d in range(-abs(c - m), abs(c - m) + 1)]
+        return [(0, 0)]
+
+    return [(sy, sx, dy, dx) for sy, dy in axis(ch, mh) for sx, dx in axis(cw, mw)]
+
+
+def _apply_geometry(cab, mame, geo):
+    """Return (cabemu view, MAME view) of the same shape for one geometry."""
+    import numpy as np
+
+    sy, sx, dy, dx = geo
+    c = cab
+    mh, mw = mame.shape[:2]
+
+    def scale(img, axis_n: int, factor: int, target: int):
+        n = img.shape[axis_n]
+        if factor == 0:
+            idx = np.minimum(n - 1, (np.arange(target) * n) // target)
+        elif factor > 0:
+            idx = np.arange(n * factor) // factor
+        else:
+            idx = np.arange(0, n, -factor)
+        return np.take(img, idx, axis=axis_n)
+
+    if sy != 1:
+        c = scale(c, 0, sy, mh)
+    if sx != 1:
+        c = scale(c, 1, sx, mw)
+    m = mame
+    # Crop both to their overlap, with cabemu moved by (dy, dx).
+    def overlap(a_len: int, b_len: int, d: int) -> tuple[slice, slice]:
+        a0 = max(0, -d)
+        b0 = max(0, d)
+        n = min(a_len - a0, b_len - b0)
+        return slice(a0, a0 + n), slice(b0, b0 + n)
+
+    cy, my = overlap(c.shape[0], m.shape[0], dy)
+    cx, mx = overlap(c.shape[1], m.shape[1], dx)
+    return c[cy, cx], m[my, mx]
+
+
+def _distances(cab, mame, geo) -> tuple[float, float]:
+    """(shape, colour): shares of pixels lit in one picture only, and of pixels
+    lit in both whose colour differs by more than the tolerance."""
+    import numpy as np
+
+    c, m = _apply_geometry(cab, mame, geo)
+    if c.size == 0:
+        return 1.0, 1.0
+    c16 = c.astype(np.int16)
+    m16 = m.astype(np.int16)
+    c_lit = c16.max(axis=2) > 32
+    m_lit = m16.max(axis=2) > 32
+    shape = float((c_lit != m_lit).mean())
+    both = c_lit & m_lit
+    if not both.any():
+        return shape, 0.0
+    diff = np.abs(c16 - m16).max(axis=2) > PARITY_PIXEL_TOLERANCE
+    colour = float((diff & both).sum() / both.sum())
+    return shape, colour
+
+
+def _choose_geometry(cab_frames: dict, mame_frames: dict):
+    """The geometry under which lit frame pairs at the same frame agree best."""
+    pairs = [
+        (cab_frames[f], m)
+        for f, m in mame_frames.items()
+        if f in cab_frames and (m.max(axis=2) > 32).mean() > 0.01
+    ][:: 4][:12]
+    if not pairs:
+        pairs = [(cab_frames[f], m) for f, m in mame_frames.items() if f in cab_frames][:4]
+    if not pairs:
+        return None
+    geos = _geometries(pairs[0][0].shape, pairs[0][1].shape)
+    if not geos:
+        return None
+    if len(geos) == 1:
+        return geos[0]
+    return min(geos, key=lambda g: sum(_distances(c, m, g)[0] for c, m in pairs))
+
+
+def _run_cabemu(dev: str, rom_path: Path, total: int, spans: list[dict], cps: list[int], work: Path, wav: Path | None):
+    """Run cabemu-dev probe with an input schedule; return ({frame: picture}, stdout, stderr)."""
+    work.mkdir(parents=True, exist_ok=True)
+    inputs = work / "inputs.json"
+    inputs.write_text(json.dumps(spans) + "\n", encoding="utf-8")
+    shots = work / "shots"
+    cmd = [dev, "probe", "--frames", str(total), "--inputs-json", str(inputs),
+           "--screenshot-dir", str(shots), "--checkpoints", ",".join(str(f) for f in sorted(set(cps)))]
+    if wav is not None:
+        cmd += ["--wav", str(wav)]
+    cmd.append(str(rom_path))
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    frames = {}
+    for f in set(cps):
+        ppm = shots / f"frame_{f:04d}.ppm"
+        if ppm.exists():
+            frames[f] = _load_rgb(ppm)
+    shutil.rmtree(work, ignore_errors=True)
+    return frames, proc.stdout, proc.stderr
+
+
+def _shift_spans(spans: list[dict], offset: int) -> list[dict]:
+    return [
+        {**sp, "start": max(0, sp["start"] + offset), "end": max(0, sp["end"] + offset)}
+        for sp in spans
+        if sp["end"] + offset > 0
+    ]
+
+
+def run_parity_game(
+    game: str,
+    driver: str,
+    rom_dir: str,
+    out_dir: str,
+    dev: str,
+    mame_bin: str,
+    mame_docker: str | None,
+    attract_frames: int,
+    play_frames: int,
+    window: int,
+) -> dict:
+    """Compare one game with MAME from power on.
+
+    MAME runs once with the input schedule, and its picture is kept every
+    PARITY_EVERY frames. cabemu runs with the same schedule, its picture every
+    PARITY_STEP frames. When cabemu's attract mode runs ahead of or behind
+    MAME's (a boot of another length, as with our own BIOS), the offset is
+    found to the frame, and cabemu runs again with its inputs moved by it."""
+    import numpy as np
+    from PIL import Image
+
+    game_out = Path(out_dir) / game
+    if game_out.exists():
+        shutil.rmtree(game_out)
+    game_out.mkdir(parents=True)
+    rom_path = Path(rom_dir) / f"{game}.zip"
+    total = attract_frames + play_frames
+    _, spans, _ = build_deep_schedule(total, False, attract=attract_frames)
+    mame_cps = list(range(PARITY_EVERY - 1, total, PARITY_EVERY))
+    result: dict = {"game": game, "driver": driver, "frames": total, "attract_frames": attract_frames}
+    try:
+        snaps, mame_wav, matched, mame_err = run_mame_reference(
+            game, Path(rom_dir), game_out / "mame", total, spans, mame_cps,
+            Path(mame_bin), mame_docker, warm_frames=PARITY_WARM,
+        )
+        result["mame_inputs_matched"] = matched
+        if not snaps:
+            result["verdict"] = "MAME_FAILED"
+            result["error"] = mame_err[-400:]
+            return result
+        mame_frames = {f: _load_rgb(p) for f, p in zip(mame_cps, snaps)}
+        if mame_wav.exists():
+            shutil.copy2(mame_wav, game_out / "mame.wav")
+        mame_wav = game_out / "mame.wav"
+
+        # Pass 1: the same schedule, cabemu's picture every PARITY_STEP frames.
+        cab_wav = game_out / "cabemu.wav"
+        step_cps = list(range(PARITY_STEP - 1, total, PARITY_STEP))
+        cab_frames, out1, err1 = _run_cabemu(dev, rom_path, total, spans, step_cps, game_out / "cab1", cab_wav)
+        result["cabemu_probe"] = parse_last_json_line(out1) or {}
+        if not cab_frames:
+            result["verdict"] = "CABEMU_FAILED"
+            result["error"] = err1[-400:]
+            return result
+        geo = _choose_geometry(cab_frames, mame_frames)
+        any_cab = next(iter(cab_frames.values()))
+        any_mame = next(iter(mame_frames.values()))
+        result["sizes"] = {"cabemu": [any_cab.shape[1], any_cab.shape[0]], "mame": [any_mame.shape[1], any_mame.shape[0]]}
+        if geo is None:
+            result["verdict"] = "ORIENTATION"
+            return result
+        result["geometry"] = list(geo)
+
+        # Coarse offset: where attract-mode pictures that differ at the same frame match best.
+        votes: dict[int, int] = {}
+        for f, m in mame_frames.items():
+            if f >= attract_frames or (m.max(axis=2) > 32).mean() < 0.01:
+                continue
+            c = cab_frames.get(f)
+            if c is not None and _distances(c, m, geo)[0] <= PARITY_NEAR:
+                votes[0] = votes.get(0, 0) + 1
+                continue
+            best = None
+            for k in range(-window, window + 1, PARITY_STEP):
+                c2 = cab_frames.get(f + k)
+                if c2 is None:
+                    continue
+                d = _distances(c2, m, geo)[0]
+                if best is None or d < best[0]:
+                    best = (d, k)
+            if best and best[0] <= 0.1:
+                votes[best[1]] = votes.get(best[1], 0) + 1
+        coarse = max(votes.items(), key=lambda x: x[1])[0] if votes else 0
+        offset = 0
+        if coarse != 0:
+            # Find the offset to the frame, around the coarse one, from attract mode alone.
+            attract_mame = [f for f in mame_frames if f < attract_frames]
+            fine_cps = [f + coarse + j for f in attract_mame for j in range(-PARITY_STEP, PARITY_STEP + 1)
+                        if 0 <= f + coarse + j < total]
+            fine, _, _ = _run_cabemu(dev, rom_path, total, [], fine_cps, game_out / "cab2", None)
+            scores = {}
+            for j in range(-PARITY_STEP, PARITY_STEP + 1):
+                ds = [
+                    _distances(fine[f + coarse + j], mame_frames[f], geo)[0]
+                    for f in attract_mame
+                    if f + coarse + j in fine and (mame_frames[f].max(axis=2) > 32).mean() > 0.01
+                ]
+                if ds:
+                    scores[j] = sum(d <= PARITY_NEAR for d in ds) / len(ds)
+            if scores:
+                offset = coarse + max(scores.items(), key=lambda x: x[1])[0]
+            # Pass 3: the schedule moved by the offset, so coins land at the same point.
+            shifted = _shift_spans(spans, offset)
+            cps3 = [f + offset for f in step_cps if 0 <= f + offset < total + max(0, offset)]
+            total3 = total + max(0, offset)
+            frames3, _, err3 = _run_cabemu(dev, rom_path, total3, shifted, cps3, game_out / "cab3", cab_wav)
+            cab_frames = {f - offset: c for f, c in frames3.items()}
+        result["offset"] = offset
+
+        rows = []
+        unmatched = 0
+        for f, m in mame_frames.items():
+            c = cab_frames.get(f)
+            if c is None:
+                # MAME is still booting where cabemu had not started yet (a shorter boot).
+                unmatched += 1
+                continue
+            shape, colour = _distances(c, m, geo)
+            best_shape, best_k = shape, 0
+            if shape > PARITY_NEAR:
+                for k in range(-60, 61, PARITY_STEP):
+                    c2 = cab_frames.get(f + k)
+                    if k == 0 or c2 is None:
+                        continue
+                    d = _distances(c2, m, geo)[0]
+                    if d < best_shape:
+                        best_shape, best_k = d, k
+            rows.append({
+                "frame": f, "shape": round(shape, 4), "colour": round(colour, 4),
+                "best_shape": round(best_shape, 4), "drift": best_k,
+                "cab_lit": round(float((c.max(axis=2) > 32).mean()), 3),
+                "mame_lit": round(float((m.max(axis=2) > 32).mean()), 3),
+            })
+        result["checkpoints"] = rows
+        result["unmatched"] = unmatched
+
+        def share(pred, rs):
+            return round(sum(1 for r in rs if pred(r)) / max(1, len(rs)), 3)
+
+        same = lambda r: r["shape"] <= PARITY_NEAR  # noqa: E731
+        attract_rows = [r for r in rows if r["frame"] < attract_frames]
+        play_rows = [r for r in rows if r["frame"] >= attract_frames]
+        result["exact"] = share(lambda r: r["shape"] == 0.0 and r["colour"] == 0.0, rows)
+        result["shape_same"] = share(same, rows)
+        result["attract_same"] = share(same, attract_rows)
+        result["play_same"] = share(same, play_rows)
+        result["drifting"] = share(lambda r: not same(r) and r["best_shape"] <= PARITY_NEAR, rows)
+        lit_rows = [r for r in rows if same(r) and r["mame_lit"] > 0.01]
+        result["colour_off"] = share(lambda r: r["colour"] > PARITY_NEAR, lit_rows) if lit_rows else 0.0
+        first = next((r for r in rows if not same(r)), None)
+        result["first_divergence"] = first["frame"] if first else None
+        blank = sum(1 for r in rows if r["cab_lit"] < 0.01 and r["mame_lit"] > 0.05)
+
+        # Keep up to six picture pairs that differ, spread over the run, for a person to look at.
+        differing = [r for r in rows if not same(r) or r["colour"] > PARITY_NEAR]
+        for r in differing[:: max(1, len(differing) // 6)][:6]:
+            f = r["frame"]
+            cv, mv = _apply_geometry(cab_frames[f], mame_frames[f], geo)
+            Image.fromarray(np.concatenate([cv, mv], axis=1)).save(game_out / f"cabemu_vs_mame_{f:04d}.png")
+
+        audio_symptoms: list[str] = []
+        if cab_wav.exists() and mame_wav.exists():
+            audio = compare_audio(cab_wav, mame_wav, attract_frames)
+            result["audio"] = audio
+            audio_symptoms = diagnose_symptoms(audio, {})
+        else:
+            audio_symptoms = ["AUDIO_MISSING_WAV"]
+        result["audio_symptoms"] = audio_symptoms
+
+        if blank >= len(rows) // 2:
+            verdict = "BLANK"
+        elif result["exact"] == 1.0:
+            verdict = "EXACT"
+        elif result["shape_same"] == 1.0:
+            verdict = "SAME"
+        elif result["attract_same"] >= 0.95:
+            verdict = "PLAY_DIFFERS"
+        elif result["shape_same"] >= 0.5:
+            verdict = "PARTLY"
+        else:
+            verdict = "DIFFERENT"
+        if result["colour_off"] > 0.2:
+            verdict += "+COLOUR"
+        if audio_symptoms:
+            verdict += "+AUDIO"
+        result["verdict"] = verdict
+        return result
+    except Exception as exc:  # noqa: BLE001 - one game must not stop the sweep
+        result["verdict"] = "ERROR"
+        result["error"] = f"{type(exc).__name__}: {exc}"[-400:]
+        return result
+    finally:
+        for sub in ("cab1", "cab2", "cab3", "mame"):
+            shutil.rmtree(game_out / sub, ignore_errors=True)
+        (game_out / "cabemu.wav").unlink(missing_ok=True)
+        (game_out / "mame.wav").unlink(missing_ok=True)
+        (game_out / "report.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+
+
+def cmd_parity(args: argparse.Namespace) -> int:
+    dev = Path(args.cabemu_dev)
+    if not dev.exists():
+        print(f"error: cabemu-dev binary not found at {dev}", file=sys.stderr)
+        return 2
+    mame_docker = args.mame_docker or os.environ.get("CABEMU_MAME_DOCKER") or None
+    mame_bin = Path(args.mame_bin or os.environ.get("CABEMU_MAME_BIN") or "/usr/games/mame")
+    runner, version = probe_mame_version(mame_bin, mame_docker)
+    if version != args.expected_mame_version:
+        print(f"error: MAME {version} ({runner}); parity needs {args.expected_mame_version}", file=sys.stderr)
+        return 2
+    catalog = json.loads(subprocess.run([str(dev), "catalog", "--json"], capture_output=True, text=True, check=True).stdout)
+    driver_of = {e.get("shortname", e["id"]): e.get("driver", "unknown") for e in catalog}
+    games: list[str] = list(args.games)
+    if args.games_file:
+        games += [ln.strip() for ln in Path(args.games_file).read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+    rom_dir = Path(args.rom_dir)
+    games = [g for g in games if (rom_dir / f"{g}.zip").exists()]
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    commit = detect_cabemu_commit()
+    print(f"parity: {len(games)} games, cabemu {commit}, MAME {version} ({runner}), {args.jobs} at a time", flush=True)
+    results = []
+    with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+        futs = {
+            ex.submit(
+                run_parity_game, g, driver_of.get(g, "unknown"), str(rom_dir), str(out_dir),
+                str(dev), str(mame_bin), mame_docker, args.attract, args.play, args.window,
+            ): g
+            for g in games
+        }
+        for n, fut in enumerate(concurrent.futures.as_completed(futs), 1):
+            r = fut.result()
+            results.append(r)
+            print(f"[{n}/{len(games)}] {r['game']:<10} {r['driver']:<14} {r.get('verdict')} "
+                  f"exact={r.get('exact')} shape={r.get('shape_same')} attract={r.get('attract_same')} "
+                  f"play={r.get('play_same')} colour_off={r.get('colour_off')} offset={r.get('offset')} "
+                  f"first={r.get('first_divergence')} {'; '.join(r.get('audio_symptoms', []))}",
+                  flush=True)
+    results.sort(key=lambda r: (r["driver"], r["game"]))
+    (out_dir / "parity.json").write_text(json.dumps({"cabemu": commit, "mame": version, "games": results}, indent=2) + "\n", encoding="utf-8")
+    cols = ["game", "driver", "verdict", "exact", "shape_same", "attract_same", "play_same", "drifting",
+            "colour_off", "offset", "first_divergence", "sizes", "geometry", "audio_symptoms", "error"]
+    with (out_dir / "parity.tsv").open("w", encoding="utf-8") as fh:
+        fh.write("\t".join(cols) + "\n")
+        for r in results:
+            vals = []
+            for c in cols:
+                v = r.get(c, "")
+                if isinstance(v, list):
+                    v = "; ".join(str(x) for x in v)
+                vals.append(str(v if v is not None else "").replace("\t", " ").replace("\n", " "))
+            fh.write("\t".join(vals) + "\n")
+    tally: dict[str, int] = {}
+    for r in results:
+        tally[r.get("verdict", "?")] = tally.get(r.get("verdict", "?"), 0) + 1
+    print("verdicts:", ", ".join(f"{k} {v}" for k, v in sorted(tally.items(), key=lambda x: -x[1])))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Pure-Python unit tests (python3 tools/mame_audit.py self-test / unittest)
 # ---------------------------------------------------------------------------
 
@@ -1887,6 +2367,20 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("--fast-boot", action="store_true", help="Enable fast_boot in cabemu-dev.")
     pd.add_argument("games", nargs="+", help="One or more game shortnames (e.g. tmnt2 sf2ce).")
 
+    pp = sub.add_parser("parity", help="Frame-by-frame comparison with MAME from power on.")
+    pp.add_argument("--rom-dir", required=True, help="Directory containing arcade ROM zips.")
+    pp.add_argument("--out", required=True, help="Output directory for parity reports.")
+    pp.add_argument("--cabemu-dev", default=str(default_cabemu_dev()), help="Path to cabemu-dev binary.")
+    pp.add_argument("--mame-bin", "--mame", dest="mame_bin", default=None, help="Path to local MAME binary.")
+    pp.add_argument("--mame-docker", default=None, help="Docker image with pinned MAME (or $CABEMU_MAME_DOCKER).")
+    pp.add_argument("--expected-mame-version", default=EXPECTED_MAME_VERSION, help="Required MAME version.")
+    pp.add_argument("--attract", type=int, default=1800, help="Frames run untouched from power on (default 1800).")
+    pp.add_argument("--play", type=int, default=1800, help="Frames of coin, start and play after that (default 1800).")
+    pp.add_argument("--window", type=int, default=600, help="Largest shift in time searched, in frames (default 600).")
+    pp.add_argument("--jobs", type=int, default=8, help="Games compared at a time.")
+    pp.add_argument("--games-file", help="File with one shortname per line.")
+    pp.add_argument("games", nargs="*", help="Game shortnames.")
+
     sub.add_parser("self-test", help="Run pure-Python signal and image unit tests.")
     return p
 
@@ -1898,6 +2392,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_smoke(args)
     if args.cmd == "deep":
         return cmd_deep(args)
+    if args.cmd == "parity":
+        return cmd_parity(args)
     if args.cmd == "self-test":
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestMameAuditSignals)
         res = unittest.TextTestRunner(verbosity=2).run(suite)
