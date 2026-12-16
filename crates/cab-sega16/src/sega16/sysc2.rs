@@ -285,6 +285,12 @@ struct SysC2Board {
 
     /// Latched V-Int IPL 6 request (from 315-5313 Z80 IRQ pin, cleared on IPL 6 ack).
     vint_irq_latch: bool,
+    /// The cycles the VDP last raised IPL 6 and IPL 4 at; the CPU latches each from the next
+    /// cycle on (`crate::m68k::Irqs`).
+    vint_at: u64,
+    hint_at: u64,
+    /// The 68000 cycle the YM3438's BUSY flag ends at.
+    ym_busy_until: u64,
 
     /// Cycle anchors for PSG timing and HV counter reads.
     line_m68k_start: u64,
@@ -637,9 +643,8 @@ impl SysC2Board {
         match offset & 0x1E {
             0x00 | 0x02 => self.vdp.read_data(),
             0x04 | 0x06 => {
-                let s = self.vdp.read_control();
-                self.vdp.vint_pending = false;
-                s
+                let h_ticks = at.saturating_sub(self.line_m68k_start).min(M68K_CYCLES_PER_LINE);
+                self.vdp.read_control_at(h_ticks * 512 / M68K_CYCLES_PER_LINE)
             }
             0x08 | 0x0A | 0x0C | 0x0E => {
                 let h_ticks = at.saturating_sub(self.line_m68k_start).min(M68K_CYCLES_PER_LINE);
@@ -1012,7 +1017,10 @@ impl M68kBus for SysC2Board {
             if self.prot_kind == ProtKind::IchirJBootleg && (a & 0x0F) == 0x09 {
                 return 0xF5;
             }
-            return self.ym.read_port(((a >> 1) & 3) as u8);
+            // BUSY (bit 7) holds for 32 x 6 YM clocks (XL2 / 7) after a data write, 224 68000 cycles
+            // (MAME ymfm `ymfm_set_busy_end`), counted on the CPU's clock.
+            let busy = if at < self.ym_busy_until { 0x80 } else { 0 };
+            return (self.ym.read_port(((a >> 1) & 3) as u8) & 0x7F) | busy;
         }
         if (a & 0xEC_0200) == 0x80_0000 && (a & 1) != 0 {
             return self.read_prot();
@@ -1084,6 +1092,9 @@ impl M68kBus for SysC2Board {
             let reg = (a >> 1) & 0x0F;
             self.write_io_reg(reg, val);
         } else if (a & 0xEC_0100) == 0x84_0100 {
+            if a & 2 != 0 {
+                self.ym_busy_until = at + 192 * 7 / 6;
+            }
             self.ym.write_port(((a >> 1) & 3) as u8, val);
         } else if (a & 0xEC_0100) == 0x88_0000 && self.has_upd {
             let bank_start = usize::from(self.upd_bank) * 0x20000;
@@ -1115,10 +1126,14 @@ impl M68kBus for SysC2Board {
         self.write_byte(a | 1, (val & 0xFF) as u8, at);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        if self.vint_irq_latch {
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.ipl_sampled(at.saturating_sub(4), at)
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        if self.vint_irq_latch && sample > self.vint_at {
             6
-        } else if self.vdp.hint_pending && self.vdp.hint_enabled() {
+        } else if self.vdp.hint_pending && self.vdp.hint_enabled() && sample > self.hint_at {
             4
         } else if self.ym.timer_flag() {
             2
@@ -1128,7 +1143,13 @@ impl M68kBus for SysC2Board {
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.ipl(at) != 0 { at } else { u64::MAX }
+        if self.ipl(at) != 0 {
+            at
+        } else if self.vint_irq_latch || self.vdp.hint_pending {
+            (self.vint_at.min(self.hint_at) + 5).max(at)
+        } else {
+            u64::MAX
+        }
     }
 
     fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
@@ -1202,7 +1223,7 @@ impl SysC2Driver {
         self.board.compute_dips();
 
         self.cpu = M68k::new();
-        self.cpu.reset(&mut self.board);
+        crate::m68k::reset(&mut self.cpu, &mut self.board);
 
         self.framebuffer.fill(0);
         self.last_width = MAX_SCREEN_W;
@@ -1247,8 +1268,8 @@ impl ArcadeDriver for SysC2Driver {
 
         let lines = u64::from(SCANLINES_PER_FRAME);
         let (start, end) = crate::frame::bounds(self.cpu.cycles(), cycles_per_line * lines);
-        // The VDP raises its interrupts 32 of its clock / 4 ticks (128 XL2 clocks, 21.3 68000
-        // cycles) after the line starts (MAME 315_5313.cpp, `m_irq6_on_timer`, `m_irq4_on_timer`).
+        // The VDP raises its line interrupt 32 of its clock / 4 ticks (128 XL2 clocks, 21.3 68000
+        // cycles) after the line starts (MAME 315_5313.cpp, `m_irq4_on_timer`).
         const IRQ_DELAY: u64 = 22;
 
         // A frame starts at VBLANK, line 224 (`crate::frame`).
@@ -1256,7 +1277,10 @@ impl ArcadeDriver for SysC2Driver {
             let line = (224 + i) % SCANLINES_PER_FRAME;
             let base = u64::from(i) * cycles_per_line;
             let hint_before = self.board.vdp.hint_pending;
-            self.board.vdp.begin_scanline(line);
+            // The VDP's scanline timer first runs at line 0: the power-on frame's blank is idle.
+            if start >= 0 || line < 224 {
+                self.board.vdp.begin_scanline(line);
+            }
             let hint_now = self.board.vdp.hint_pending && !hint_before;
             if hint_now {
                 self.board.vdp.hint_pending = false;
@@ -1264,13 +1288,18 @@ impl ArcadeDriver for SysC2Driver {
 
             self.board.line_m68k_start = crate::frame::at(start, base);
             self.board.line_psg_start = self.psg_total_cycles;
-            self.cpu.run(&mut self.board, crate::frame::at(start, base + IRQ_DELAY));
+            if line == 224 && start >= 0 {
+                // IPL 6 is the VDP's Z80 interrupt line, which it raises as line 224 starts (MAME
+                // segac2.cpp `vdp_sndirqline_callback_c2`, 315_5313.cpp `m_z80irq_scanline`).
+                self.board.vint_irq_latch = true;
+                self.board.vint_at = start as u64;
+                self.cpu.invalidate_irq_cache();
+            }
+            let irq_at = crate::frame::at(start, base + IRQ_DELAY);
+            crate::trace::run_m68k(&mut self.cpu, &mut self.board, irq_at, |_| true);
             if hint_now {
                 self.board.vdp.hint_pending = true;
-            }
-            if line == 224 && start >= 0 {
-                // On System C/C2, the 315-5313 Z80 V-Int pin drives 68k IPL 6 unconditionally.
-                self.board.vint_irq_latch = true;
+                self.board.hint_at = irq_at;
             }
             self.cpu.invalidate_irq_cache();
             let target = if i + 1 == SCANLINES_PER_FRAME {
@@ -1278,7 +1307,7 @@ impl ArcadeDriver for SysC2Driver {
             } else {
                 crate::frame::at(start, base + cycles_per_line)
             };
-            self.cpu.run(&mut self.board, target);
+            crate::trace::run_m68k(&mut self.cpu, &mut self.board, target, |_| true);
 
             // Step YM3438 FM synth + timers (exact rational XL2 clock ratio).
             self.ym_xl2_accum += XL2_TICKS_PER_LINE;
@@ -1506,6 +1535,9 @@ fn create_c2_from_regions(
         prot_write_buf: 0,
         prot_read_buf: 0,
         vint_irq_latch: false,
+        vint_at: 0,
+        hint_at: 0,
+        ym_busy_until: 0,
         line_m68k_start: 0,
         line_psg_start: 0,
         dial_p1: 0,

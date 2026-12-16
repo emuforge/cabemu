@@ -143,10 +143,18 @@ impl Vdp315_5313 {
         self.regs[7] & 0x3F
     }
 
+    /// [`Self::read_control`] at horizontal position `hpos` of the 512-wide screen: H-blank (bit 2)
+    /// reads 1 from 401 to 460 (MAME `ctrl_port_r`).
+    pub fn read_control_at(&mut self, hpos: u64) -> u16 {
+        let hblank = if (401..=460).contains(&hpos) { 0x0004 } else { 0 };
+        self.read_control() | hblank
+    }
+
     /// Reads the 16-bit VDP status register (clears `cmd_pending`, overflow, collision).
     pub fn read_control(&mut self) -> u16 {
         self.cmd_pending = false;
-        let mut status = 0x3400u16; // FIFO empty (bit 9) + fixed high bits
+        // Bits 13, 12 and 10 read 1, and the FIFO is always empty (bit 9) (MAME `ctrl_port_r`).
+        let mut status = 0x3600u16;
         if self.in_vblank || !self.display_enabled() {
             status |= 0x0008;
         }
@@ -361,9 +369,9 @@ impl Vdp315_5313 {
                     self.hint_pending = true;
                 }
             }
-            if self.vint_enabled() {
-                self.vint_pending = true;
-            }
+            // The status register's V-int pending bit is set at line 224 and stays set (MAME
+            // `m_irq6_pending`, cleared only by a reset).
+            self.vint_pending = true;
         }
     }
 
