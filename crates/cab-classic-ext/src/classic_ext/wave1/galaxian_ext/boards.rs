@@ -205,7 +205,10 @@ impl BoardProfile {
             }
         };
 
+        // Mariner is a Triple Punch board: one AY-3-8910 on the main CPU's ports and no sound
+        // CPU (`scramble.cpp` mariner, triplep).
         let sound_mode = match mem_map {
+            _ if m == "mariner" => SoundMode::MainAy,
             MemMapKind::Scobra
             | MemMapKind::ScobraType2
             | MemMapKind::Tazmani3
@@ -1847,6 +1850,9 @@ impl Z80Bus for MainState {
                 }
                 _ => 0xFF,
             },
+            _ if self.profile.has_mariner_prot && p == 0x01 => {
+                self.main_ay[0].read(self.main_ay_addr[0])
+            }
             MemMapKind::Bongo if p == 0x02 => self.main_ay[0].read(self.main_ay_addr[0]),
             _ => 0xFF,
         }
@@ -1866,6 +1872,11 @@ impl Z80Bus for MainState {
                 _ => {}
             },
             MemMapKind::Triplep | MemMapKind::Ozon1 => match p {
+                0x00 => self.main_ay[0].write(self.main_ay_addr[0], value),
+                0x01 => self.main_ay_addr[0] = value & 0x0F,
+                _ => {}
+            },
+            _ if self.profile.has_mariner_prot => match p {
                 0x00 => self.main_ay[0].write(self.main_ay_addr[0], value),
                 0x01 => self.main_ay_addr[0] = value & 0x0F,
                 _ => {}
