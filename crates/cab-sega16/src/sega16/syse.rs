@@ -174,24 +174,24 @@ impl Vdp315_5124 {
         }
     }
 
-    fn begin_scanline(&mut self, line: u16) {
-        self.current_line = line;
+    /// The line timer at pixel 2 of `line` (0 is the first active line): the line counter
+    /// counts down on the active lines and the first of the bottom border and reloads below
+    /// them. Returns whether a line interrupt falls on this line (MAME 315_5124.cpp,
+    /// `process_line_timer`).
+    fn line_timer(&mut self, line: u16) -> bool {
         if line == 0 {
             self.reg9_latch = self.regs[9];
         }
         if line <= 192 {
             if self.line_counter == 0 {
                 self.line_counter = self.regs[10];
-                self.hint_pending = true;
-            } else {
-                self.line_counter = self.line_counter.wrapping_sub(1);
+                return true;
             }
+            self.line_counter = self.line_counter.wrapping_sub(1);
         } else {
             self.line_counter = self.regs[10];
         }
-        if line == 193 {
-            self.status |= STATUS_VINT;
-        }
+        false
     }
 
     #[inline]
@@ -416,6 +416,8 @@ struct SysEBoard {
     io_kind: SysEIoKind,
     free_play_supported: bool,
     default_dsw_b: u8,
+    /// Ports E1 and E2 with nothing pressed.
+    joy_idle: [u8; 2],
 
     /// 16 KiB main work RAM (`0xC000..=0xFFFF`).
     ram: Vec<u8>,
@@ -762,8 +764,8 @@ impl Z80Bus for SysEBoard {
             }
             0xBF => self.vdp2.read_control(),
             0xE0 => self.read_port_e0(),
-            0xE1 => Self::read_joy_port(self.input.pads[0]),
-            0xE2 => Self::read_joy_port(self.input.pads[1]),
+            0xE1 => Self::read_joy_port(self.input.pads[0]) & self.joy_idle[0],
+            0xE2 => Self::read_joy_port(self.input.pads[1]) & self.joy_idle[1],
             0xF2 => self.dsw_a,
             0xF3 => self.dsw_b,
             p @ 0xF8..=0xFB => self.read_ppi(p - 0xF8),
@@ -911,16 +913,40 @@ impl ArcadeDriver for SysEDriver {
 
         let speed_pct = u64::from(self.board.config.cpu_speed_percent.clamp(25, 400));
         let cycles_per_line = (Z80_CYCLES_PER_LINE * speed_pct / 100).max(64);
+        let lines = u64::from(SCANLINES_PER_FRAME);
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), cycles_per_line * lines);
+        // Pixel offsets in a line at which the VDPs act, in CPU cycles (pixel clock = CPU clock):
+        // the line timer (2), the V counter (23), VINT (24) and the line interrupt (26), from
+        // MAME 315_5124.cpp's `line_315_5124` and `DISPLAY_CB_HPOS`.
+        const LINE_TIMER: u64 = 2;
+        const VCOUNT: u64 = 23;
+        const VINT: u64 = 24;
+        const HINT: u64 = 26;
 
-        for line in 0..SCANLINES_PER_FRAME {
-            self.board.vdp1.begin_scanline(line);
-            self.board.vdp2.begin_scanline(line);
-
-            self.board.line_z80_start = self.cpu.cycles();
+        // A frame starts at VBLANK: line 192, the first below the active display (`crate::frame`).
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (192 + i) % SCANLINES_PER_FRAME;
+            let base = u64::from(i) * cycles_per_line;
+            let at = |off: u64| crate::frame::at(start, base + off);
+            self.board.line_z80_start = at(0);
             self.board.line_psg_start = self.psg_total_cycles;
 
-            let target = self.board.line_z80_start + cycles_per_line;
-            self.cpu.run(&mut self.board, target);
+            self.cpu.run(&mut self.board, at(LINE_TIMER));
+            let hint1 = self.board.vdp1.line_timer(line);
+            let hint2 = self.board.vdp2.line_timer(line);
+            self.cpu.run(&mut self.board, at(VCOUNT));
+            self.board.vdp1.current_line = line;
+            self.board.vdp2.current_line = line;
+            self.cpu.run(&mut self.board, at(VINT));
+            if line == 193 {
+                self.board.vdp1.status |= STATUS_VINT;
+                self.board.vdp2.status |= STATUS_VINT;
+            }
+            self.cpu.run(&mut self.board, at(HINT));
+            self.board.vdp1.hint_pending |= hint1;
+            self.board.vdp2.hint_pending |= hint2;
+            let line_end = if i + 1 == SCANLINES_PER_FRAME { end } else { at(cycles_per_line) };
+            self.cpu.run(&mut self.board, line_end);
 
             if render_video && (line as usize) < SCREEN_H {
                 self.render_scanline(line as usize);
@@ -1037,10 +1063,17 @@ fn create_syse_from_regions(
     };
     let free_play_supported = io_kind == SysEIoKind::Dial4701;
     let default_dsw_b = match shortname {
-        "transfrm" | "astrofl" | "fantzn2" | "opaopa" | "opaopan" | "tetrisse" => 0xFD, // demo sound ON
+        "transfrm" | "astrofl" => 0xFC, // "1 Player Only" on, demo sound on
+        "fantzn2" | "opaopa" | "opaopan" | "tetrisse" => 0xFD, // demo sound ON
         "megrescu" => 0xEF, // upright cabinet
         "ridleofp" => 0xFE, // 4 lives
         _ => 0xFF,
+    };
+    // Ports E1 and E2 with nothing pressed (MAME segae.cpp): 0 where no joystick is wired.
+    let joy_idle = match shortname {
+        "hangonjr" | "ridleofp" | "megrescu" => [0x00, 0x00],
+        "fantzn2" | "slapshtr" | "transfrm" | "astrofl" => [0xFF, 0x00],
+        _ => [0xFF, 0xFF],
     };
 
     let mut board = SysEBoard {
@@ -1050,6 +1083,7 @@ fn create_syse_from_regions(
         io_kind,
         free_play_supported,
         default_dsw_b,
+        joy_idle,
         ram: vec![0; 0x4000],
         vram: vec![0; 0x10000],
         bank_reg: 0,
