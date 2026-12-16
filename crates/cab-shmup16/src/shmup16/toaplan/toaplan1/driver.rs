@@ -231,8 +231,8 @@ struct Toaplan1State {
     scu: Option<ToaplanScu>,
     vctrl: ToaplanVctrl,
     opl: Opl,
-    // Pending 68000 IRQ levels (bitmask of levels 1..=7)
-    pending_irqs: u8,
+    /// 68000 interrupt levels held until acknowledged (`HOLD_LINE`).
+    irqs: crate::m68k::Irqs,
     in_vblank: bool,
     // Sound reset requested by 68000 port or RESET opcode
     sound_reset_pending: bool,
@@ -707,17 +707,20 @@ impl M68kBus for Toaplan1State {
         self.m68k_write_word_inner(addr & 0xFF_FFFE, val, 0xFFFF);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        for lvl in (1u8..=7).rev() {
-            if (self.pending_irqs & (1 << lvl)) != 0 {
-                return lvl;
-            }
-        }
-        0
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.irqs.ipl(at.saturating_sub(4))
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.irqs.ipl(sample)
+    }
+
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        self.irqs.next(at)
     }
 
     fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
-        self.pending_irqs &= !(1 << level);
+        self.irqs.clear(level);
         None
     }
 
@@ -1034,7 +1037,7 @@ impl Toaplan1Driver {
         let audio_clock_hz = if variant.is_hd647180() { HD647180_PHI_HZ } else { Z80_CLOCK_28_HZ };
         let (dswa, dswb, tjump) = compute_dips(desc.shortname, config, false);
 
-        let mut bus = Toaplan1State {
+        let bus = Toaplan1State {
             variant,
             shortname: desc.shortname,
             main_rom,
@@ -1047,7 +1050,7 @@ impl Toaplan1Driver {
             scu,
             vctrl: ToaplanVctrl::new(),
             opl: Opl::ym3812(),
-            pending_irqs: 0,
+            irqs: crate::m68k::Irqs::default(),
             in_vblank: false,
             sound_reset_pending: false,
             sound_latch: 0,
@@ -1075,8 +1078,8 @@ impl Toaplan1Driver {
             render_audio: true,
         };
 
-        let mut m68k = M68kCpu::new();
-        m68k.reset(&mut bus);
+        // `drv.reset()` below starts the 68000 (once, as at power on).
+        let m68k = M68kCpu::new();
 
         let mut drv = Self {
             desc,
@@ -1140,7 +1143,7 @@ impl ArcadeDriver for Toaplan1Driver {
         }
         self.bus.vctrl.reset();
         self.bus.opl.reset();
-        self.bus.pending_irqs = 0;
+        self.bus.irqs = crate::m68k::Irqs::default();
         self.bus.in_vblank = false;
         self.bus.sound_reset_pending = false;
         self.bus.sound_latch = 0;
@@ -1156,7 +1159,7 @@ impl ArcadeDriver for Toaplan1Driver {
         self.bus.hd_rmcr = 0;
         self.bus.opl_samples.clear();
         self.bus.opl_cycle_accum = 0;
-        self.m68k.reset(&mut self.bus);
+        crate::m68k::reset(&mut self.m68k, &mut self.bus);
         self.audiocpu.reset();
         if let Some(dsp) = &mut self.bus.dsp {
             dsp.reset();
@@ -1207,12 +1210,14 @@ impl ArcadeDriver for Toaplan1Driver {
         );
         let frame_len = (end as i64 - start) as u64;
         let vblank_lines = total_lines - vbstart + vbend;
-        let vblank_end_slice = ((vblank_lines * SLICES_PER_FRAME as u32) / total_lines) as usize;
+        // VBLANK (the FCU's frame-done bit) ends on its own cycle, not on a slice boundary.
+        let vblank_end =
+            crate::frame::at(start, frame_len * u64::from(vblank_lines) / u64::from(total_lines));
+        self.bus.in_vblank = true;
         let audio_per_slice = (audio_frame_cycles / SLICES_PER_FRAME as u64).max(1);
         let dsp_per_slice = (dsp_frame_cycles / SLICES_PER_FRAME as u64).max(1);
 
         for slice in 0..SLICES_PER_FRAME {
-            self.bus.in_vblank = slice < vblank_end_slice;
             if slice == 0 && start >= 0 {
                 if let Some(fcu) = &mut self.bus.fcu {
                     fcu.vblank_latch();
@@ -1221,19 +1226,25 @@ impl ArcadeDriver for Toaplan1Driver {
                     scu.vblank_latch();
                 }
                 if self.bus.vctrl.intenable != 0 {
-                    self.bus.pending_irqs |= 1 << 4;
+                    self.bus.irqs.raise(4, crate::frame::at(start, 0));
                 }
                 if self.bus.variant == Toaplan1Variant::Fireshrk {
-                    self.bus.pending_irqs |= 1 << 2;
+                    self.bus.irqs.raise(2, crate::frame::at(start, 0));
                 }
+                self.m68k.invalidate_irq_cache();
             }
 
             let target =
                 crate::frame::at(start, frame_len * (slice as u64 + 1) / SLICES_PER_FRAME as u64);
-            if self.bus.main_halted_by_dsp {
-                self.m68k.set_cycles(self.m68k.cycles().max(target));
-            } else {
-                self.m68k.run(&mut self.bus, target);
+            for until in [vblank_end.min(target), target] {
+                if self.bus.main_halted_by_dsp {
+                    self.m68k.set_cycles(self.m68k.cycles().max(until));
+                } else {
+                    crate::trace::run_m68k(&mut self.m68k, &mut self.bus, until, |_| true);
+                }
+                if until >= vblank_end {
+                    self.bus.in_vblank = false;
+                }
             }
             self.service_pending_controls();
 
@@ -1288,7 +1299,7 @@ impl ArcadeDriver for Toaplan1Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TP1D", 1, |io, _| {
+        io.section(*b"TP1D", 2, |io, v| {
             self.m68k.state(io);
             self.audiocpu.state(io);
             if let Some(dsp) = &mut self.bus.dsp {
@@ -1306,7 +1317,21 @@ impl ArcadeDriver for Toaplan1Driver {
             }
             self.bus.vctrl.state(io);
             self.bus.opl.state(io);
-            self.bus.pending_irqs.state(io);
+            if v >= 2 {
+                self.bus.irqs.held.state(io);
+                for t in &mut self.bus.irqs.at {
+                    t.state(io);
+                }
+            } else {
+                let mut held = 0u8;
+                held.state(io);
+                self.bus.irqs = crate::m68k::Irqs::default();
+                for level in 1..8 {
+                    if held & (1 << level) != 0 {
+                        self.bus.irqs.raise(level, 0);
+                    }
+                }
+            }
             self.bus.in_vblank.state(io);
             self.bus.sound_reset_pending.state(io);
             self.bus.sound_latch.state(io);

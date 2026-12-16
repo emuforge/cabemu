@@ -17,7 +17,7 @@ use forge_m6809::{Bus as Bus6809, Cpu as Cpu6809};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 
-use super::common::{DecodedGfx, GfxLayout, scale_cycles};
+use super::common::{DecodedGfx, GfxLayout};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Driver family identifier registered in `cab-drivers`.
@@ -243,6 +243,8 @@ pub struct SonsonBoard {
     flip_screen: bool,
     main_irq_pending: bool,
     main_cycle_carry: u32,
+    /// Main CPU cycles on the board's clock grid (`crate::frame`).
+    main_clock: u64,
 
     // Audio MC6809 state and AY-3-8910 pair.
     audio_cpu: Cpu6809,
@@ -306,6 +308,7 @@ impl SonsonBoard {
             flip_screen: false,
             main_irq_pending: false,
             main_cycle_carry: 0,
+            main_clock: 0,
             audio_cpu: Cpu6809::new(),
             audio_ram: [0; 0x800],
             soundlatch: 0,
@@ -514,6 +517,7 @@ impl ArcadeDriver for SonsonBoard {
         self.flip_screen = false;
         self.main_irq_pending = false;
         self.main_cycle_carry = 0;
+        self.main_clock = 0;
 
         self.audio_ram.fill(0);
         self.soundlatch = 0;
@@ -585,20 +589,25 @@ impl ArcadeDriver for SonsonBoard {
         self.mixer.begin_frame(out_frames);
         self.audio_buf.clear();
 
-        let main_frame_cycles = scale_cycles(CYCLES_PER_FRAME, self.config.cpu_speed_percent);
+        // The frame starts at VBLANK (line 248 of 256 at 55.40 Hz) on the 1.5 MHz E clock; no
+        // VBLANK interrupt at power on (`crate::frame`).
+        let clock = 1_500_000 * u64::from(self.config.cpu_speed_percent.clamp(25, 400)) / 100;
+        let (start, end) = crate::frame::bounds_rate(self.main_clock, clock, 5540, 100);
+        let main_frame_cycles = (end as i64 - start) as u64;
         let audio_frame_cycles = CYCLES_PER_FRAME;
-        let mut prev_main = 0u64;
         let mut prev_audio = 0u64;
 
         for slice in 0..SLICES_PER_FRAME {
-            // Assert main VBlank IRQ near the end of active display (~240/256).
-            if slice == 30 {
+            if slice == 0 && start >= 0 {
                 self.main_irq_pending = true;
             }
 
-            let target_main = (main_frame_cycles * (slice as u64 + 1)) / (SLICES_PER_FRAME as u64);
-            let main_budget = (target_main - prev_main) as u32;
-            prev_main = target_main;
+            let target_main = crate::frame::at(
+                start,
+                main_frame_cycles * (slice as u64 + 1) / SLICES_PER_FRAME as u64,
+            );
+            let main_budget = (target_main - self.main_clock) as u32;
+            self.main_clock = target_main;
 
             let mut spent = self.main_cycle_carry;
             while spent < main_budget {
@@ -705,7 +714,7 @@ impl ArcadeDriver for SonsonBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SONS", 1, |io, _| {
+        io.section(*b"SONS", 2, |io, ver| {
             self.main_cpu.state(io);
             self.work_ram.state(io);
             self.videoram.state(io);
@@ -731,6 +740,9 @@ impl ArcadeDriver for SonsonBoard {
             self.ay_clock_accum.state(io);
             self.sample_frac.state(io);
             self.mixer.state(io);
+            if ver >= 2 {
+                self.main_clock.state(io);
+            }
         });
     }
 }

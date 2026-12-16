@@ -988,13 +988,24 @@ pub struct KanekoHit {
     pub h1: [u16; 6],
     /// Deterministic PRNG state.
     pub rng_state: u32,
+    /// Type 0's multiplier operands (`mult_a`, `mult_b`).
+    pub mult: [u16; 2],
+    /// Set by a type 0 read of register 0, which resets the board's watchdog; the board clears it.
+    pub watchdog_kicked: bool,
 }
 
 impl KanekoHit {
     /// Creates a new CALC1 hit-detection chip of the given `hit_type` (`0`, `1`, or `2`).
     #[must_use]
     pub const fn new(hit_type: u8) -> Self {
-        Self { hit_type, h0: [0; 6], h1: [0; 6], rng_state: 0x1234_5678 }
+        Self {
+            hit_type,
+            h0: [0; 6],
+            h1: [0; 6],
+            rng_state: 0x1234_5678,
+            mult: [0; 2],
+            watchdog_kicked: false,
+        }
     }
 
     /// Resets volatile CALC1 state.
@@ -1002,6 +1013,34 @@ impl KanekoHit {
         self.h0 = [0; 6];
         self.h1 = [0; 6];
         self.rng_state = 0x1234_5678;
+        self.mult = [0; 2];
+        self.watchdog_kicked = false;
+    }
+
+    /// Type 0's collision word (MAME `kaneko_hit.cpp` `kaneko_hit_type0_r` register `$04`):
+    /// the X and Y comparisons of the two positions and whether the boxes overlap.
+    fn type0_hit(&self) -> u16 {
+        let [x1p, y1p, x1s, y1s, ..] = self.h0;
+        let [x2p, y2p, x2s, y2s, ..] = self.h1;
+        let mut data = match x1p.cmp(&x2p) {
+            core::cmp::Ordering::Greater => 0x0200,
+            core::cmp::Ordering::Equal => 0x0400,
+            core::cmp::Ordering::Less => 0x0800,
+        };
+        data |= match y1p.cmp(&y2p) {
+            core::cmp::Ordering::Greater => 0x2000,
+            core::cmp::Ordering::Equal => 0x4000,
+            core::cmp::Ordering::Less => 0x8000,
+        };
+        // 16-bit arithmetic, kept as signed 16-bit results.
+        let x12 = x1p.wrapping_sub(x2p.wrapping_add(x2s)) as i16;
+        let y12 = y1p.wrapping_sub(y2p.wrapping_add(y2s)) as i16;
+        let x21 = x1p.wrapping_add(x1s).wrapping_sub(x2p) as i16;
+        let y21 = y1p.wrapping_add(y1s).wrapping_sub(y2p) as i16;
+        if x12 < 0 && y12 < 0 && x21 >= 0 && y21 >= 0 {
+            data |= 0x0001;
+        }
+        data
     }
 
     fn next_rand(&mut self) -> u16 {
@@ -1029,9 +1068,16 @@ impl KanekoHit {
     /// Reads a 16-bit word from CALC1 (word offset `0..=0x0f`).
     pub fn read16(&mut self, word_off: usize) -> u16 {
         match self.hit_type {
+            // MAME `kaneko_hit_type0_r`.
             0 => match word_off & 0x0f {
-                0x00 => self.check_hit(),
-                0x08 => self.next_rand(),
+                0x00 => {
+                    self.watchdog_kicked = true;
+                    0
+                }
+                0x02 => self.type0_hit(),
+                0x08 => ((u32::from(self.mult[0]) * u32::from(self.mult[1])) >> 16) as u16,
+                0x09 => (u32::from(self.mult[0]) * u32::from(self.mult[1])) as u16,
+                0x0a => self.next_rand(),
                 _ => 0,
             },
             1 => match word_off & 0x0f {
@@ -1062,15 +1108,18 @@ impl KanekoHit {
             *slot = (*slot & !mask) | (value & mask);
         };
         match self.hit_type {
+            // MAME `kaneko_hit_type0_w`: x1p, x1s, y1p, y1s, x2p, x2s, y2p, y2s, mult_a, mult_b.
             0 => match word_off & 0x0f {
                 0x00 => apply(&mut self.h0[0]),
-                0x01 => apply(&mut self.h0[1]),
-                0x02 => apply(&mut self.h0[2]),
+                0x01 => apply(&mut self.h0[2]),
+                0x02 => apply(&mut self.h0[1]),
                 0x03 => apply(&mut self.h0[3]),
                 0x04 => apply(&mut self.h1[0]),
-                0x05 => apply(&mut self.h1[1]),
-                0x06 => apply(&mut self.h1[2]),
+                0x05 => apply(&mut self.h1[2]),
+                0x06 => apply(&mut self.h1[1]),
                 0x07 => apply(&mut self.h1[3]),
+                0x08 => apply(&mut self.mult[0]),
+                0x09 => apply(&mut self.mult[1]),
                 _ => {}
             },
             _ => match word_off & 0x0f {
@@ -1094,10 +1143,14 @@ impl KanekoHit {
 
 impl Stateful for KanekoHit {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"KHIT", 1, |io, _| {
+        io.section(*b"KHIT", 2, |io, v| {
             state_u16_slice(io, &mut self.h0);
             state_u16_slice(io, &mut self.h1);
             self.rng_state.state(io);
+            if v >= 2 {
+                state_u16_slice(io, &mut self.mult);
+                self.watchdog_kicked.state(io);
+            }
         });
     }
 }

@@ -130,6 +130,9 @@ struct Cps1State {
     // Interrupt latches and raster counters.
     irq_ipl1: bool,
     irq_ipl2: bool,
+    /// The 68000 cycle each of `irq_ipl1` and `irq_ipl2` was raised at: a level is seen only by
+    /// sample points after it (`crate::m68k::Irqs`).
+    irq_at: [u64; 2],
     raster_counter: [u16; 3],
     raster_reload: [u16; 3],
     current_scanline: u16,
@@ -158,6 +161,22 @@ struct Cps1State {
 }
 
 impl Cps1State {
+    /// The IPL lines (IPL1 = level 2, IPL2 = level 4) as a 68000 sample point at `sample` sees
+    /// them: a line raised at `A` from `A + 1` on.
+    fn ipl_at(&self, sample: u64) -> u8 {
+        (if self.irq_ipl1 && sample > self.irq_at[0] { 2 } else { 0 })
+            | (if self.irq_ipl2 && sample > self.irq_at[1] { 4 } else { 0 })
+    }
+
+    /// Raises IPL `k` (0: IPL1, 1: IPL2) at 68000 cycle `at`; a raised line keeps its time.
+    fn raise_ipl(&mut self, k: usize, at: u64) {
+        let line = if k == 0 { &mut self.irq_ipl1 } else { &mut self.irq_ipl2 };
+        if !*line {
+            *line = true;
+            self.irq_at[k] = at;
+        }
+    }
+
     fn reset(&mut self) {
         self.main_ram.fill(0);
         self.extra_ram.fill(0);
@@ -174,6 +193,7 @@ impl Cps1State {
         self.eeprom.reset_bus();
         self.irq_ipl1 = false;
         self.irq_ipl2 = false;
+        self.irq_at = [0; 2];
         self.raster_counter = [0; 3];
         self.raster_reload = [0x1FF, 0x1FF, 0];
         self.current_scanline = 0;
@@ -1021,12 +1041,21 @@ impl M68kBus for M68kBusView<'_> {
         self.0.write_m68k_word(addr, val, 0xFFFF);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        (if self.0.irq_ipl1 { 2 } else { 0 }) | (if self.0.irq_ipl2 { 4 } else { 0 })
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.0.ipl_at(at.saturating_sub(4))
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.0.ipl_at(sample)
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.0.irq_ipl1 || self.0.irq_ipl2 { at } else { u64::MAX }
+        let lines = [self.0.irq_ipl1, self.0.irq_ipl2];
+        (0..2)
+            .filter(|&k| lines[k])
+            .map(|k| (self.0.irq_at[k] + 5).max(at))
+            .min()
+            .unwrap_or(u64::MAX)
     }
 
     fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
@@ -1309,6 +1338,7 @@ impl Cps1Board {
             m48t35: M48t35::new(),
             irq_ipl1: false,
             irq_ipl2: false,
+            irq_at: [0; 2],
             raster_counter: [0; 3],
             raster_reload: [0x1FF, 0x1FF, 0],
             current_scanline: 0,
@@ -1493,7 +1523,8 @@ impl ArcadeDriver for Cps1Board {
         // The frame starts at VBLANK (scanline 240); see `crate::frame`.
         if self.state.master_cycle > 0 {
             self.state.video.latch_objram(self.state.cfg);
-            self.state.irq_ipl1 = true;
+            let at = self.target_m68k_cycles(self.state.master_cycle) - 1;
+            self.state.raise_ipl(0, at);
             self.m68k.invalidate_irq_cache();
         }
         for step in 0..SCANLINES_PER_FRAME {
@@ -1516,16 +1547,18 @@ impl ArcadeDriver for Cps1Board {
                 }
                 self.state.raster_counter[2] = self.state.raster_reload[2];
                 if raster_fire {
-                    self.state.irq_ipl2 = true;
+                    let at = self.target_m68k_cycles(self.state.master_cycle).saturating_sub(1);
+                    self.state.raise_ipl(1, at);
                     self.m68k.invalidate_irq_cache();
                 }
             }
 
             let next_master = self.state.master_cycle + MASTER_CYCLES_PER_LINE;
-            let m68k_until = self.target_m68k_cycles(next_master);
+            // The next line's events fall just below its first cycle (`crate::frame`).
+            let m68k_until = self.target_m68k_cycles(next_master) - 1;
             if self.m68k.cycles() < m68k_until {
                 let mut bus = M68kBusView(&mut self.state);
-                self.m68k.run(&mut bus, m68k_until);
+                crate::trace::run_m68k(&mut self.m68k, &mut bus, m68k_until, |_| true);
             }
 
             if has_audio_cpu {
@@ -1583,9 +1616,8 @@ impl ArcadeDriver for Cps1Board {
         self.m68k = M68kCpu::new();
         {
             let mut bus = M68kBusView(&mut self.state);
-            self.m68k.reset(&mut bus);
+            crate::m68k::reset(&mut self.m68k, &mut bus);
         }
-        self.m68k.set_cycles(0);
         self.z80 = crate::z80::power_on();
         self.z80.reset();
         self.mixer.reset();
@@ -1611,7 +1643,7 @@ impl ArcadeDriver for Cps1Board {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CPS1", 1, |io, _| {
+        io.section(*b"CPS1", 2, |io, v| {
             self.m68k.state(io);
             self.z80.state(io);
             self.state.video.state(io);
@@ -1637,6 +1669,11 @@ impl ArcadeDriver for Cps1Board {
             self.state.sound_latch.state(io);
             self.state.irq_ipl1.state(io);
             self.state.irq_ipl2.state(io);
+            if v >= 2 {
+                self.state.irq_at.state(io);
+            } else {
+                self.state.irq_at = [0; 2];
+            }
             self.state.raster_counter.state(io);
             self.state.raster_reload.state(io);
             self.state.current_scanline.state(io);

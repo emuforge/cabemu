@@ -142,7 +142,8 @@ chip's `layer_enable_mask[5]` table):
    buffer (`buffered_obj`, latched at VBlank). Each 4-word entry encodes X, Y, tile
    code, palette/flip attributes, and optional multi-block dimensions (`nx` x `ny`
    16x16 blocks, up to 16x16 blocks per entry). End-of-list is signaled by
-   `(attr & 0xFF00) == 0xFF00`.
+   `(attr & 0xFF00) == 0xFF00`. Entries are drawn first to last, and the first opaque
+   sprite pixel at a place keeps it, so earlier entries stay in front of later ones.
 
 CPS-B implements per-pen foreground occlusion through four 16-bit `priority` mask
 registers. When rendering a tile layer behind sprites, any opaque tile pixel whose
