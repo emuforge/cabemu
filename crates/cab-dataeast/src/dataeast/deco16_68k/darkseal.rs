@@ -123,6 +123,13 @@ struct DarksealBoard {
     palette: Deco16Palette,
     sound: DecoHucSoundBoard,
     vbl_irq: bool,
+    /// The cycle `vbl_irq` was raised at (`crate::m68k::Irqs` timing; not saved: a loaded state
+    /// sees it at once).
+    vbl_at: u64,
+    /// The cycle this frame's VBLANK ends at.
+    vblank_until: u64,
+    /// The cycle this frame ends at.
+    frame_until: u64,
     in_vblank: bool,
     p1_p2: u16,
     system: u8,
@@ -131,6 +138,20 @@ struct DarksealBoard {
 }
 
 impl DarksealBoard {
+    /// VBLANK at the cycle `at` of a read: MAME's screen answers for the time of the read.
+    fn vblank_at(&mut self, at: u64) {
+        self.in_vblank = at < self.vblank_until || at >= self.frame_until;
+    }
+
+    /// The held VBL interrupt, as the 68000 latches it.
+    fn irqs(&self) -> crate::m68k::Irqs {
+        let mut irqs = crate::m68k::Irqs::default();
+        if self.vbl_irq {
+            irqs.raise(6, self.vbl_at);
+        }
+        irqs
+    }
+
     fn new(
         main_rom: Vec<u8>,
         audio_rom: Vec<u8>,
@@ -175,6 +196,9 @@ impl DarksealBoard {
             palette: Deco16Palette::new(2048),
             sound: DecoHucSoundBoard::new(sound_cfg, audio_rom, oki1_rom, oki2_rom),
             vbl_irq: false,
+            vbl_at: 0,
+            vblank_until: 0,
+            frame_until: 0,
             in_vblank: false,
             p1_p2: 0xFFFF,
             system: 0xF7,
@@ -431,11 +455,13 @@ impl Stateful for DarksealBoard {
 struct DarksealBus<'a>(&'a mut DarksealBoard);
 
 impl M68kBus for DarksealBus<'_> {
-    fn read_byte(&mut self, addr: u32, _at: u64) -> u8 {
+    fn read_byte(&mut self, addr: u32, at: u64) -> u8 {
+        self.0.vblank_at(at);
         self.0.read_byte(addr)
     }
 
-    fn read_word(&mut self, addr: u32, _at: u64) -> u16 {
+    fn read_word(&mut self, addr: u32, at: u64) -> u16 {
+        self.0.vblank_at(at);
         self.0.read_word(addr)
     }
 
@@ -447,12 +473,16 @@ impl M68kBus for DarksealBus<'_> {
         self.0.write_word_masked(addr, val, 0xFFFF);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        if self.0.vbl_irq { 6 } else { 0 }
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.0.irqs().ipl(at.saturating_sub(4))
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.0.irqs().ipl(sample)
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.0.vbl_irq { at } else { u64::MAX }
+        self.0.irqs().next(at)
     }
 
     fn write_may_affect_ipl(&self, addr: u32) -> bool {
@@ -591,9 +621,12 @@ impl ArcadeDriver for DarksealDriver {
         let (start, span) =
             frame_grid(self.cpu.cycles(), MAIN_CLOCK_HZ, self.cpu_speed_percent, 58, 1);
         let vblank = vblank_span(span, 529, 58, 1);
+        self.board.vblank_until = (start + vblank).max(0) as u64;
+        self.board.frame_until = (start + span) as u64;
         let lines = i64::from(SCANLINES_PER_FRAME);
         if start >= 0 {
             self.board.vbl_irq = true;
+            self.board.vbl_at = start as u64;
             self.cpu.invalidate_irq_cache();
         }
 
@@ -601,7 +634,7 @@ impl ArcadeDriver for DarksealDriver {
             self.board.in_vblank = span * l / lines < vblank;
             let target = (start + span * (l + 1) / lines) as u64;
             let mut bus = DarksealBus(&mut self.board);
-            self.cpu.run(&mut bus, target);
+            crate::trace::run_m68k(&mut self.cpu, &mut bus, target, |_| true);
         }
 
         let stereo_frames = stereo_frames_per_video_frame(DEFAULT_SAMPLE_RATE, REFRESH_HZ);
@@ -622,7 +655,7 @@ impl ArcadeDriver for DarksealDriver {
     fn reset(&mut self) {
         self.board.reset();
         let mut bus = DarksealBus(&mut self.board);
-        self.cpu.reset(&mut bus);
+        crate::m68k::reset(&mut self.cpu, &mut bus);
         self.mixer.reset();
     }
 
@@ -677,7 +710,7 @@ pub fn create_driver(
     let mut cpu = M68kCpu::new();
     {
         let mut bus = DarksealBus(&mut board);
-        cpu.reset(&mut bus);
+        crate::m68k::reset(&mut cpu, &mut bus);
     }
 
     Ok(Box::new(DarksealDriver {
