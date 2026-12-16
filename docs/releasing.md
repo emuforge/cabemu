@@ -7,8 +7,7 @@ this page aligned with `.github/workflows/ci.yml` and
 ## Pre-releases and stable releases
 
 A push to `main` runs `ci.yml`, which calls `emuforge/forge`'s shared
-`emulator.yml` workflow (and `emulator-release.yml` once release packaging is
-uncommented before launch). When every job passes, CI publishes a GitHub
+`emulator.yml` and `emulator-release.yml` workflows. When every job passes, CI publishes a GitHub
 pre-release named by the 7-character commit SHA (`cabemu-<commit>-...`). Pushing
 a version tag (such as `0.1.0`) through `./harness release cabemu <version> --yes`
 publishes a stable release with clean filenames (`cabemu-<platform>...`) and
@@ -42,5 +41,5 @@ cargo run --manifest-path ../forge/Cargo.toml --bin forge-libretro-check -- targ
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `ci.yml` | pull requests, pushes to `main`, version tags | calls `emuforge/forge`'s `emulator.yml` (and `emulator-release.yml` once enabled) |
+| `ci.yml` | pull requests, pushes to `main`, version tags | calls `emuforge/forge`'s `emulator.yml` and `emulator-release.yml` |
 | `report.yml` | completion of `ci.yml` | calls `emuforge/forge`'s `build-report.yml` to attach `ci-report.json`, notify Discord, and refresh hub and site |
