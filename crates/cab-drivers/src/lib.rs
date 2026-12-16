@@ -5,6 +5,9 @@
 //! plugs into [`registry`] as an independent submodule implementing [`ArcadeDriver`].
 #![forbid(unsafe_code)]
 
+/// Built with the development switch `dyn-bus`: never published or measured.
+pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
+
 pub mod capcom;
 pub mod classic;
 pub mod classic_ext;

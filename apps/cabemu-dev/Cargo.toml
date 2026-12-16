@@ -16,6 +16,9 @@ workspace = true
 # Developer-only switch for watching a developer's own board BIOS/MCU dump at the boundary
 # with forge-firmware. Off by default and never in any published or measured build.
 firmware = ["dep:forge-firmware"]
+# Development only: the CPU cores built once for all their buses, for quicker builds
+# (`--profile dev-fast --features dyn-bus`). Never in a published or measured build.
+dyn-bus = ["cab-drivers/dyn-bus"]
 
 [dependencies]
 cab-drivers.workspace = true

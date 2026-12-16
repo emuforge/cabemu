@@ -9,7 +9,8 @@
 mod settings;
 
 pub use cab_drivers::{
-    ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, PointerInput, Region, VideoFrame,
+    ArcadeDriver, ArcadePad, DYN_BUS, Difficulty, DriverConfig, FrameInput, PointerInput, Region,
+    VideoFrame,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use cab_rom::{DirRomSource, identify_path};

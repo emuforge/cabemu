@@ -59,3 +59,17 @@ forge-ym2610.workspace = true
 forge-ym2612.workspace = true
 forge-ymz280b.workspace = true
 forge-z80.workspace = true
+
+[features]
+# Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
+# quicker builds. The same results, slower; never in a published or measured build.
+dyn-bus = [
+    "forge-6502/dyn-bus",
+    "forge-hd6309/dyn-bus",
+    "forge-huc6280/dyn-bus",
+    "forge-m68000/dyn-bus",
+    "forge-m6809/dyn-bus",
+    "forge-mcs51/dyn-bus",
+    "forge-v30/dyn-bus",
+    "forge-z80/dyn-bus",
+]

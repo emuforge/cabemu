@@ -326,6 +326,12 @@ impl Machine for LabMachine {
 }
 
 fn main() -> ExitCode {
+    if cabemu_core::DYN_BUS {
+        eprintln!(
+            "cabemu-lab: built with the development switch dyn-bus; its results are not kept"
+        );
+        return ExitCode::FAILURE;
+    }
     forge_sweep::main(&LAB)
 }
 

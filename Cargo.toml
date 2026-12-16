@@ -87,7 +87,19 @@ undocumented_unsafe_blocks = "deny"
 [profile.dev]
 opt-level = 1
 
+# The standard build: what is published, measured and handed out.
 [profile.release]
 lto = "thin"
 codegen-units = 4
 debug = "line-tables-only"
+split-debuginfo = "packed"
+
+# For development only: quick rebuilds, the same results, never published or measured.
+[profile.dev-fast]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 256
+incremental = true
+debug = false
+split-debuginfo = "off"
