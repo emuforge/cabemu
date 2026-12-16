@@ -727,7 +727,8 @@ pub struct Nmk16Driver {
 
     // Main 68000 CPU & IRQ
     m68k: M68kCpu,
-    pending_ipl: u8,
+    /// The 68000's interrupt lines, each held until acknowledged (MAME `HOLD_LINE`).
+    irqs: crate::m68k::Irqs,
     nmk_irq: NmkIrq,
     m68k_cycle_rem: f64,
     manybloc_irq1_rem: f64,
@@ -1133,7 +1134,7 @@ impl Nmk16Driver {
             params,
             config: *config,
             m68k: M68kCpu::new(),
-            pending_ipl: 0,
+            irqs: crate::m68k::Irqs::default(),
             nmk_irq,
             m68k_cycle_rem: 0.0,
             manybloc_irq1_rem: 0.0,
@@ -1511,9 +1512,11 @@ impl Nmk16Driver {
                 0x82, 0xC7, 0x00, 0x2C, 0x6C, 0x00, 0x9F, 0xC7, 0x00, 0x29, 0x69, 0x00, 0x8B, 0xC7,
                 0x00,
             ];
-            let res = if m68k_pc == 0x08AA {
+            // MAME tests its 68000's pc(), which is past the prefetch: the reading move.b $80002.l
+            // (6 bytes) shows its own address + 6.
+            let res = if m68k_pc + 6 == 0x08AA {
                 (self.mainram[0x9064 / 2] as u8) | 0x20
-            } else if m68k_pc == 0x08CE {
+            } else if m68k_pc + 6 == 0x08CE {
                 (self.mainram[0x9064 / 2] as u8) | 0x60
             } else {
                 let v = TO_MAIN[usize::from(self.prot_count)];
@@ -3175,12 +3178,20 @@ impl M68kBus for Nmk16M68kBus<'_> {
         self.drv.bus_write_word(addr, val);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        self.drv.pending_ipl
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.drv.irqs.ipl(at.saturating_sub(4))
     }
 
-    fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
-        self.drv.pending_ipl = 0;
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        self.drv.irqs.ipl(sample)
+    }
+
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        self.drv.irqs.next(at)
+    }
+
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        self.drv.irqs.clear(level);
         None // autovector
     }
 }
@@ -3617,7 +3628,7 @@ impl ArcadeDriver for Nmk16Driver {
     }
 
     fn reset(&mut self) {
-        self.pending_ipl = 0;
+        self.irqs = crate::m68k::Irqs::default();
         self.nmk_irq.reset();
         self.m68k_cycle_rem = 0.0;
         self.manybloc_irq1_rem = 0.0;
@@ -3693,7 +3704,7 @@ impl ArcadeDriver for Nmk16Driver {
         let mut m68k = std::mem::take(&mut self.m68k);
         {
             let mut bus = Nmk16M68kBus { drv: self, pc_hint: 0 };
-            m68k.reset(&mut bus);
+            crate::m68k::reset(&mut m68k, &mut bus);
         }
         self.m68k = m68k;
 
@@ -3726,30 +3737,38 @@ impl ArcadeDriver for Nmk16Driver {
         let total_lines = self.params.total_lines;
         let frame_secs = 1.0 / self.desc.screen.refresh_hz;
         let line_secs = frame_secs / f64::from(total_lines);
-        // Frames on the 68000's clock from VBLANK, as MAME's screen (`crate::frame`); the
-        // interrupt PROM is first read at line 0 after power on (`nmk_irq.cpp`).
-        let (start, end) = crate::frame::bounds_rate(
-            self.m68k.cycles(),
-            (f64::from(self.params.m68k_hz) * speed_scale).round() as u64,
-            (self.desc.screen.refresh_hz * 10_000.0).round() as u64,
-            10_000,
-        );
-        let frame_cycles = end - (start + 1) as u64;
-        let vblank = (self.params.vis_min_y + self.params.vis_height) as u32;
-
         let is_manybloc = self.spec.machine == Nmk16Machine::Manybloc;
         let is_powerins_bl = matches!(
             self.spec.machine,
             Nmk16Machine::Powerinsa | Nmk16Machine::Powerinsb | Nmk16Machine::Powerinsc
         );
+        // Lines a second as MAME's screens (`nmk16.cpp`): `set_raw` pixel clock / line length, or
+        // Many Block's 56 Hz of 256 lines.
+        let (line_num, line_den) = if is_powerins_bl {
+            (7_159_090, 456)
+        } else if is_manybloc {
+            (56 * 256, 1)
+        } else {
+            (15_625, 1)
+        };
+        // Frames and lines on the 68000's clock from VBLANK, as MAME's screen and scanline timers
+        // (`crate::frame`); the interrupt PROM is first read at line 0 after power on
+        // (`nmk_irq.cpp`).
+        let clock = (f64::from(self.params.m68k_hz) * speed_scale).round() as u64;
+        let frame_den = line_den * u64::from(total_lines);
+        let (start, end) =
+            crate::frame::bounds_rate(self.m68k.cycles(), clock, line_num, frame_den);
+        let first_line = (crate::frame::index_rate(end, clock, line_num, frame_den) - 1)
+            * u64::from(total_lines);
+        let vblank = (self.params.vis_min_y + self.params.vis_height) as u32;
 
         for i in 0..total_lines {
             let y = (vblank + i) % total_lines;
-            let target = if i + 1 == total_lines {
-                end
-            } else {
-                crate::frame::at(start, frame_cycles * u64::from(i + 1) / u64::from(total_lines))
-            };
+            let line = first_line + u64::from(i);
+            let target = crate::frame::line_end(line + 1, clock, line_num, line_den);
+            // An event of this line is due at its start, raised a cycle before (`crate::frame`).
+            let line_at =
+                if line == 0 { 0 } else { crate::frame::line_end(line, clock, line_num, line_den) };
             // 1. Scanline IRQ & Sprite DMA timing
             if start < 0 && y >= vblank {
                 // Before line 0 at power on: no scanline timer yet.
@@ -3757,21 +3776,21 @@ impl ArcadeDriver for Nmk16Driver {
                 if y == 248 {
                     let base_w = self.params.sprdma_base / 2;
                     self.spriteram_old2.copy_from_slice(&self.mainram[base_w..base_w + 0x800]);
-                    self.pending_ipl = self.pending_ipl.max(4);
+                    self.irqs.raise(4, line_at);
                 } else if y == 0 {
-                    self.pending_ipl = self.pending_ipl.max(2);
+                    self.irqs.raise(2, line_at);
                 } else if y == 128 {
-                    self.pending_ipl = self.pending_ipl.max(1);
+                    self.irqs.raise(1, line_at);
                 }
             } else if is_powerins_bl {
                 if y == 240 {
-                    self.pending_ipl = self.pending_ipl.max(4);
+                    self.irqs.raise(4, line_at);
                     self.sprite_dma();
                 }
             } else {
                 let (irq, dma) = self.nmk_irq.step_scanline(y);
                 if irq != 0 {
-                    self.pending_ipl = self.pending_ipl.max(irq);
+                    self.irqs.raise(irq, line_at);
                 }
                 if dma {
                     self.sprite_dma();
@@ -3787,10 +3806,10 @@ impl ArcadeDriver for Nmk16Driver {
                 let mut m68k = std::mem::take(&mut self.m68k);
                 {
                     let mut bus = Nmk16M68kBus { drv: self, pc_hint: 0 };
-                    m68k.reset(&mut bus);
+                    crate::m68k::reset(&mut m68k, &mut bus);
                 }
                 self.m68k = m68k;
-                self.pending_ipl = 0;
+                self.irqs = crate::m68k::Irqs::default();
             }
 
             if nmk004_reset_held || self.prot_mcu.main_halted {
@@ -3799,7 +3818,7 @@ impl ArcadeDriver for Nmk16Driver {
                 }
             } else {
                 let mut m68k = std::mem::take(&mut self.m68k);
-                if self.pending_ipl != 0 {
+                if self.irqs.held != 0 {
                     m68k.invalidate_irq_cache();
                 }
                 // Run in small steps when tharrier PC-sensitive MCU reads are needed.
@@ -3870,7 +3889,10 @@ impl ArcadeDriver for Nmk16Driver {
 
     fn state(&mut self, io: &mut StateIo) {
         self.m68k.state(io);
-        self.pending_ipl.state(io);
+        self.irqs.held.state(io);
+        for t in &mut self.irqs.at {
+            t.state(io);
+        }
         self.nmk_irq.state(io);
         self.m68k_cycle_rem.state(io);
         self.manybloc_irq1_rem.state(io);
