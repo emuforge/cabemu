@@ -10,7 +10,7 @@ quadrature optical trackball inputs alongside digital joystick ports.
 - **Master oscillator**: 12.096 MHz.
 - **Main CPU**: MOS 6502 NMOS (`forge-6502`) at 1.512 MHz (`12.096 MHz / 8`),
   executing 25,200 cycles per 60 Hz frame across 256 total scanlines (240
-  visible).
+  visible). Frames lie on the clock's grid and start as VBLANK starts, at line 240.
 - **32V IRQ generator**: Hardware clocks an IRQ latch every 16 scanlines on the
   rising edge of `16V`, latching the prior state of `32V` (four IRQs per frame,
   240 Hz). Any write to `$1800` acknowledges and clears the IRQ line.
