@@ -2096,13 +2096,27 @@ impl ArcadeDriver for KingofbDriver {
         let rate = u64::from(DEFAULT_SAMPLE_RATE);
         let speed = u64::from(self.hw.cpu_speed_percent);
 
+        // 60 Hz frames start at VBLANK, which lasts 2500 us (`kingofb.cpp`); at power on the screen
+        // is in VBLANK but no edge has reached the NMI gate. Each Z80 runs on its own clock.
+        let slices = i64::from(SLICES_PER_FRAME);
+        let grid = |cycles: u64, clock: u64| {
+            let (s, e) = crate::frame::bounds_rate(cycles, clock, 60, 1);
+            (s, e as i64 - s)
+        };
+        let main = grid(self.main_cpu.cycles(), CPU_HZ * speed / 100);
+        let video = grid(self.video_cpu.cycles(), CPU_HZ);
+        let sprite = grid(self.sprite_cpu.cycles(), CPU_HZ);
+        let audio = grid(self.audio_cpu.cycles(), CPU_HZ);
+        let at =
+            |(s, span): (i64, i64), slice: u32| (s + span * (i64::from(slice) + 1) / slices) as u64;
         for slice in 0..SLICES_PER_FRAME {
-            // Update VBlank line and shared NMI gate.
-            let new_vblank = slice >= VBLANK_START_SLICE;
+            let new_vblank = slice < SLICES_PER_FRAME - VBLANK_START_SLICE;
             if new_vblank != self.hw.vblank {
                 self.hw.vblank = new_vblank;
-                self.hw.update_nmi_gate();
-                self.flush_nmi_pulse();
+                if main.0 >= 0 || !new_vblank {
+                    self.hw.update_nmi_gate();
+                    self.flush_nmi_pulse();
+                }
             }
 
             // 6000 Hz audio NMI clock driving DAC PCM playback.
@@ -2113,11 +2127,7 @@ impl ArcadeDriver for KingofbDriver {
             }
 
             // Main Z80 slice (scaled by cpu_speed_percent).
-            let main_num = CPU_HZ * speed + self.main_cycle_rem;
-            let main_den = rate * 100;
-            let main_cycles = main_num / main_den;
-            self.main_cycle_rem = main_num % main_den;
-            let main_target = self.main_cpu.cycles().saturating_add(main_cycles);
+            let main_target = at(main, slice);
             {
                 let mut bus = MainBus(&mut self.hw);
                 self.main_cpu.run(&mut bus, main_target);
@@ -2125,23 +2135,19 @@ impl ArcadeDriver for KingofbDriver {
             self.flush_nmi_pulse();
 
             // Sub Z80 slices (video, sprite, audio at exact 4.0 MHz).
-            let sub_num = CPU_HZ + self.sub_cycle_rem;
-            let sub_cycles = sub_num / rate;
-            self.sub_cycle_rem = sub_num % rate;
-
-            let video_target = self.video_cpu.cycles().saturating_add(sub_cycles);
+            let video_target = at(video, slice);
             {
                 let mut bus = VideoBus(&mut self.hw);
                 self.video_cpu.run(&mut bus, video_target);
             }
 
-            let sprite_target = self.sprite_cpu.cycles().saturating_add(sub_cycles);
+            let sprite_target = at(sprite, slice);
             {
                 let mut bus = SpriteBus(&mut self.hw);
                 self.sprite_cpu.run(&mut bus, sprite_target);
             }
 
-            let audio_target = self.audio_cpu.cycles().saturating_add(sub_cycles);
+            let audio_target = at(audio, slice);
             {
                 let mut bus = AudioBus(&mut self.hw);
                 self.audio_cpu.run(&mut bus, audio_target);

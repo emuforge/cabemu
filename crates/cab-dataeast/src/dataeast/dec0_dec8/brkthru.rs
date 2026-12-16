@@ -1640,53 +1640,53 @@ impl ArcadeDriver for BrkthruDriver {
         self.hw.ym1_buf.clear();
         self.hw.ym2_buf.clear();
 
+        // 384x272 pixels at 6 MHz (`brkthru.cpp` `set_raw`): 26,112 E cycles a frame. Frames start at
+        // VBLANK (line 248), whose rising edge raises NMI when enabled; none at power on. Each CPU
+        // runs on its own clock.
         let main_frame_cyc =
-            scale_cycles((MAIN_E_HZ as f64 / REFRESH_HZ).round() as u64, self.hw.cpu_speed_percent);
-        let audio_frame_cyc = (AUDIO_E_HZ as f64 / REFRESH_HZ).round() as u64;
+            scale_cycles(MAIN_E_HZ * 384 * 272 / 6_000_000, self.hw.cpu_speed_percent);
+        let audio_frame_cyc = AUDIO_E_HZ * 384 * 272 / 6_000_000;
+        let (main_start, _) = crate::frame::bounds(self.main_cpu.cycles(), main_frame_cyc);
+        let (audio_start, _) = crate::frame::bounds(self.audio_cpu.cycles(), audio_frame_cyc);
         let ym1_frame_clk = (YM1_CLK_HZ as f64 / REFRESH_HZ).round() as u64;
         let ym2_frame_clk = (YM2_CLK_HZ as f64 / REFRESH_HZ).round() as u64;
 
-        let mut main_done = 0u64;
-        let mut audio_done = 0u64;
         let mut ym1_done = 0u64;
         let mut ym2_done = 0u64;
 
-        for line in 0..TOTAL_SCANLINES {
+        for l in 0..TOTAL_SCANLINES {
+            let line = (VBLANK_START_LINE + l) % TOTAL_SCANLINES;
             let in_vblank = !(VIS_Y0 as usize..VBLANK_START_LINE).contains(&line);
             self.hw.vblank = in_vblank;
 
-            if line == VBLANK_START_LINE && (self.hw.int_enable & 0x02) != 0 {
+            if l == 0 && main_start >= 0 && (self.hw.int_enable & 0x02) != 0 {
                 self.main_cpu.set_nmi(true);
                 self.main_cpu.set_nmi(false);
             }
 
-            let step_idx = (line + 1) as u64;
-            let main_target = (main_frame_cyc * step_idx) / (TOTAL_SCANLINES as u64);
-            let audio_target = (audio_frame_cyc * step_idx) / (TOTAL_SCANLINES as u64);
+            let step_idx = (l + 1) as u64;
+            let main_target =
+                (main_start + (main_frame_cyc * step_idx / TOTAL_SCANLINES as u64) as i64) as u64;
+            let audio_target =
+                (audio_start + (audio_frame_cyc * step_idx / TOTAL_SCANLINES as u64) as i64) as u64;
             let ym1_target = (ym1_frame_clk * step_idx) / (TOTAL_SCANLINES as u64);
             let ym2_target = (ym2_frame_clk * step_idx) / (TOTAL_SCANLINES as u64);
 
-            while main_done < main_target {
+            while self.main_cpu.cycles() < main_target {
                 self.main_cpu.set_irq(self.hw.main_irq);
-                let c = {
-                    let mut bus = MainBus(&mut self.hw);
-                    self.main_cpu.step(&mut bus)
-                };
-                main_done += u64::from(c);
+                let mut bus = MainBus(&mut self.hw);
+                self.main_cpu.step(&mut bus);
             }
 
             self.hw.step_sound_chips(ym1_target - ym1_done, ym2_target - ym2_done, render_audio);
             ym1_done = ym1_target;
             ym2_done = ym2_target;
 
-            while audio_done < audio_target {
+            while self.audio_cpu.cycles() < audio_target {
                 self.audio_cpu.set_nmi(self.hw.sound_nmi_pending);
                 self.audio_cpu.set_irq(self.hw.ym2.irq());
-                let c = {
-                    let mut bus = AudioBus(&mut self.hw);
-                    self.audio_cpu.step(&mut bus)
-                };
-                audio_done += u64::from(c);
+                let mut bus = AudioBus(&mut self.hw);
+                self.audio_cpu.step(&mut bus);
             }
         }
 

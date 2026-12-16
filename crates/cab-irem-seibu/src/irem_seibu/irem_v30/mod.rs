@@ -1,6 +1,6 @@
 //! Irem NEC V30/V33/V35 arcade board drivers (`m72`, `m90`, `m92`, `m107`).
 
-mod common;
+pub(crate) mod common;
 mod irem_cpu;
 pub mod m107;
 mod m107_roms;

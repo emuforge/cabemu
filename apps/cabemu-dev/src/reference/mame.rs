@@ -27,6 +27,15 @@ pub struct Frame {
 }
 
 /// What one MAME run recorded.
+/// Where a MAME run starts being compared (`start.tsv`).
+#[derive(Clone, Copy, Debug)]
+pub struct Start {
+    /// The first frame after the main CPU's PC is below this...
+    pub pc_below: u32,
+    /// ...or after this many frames.
+    pub max_frames: i64,
+}
+
 pub struct Run {
     /// The main CPU's RAM ranges, inclusive.
     pub ranges: Vec<(u32, u32)>,
@@ -167,13 +176,14 @@ impl Mame {
         total: i64,
         spans: &[Span],
         checkpoints: &[i64],
+        start: Option<Start>,
     ) -> Result<Run, String> {
         fs::create_dir_all(work.join("nvram")).map_err(|e| e.to_string())?;
         fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
         if warm > 0 {
-            self.once(game, roms, work, warm, &[], &[], false)?;
+            self.once(game, roms, work, warm, &[], &[], false, None)?;
         }
-        let stdout = self.once(game, roms, work, total, spans, checkpoints, true)?;
+        let stdout = self.once(game, roms, work, total, spans, checkpoints, true, start)?;
         let listed: Vec<(u32, u32, String)> = fs::read_to_string(work.join("ram.txt"))
             .map_err(|_| format!("MAME did not run {game}"))?
             .lines()
@@ -195,7 +205,18 @@ impl Mame {
             return Err(format!("MAME recorded {} of {total} frames {why}", ram.len() / per));
         }
         let frames = read_frames(&work.join("frames.bin"));
-        let wav = fs::read(work.join("mame.wav")).ok().and_then(|b| Wav::parse(&b));
+        let mut wav = fs::read(work.join("mame.wav")).ok().and_then(|b| Wav::parse(&b));
+        // The sound before the compared run starts is left out.
+        if let (Some(w), Some(secs)) = (
+            wav.as_mut(),
+            fs::read_to_string(work.join("start.txt"))
+                .ok()
+                .and_then(|t| t.trim().parse::<f64>().ok()),
+        ) {
+            let n = ((secs * f64::from(w.rate)) as usize).min(w.left.len());
+            w.left.drain(..n);
+            w.right.drain(..n.min(w.right.len()));
+        }
         let matched = stdout
             .lines()
             .find_map(|l| l.strip_prefix("MAME_MATCHED="))
@@ -238,6 +259,7 @@ impl Mame {
         spans: &[Span],
         checkpoints: &[i64],
         record: bool,
+        start: Option<Start>,
     ) -> Result<String, String> {
         let root = match self {
             Mame::Docker(_) => "/work".to_string(),
@@ -247,11 +269,11 @@ impl Mame {
             Mame::Docker(_) => "/roms".to_string(),
             Mame::Local(_) => roms.display().to_string(),
         };
-        fs::write(work.join("driver.lua"), lua(total, spans, checkpoints, record, &root))
+        fs::write(work.join("driver.lua"), lua(total, spans, checkpoints, record, &root, start))
             .map_err(|e| e.to_string())?;
         // A cap only: the script ends the run at `total` frames. Room for boards down to 20 Hz
         // (Midway MCR draws 30 frames a second).
-        let seconds = (total / 20 + 15).max(30).to_string();
+        let seconds = ((total + start.map_or(0, |s| s.max_frames)) / 20 + 15).max(30).to_string();
         let script = format!("{root}/driver.lua");
         let nvram = format!("{root}/nvram");
         let cfg = format!("{root}/cfg");
@@ -319,7 +341,14 @@ fn user_ids() -> String {
     format!("{}:{}", field("Uid:"), field("Gid:"))
 }
 
-fn lua(total: i64, spans: &[Span], checkpoints: &[i64], record: bool, root: &str) -> String {
+fn lua(
+    total: i64,
+    spans: &[Span],
+    checkpoints: &[i64],
+    record: bool,
+    root: &str,
+    start: Option<Start>,
+) -> String {
     let cps: Vec<String> = checkpoints.iter().map(|f| format!("[{f}] = true")).collect();
     let sp: Vec<String> = spans
         .iter()
@@ -335,6 +364,8 @@ fn lua(total: i64, spans: &[Span], checkpoints: &[i64], record: bool, root: &str
         .replace("@SPANS@", &sp.join("\n"))
         .replace("@RECORD@", if record { "true" } else { "false" })
         .replace("@ROOT@", root)
+        .replace("@STARTPC@", &start.map_or("nil".into(), |s| s.pc_below.to_string()))
+        .replace("@STARTMAX@", &start.map_or(0, |s| s.max_frames).to_string())
 }
 
 /// The raw frames file: a little-endian u32 frame, u16 width and u16 height, then width *

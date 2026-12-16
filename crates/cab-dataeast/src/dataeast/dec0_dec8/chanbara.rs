@@ -840,14 +840,21 @@ impl ArcadeDriver for ChanbaraDriver {
             / 100)
             .max(1) as u32;
 
-        for line in 0..TOTAL_LINES {
+        // Frames start at VBLANK (line 248 of 272, `chanbara.cpp` `set_raw`), on the 6809's clock.
+        let (start, _) = crate::frame::bounds(
+            self.main_cpu.cycles(),
+            u64::from(line_cycles) * u64::from(TOTAL_LINES),
+        );
+        for l in 0..TOTAL_LINES {
+            let line = (VIS_Y_MAX as u32 + l) % TOTAL_LINES;
             self.hw.vblank = line < VIS_Y_MIN as u32 || line >= VIS_Y_MAX as u32;
-            let mut ran = 0u32;
+            let line_start = start + i64::from(line_cycles) * i64::from(l);
+            let line_end = (line_start + i64::from(line_cycles)) as u64;
             let mut ym_done = 0u32;
-            while ran < line_cycles {
+            while self.main_cpu.cycles() < line_end {
                 let mut bus = ChanbaraBus(&mut self.hw);
-                let c = self.main_cpu.step(&mut bus).max(1);
-                ran = ran.saturating_add(c);
+                self.main_cpu.step(&mut bus);
+                let ran = (self.main_cpu.cycles() as i64 - line_start) as u32;
                 let ym_target = if self.hw.cpu_speed_percent == 100 {
                     ran.min(CYCLES_PER_LINE)
                 } else {
