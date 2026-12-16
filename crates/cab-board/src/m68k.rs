@@ -33,6 +33,13 @@ impl Irqs {
         }
     }
 
+    /// Raises `level` at cycle `at` and tells `cpu` to look at its interrupt lines again: a board
+    /// that raises a level between runs uses this, or the CPU may keep a cached answer.
+    pub fn raise_on(&mut self, cpu: &mut forge_m68000::Cpu, level: u8, at: u64) {
+        self.raise(level, at);
+        cpu.invalidate_irq_cache();
+    }
+
     /// Drops `level` (acknowledged or cleared).
     pub fn clear(&mut self, level: u8) {
         self.held &= !(1 << level);
