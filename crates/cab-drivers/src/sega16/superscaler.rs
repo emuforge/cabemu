@@ -3529,19 +3529,25 @@ impl ArcadeDriver for SegaOutRunBoard {
         self.state.pcm_buf.clear();
 
         // 10 MHz main/sub, 4 MHz Z80; 104,800 pixels/frame @ 6.2937 MHz (~60.054 Hz)
-        let main_frame_cyc = scaled_cycles(
-            10_000_000 * 104_800 / 6_293_700,
-            self.state.driver_cfg.cpu_speed_percent,
-        );
-        let sub_frame_cyc: u64 = 10_000_000 * 104_800 / 6_293_700;
-        let z80_frame_cyc: u64 = 4_000_000 * 104_800 / 6_293_700;
 
-        let main_start = self.maincpu.cycles();
-        let sub_start = self.subcpu.cycles();
-        let z80_start = self.soundcpu.cycles();
+        let (main_start, main_end) = crate::frame::bounds_rate(
+            self.maincpu.cycles(),
+            10_000_000 * u64::from(self.state.driver_cfg.cpu_speed_percent.clamp(25, 400)) / 100,
+            6_293_700,
+            104_800,
+        );
+        let main_len = main_end - (main_start + 1) as u64;
+        let (sub_start, sub_end) =
+            crate::frame::bounds_rate(self.subcpu.cycles(), 10_000_000, 6_293_700, 104_800);
+        let sub_len = sub_end - (sub_start + 1) as u64;
+        let (z80_start, z80_end) =
+            crate::frame::bounds_rate(self.soundcpu.cycles(), 4_000_000, 6_293_700, 104_800);
+        let z80_len = z80_end - (z80_start + 1) as u64;
         let has_fd = self.state.main_fd1094.is_some();
 
-        for line in 0..SCANLINES_PER_FRAME {
+        // A frame starts at VBLANK, line 224 (`crate::frame`).
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (224 + i) % SCANLINES_PER_FRAME;
             match line {
                 65 | 129 | 193 => {
                     self.state.irq2_state = true;
@@ -3560,17 +3566,15 @@ impl ArcadeDriver for SegaOutRunBoard {
                     self.state.vblank_irq_state = false;
                     self.state.sub_irq4 = false;
                 }
-                261 => {
-                    self.state.tilemap.latch_16b_values();
-                }
                 _ => {}
             }
 
-            let step_idx = u64::from(line + 1);
+            let last = i + 1 == SCANLINES_PER_FRAME;
+            let part = |n: u64| n * u64::from(i + 1) / u64::from(SCANLINES_PER_FRAME);
             let main_tgt =
-                main_start + (main_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
-            let sub_tgt = sub_start + (sub_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
-            let z80_tgt = z80_start + (z80_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
+                if last { main_end } else { crate::frame::at(main_start, part(main_len)) };
+            let sub_tgt = if last { sub_end } else { crate::frame::at(sub_start, part(sub_len)) };
+            let z80_tgt = if last { z80_end } else { crate::frame::at(z80_start, part(z80_len)) };
 
             {
                 let mut mbus = OutRunMainBus(&mut self.state);
@@ -3618,6 +3622,7 @@ impl ArcadeDriver for SegaOutRunBoard {
             }
         }
 
+        self.state.tilemap.latch_16b_values();
         if render_video {
             self.render_video();
         }
@@ -6383,17 +6388,28 @@ impl ArcadeDriver for SegaYBoard {
         self.state.ym_buf.clear();
         self.state.pcm_buf.clear();
 
-        // 3x 68000 @ 12.5 MHz at 60 Hz -> 208,333 cycles/frame; Z80 @ 32.2159 MHz / 8 = 4,026,987 Hz -> 67,116 cycles/frame
-        let main_frame_cyc = scaled_cycles(208_333, self.state.driver_cfg.cpu_speed_percent);
-        let sub_frame_cyc: u64 = 208_333;
-        let z80_frame_cyc: u64 = 67_116;
+        // Three 68000s at 12.5 MHz and a Z80 at 32.2159 MHz / 8, at 60 Hz.
 
-        let main_start = self.maincpu.cycles();
-        let subx_start = self.subx.cycles();
-        let suby_start = self.suby.cycles();
-        let z80_start = self.soundcpu.cycles();
+        let (main_start, main_end) = crate::frame::bounds_rate(
+            self.maincpu.cycles(),
+            12_500_000 * u64::from(self.state.driver_cfg.cpu_speed_percent.clamp(25, 400)) / 100,
+            60,
+            1,
+        );
+        let main_len = main_end - (main_start + 1) as u64;
+        let (subx_start, subx_end) =
+            crate::frame::bounds_rate(self.subx.cycles(), 12_500_000, 60, 1);
+        let subx_len = subx_end - (subx_start + 1) as u64;
+        let (suby_start, suby_end) =
+            crate::frame::bounds_rate(self.suby.cycles(), 12_500_000, 60, 1);
+        let suby_len = suby_end - (suby_start + 1) as u64;
+        let (z80_start, z80_end) =
+            crate::frame::bounds_rate(self.soundcpu.cycles(), 32_215_900, 480, 1);
+        let z80_len = z80_end - (z80_start + 1) as u64;
 
-        for line in 0..SCANLINES_PER_FRAME {
+        // A frame starts at VBLANK, line 224 (`crate::frame`).
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (224 + i) % SCANLINES_PER_FRAME;
             match line {
                 170 => {
                     self.state.timer_irq_mask = 0x07;
@@ -6416,12 +6432,15 @@ impl ArcadeDriver for SegaYBoard {
                 _ => {}
             }
 
-            let step_idx = u64::from(line + 1);
+            let last = i + 1 == SCANLINES_PER_FRAME;
+            let part = |n: u64| n * u64::from(i + 1) / u64::from(SCANLINES_PER_FRAME);
             let main_tgt =
-                main_start + (main_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
-            let subx_tgt = subx_start + (sub_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
-            let suby_tgt = suby_start + (sub_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
-            let z80_tgt = z80_start + (z80_frame_cyc * step_idx) / u64::from(SCANLINES_PER_FRAME);
+                if last { main_end } else { crate::frame::at(main_start, part(main_len)) };
+            let subx_tgt =
+                if last { subx_end } else { crate::frame::at(subx_start, part(subx_len)) };
+            let suby_tgt =
+                if last { suby_end } else { crate::frame::at(suby_start, part(suby_len)) };
+            let z80_tgt = if last { z80_end } else { crate::frame::at(z80_start, part(z80_len)) };
 
             {
                 let mut bus = YBoardMainBus(&mut self.state);
