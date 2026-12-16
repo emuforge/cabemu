@@ -1679,9 +1679,7 @@ impl ArcadeDriver for SnowBrosBoard {
         let cfg = self.st.cfg;
         let lines = cfg.total_lines;
         let line_hz = cfg.refresh_hz * lines as f64;
-        let speed_scale = f64::from(self.cpu_speed_percent) / 100.0;
 
-        let m68k_per_line = (cfg.m68k_hz as f64 * speed_scale) / line_hz;
         let z80_per_line = cfg.z80_hz as f64 / line_hz;
         let mcu_per_line = if cfg.variant == SnowVariant::SemiComMcu {
             (16_000_000.0 / 12.0) / line_hz
@@ -1701,10 +1699,22 @@ impl ArcadeDriver for SnowBrosBoard {
         self.ym_buf_stereo.clear();
         self.oki_buf.clear();
 
-        for line in 0..lines {
+        // The frame starts at VBLANK (line 240) on the 68000's clock; the scanline timer first
+        // fires at line 0 after power on (`crate::frame`).
+        let clock = cfg.m68k_hz * u64::from(self.cpu_speed_percent) / 100;
+        let (start, end) = crate::frame::bounds_rate(
+            self.m68k.cycles(),
+            clock,
+            (cfg.refresh_hz * 1000.0).round() as u64,
+            1000,
+        );
+        let frame_len = (end as i64 - start) as u64;
+        for i in 0..lines {
+            let line = (240 + i) % lines;
             self.st.in_vblank = line >= 240;
-
-            if line == 32 {
+            if start < 0 && line >= 240 {
+                // Before line 0 at power on: no timer has fired yet.
+            } else if line == 32 {
                 self.st.irq_mask |= 1 << 4;
                 self.m68k.invalidate_irq_cache();
             } else if line == 128 {
@@ -1725,13 +1735,8 @@ impl ArcadeDriver for SnowBrosBoard {
                 self.st.sb3_tick_music();
             }
 
-            self.m68k_frac += m68k_per_line;
-            let m68k_step = self.m68k_frac as u64;
-            self.m68k_frac -= m68k_step as f64;
-            if m68k_step > 0 {
-                let target = self.m68k.cycles().saturating_add(m68k_step);
-                self.m68k.run(&mut self.st, target);
-            }
+            let target = crate::frame::at(start, frame_len * (i as u64 + 1) / lines as u64);
+            self.m68k.run(&mut self.st, target);
 
             if mcu_per_line > 0.0 {
                 self.mcu_frac += mcu_per_line;
