@@ -257,6 +257,15 @@ pub fn find_sync(c: &Rows, m: &Rows, limit: usize) -> Option<(usize, usize)> {
     for i in 0..m.len().min(limit + WINDOW) {
         index.entry(m.row(i)).or_default().push(i);
     }
+    // Where each row next changes: a stretch where neither changes is equal throughout.
+    let next = |r: &Rows| {
+        let mut out = vec![r.len(); r.len()];
+        for k in (0..r.len().saturating_sub(1)).rev() {
+            out[k] = if r.row(k) == r.row(k + 1) { out[k + 1] } else { k + 1 };
+        }
+        out
+    };
+    let (cn, mn) = (next(c), next(m));
     let mut best: Option<(usize, usize, usize)> = None;
     for j in 0..c.len().min(limit) {
         let Some(list) = index.get(c.row(j)) else { continue };
@@ -271,7 +280,7 @@ pub fn find_sync(c: &Rows, m: &Rows, limit: usize) -> Option<(usize, usize)> {
                 if seen.len() < 3 && !seen.contains(&m.row(i + run)) {
                     seen.push(m.row(i + run));
                 }
-                run += 1;
+                run += (cn[j + run] - j).min(mn[i + run] - i) - run;
             }
             if run < RUN || seen.len() < 3 {
                 continue;
