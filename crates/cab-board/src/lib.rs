@@ -1,5 +1,6 @@
 //! What every cabemu board shares: the driver trait, input and configuration types, the
-//! frame grid, the Z80's power-on state, resistor networks, tracing and the self-test board.
+//! frame grid, the Z80's power-on state, the 68000's reset, resistor networks, tracing and
+//! the self-test board.
 //! Each family of boards is a crate of its own; `cab-drivers` lists them all.
 #![forbid(unsafe_code)]
 
@@ -7,6 +8,7 @@
 pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
 
 pub mod frame;
+pub mod m68k;
 pub mod registry;
 pub mod resnet;
 pub mod test_board;
