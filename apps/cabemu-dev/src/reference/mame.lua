@@ -94,21 +94,52 @@ local function apply_inputs(f)
 end
 
 -- Every RAM range of the main CPU below 128 KiB, after each frame: ram.bin, listed in ram.txt.
+-- A range with a memory share is read through it, as a mapper may move it in the address space.
 local ram_ranges, ram_out, ram_space = {}, nil, nil
+local function read_share(sh, n)
+  local fmt = sh.endianness == "little" and "<i8" or ">i8"
+  local parts = {}
+  for a = 0, n - 1, 8 do parts[#parts + 1] = string.pack(fmt, sh:read_i64(a)) end
+  return table.concat(parts):sub(1, n)
+end
 local function dump_ram()
   if not ram_out then
     ram_space = manager.machine.devices[":maincpu"].spaces["program"]
+    local shares = manager.machine.memory.shares
     local list = io.open(root .. "/ram.txt", "w")
     for _, e in ipairs(ram_space.map.entries) do
       if e.read and e.read.handlertype == "ram" and (e.address_end - e.address_start) < 0x20000 then
-        table.insert(ram_ranges, { e.address_start, e.address_end })
+        local sh = e.share and shares[":" .. e.share]
+        if sh and sh.size < e.address_end - e.address_start + 1 then sh = nil end
+        table.insert(ram_ranges, { e.address_start, e.address_end, sh })
         list:write(string.format("%x %x\n", e.address_start, e.address_end))
       end
     end
     list:close()
     ram_out = io.open(root .. "/ram.bin", "wb")
   end
-  for _, r in ipairs(ram_ranges) do ram_out:write(ram_space:read_range(r[1], r[2], 8)) end
+  for _, r in ipairs(ram_ranges) do
+    if r[3] then
+      ram_out:write(read_share(r[3], r[2] - r[1] + 1))
+    else
+      ram_out:write(ram_space:read_range(r[1], r[2], 8))
+    end
+  end
+end
+
+-- The main CPU's stack pointers after each frame: sp.txt, a line a frame.
+local sp_out, sp_entries = nil, {}
+local function dump_sp()
+  if not sp_out then
+    sp_out = io.open(root .. "/sp.txt", "w")
+    local st = manager.machine.devices[":maincpu"].state
+    for _, n in ipairs({ "SP", "USP", "S" }) do
+      if st[n] then table.insert(sp_entries, st[n]) end
+    end
+  end
+  local vals = {}
+  for _, e in ipairs(sp_entries) do table.insert(vals, string.format("%x", e.value)) end
+  sp_out:write(table.concat(vals, " ") .. "\n")
 end
 
 -- The screen's raw pixels (native orientation, 32-bit) after a frame/width/height header. At
@@ -149,11 +180,13 @@ emu.register_frame_done(function()
   if record then
     if checkpoints[frame] then dump_frame(frame) end
     dump_ram()
+    dump_sp()
   end
   frame = frame + 1
   if frame >= total_frames then
     apply_inputs(-1)
     if ram_out then ram_out:close() end
+    if sp_out then sp_out:close() end
     if frames_out then frames_out:close() end
     manager.machine:exit()
     return

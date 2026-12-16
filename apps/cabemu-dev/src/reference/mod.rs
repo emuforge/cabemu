@@ -43,7 +43,13 @@ const USAGE: &str = "usage:
       each game's input ports with nothing pressed, as MAME has them (its DIP switch
       defaults), from the games' reports in DIR: a tab-separated line a game, hex, - if absent
   cabemu-dev reference report --out DIR
-      families.tsv again from the games' reports in DIR";
+      families.tsv again from the games' reports in DIR
+  cabemu-dev reference watch --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
+      [--attract N] [--from F] [--to F] [--offset N] GAME ADDR...
+      both emulators from power on with nothing pressed: MAME's and cabemu's value of each
+      RAM address (hex, MAME's addresses) every frame that one of them changes; cabemu's
+      frame is MAME's plus --offset; with no ADDR, the number of RAM bytes that differ each
+      frame, and the first of them";
 
 /// Runs `cabemu-dev reference ...`.
 pub fn cmd(args: &[String]) -> Result<(), String> {
@@ -65,6 +71,32 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
             let out = get("--out").ok_or(USAGE)?;
             let tags = get("--tags").ok_or(USAGE)?;
             ports(Path::new(&out), &tags.split(',').map(String::from).collect::<Vec<_>>())
+        }
+        Some("watch") => {
+            let mut rest = Vec::new();
+            let (mut from, mut to, mut offset) = (0i64, i64::MAX, 0i64);
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                let mut num = |name: &str| -> Result<i64, String> {
+                    it.next().and_then(|v| v.parse().ok()).ok_or(format!("invalid {name}"))
+                };
+                match a.as_str() {
+                    "--from" => from = num("--from")?,
+                    "--to" => to = num("--to")?,
+                    "--offset" => offset = num("--offset")?,
+                    _ => rest.push(a.clone()),
+                }
+            }
+            let o = parse(&rest)?;
+            let (g, addrs) = o.games.split_first().ok_or(USAGE)?;
+            let addrs = addrs
+                .iter()
+                .map(|a| {
+                    u32::from_str_radix(a.trim_start_matches("0x"), 16)
+                        .map_err(|_| format!("invalid address {a}"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            watch(&o, g, &addrs, from, to, offset)
         }
         Some("report") => {
             let out = args.iter().skip_while(|a| *a != "--out").nth(1).ok_or(USAGE)?;
@@ -243,6 +275,86 @@ fn next(queue: &Mutex<VecDeque<String>>) -> Option<String> {
     queue.lock().ok()?.pop_front()
 }
 
+/// Prints MAME's and cabemu's value of each of `addrs` from frame `from` to `to`, on the frames
+/// where one of them changes.
+fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> Result<(), String> {
+    let zip = o.roms.join(format!("{g}.zip"));
+    let work = o.work.join(g);
+    let _ = fs::remove_dir_all(&work);
+    let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &[], &[]);
+    let _ = fs::remove_dir_all(&work);
+    let m = m?;
+    let q = cab::run(&zip, o.attract + offset.max(0), &[], &BTreeSet::new())?;
+    let stack = m.stack();
+    let mrows = Rows { data: m.ram, width: m.per };
+    let crows = Rows { data: q.ram, width: q.size };
+    let map = sync::map_columns(&crows, &mrows, &m.ranges)
+        .ok_or("cabemu's RAM was not found in MAME's")?;
+    if addrs.is_empty() {
+        let mut mask = sync::mask(g);
+        mask.extend(stack);
+        let mut last = String::new();
+        for f in from.max(0)..to.min(mrows.len() as i64) {
+            let c = f + offset;
+            if c < 0 || c as usize >= crows.len() {
+                continue;
+            }
+            let (mr, cr) = (mrows.row(f as usize), crows.row(c as usize));
+            let diff: Vec<String> = (0..map.cab.len())
+                .filter(|&k| mr[map.mame[k]] != cr[map.cab[k]])
+                .map(|k| {
+                    (sync::address_of(&m.ranges, map.mame[k]), mr[map.mame[k]], cr[map.cab[k]])
+                })
+                .filter(|(a, ..)| !mask.contains(a))
+                .map(|(a, x, y)| format!("{a:06x}:{x:02x}/{y:02x}"))
+                .collect();
+            let line = format!(
+                "{}\t{}",
+                diff.len(),
+                diff.iter().take(8).cloned().collect::<Vec<_>>().join(" ")
+            );
+            if line != last {
+                println!("{f}\t{line}");
+                last = line;
+            }
+        }
+        return Ok(());
+    }
+    let cols: Vec<(u32, Option<usize>, Option<usize>)> = addrs
+        .iter()
+        .map(|&a| {
+            let pos = (0..m.per).find(|&p| sync::address_of(&m.ranges, p) == a);
+            let cab = pos.and_then(|p| map.mame.iter().position(|&x| x == p)).map(|k| map.cab[k]);
+            (a, pos, cab)
+        })
+        .collect();
+    println!(
+        "frame\t{}",
+        cols.iter().map(|(a, ..)| format!("{a:06x} mame/cab")).collect::<Vec<_>>().join("\t")
+    );
+    let value = |rows: &Rows, f: i64, col: Option<usize>| -> String {
+        match col {
+            Some(c) if f >= 0 && (f as usize) < rows.len() => {
+                format!("{:02x}", rows.row(f as usize)[c])
+            }
+            _ => "--".into(),
+        }
+    };
+    let mut last = String::new();
+    for f in from.max(0)..to.min(mrows.len() as i64) {
+        let line = cols
+            .iter()
+            .map(|(_, p, c)| format!("{}/{}", value(&mrows, f, *p), value(&crows, f + offset, *c)))
+            .collect::<Vec<_>>()
+            .join("\t");
+        if line != last {
+            println!("{f}\t{line}");
+            last = line;
+        }
+    }
+    Ok(())
+}
+
 fn game(o: &Opts, g: &str) -> Value {
     let out = o.out.join(g);
     let work = o.work.join(g);
@@ -345,13 +457,25 @@ fn ram_sync(
     let mut s = json!({"cabemu_ram_bytes": quiet.size});
     let mrows = Rows { data: m.ram.clone(), width: m.per };
     let crows = Rows { data: quiet.ram.clone(), width: quiet.size };
-    let map = if quiet.size == 0 { None } else { sync::map_columns(&crows, &mrows, &m.ranges) };
+    // Mapped from attract mode only, where neither run has inputs.
+    let head = |r: &Rows| Rows {
+        data: r.data[..r.data.len().min(o.attract as usize * r.width)].to_vec(),
+        width: r.width,
+    };
+    let map = if quiet.size == 0 {
+        None
+    } else {
+        sync::map_columns(&head(&crows), &head(&mrows), &m.ranges)
+    };
     let Some(map) = map else {
         s["verdict"] = json!(if quiet.size == 0 { "NO_RAM" } else { "NOT_FOUND" });
         r["sync"] = s;
         return Ok((0, 0, with_inputs(0, 0)?));
     };
-    let masked = sync::mask(g);
+    let stack = m.stack();
+    s["stack_bytes"] = json!(stack.len());
+    let mut masked = sync::mask(g);
+    masked.extend(stack);
     let keep: Vec<usize> = (0..map.cab.len())
         .filter(|&k| !masked.contains(&sync::address_of(&m.ranges, map.mame[k])))
         .collect();

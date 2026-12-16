@@ -127,6 +127,16 @@ emulator can match because MAME's own scheduling decides them (Donkey Kong's
 random numbers). A game that MAME cannot run (a chip's ROM missing from the
 library) is listed as not compared; its pictures are looked at instead.
 
+**What is compared.** MAME's RAM is read through each range's memory share, so a board
+whose mapper moves RAM at run time (Sega's 315-5195) is read where the game uses it. The
+bytes around the main CPU's stack (from its stack pointers each frame) are left out: what
+lies there depends on where the CPU was when the frame was sampled. cabemu's RAM is placed
+in MAME's from attract mode, where neither run has inputs.
+
+**Watching a game.** `cabemu-dev reference watch ... GAME` runs both from power on with
+nothing pressed and prints, each frame where it changes, how many RAM bytes differ and the
+first of them; with addresses after GAME it prints both values of each instead.
+
 **Input ports.** Each report also keeps MAME's input ports with nothing pressed
 (the game's DIP switch defaults) and where each input sits. `cabemu-dev reference
 ports --out DIR --tags IN0,IN1,IN2,IN3` prints them as a table for a board's

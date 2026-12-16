@@ -44,6 +44,47 @@ pub struct Run {
     pub ports: BTreeMap<String, u32>,
     /// Each input field: port tag, bit mask, value with nothing pressed, MAME's token.
     pub fields: Vec<(String, u32, u32, String)>,
+    /// The main CPU's stack pointers after each frame.
+    pub sp: Vec<Vec<u32>>,
+}
+
+impl Run {
+    /// MAME's RAM addresses around the main CPU's stack, from frame 60 on: what lies there
+    /// depends on where the CPU was when the frame was sampled.
+    pub fn stack(&self) -> std::collections::HashSet<u32> {
+        let in_ram = |a: u32| self.ranges.iter().any(|(s, e)| (*s..=*e).contains(&a));
+        // A mirror of a RAM range: the range's address bits set, the rest within its size; the
+        // range with the most such bits when several fit.
+        let unmirror = |a: u32| {
+            if in_ram(a) {
+                return Some(a);
+            }
+            self.ranges
+                .iter()
+                .filter(|&&(s, e)| {
+                    let n = e - s + 1;
+                    n.is_power_of_two() && s % n == 0 && a & s == s
+                })
+                .max_by_key(|(s, _)| s.count_ones())
+                .map(|&(s, e)| s | (a & (e - s)))
+        };
+        let mut out = std::collections::HashSet::new();
+        let regs = self.sp.iter().map(Vec::len).max().unwrap_or(0);
+        for r in 0..regs {
+            let vals: Vec<u32> =
+                self.sp.iter().skip(60).filter_map(|f| f.get(r).copied()).collect();
+            // A 6502's stack pointer is the low byte of page 1.
+            let page1 = !vals.is_empty() && vals.iter().all(|&v| v < 0x100);
+            let vals: Vec<u32> =
+                vals.iter().filter_map(|&v| unmirror(if page1 { v | 0x100 } else { v })).collect();
+            let (Some(lo), Some(hi)) = (vals.iter().min(), vals.iter().max()) else { continue };
+            if hi - lo > 0x1000 {
+                continue;
+            }
+            out.extend((lo.saturating_sub(512)..hi.saturating_add(64)).filter(|&a| in_ram(a)));
+        }
+        out
+    }
 }
 
 impl Mame {
@@ -107,6 +148,10 @@ impl Mame {
             .collect();
         let per = ranges.iter().map(|(s, e)| (e - s + 1) as usize).sum();
         let ram = fs::read(work.join("ram.bin")).unwrap_or_default();
+        if per > 0 && ram.len() < per * total as usize {
+            let why = stdout.lines().find(|l| l.contains("error")).unwrap_or("").trim().to_string();
+            return Err(format!("MAME recorded {} of {total} frames {why}", ram.len() / per));
+        }
         let frames = read_frames(&work.join("frames.bin"));
         let wav = fs::read(work.join("mame.wav")).ok().and_then(|b| Wav::parse(&b));
         let matched = stdout
@@ -133,7 +178,12 @@ impl Mame {
                 Some((tag, mask, def, f.next()?.to_string()))
             })
             .collect();
-        Ok(Run { ranges, per, ram, frames, wav, matched, ports, fields })
+        let sp = fs::read_to_string(work.join("sp.txt"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| l.split(' ').filter_map(|v| u32::from_str_radix(v, 16).ok()).collect())
+            .collect();
+        Ok(Run { ranges, per, ram, frames, wav, matched, ports, fields, sp })
     }
 
     #[allow(clippy::too_many_arguments)]
