@@ -1,0 +1,4 @@
+# RAM that `mame_audit.py sync` leaves out of the comparison, game by game: values that
+# no correct emulator can match, because MAME's own scheduling decides them.
+# Fields: game	addresses (hex, ranges with -, separated by ,)	why
+dkong	6018-6019	random numbers: main-loop passes per frame, which MAME's 8257 DMA hold (released on its 60 kHz quantum) decides

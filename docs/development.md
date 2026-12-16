@@ -117,6 +117,45 @@ python3 tools/mame_audit.py self-test
   `parity.tsv`, `parity.json` and a folder for each game. MAME's version must be
   0.289.
 
+- **Sync (`sync`)** compares the game's RAM with MAME's, frame by frame, and is
+  the first test to run on a board. Both run from power on: once untouched, to
+  find where cabemu's RAM sits in MAME's address space (as a whole, or page by
+  page when the board's buffer is larger or in pieces) and the sync point, the
+  first frame after cold boot from which the two stay equal; then with coin,
+  start and play, given at the same frames counted from that point. Each game
+  gets `LOCKSTEP` (equal to the end), `CONTAINED` (a few bytes differ and never
+  spread), `ATTRACT_DIVERGES` or `PLAY_DIVERGES` (with the first frame, the bytes
+  and their recent values, and the frame where differences spread), `NO_SYNC` (the
+  closest frame and what differs) or `NOT_FOUND`. One-frame differences that come
+  back are counted as blips. `tools/sync-mask.tsv` leaves out bytes that no correct
+  emulator can match because MAME's own scheduling decides them (Donkey Kong's
+  random numbers). All Phase 1 games take about 3 minutes with 16 jobs.
+
+```text
+python3 tools/mame_audit.py sync --mame-docker cabemu-mame-ref:0.289 \
+  --rom-dir /path/to/roms --out /path/to/sync --jobs 16 --games-file games.txt
+```
+
+- **Instruction traces** find the cause once `sync` has found the frame. A board
+  that runs its Z80 through `cab_drivers::trace::run_z80` writes one line before
+  each instruction (`PC AF BC DE HL IX IY SP cycles`, interrupt entries marked
+  `int`, halted steps left out):
+
+```text
+cabemu-dev probe --frames 120 --inputs-json none.json --ram-dump ram.bin \
+  --trace cabemu.tr --trace-frames 40-60 game.zip
+```
+
+  MAME writes the same layout from its debugger (`-debug -debugger none`, and a
+  Lua script that runs `trace FILE,maincpu,noloop,{tracelog "%04X %02X%02X %04X
+  %04X %04X %04X %04X %04X %d ",pc,a,f,bc,de,hl,ix,iy,sp,totalcycles}`), and the
+  first line that differs in address, registers or cycles is the cause.
+  `--ram-dump PATH` writes the board's work RAM after every frame.
+
+Neo Geo is left out of cabemu's lab and parity sweeps. Its core is ngemu's,
+which is measured and published there; cabemu adds only the encrypted
+cartridge boards that some titles need, and those are checked by playing them.
+
 For boundary-only BIOS/MCU watching on a developer's own hardware dump (per
 [the harness's firmware rules](https://github.com/emuforge/harness/blob/main/guides/firmware.md)),
 build with the opt-in `firmware` feature (never enabled in published builds):

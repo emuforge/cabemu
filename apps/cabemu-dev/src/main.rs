@@ -86,7 +86,7 @@ fn print_usage() {
          \x20 catalog [--json]\n\
          \x20 identify <rom.zip>\n\
          \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
-         \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--ram-dump PATH] [--trace PATH --trace-frames FROM-TO] [--state PATH] [--firmware PATH] <game>\n\
          \x20 verify [--frames N] [--seed N] [--out FILE] <game>\n\
          \x20 core [--frames N] [--seed N] [--headless] --out FILE <game>\n\
          \x20 reload [--frames N] [--seed N] <game>\n\
@@ -102,6 +102,9 @@ struct CommonOpts {
     checkpoints: Vec<usize>,
     inputs_json: Option<String>,
     wav: Option<String>,
+    ram_dump: Option<String>,
+    trace: Option<String>,
+    trace_frames: (u64, u64),
     render_video: bool,
     render_audio: bool,
     coin_start: bool,
@@ -129,6 +132,9 @@ fn parse_opts_with_default_frames(
         checkpoints: Vec::new(),
         inputs_json: None,
         wav: None,
+        ram_dump: None,
+        trace: None,
+        trace_frames: (0, 0),
         render_video: true,
         render_audio: true,
         coin_start: false,
@@ -193,6 +199,23 @@ fn parse_opts_with_default_frames(
             "--wav" => {
                 i += 1;
                 opts.wav = Some(args.get(i).ok_or("--wav requires a path")?.clone());
+            }
+            "--trace" => {
+                i += 1;
+                opts.trace = Some(args.get(i).ok_or("--trace requires a path")?.clone());
+            }
+            "--trace-frames" => {
+                i += 1;
+                let v = args.get(i).ok_or("--trace-frames requires FROM-TO")?;
+                let (a, b) = v.split_once('-').ok_or("--trace-frames requires FROM-TO")?;
+                opts.trace_frames = (
+                    a.parse().map_err(|_| "invalid --trace-frames")?,
+                    b.parse().map_err(|_| "invalid --trace-frames")?,
+                );
+            }
+            "--ram-dump" => {
+                i += 1;
+                opts.ram_dump = Some(args.get(i).ok_or("--ram-dump requires a path")?.clone());
             }
             "--no-video" | "--headless" => {
                 opts.render_video = false;
@@ -675,6 +698,21 @@ fn coin_start_input_for_frame(frame: usize, total_frames: usize) -> RawInput {
     RawInput { buttons: [p1, 0, 0, 0], axes: [[0; 4]; 4] }
 }
 
+/// Appends the board's work RAM after a frame to a `--ram-dump` file (the same
+/// number of bytes each frame), for comparing with a reference frame by frame.
+fn dump_ram(
+    out: &mut Option<std::io::BufWriter<fs::File>>,
+    console: &mut Console,
+) -> Result<(), DevErr> {
+    if let Some(w) = out
+        && let Some(ram) = console.system_ram()
+    {
+        std::io::Write::write_all(w, ram)
+            .map_err(|e| DevErr::Fatal(format!("failed to write RAM dump: {e}")))?;
+    }
+    Ok(())
+}
+
 fn ram_hash(console: &mut Console) -> u64 {
     console.system_ram().map_or(0, |ram| fnv1a(ram))
 }
@@ -1060,9 +1098,24 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
     let mut ingame_audio = AudioStats::new();
     let mut attract_frame_rms = Vec::with_capacity(attract_frames);
 
+    let mut ram_dump = opts
+        .ram_dump
+        .as_deref()
+        .map(|path| {
+            fs::File::create(path)
+                .map(std::io::BufWriter::new)
+                .map_err(|e| DevErr::Fatal(format!("failed to create RAM dump {path}: {e}")))
+        })
+        .transpose()?;
+    if let Some(path) = &opts.trace {
+        cab_drivers::trace::start(path, opts.trace_frames.0, opts.trace_frames.1)
+            .map_err(|e| DevErr::Fatal(format!("failed to create trace {path}: {e}")))?;
+    }
     let t0 = Instant::now();
     for f in 0..attract_frames {
+        cab_drivers::trace::set_frame(f as u64);
         console.step_frame_opts(&RawInput::default(), true, true);
+        dump_ram(&mut ram_dump, &mut console)?;
         let samples = console.audio_samples();
         if opts.wav.is_some() {
             wav_buf.extend_from_slice(samples);
@@ -1104,7 +1157,9 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
         } else {
             coin_start_input_for_frame(f, opts.frames)
         };
+        cab_drivers::trace::set_frame(f as u64);
         console.step_frame_opts(&input, true, true);
+        dump_ram(&mut ram_dump, &mut console)?;
         let samples = console.audio_samples();
         if opts.wav.is_some() {
             wav_buf.extend_from_slice(samples);
@@ -1136,6 +1191,11 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
     }
     if let Some(wav_path) = &opts.wav {
         write_wav(wav_path, &wav_buf, sample_rate)?;
+    }
+    cab_drivers::trace::finish();
+    if let Some(mut w) = ram_dump.take() {
+        std::io::Write::flush(&mut w)
+            .map_err(|e| DevErr::Fatal(format!("failed to write RAM dump: {e}")))?;
     }
 
     // Measure counterfactual input response by re-running the comparison window with no input.
