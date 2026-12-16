@@ -28,11 +28,11 @@ use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 pub const DRIVER_ID: &str = "galaxian";
 
 /// Z80 T-states per frame (`3,072,000 / 60.606061 = 50,688`).
-pub(crate) const GALAXIAN_CYCLES_PER_FRAME: u64 = 50_688;
+pub const GALAXIAN_CYCLES_PER_FRAME: u64 = 50_688;
 /// Stereo audio frames per video frame at `44,100 Hz`.
-pub(crate) const GALAXIAN_SAMPLES_PER_FRAME: usize = 728;
+pub const GALAXIAN_SAMPLES_PER_FRAME: usize = 728;
 /// Period of Galaxian's 17-bit LFSR starfield (`2^17 - 1`).
-pub(crate) const STAR_RNG_PERIOD: u32 = (1 << 17) - 1;
+pub const STAR_RNG_PERIOD: u32 = (1 << 17) - 1;
 
 /// Bullet rendering mode for Galaxian-family video hardware.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +72,7 @@ pub(crate) fn decode_galaxian_palette(prom: &[u8]) -> [[u8; 4]; 32] {
 /// Decodes 2-bit planar Galaxian/Scramble/Frogger graphics ROM (`gfx1`) into 8x8 tiles
 /// and 16x16 sprites.
 #[must_use]
-pub(crate) fn decode_galaxian_gfx(gfx: &[u8]) -> (Vec<[u8; 64]>, Vec<[u8; 256]>) {
+pub fn decode_galaxian_gfx(gfx: &[u8]) -> (Vec<[u8; 64]>, Vec<[u8; 256]>) {
     let half = gfx.len() / 2;
     let tile_count = (half / 8).max(256);
     let mut tiles = vec![[0u8; 64]; tile_count];
@@ -121,7 +121,7 @@ pub(crate) fn decode_galaxian_gfx(gfx: &[u8]) -> (Vec<[u8; 64]>, Vec<[u8; 256]>)
 
 /// Precomputed 17-bit LFSR starfield table and 64-color star palette for Galaxian and Scramble.
 #[derive(Clone, Debug)]
-pub(crate) struct GalaxianStarTable {
+pub struct GalaxianStarTable {
     /// Entry per LFSR state: bit 7 = star visible, bits 0..5 = 6-bit RGB222 star color.
     pub entries: Vec<u8>,
     /// 64-entry star RGBA palette.
@@ -129,6 +129,7 @@ pub(crate) struct GalaxianStarTable {
 }
 
 impl GalaxianStarTable {
+    /// The table, from the star generator's 17-bit LFSR.
     #[must_use]
     pub fn build() -> Self {
         let mut entries = vec![0u8; STAR_RNG_PERIOD as usize];

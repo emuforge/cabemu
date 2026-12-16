@@ -1,0 +1,41 @@
+[package]
+name = "cab-konami"
+description = "cabemu's konami boards."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cab-board.workspace = true
+cab-rom.workspace = true
+cab-sched.workspace = true
+forge-hd6309.workspace = true
+forge-konami-snd.workspace = true
+forge-m6800.workspace = true
+forge-m68000.workspace = true
+forge-m6809.workspace = true
+forge-mcs48.workspace = true
+forge-msm5205.workspace = true
+forge-oki6295.workspace = true
+forge-opl.workspace = true
+forge-sn76489.workspace = true
+forge-state.workspace = true
+forge-upd7759.workspace = true
+forge-vlm5030.workspace = true
+forge-ym2149.workspace = true
+forge-ym2151.workspace = true
+forge-ym2203.workspace = true
+forge-ymz280b.workspace = true
+forge-z80.workspace = true
+
+[features]
+# Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
+# quicker builds. The same results, slower; never in a published or measured build.
+dyn-bus = ["forge-hd6309/dyn-bus", "forge-m68000/dyn-bus", "forge-m6809/dyn-bus", "forge-z80/dyn-bus", "cab-board/dyn-bus"]

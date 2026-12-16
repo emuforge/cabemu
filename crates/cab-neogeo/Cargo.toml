@@ -1,0 +1,29 @@
+[package]
+name = "cab-neogeo"
+description = "cabemu's neogeo boards."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cab-board.workspace = true
+cab-rom.workspace = true
+cab-sched.workspace = true
+forge-m68000.workspace = true
+forge-ng-bios.workspace = true
+forge-ng-video.workspace = true
+forge-state.workspace = true
+forge-ym2610.workspace = true
+forge-z80.workspace = true
+
+[features]
+# Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
+# quicker builds. The same results, slower; never in a published or measured build.
+dyn-bus = ["forge-m68000/dyn-bus", "forge-z80/dyn-bus", "cab-board/dyn-bus"]

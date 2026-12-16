@@ -9,7 +9,9 @@ together.
 |---|---|
 | `crates/cab-rom` | ROM set manifest descriptors, split/merged/non-merged `.zip` loader over `forge-zip` and `RomSource`, CRC-32-first across `[self, parent, bios]` + filename fallback, byte-swap/interleave helpers, canonical 40-hex parent `identify` |
 | `crates/cab-sched` | Deterministic multi-CPU cycle scheduler, tilemap/sprite/palette blitter, 0/90/180/270-degree rotation and TATE transform, multi-chip audio mixer with optional low-pass filter |
-| `crates/cab-drivers` | Modular `ArcadeDriver` trait, static driver registry (372 arcade board families + built-in `cabtest`, 1,715 parent games, 5,561 arcade ROM sets), and 15 hardware family modules (`golden`, `classic`, `cps1`, `neogeo`, `capcom`, `sega16`, `taito`, `shmup16`, `namco_snk`, `classic_ext`, `igs`, `konami`, `irem_seibu`, `dataeast`, `mid90s`) |
+| `crates/cab-board` | What every board shares: the `ArcadeDriver` trait, input and configuration types, the frame grid (`frame`), the Z80's power-on state (`z80`), resistor networks (`resnet`), tracing and the built-in `cabtest` board |
+| `crates/cab-golden`, `cab-classic`, `cab-cps1`, `cab-neogeo`, `cab-capcom`, `cab-sega16`, `cab-taito`, `cab-shmup16`, `cab-namco-snk`, `cab-classic-ext`, `cab-igs`, `cab-konami`, `cab-irem-seibu`, `cab-dataeast`, `cab-mid90s` | The 15 hardware families, a crate each, so that a change to one family rebuilds only it and those that use it |
+| `crates/cab-drivers` | The static driver registry over every family (372 arcade board families + built-in `cabtest`, 1,715 parent games, 5,561 arcade ROM sets), with each family as a module (`cab_drivers::sega16` and so on) |
 | `crates/cabemu-core` | Pure stepped `Console` state machine, 15 flat settings, 4-player arcade stick + 6-button + analog/pointer input, DIP switches, NVRAM/EEPROM and high-score hooks, versioned `forge-state` savestates |
 | `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` |
 | `apps/cabemu-libretro` | Dual-export `cdylib` (`forge-libretro` + `forge-c` v0.2 with embedded controller SVG, layout TOML, PNG icon, and `identify`) |

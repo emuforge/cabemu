@@ -119,9 +119,9 @@ mod tests {
     }
 
     #[test]
-    fn classic_ext_driver_ids_and_parents_are_valid() {
+    fn classic_ext_driver_ids_are_valid() {
+        // Parents in other families are checked by cab-drivers' registry test.
         let drv_ids: HashSet<&str> = all_drivers().iter().map(|d| d.driver_id).collect();
-        let all_names: HashSet<&str> = all_rom_sets().iter().map(|s| s.shortname).collect();
         for set in super::rom_sets() {
             assert!(
                 drv_ids.contains(set.driver_id),
@@ -130,14 +130,6 @@ mod tests {
                 set.driver_id
             );
             assert!(!set.regions.is_empty(), "ROM set '{}' has zero regions", set.shortname);
-            if let Some(parent) = set.parent {
-                assert!(
-                    all_names.contains(parent),
-                    "clone '{}' references missing parent '{}'",
-                    set.shortname,
-                    parent
-                );
-            }
         }
     }
 }

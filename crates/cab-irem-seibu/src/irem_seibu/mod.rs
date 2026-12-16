@@ -68,19 +68,7 @@ mod tests {
                 s.driver_id
             );
         }
-
-        let global_seen: HashSet<&str> =
-            crate::registry::all_rom_sets().iter().map(|s| s.shortname).collect();
-        for s in &sets {
-            if let Some(parent) = s.parent {
-                assert!(
-                    global_seen.contains(parent),
-                    "clone '{}' references unknown parent '{}'",
-                    s.shortname,
-                    parent
-                );
-            }
-        }
+        // Parents, also in other families, are checked by cab-drivers' registry test.
     }
 
     #[test]

@@ -13,63 +13,25 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+cab-board.workspace = true
+cab-capcom.workspace = true
+cab-classic.workspace = true
+cab-classic-ext.workspace = true
+cab-cps1.workspace = true
+cab-dataeast.workspace = true
+cab-golden.workspace = true
+cab-igs.workspace = true
+cab-irem-seibu.workspace = true
+cab-konami.workspace = true
+cab-mid90s.workspace = true
+cab-namco-snk.workspace = true
+cab-neogeo.workspace = true
+cab-sega16.workspace = true
+cab-shmup16.workspace = true
+cab-taito.workspace = true
 cab-rom.workspace = true
-cab-sched.workspace = true
-forge-6502.workspace = true
-forge-arm7tdmi.workspace = true
-forge-deco16.workspace = true
-forge-eeprom.workspace = true
-forge-hc55516.workspace = true
-forge-hd6309.workspace = true
-forge-huc6280.workspace = true
-forge-i8080.workspace = true
-forge-ics2115.workspace = true
-forge-irem-ga20.workspace = true
-forge-konami-snd.workspace = true
-forge-m6800.workspace = true
-forge-m68000.workspace = true
-forge-m6805.workspace = true
-forge-m6809.workspace = true
-forge-mcs48.workspace = true
-forge-mcs51.workspace = true
-forge-msm5205.workspace = true
-forge-namco-wsg.workspace = true
-forge-ng-bios.workspace = true
-forge-ng-video.workspace = true
-forge-oki6295.workspace = true
-forge-opl.workspace = true
-forge-pgm-bios.workspace = true
-forge-pokey.workspace = true
-forge-qsound.workspace = true
-forge-rf5c68.workspace = true
-forge-s2650.workspace = true
-forge-segapcm.workspace = true
-forge-sn76489.workspace = true
-forge-state.workspace = true
-forge-tlcs90.workspace = true
-forge-upd7759.workspace = true
-forge-v30.workspace = true
-forge-vlm5030.workspace = true
-forge-x1-010.workspace = true
-forge-ym2149.workspace = true
-forge-ym2151.workspace = true
-forge-ym2203.workspace = true
-forge-ym2413.workspace = true
-forge-ym2610.workspace = true
-forge-ym2612.workspace = true
-forge-ymz280b.workspace = true
-forge-z80.workspace = true
 
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = [
-    "forge-6502/dyn-bus",
-    "forge-hd6309/dyn-bus",
-    "forge-huc6280/dyn-bus",
-    "forge-m68000/dyn-bus",
-    "forge-m6809/dyn-bus",
-    "forge-mcs51/dyn-bus",
-    "forge-v30/dyn-bus",
-    "forge-z80/dyn-bus",
-]
+dyn-bus = ["cab-board/dyn-bus", "cab-capcom/dyn-bus", "cab-classic-ext/dyn-bus", "cab-classic/dyn-bus", "cab-cps1/dyn-bus", "cab-dataeast/dyn-bus", "cab-golden/dyn-bus", "cab-igs/dyn-bus", "cab-irem-seibu/dyn-bus", "cab-konami/dyn-bus", "cab-mid90s/dyn-bus", "cab-namco-snk/dyn-bus", "cab-neogeo/dyn-bus", "cab-sega16/dyn-bus", "cab-shmup16/dyn-bus", "cab-taito/dyn-bus"]

@@ -1,0 +1,326 @@
+//! What every cabemu board shares: the driver trait, input and configuration types, the
+//! frame grid, the Z80's power-on state, resistor networks, tracing and the self-test board.
+//! Each family of boards is a crate of its own; `cab-drivers` lists them all.
+#![forbid(unsafe_code)]
+
+/// Built with the development switch `dyn-bus`: never published or measured.
+pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
+
+pub mod frame;
+pub mod registry;
+pub mod resnet;
+pub mod test_board;
+pub mod trace;
+pub mod z80;
+
+use cab_rom::RomSetDesc;
+use forge_state::{StateIo, Stateful};
+
+/// Per-player digital arcade stick and button bitmask.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ArcadePad(pub u16);
+
+impl ArcadePad {
+    /// Stick up.
+    pub const UP: u16 = 1 << 0;
+    /// Stick down.
+    pub const DOWN: u16 = 1 << 1;
+    /// Stick left.
+    pub const LEFT: u16 = 1 << 2;
+    /// Stick right.
+    pub const RIGHT: u16 = 1 << 3;
+    /// Action button 1 (Light Punch / A / Fire).
+    pub const BTN1: u16 = 1 << 4;
+    /// Action button 2 (Medium Punch / B / Jump).
+    pub const BTN2: u16 = 1 << 5;
+    /// Action button 3 (Heavy Punch / C).
+    pub const BTN3: u16 = 1 << 6;
+    /// Action button 4 (Light Kick / D).
+    pub const BTN4: u16 = 1 << 7;
+    /// Action button 5 (Medium Kick).
+    pub const BTN5: u16 = 1 << 8;
+    /// Action button 6 (Heavy Kick).
+    pub const BTN6: u16 = 1 << 9;
+    /// Player Start button.
+    pub const START: u16 = 1 << 10;
+    /// Coin chute switch.
+    pub const COIN: u16 = 1 << 11;
+    /// Cabinet Service / Credit switch.
+    pub const SERVICE: u16 = 1 << 12;
+    /// Cabinet Test / Diagnostic switch.
+    pub const TEST: u16 = 1 << 13;
+
+    /// Returns `true` when all bits in `mask` are asserted.
+    #[inline]
+    #[must_use]
+    pub const fn has(self, mask: u16) -> bool {
+        (self.0 & mask) == mask
+    }
+}
+
+/// Normalized pointer, trackball, spinner, and light-gun state for one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PointerInput {
+    /// Normalized horizontal screen coordinate (`0.0..=1.0`).
+    pub x: f32,
+    /// Normalized vertical screen coordinate (`0.0..=1.0`).
+    pub y: f32,
+    /// Horizontal motion delta since the previous frame (sensitivity-scaled).
+    pub dx: f32,
+    /// Vertical motion delta since the previous frame (sensitivity-scaled).
+    pub dy: f32,
+    /// Primary button / light-gun trigger held.
+    pub left: bool,
+    /// Secondary button / reload / off-screen shot held.
+    pub right: bool,
+    /// Whether the pointer is inside the active display area.
+    pub on_screen: bool,
+}
+
+/// Complete deterministic input snapshot delivered to a board driver at frame start.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameInput {
+    /// Up to 4 players of digital arcade controls.
+    pub pads: [ArcadePad; 4],
+    /// Up to 4 players of 4 analog axes (`-32767..=32767`, sensitivity-scaled).
+    /// Order: `[left_x, left_y, right_x, right_y]` with right and up above zero.
+    pub axes: [[i16; 4]; 4],
+    /// Up to 4 players of analog trigger pressures (`0..=255`): `[L2, R2]`.
+    /// Active when fighting-game `button_macros` is disabled (default).
+    pub triggers: [[u8; 2]; 4],
+    /// Pointer / trackball / spinner / light-gun state.
+    pub pointer: PointerInput,
+    /// Hardware DIP switch bank A (active override byte).
+    pub dip_a: u8,
+    /// Hardware DIP switch bank B (active override byte).
+    pub dip_b: u8,
+    /// Effective cabinet Service / Test mode trigger evaluated from core settings.
+    pub service_active: bool,
+}
+
+/// Hardware jumper / BIOS region selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Region {
+    /// Follow the loaded ROM set's native region.
+    #[default]
+    Auto,
+    /// World / Export jumper.
+    World,
+    /// North America / USA jumper.
+    Usa,
+    /// Japan jumper.
+    Japan,
+    /// Europe jumper.
+    Europe,
+}
+
+impl Region {
+    /// Menu labels matching [`Self::from_index`] and [`Self::to_index`].
+    pub const CHOICES: [&str; 5] = ["Auto", "World", "USA", "Japan", "Europe"];
+
+    /// Converts a menu index into a [`Region`] (unknown values default to [`Self::Auto`]).
+    #[inline]
+    #[must_use]
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::World,
+            2 => Self::Usa,
+            3 => Self::Japan,
+            4 => Self::Europe,
+            _ => Self::Auto,
+        }
+    }
+
+    /// Returns the menu index (`0..=4`).
+    #[inline]
+    #[must_use]
+    pub const fn to_index(self) -> usize {
+        match self {
+            Self::Auto => 0,
+            Self::World => 1,
+            Self::Usa => 2,
+            Self::Japan => 3,
+            Self::Europe => 4,
+        }
+    }
+}
+
+impl Stateful for Region {
+    fn state(&mut self, io: &mut StateIo) {
+        let mut idx = self.to_index() as u8;
+        idx.state(io);
+        if io.loading() {
+            *self = Self::from_index(usize::from(idx));
+        }
+    }
+}
+
+/// Board DIP / Soft-DIP difficulty preference.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Difficulty {
+    /// Use the PCB's factory default DIP setting.
+    #[default]
+    Default,
+    /// Easiest setting supported by the board.
+    Easiest,
+    /// Easy setting.
+    Easy,
+    /// Normal / standard arcade difficulty.
+    Normal,
+    /// Hard setting.
+    Hard,
+    /// Hardest setting supported by the board.
+    Hardest,
+}
+
+impl Difficulty {
+    /// Menu labels matching [`Self::from_index`] and [`Self::to_index`].
+    pub const CHOICES: [&str; 6] =
+        ["Hardware Default", "Easiest", "Easy", "Normal", "Hard", "Hardest"];
+
+    /// Converts a menu index into a [`Difficulty`] (unknown values default to [`Self::Default`]).
+    #[inline]
+    #[must_use]
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Easiest,
+            2 => Self::Easy,
+            3 => Self::Normal,
+            4 => Self::Hard,
+            5 => Self::Hardest,
+            _ => Self::Default,
+        }
+    }
+
+    /// Returns the menu index (`0..=5`).
+    #[inline]
+    #[must_use]
+    pub const fn to_index(self) -> usize {
+        match self {
+            Self::Default => 0,
+            Self::Easiest => 1,
+            Self::Easy => 2,
+            Self::Normal => 3,
+            Self::Hard => 4,
+            Self::Hardest => 5,
+        }
+    }
+}
+
+impl Stateful for Difficulty {
+    fn state(&mut self, io: &mut StateIo) {
+        let mut idx = self.to_index() as u8;
+        idx.state(io);
+        if io.loading() {
+            *self = Self::from_index(usize::from(idx));
+        }
+    }
+}
+
+/// Hardware configuration passed from `cabemu-core` to an [`ArcadeDriver`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DriverConfig {
+    /// Hardware jumper / BIOS region.
+    pub region: Region,
+    /// Whether Free Play DIP / Soft-DIP override is active.
+    pub free_play: bool,
+    /// Difficulty DIP / Soft-DIP preference.
+    pub difficulty: Difficulty,
+    /// Generic DIP switch bank A value (`0..=255`).
+    pub dip_a: u8,
+    /// Generic DIP switch bank B value (`0..=255`).
+    pub dip_b: u8,
+    /// Main CPU speed multiplier in percent (`100` = exact stock hardware).
+    pub cpu_speed_percent: u32,
+    /// Skip power-on self-test via deterministic warmup frames when `true`.
+    pub fast_boot: bool,
+    /// Pointer / analog sensitivity percentage (`25..=300`, `100` = unity).
+    pub analog_sensitivity_pct: u16,
+}
+
+impl Default for DriverConfig {
+    fn default() -> Self {
+        Self {
+            region: Region::Auto,
+            free_play: false,
+            difficulty: Difficulty::Default,
+            dip_a: 0,
+            dip_b: 0,
+            cpu_speed_percent: 100,
+            fast_boot: false,
+            analog_sensitivity_pct: 100,
+        }
+    }
+}
+
+/// Borrowed native unrotated RGBA8888 frame produced by an [`ArcadeDriver`].
+#[derive(Clone, Copy, Debug)]
+pub struct VideoFrame<'a> {
+    /// Native width in pixels.
+    pub width: u32,
+    /// Native height in pixels.
+    pub height: u32,
+    /// Packed RGBA8888 pixels (`width * height * 4` bytes).
+    pub rgba: &'a [u8],
+}
+
+/// Common interface implemented by every 2D arcade hardware family driver.
+pub trait ArcadeDriver: Send {
+    /// Static ROM set descriptor for the loaded board.
+    fn rom_set(&self) -> &'static RomSetDesc;
+
+    /// Concise hardware description shown in the menu and dev tools.
+    fn hardware_summary(&self) -> String;
+
+    /// Advances the emulated arcade board by one video frame.
+    fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool);
+
+    /// Resets the emulated board to power-on state while preserving NVRAM.
+    fn reset(&mut self);
+
+    /// Returns the most recently rendered native (unrotated) RGBA8888 framebuffer.
+    fn video_frame(&self) -> VideoFrame<'_>;
+
+    /// Native audio sample rate in Hz (default `44_100`).
+    fn audio_sample_rate(&self) -> u32 {
+        cab_sched::DEFAULT_SAMPLE_RATE
+    }
+
+    /// Interleaved stereo `i16` PCM audio samples generated during the last frame.
+    fn audio_samples(&self) -> &[i16];
+
+    /// Applies live-changeable hardware configuration (Free Play, DIPs, CPU speed).
+    fn apply_config(&mut self, _config: &DriverConfig) {}
+
+    /// Number of deterministic warmup frames to skip power-on RAM tests when Fast Boot is enabled.
+    fn fast_boot_frames(&self) -> usize {
+        0
+    }
+
+    /// Serializes or restores complete board state through `forge-state`.
+    fn state(&mut self, io: &mut StateIo);
+
+    /// Optional battery-backed NVRAM / EEPROM slice for `.sav` persistence.
+    fn nvram(&self) -> Option<&[u8]> {
+        None
+    }
+
+    /// Restores persisted NVRAM / EEPROM bytes at boot.
+    fn load_nvram(&mut self, _data: &[u8]) {}
+
+    /// Optional high-score RAM snapshot for classic boards without physical NVRAM.
+    fn hiscore_snapshot(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Restores a previously saved high-score RAM snapshot.
+    fn load_hiscore(&mut self, _data: &[u8]) {}
+
+    /// Optional primary work RAM exposed for memory inspection and dev hashing.
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+
+    /// Optional BIOS / MCU firmware override for `--features firmware` boundary watching.
+    fn set_firmware_override(&mut self, _bytes: Vec<u8>) {}
+}

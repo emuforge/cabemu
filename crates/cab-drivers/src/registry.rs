@@ -12,27 +12,7 @@ use crate::{
     irem_seibu, konami, mid90s, namco_snk, neogeo, sega16, shmup16, taito, test_board,
 };
 
-/// Constructor function signature for an arcade board driver family.
-pub type DriverConstructor =
-    fn(&LoadedRomSet, &DriverConfig) -> Result<Box<dyn ArcadeDriver>, String>;
-
-/// Factory entry binding a `driver_id` to its hardware family constructor.
-#[derive(Clone, Copy)]
-pub struct DriverFactory {
-    /// Unique lowercase board family identifier (matches [`RomSetDesc::driver_id`]).
-    pub driver_id: &'static str,
-    /// Human-readable hardware family name.
-    pub family_name: &'static str,
-    /// Constructs a board driver instance from a loaded ROM set and configuration.
-    pub create: DriverConstructor,
-}
-
-/// Built-in self-test driver factory.
-static BUILTIN_DRIVERS: &[DriverFactory] = &[DriverFactory {
-    driver_id: test_board::DRIVER_ID,
-    family_name: "Built-in Synthetic Self-Test Board",
-    create: test_board::create_driver,
-}];
+pub use cab_board::registry::{BUILTIN_DRIVERS, DriverConstructor, DriverFactory};
 
 /// Returns all registered arcade board driver families across built-in and family modules.
 #[must_use]
@@ -112,7 +92,32 @@ pub fn create_driver(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
+
+    #[test]
+    fn shortnames_and_driver_ids_are_unique_and_parents_exist() {
+        let sets = all_rom_sets();
+        let mut names = HashSet::new();
+        for s in &sets {
+            assert!(names.insert(s.shortname), "duplicate shortname '{}'", s.shortname);
+        }
+        for s in &sets {
+            if let Some(parent) = s.parent {
+                assert!(
+                    names.contains(parent),
+                    "'{}' has unknown parent '{}'",
+                    s.shortname,
+                    parent
+                );
+            }
+        }
+        let mut ids = HashSet::new();
+        for d in all_drivers() {
+            assert!(ids.insert(d.driver_id), "duplicate driver_id '{}'", d.driver_id);
+        }
+    }
 
     #[test]
     fn registry_contains_builtin_test_driver_and_sets() {

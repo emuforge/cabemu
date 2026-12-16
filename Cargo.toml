@@ -72,6 +72,22 @@ forge-z80 = { git = "https://github.com/emuforge/forge", rev = "4ca7924f9125bcff
 forge-zip = { git = "https://github.com/emuforge/forge", rev = "4ca7924f9125bcff95098a0ae445196521ac900a" }
 
 cab-drivers = { path = "crates/cab-drivers" }
+cab-board = { path = "crates/cab-board" }
+cab-capcom = { path = "crates/cab-capcom" }
+cab-classic = { path = "crates/cab-classic" }
+cab-classic-ext = { path = "crates/cab-classic-ext" }
+cab-cps1 = { path = "crates/cab-cps1" }
+cab-dataeast = { path = "crates/cab-dataeast" }
+cab-golden = { path = "crates/cab-golden" }
+cab-igs = { path = "crates/cab-igs" }
+cab-irem-seibu = { path = "crates/cab-irem-seibu" }
+cab-konami = { path = "crates/cab-konami" }
+cab-mid90s = { path = "crates/cab-mid90s" }
+cab-namco-snk = { path = "crates/cab-namco-snk" }
+cab-neogeo = { path = "crates/cab-neogeo" }
+cab-sega16 = { path = "crates/cab-sega16" }
+cab-shmup16 = { path = "crates/cab-shmup16" }
+cab-taito = { path = "crates/cab-taito" }
 cab-rom = { path = "crates/cab-rom" }
 cab-sched = { path = "crates/cab-sched" }
 cabemu-core = { path = "crates/cabemu-core" }
