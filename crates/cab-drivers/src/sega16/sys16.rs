@@ -1461,7 +1461,9 @@ impl SegaS16ADriver {
     }
 
     fn step_m68k_until(&mut self, until: u64) {
+        // Held in reset, the CPU's time still passes.
         if self.board.main_reset_held {
+            self.maincpu.set_cycles(self.maincpu.cycles().max(until));
             return;
         }
         if self.board.crypto.is_fd1094() {
@@ -2995,13 +2997,16 @@ impl SegaS16BDriver {
     }
 
     fn step_m68k_to(&mut self, until: u64) {
+        // Held in reset or yielding to the MCU, the CPU's time still passes.
         if self.board.use_mapper && self.board.mapper.cpu_reset_held {
+            self.maincpu.set_cycles(self.maincpu.cycles().max(until));
             return;
         }
         if self.board.main_spin_cycles > 0 {
-            let consume =
-                until.saturating_sub(self.maincpu.cycles()).min(self.board.main_spin_cycles);
-            self.board.main_spin_cycles -= consume;
+            let now = self.maincpu.cycles();
+            let idle = until.saturating_sub(now).min(self.board.main_spin_cycles);
+            self.maincpu.set_cycles(now + idle);
+            self.board.main_spin_cycles -= idle;
             if self.board.main_spin_cycles > 0 {
                 return;
             }
@@ -3972,7 +3977,11 @@ impl SegaS18Driver {
     }
 
     fn step_m68k_cycles(&mut self, slice_cycles: u64) {
-        if self.board.mapper.cpu_reset_held || slice_cycles == 0 {
+        if self.board.mapper.cpu_reset_held {
+            self.maincpu.set_cycles(self.maincpu.cycles() + slice_cycles);
+            return;
+        }
+        if slice_cycles == 0 {
             return;
         }
         let until = self.maincpu.cycles().saturating_add(slice_cycles);
