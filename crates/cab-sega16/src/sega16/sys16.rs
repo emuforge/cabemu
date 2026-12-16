@@ -1801,8 +1801,11 @@ impl IsgsmState {
     }
 
     fn decrypt_cart(raw: &[u8], is_shinfz: bool) -> Vec<u8> {
+        // The cart regions are 2 MiB (shinfz) and 4 MiB (tetrbx, 512 KiB of it loaded); reads wrap
+        // at the region's size (MAME segas16b_isgsm.cpp).
         let len = if is_shinfz { 0x200000 } else { 0x80000 };
-        let mut out = vec![0u8; raw.len().max(len)];
+        let region = if is_shinfz { 0x200000 } else { 0x400000 };
+        let mut out = vec![0u8; raw.len().max(region)];
         let words = len / 2;
         for addr in 0..words {
             let w = read_be_u16(raw, addr * 2);
@@ -2075,9 +2078,10 @@ impl S16BBoard {
                     bytes_to_write = 0;
                 } else {
                     if ((isg.rle_ctrl << isg.rle_pos) & 0x80) == 0 {
+                        // The run's byte is written once as it is latched, then `count + 2` times
+                        // (MAME segas16b_isgsm.cpp `data_w`).
                         isg.rle_byte = data;
                         isg.rle_latched = true;
-                        bytes_to_write = 0;
                     } else {
                         bytes_to_write = 1;
                     }
@@ -2101,7 +2105,9 @@ impl S16BBoard {
             } else {
                 isg.data_addr = isg.data_addr.wrapping_sub(1) & 0x0FFF_FFFF;
             }
-            let addr = isg.data_addr as usize;
+            // MAME keeps the 68000's regions (sprites, maincpu) as native 16-bit words and the BIOS
+            // writes their bytes there, so a byte lands at `addr ^ 1` of the big-endian image.
+            let addr = if matches!(target, 0 | 3) { isg.data_addr as usize ^ 1 } else { isg.data_addr as usize };
             let dst: Option<&mut Vec<u8>> = match target {
                 0 => Some(&mut self.sprite_rom),
                 1 => {
@@ -2423,7 +2429,9 @@ impl S16BBoard {
                     if let Some(isg) = self.isgsm.as_mut() {
                         isg.cart_addr = isg.cart_addr.wrapping_add(1);
                         let sz = isg.cart_rom.len().max(2);
-                        let idx = ((isg.cart_addr as usize) & (sz - 1)) ^ 1;
+                        // cart_rom holds big-endian words, so byte n is the cart's byte n (MAME reads
+                        // `rgn[n ^ 1]` from its byte-swapped copy).
+                        let idx = (isg.cart_addr as usize) & (sz - 1);
                         return u16::from(isg.cart_rom[idx] ^ isg.read_xor);
                     }
                     0xFFFF
