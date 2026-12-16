@@ -774,8 +774,19 @@ impl ArcadeDriver for M80Driver {
         let (p1_port, p2_port, coin_port, dsw1, dsw2) = self.build_ports(input);
         let cpu_speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 300));
 
-        for line in 0..VTOTAL {
-            if line == VBLANK_LINE {
+        // Frames run on the main CPU's clock from VBLANK start (line 256 of 284).
+        let clock = CPU_CLOCK_HZ * cpu_speed_pct / 100;
+        let (start, end) = crate::frame::bounds_rate(
+            self.main_cpu.cycles(),
+            clock,
+            PIXEL_CLOCK_HZ,
+            HTOTAL * VTOTAL as u64,
+        );
+        let span = end as i64 - start;
+        let mut prev = start;
+        for l in 0..VTOTAL {
+            let line = (VBLANK_LINE + l) % VTOTAL;
+            if l == 0 && start >= 0 {
                 self.main_irq_pending = true;
             }
             // V1 periodic NMI on odd scanlines (1, 3, 5, ..., 283) for sample DAC playback.
@@ -783,20 +794,11 @@ impl ArcadeDriver for M80Driver {
                 self.sound.pulse_nmi();
             }
 
-            self.line_cycle_acc += CPU_CLOCK_HZ * HTOTAL;
-            let base_line_cycles = self.line_cycle_acc / PIXEL_CLOCK_HZ;
-            self.line_cycle_acc %= PIXEL_CLOCK_HZ;
-
-            let main_line_cycles = if cpu_speed_pct == 100 {
-                base_line_cycles
-            } else {
-                let num = self.main_speed_rem + base_line_cycles * cpu_speed_pct;
-                self.main_speed_rem = num % 100;
-                num / 100
-            };
-
+            let line_end = start + span * (l as i64 + 1) / VTOTAL as i64;
+            let base_line_cycles = (line_end - prev) as u64 * 100 / cpu_speed_pct;
+            prev = line_end;
             let line_start_cycle = self.main_cpu.cycles();
-            let target = line_start_cycle + main_line_cycles;
+            let target = line_end as u64;
             let mut line_sound_done = 0u64;
 
             {
@@ -824,7 +826,7 @@ impl ArcadeDriver for M80Driver {
                     render_audio,
                 };
 
-                self.main_cpu.run(&mut bus, target);
+                crate::trace::run_z80(&mut self.main_cpu, &mut bus, target);
             }
 
             if base_line_cycles > line_sound_done {

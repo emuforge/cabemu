@@ -256,8 +256,10 @@ struct TravrusaBus<'a> {
     audio_synced_at: &'a mut u64,
     main_clock_hz: u64,
     render_audio: bool,
+    /// `/INT` follows VBLANK (`screen_vblank`): held from this cycle...
     vblank_start: u64,
-    frame_end: u64,
+    /// ...to this one.
+    vblank_end: u64,
     system: u8,
     p1: u8,
     p2: u8,
@@ -315,13 +317,13 @@ impl Z80Bus for TravrusaBus<'_> {
     }
 
     fn int(&mut self, at: u64) -> bool {
-        at >= self.vblank_start && at < self.frame_end
+        at >= self.vblank_start && at < self.vblank_end
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
         if at < self.vblank_start {
             self.vblank_start
-        } else if at < self.frame_end {
+        } else if at < self.vblank_end {
             at
         } else {
             u64::MAX
@@ -709,13 +711,14 @@ impl ArcadeDriver for TravrusaDriver {
         let base_hz = self.variant.base_cpu_hz();
         let main_clock_hz = (base_hz * speed) / 100;
         let frame_cycles = (main_clock_hz * HTOTAL * VTOTAL) / PIXEL_CLOCK_HZ;
-        let vblank_cycles = (frame_cycles * VBLANK_LINE) / VTOTAL;
+        let vblank_cycles = (frame_cycles * (VTOTAL - VBLANK_LINE)) / VTOTAL;
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_cycles);
+        // The frame starts as VBLANK starts; none is signalled at power on.
+        let (vblank_start, vblank_end) =
+            if start >= 0 { (start as u64, start as u64 + vblank_cycles) } else { (0, 0) };
 
         self.audio.begin_frame();
-        let start = self.cpu.cycles();
-        let frame_end = start + frame_cycles;
-        let vblank_start = start + vblank_cycles;
-        let mut audio_synced_at = start;
+        let mut audio_synced_at = self.cpu.cycles();
 
         {
             let mut bus = TravrusaBus {
@@ -731,15 +734,14 @@ impl ArcadeDriver for TravrusaDriver {
                 main_clock_hz,
                 render_audio,
                 vblank_start,
-                frame_end,
+                vblank_end,
                 system,
                 p1,
                 p2,
                 dsw1,
                 dsw2,
             };
-            self.cpu.run(&mut bus, vblank_start);
-            self.cpu.run(&mut bus, frame_end);
+            crate::trace::run_z80(&mut self.cpu, &mut bus, end);
         }
 
         let end = self.cpu.cycles();
