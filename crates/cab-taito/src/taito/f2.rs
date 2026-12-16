@@ -2262,8 +2262,27 @@ impl F2State {
                 let l0 = [l0a, l0a ^ 1, 2];
                 let l1a = self.scn1.as_ref().map_or(0, Tc0100Scn::bottom_layer);
                 let l1 = [l1a, l1a ^ 1, 2];
-                let tp0 = [self.pri.read(5) & 0x0F, self.pri.read(5) >> 4, self.pri.read(4) >> 4];
-                let tp1 = [self.pri.read(9) & 0x0F, self.pri.read(9) >> 4, self.pri.read(8) >> 4];
+                // Priorities by layer number, compared by how many layers each chip has drawn
+                // (`screen_update_thundfox`).
+                let by_layer = |bottom: usize, lo: u8, hi: u8, text: u8| {
+                    let mut t = [0u8; 3];
+                    t[bottom] = lo;
+                    t[bottom ^ 1] = hi;
+                    t[2] = text;
+                    t
+                };
+                let tp0 = by_layer(
+                    l0a,
+                    self.pri.read(5) & 0x0F,
+                    self.pri.read(5) >> 4,
+                    self.pri.read(4) >> 4,
+                );
+                let tp1 = by_layer(
+                    l1a,
+                    self.pri.read(9) & 0x0F,
+                    self.pri.read(9) >> 4,
+                    self.pri.read(8) >> 4,
+                );
                 let sp = [
                     self.pri.read(6) & 0x0F,
                     self.pri.read(6) >> 4,
@@ -2558,6 +2577,9 @@ impl TaitoF2Board {
             s.x_offset = profile.scn0_xoff;
             s.y_offset = profile.scn0_yoff;
             [s.flip_xoffs, s.flip_yoffs, s.flip_text_xoffs, s.flip_text_yoffs] = profile.scn0_flip;
+            // Thunder Fox's second chip (`taito_f2.cpp`: `SINGLE_VDU`, `set_multiscr_hack(1)`).
+            s.multiscrn_xoffs = 1024;
+            s.multiscrn_hack = true;
             Some(s)
         } else {
             None

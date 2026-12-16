@@ -435,6 +435,9 @@ pub struct Tc0100Scn {
     pub flip_text_yoffs: i32,
     /// Multi-screen X offset for subsidiary chips.
     pub multiscrn_xoffs: i32,
+    /// Thunder Fox's second chip: its single-width layers sit 2 pixels left and 7 lines higher
+    /// (`tc0100scn.cpp` `m_multiscrn_hack`).
+    pub multiscrn_hack: bool,
     /// Optional bank high-bit for BG tile codes (used by `mjnquest`).
     pub tile_bank_hi: u32,
 }
@@ -457,6 +460,7 @@ impl Tc0100Scn {
             flip_text_xoffs: 0,
             flip_text_yoffs: 0,
             multiscrn_xoffs: 0,
+            multiscrn_hack: false,
             tile_bank_hi: 0,
         }
     }
@@ -549,8 +553,16 @@ impl Tc0100Scn {
 
         let dbl = self.dblwidth();
         let flip = self.flipscreen();
-        let xd = -self.x_offset - if dbl { self.multiscrn_xoffs } else { 0 };
-        let yd = 8 - self.y_offset;
+        let hack = self.multiscrn_hack && !dbl;
+        let xd = -self.x_offset
+            - if dbl {
+                self.multiscrn_xoffs
+            } else if hack {
+                2
+            } else {
+                0
+            };
+        let yd = if hack { 1 } else { 8 } - self.y_offset;
         let scrolldx = xd - 16;
         let scrolldy = yd;
 
