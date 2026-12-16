@@ -83,6 +83,15 @@ impl Variant {
         }
     }
 
+    /// The 68000's clock as a crystal and its divider.
+    const fn crystal(self) -> (u64, u64) {
+        match self {
+            Self::Gundamex | Self::Grdiansa => (32_530_470, 2),
+            Self::Ablastb => (16_000_000, 1),
+            _ => (50_000_000, 3),
+        }
+    }
+
     const fn uses_tmp68301(self) -> bool {
         !matches!(self, Self::Ablastb)
     }
@@ -1000,29 +1009,36 @@ impl ArcadeDriver for Seta2Driver {
 
         let refresh = self.rom_set.screen.refresh_hz;
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let clk = self.hw.variant.clock_hz();
-        let frame_cycles = ((f64::from(clk) / refresh) * (speed as f64) / 100.0).round() as u64;
+        // Frames on the 68000's clock from VBLANK (the line after the visible area), as MAME's
+        // screen (`crate::frame`); VBLANK lasts 2500 us (38 of 256 lines at 60 Hz).
+        let (xtal, div) = self.hw.variant.crystal();
+        let (start, end) = crate::frame::bounds_rate(
+            self.maincpu.cycles(),
+            xtal * speed / 100,
+            (refresh * 10_000.0).round() as u64 * div,
+            10_000,
+        );
+        let frame_cycles = end - (start + 1) as u64;
+        let mut prev = start.max(0) as u64;
 
         const TOTAL_LINES: usize = 256;
         let vis_w = self.rom_set.screen.width as usize;
         let vis_h = self.rom_set.screen.height as usize;
-        let base_line = frame_cycles / TOTAL_LINES as u64;
-        let rem_line = frame_cycles % TOTAL_LINES as u64;
         let min_x = if self.hw.variant == Variant::Namcostr { 1 } else { 0 };
         let max_x = min_x + vis_w as i32 - 1;
 
-        for line in 0..TOTAL_LINES {
-            // VBlank rising edge at line 240, falling edge at line 0
+        for i in 0..TOTAL_LINES {
+            let line = (vis_h + i) % TOTAL_LINES;
             if self.hw.variant.uses_tmp68301() {
-                if line == 0 {
+                if i == 38 {
                     self.hw.tmp.set_ext_irq(0, false);
-                } else if line == 240 {
+                } else if i == 0 && start >= 0 {
                     self.hw.tmp.set_ext_irq(0, true);
                 }
                 if self.hw.vdp.check_raster_irq(line as i32) {
                     self.hw.tmp.pulse_ext_irq(1);
                 }
-            } else if line == 240 {
+            } else if i == 0 && start >= 0 {
                 self.hw.ablastb_irq2_hold = true;
             }
 
@@ -1039,8 +1055,13 @@ impl ArcadeDriver for Seta2Driver {
                 );
             }
 
-            let cyc = base_line + u64::from((line as u64) < rem_line);
-            let target = self.maincpu.cycles() + cyc;
+            let target = if i + 1 == TOTAL_LINES {
+                end
+            } else {
+                crate::frame::at(start, frame_cycles * (i as u64 + 1) / TOTAL_LINES as u64)
+            };
+            let cyc = target.saturating_sub(prev);
+            prev = target;
             while self.maincpu.cycles() < target {
                 self.maincpu.step(&mut self.hw);
             }

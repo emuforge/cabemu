@@ -3063,13 +3063,21 @@ impl ArcadeDriver for Seta1Driver {
         let spec = self.hw.spec;
         let refresh = self.rom_set.screen.refresh_hz;
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let main_frame_cycles =
-            ((f64::from(spec.main_hz) / refresh) * (speed as f64) / 100.0).round() as u64;
         const SCANLINES: usize = 256;
-        let base_line = main_frame_cycles / SCANLINES as u64;
-        let rem_line = main_frame_cycles % SCANLINES as u64;
+        // Frames on the 68000's clock, from VBLANK (the line after the visible area), as
+        // MAME's screen (`crate::frame`); refresh rates are given to 1/10000 Hz.
+        let (start, end) = crate::frame::bounds_rate(
+            self.maincpu.cycles(),
+            u64::from(spec.main_hz) * speed / 100,
+            (refresh * 10_000.0).round() as u64,
+            10_000,
+        );
+        let frame_cycles = end - (start + 1) as u64;
+        let vblank = spec.vis_y.1 + 1;
+        let mut prev = start.max(0) as u64;
 
-        for line in 0..SCANLINES {
+        for i in 0..SCANLINES {
+            let line = (vblank + i) % SCANLINES;
             match spec.irq {
                 IrqKind::Int1And2Hold => {
                     if line == 112 {
@@ -3118,7 +3126,7 @@ impl ArcadeDriver for Seta1Driver {
                     }
                 }
                 IrqKind::Setaroul => {
-                    if line % 32 == 0 {
+                    if line.is_multiple_of(32) {
                         self.hw.hold_irq(1);
                     }
                     if line == 248 {
@@ -3135,14 +3143,19 @@ impl ArcadeDriver for Seta1Driver {
                     if line == 61 {
                         self.hw.hold_irq(2);
                     }
-                    if line >= 85 && line % 23 == 0 {
+                    if line >= 85 && line.is_multiple_of(23) {
                         self.hw.hold_irq(6);
                     }
                 }
             }
 
-            let cyc = base_line + u64::from((line as u64) < rem_line);
-            let target = self.maincpu.cycles() + cyc;
+            let target = if i + 1 == SCANLINES {
+                end
+            } else {
+                crate::frame::at(start, frame_cycles * (i as u64 + 1) / SCANLINES as u64)
+            };
+            let cyc = target.saturating_sub(prev);
+            prev = target;
             while self.maincpu.cycles() < target {
                 self.maincpu.step(&mut self.hw);
             }
@@ -3268,8 +3281,23 @@ impl ArcadeDriver for Seta1Driver {
         self.hw.nvram[..len].copy_from_slice(&data[..len]);
     }
 
+    /// The work RAM each map's game runs from (MAME `seta.cpp`): $FFC000 on the Dragon Unit
+    /// family but for the quiz games ($F00000), the NVRAM at $C00000 or $FFC000 on the roulette
+    /// and Jockey Club boards.
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        Some(&mut self.hw.main_ram)
+        let hw = &mut self.hw;
+        if self.rom_set.shortname.starts_with("qzkkl") {
+            return Some(&mut hw.main_ram);
+        }
+        Some(match hw.spec.map {
+            MapKind::Drgnunit
+            | MapKind::Thunderl
+            | MapKind::Thunderlbl
+            | MapKind::Wits
+            | MapKind::Wiggie => &mut hw.ram2[..0x4000],
+            MapKind::Setaroul | MapKind::Jockeyc | MapKind::Inttoote => &mut hw.nvram[..0x4000],
+            _ => &mut hw.main_ram,
+        })
     }
 }
 

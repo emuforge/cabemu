@@ -697,6 +697,19 @@ fn rearrange_seibu_z80(raw: &[u8]) -> Vec<u8> {
 }
 
 #[inline]
+/// `game`'s ports IN0, IN1, DSW1, DSW2 with nothing pressed, from `input_ports.tsv`.
+fn mame_ports(game: &str) -> [Option<u16>; 4] {
+    let mut out = [None; 4];
+    if let Some(l) =
+        include_str!("input_ports.tsv").lines().find(|l| l.split('\t').next() == Some(game))
+    {
+        for (o, v) in out.iter_mut().zip(l.split('\t').skip(1)) {
+            *o = u16::from_str_radix(v, 16).ok();
+        }
+    }
+    out
+}
+
 fn swap_mainram_word_off(word_off: usize) -> usize {
     let b10 = (word_off >> 10) & 1;
     let b7 = (word_off >> 7) & 1;
@@ -706,6 +719,8 @@ fn swap_mainram_word_off(word_off: usize) -> usize {
 /// Complete state for the NMK16 / UPL / Power Instinct / Afega board family.
 pub struct Nmk16Driver {
     desc: &'static RomSetDesc,
+    /// IN0, IN1, DSW1, DSW2 with nothing pressed, as MAME reads them (`input_ports.tsv`).
+    mame_ports: [Option<u16>; 4],
     spec: Nmk16Spec,
     params: BoardParams,
     config: DriverConfig,
@@ -1113,6 +1128,7 @@ impl Nmk16Driver {
 
         let mut drv = Self {
             desc,
+            mame_ports: mame_ports(desc.shortname),
             spec,
             params,
             config: *config,
@@ -1226,8 +1242,8 @@ impl Nmk16Driver {
         let test = p1.has(ArcadePad::TEST);
 
         // Default DIPs: Normal difficulty, 1C/1C, Demo Sounds ON, Flip OFF, Service OFF.
-        let mut dsw1 = 0xFFFFu16;
-        let mut dsw2 = 0xFFFFu16;
+        let mut dsw1 = self.mame_ports[2].unwrap_or(0xFFFF);
+        let mut dsw2 = self.mame_ports[3].unwrap_or(0xFFFF);
         if self.config.free_play {
             // Most NMK16 games use DSW2 low/high bits = 0x00 for Free Play, powerins uses DSW1 bit 0 = 0.
             if self.spec.input == Nmk16InputKind::Powerins {
@@ -1396,6 +1412,15 @@ impl Nmk16Driver {
                     i1 &= !0x8080;
                 }
                 self.in1 = i1;
+                // Bits that are no button read as MAME has them.
+                let buttons1 =
+                    if self.spec.input == Nmk16InputKind::Powerins { 0xFFFF } else { 0x7F7F };
+                if let Some(idle) = self.mame_ports[0] {
+                    self.in0 = (self.in0 & 0x003F) | (idle & !0x003F);
+                }
+                if let Some(idle) = self.mame_ports[1] {
+                    self.in1 = (self.in1 & buttons1) | (idle & !buttons1);
+                }
             }
         }
     }
@@ -2044,6 +2069,8 @@ impl Nmk16Driver {
                 0x06 => self.dsw1,
                 0x08 => self.dsw1,
                 0x0A => self.dsw2,
+                // Unmapped on S.S. Mission's board (MAME `ssmissin_map`): 0.
+                0x0E if self.spec.machine == Nmk16Machine::Ssmissin => 0,
                 0x0E => u16::from(self.read_sound_reply()),
                 _ => 0xFFFF,
             },
@@ -3699,7 +3726,16 @@ impl ArcadeDriver for Nmk16Driver {
         let total_lines = self.params.total_lines;
         let frame_secs = 1.0 / self.desc.screen.refresh_hz;
         let line_secs = frame_secs / f64::from(total_lines);
-        let m68k_cyc_per_line = f64::from(self.params.m68k_hz) * speed_scale * line_secs;
+        // Frames on the 68000's clock from VBLANK, as MAME's screen (`crate::frame`); the
+        // interrupt PROM is first read at line 0 after power on (`nmk_irq.cpp`).
+        let (start, end) = crate::frame::bounds_rate(
+            self.m68k.cycles(),
+            (f64::from(self.params.m68k_hz) * speed_scale).round() as u64,
+            (self.desc.screen.refresh_hz * 10_000.0).round() as u64,
+            10_000,
+        );
+        let frame_cycles = end - (start + 1) as u64;
+        let vblank = (self.params.vis_min_y + self.params.vis_height) as u32;
 
         let is_manybloc = self.spec.machine == Nmk16Machine::Manybloc;
         let is_powerins_bl = matches!(
@@ -3707,9 +3743,17 @@ impl ArcadeDriver for Nmk16Driver {
             Nmk16Machine::Powerinsa | Nmk16Machine::Powerinsb | Nmk16Machine::Powerinsc
         );
 
-        for y in 0..total_lines {
+        for i in 0..total_lines {
+            let y = (vblank + i) % total_lines;
+            let target = if i + 1 == total_lines {
+                end
+            } else {
+                crate::frame::at(start, frame_cycles * u64::from(i + 1) / u64::from(total_lines))
+            };
             // 1. Scanline IRQ & Sprite DMA timing
-            if is_manybloc {
+            if start < 0 && y >= vblank {
+                // Before line 0 at power on: no scanline timer yet.
+            } else if is_manybloc {
                 if y == 248 {
                     let base_w = self.params.sprdma_base / 2;
                     self.spriteram_old2.copy_from_slice(&self.mainram[base_w..base_w + 0x800]);
@@ -3749,13 +3793,12 @@ impl ArcadeDriver for Nmk16Driver {
                 self.pending_ipl = 0;
             }
 
-            let cyc_f = m68k_cyc_per_line + self.m68k_cycle_rem;
-            let cyc = cyc_f as u64;
-            self.m68k_cycle_rem = cyc_f - (cyc as f64);
-
-            if !nmk004_reset_held && !self.prot_mcu.main_halted && cyc > 0 {
+            if nmk004_reset_held || self.prot_mcu.main_halted {
+                if self.m68k.cycles() < target {
+                    self.m68k.set_cycles(target);
+                }
+            } else {
                 let mut m68k = std::mem::take(&mut self.m68k);
-                let target = m68k.cycles().wrapping_add(cyc);
                 if self.pending_ipl != 0 {
                     m68k.invalidate_irq_cache();
                 }
@@ -3764,11 +3807,12 @@ impl ArcadeDriver for Nmk16Driver {
                     while m68k.cycles() < target {
                         let pc = m68k.pc;
                         let mut bus = Nmk16M68kBus { drv: self, pc_hint: pc };
-                        m68k.step(&mut bus);
+                        let next = m68k.cycles() + 1;
+                        crate::trace::run_m68k(&mut m68k, &mut bus, next, |_| true);
                     }
                 } else {
                     let mut bus = Nmk16M68kBus { drv: self, pc_hint: 0 };
-                    m68k.run(&mut bus, target);
+                    crate::trace::run_m68k(&mut m68k, &mut bus, target, |_| true);
                 }
                 self.m68k = m68k;
             }

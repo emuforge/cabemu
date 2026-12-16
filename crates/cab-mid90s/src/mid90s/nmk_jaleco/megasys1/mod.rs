@@ -1358,7 +1358,7 @@ impl MegaSys1Board {
     #[allow(clippy::too_many_arguments)]
     fn run_slice(
         &mut self,
-        main_cyc: f64,
+        main_target: u64,
         sound_cyc: f64,
         extra_cyc: f64,
         ym_clks: f64,
@@ -1368,13 +1368,9 @@ impl MegaSys1Board {
         render_audio: bool,
     ) {
         // 1. Step main 68000.
-        self.main_cyc_rem += main_cyc;
-        let main_budget = self.main_cyc_rem as u64;
-        if main_budget > 0 {
-            self.main_cyc_rem -= main_budget as f64;
-            let target = self.main_cpu.cycles() + main_budget;
+        if self.main_cpu.cycles() < main_target {
             let mut bus = Main68kBus { state: &mut self.state };
-            self.main_cpu.run(&mut bus, target);
+            self.main_cpu.run(&mut bus, main_target);
         }
 
         // Handle sound CPU reset transitions written via screen_flag bit 4.
@@ -1639,8 +1635,17 @@ impl ArcadeDriver for MegaSys1Board {
         let speed_scale =
             f64::from(self.state.driver_config.cpu_speed_percent.clamp(25, 400)) / 100.0;
 
-        let main_cyc_slice =
-            (self.state.cfg.effective_main_clock() as f64 * speed_scale) / (refresh * total_slices);
+        // Frames on the 68000's clock from VBLANK (line 240), as MAME's screen (`crate::frame`);
+        // its scanline timer first fires at line 0 after power on.
+        let (start, end) = crate::frame::bounds_rate(
+            self.main_cpu.cycles(),
+            (self.state.cfg.effective_main_clock() as f64 * speed_scale).round() as u64,
+            (refresh * 10_000.0).round() as u64,
+            10_000,
+        );
+        let frame_cycles = end - (start + 1) as u64;
+        let slices = u64::from(total_lines * SLICES_PER_SCANLINE);
+        let mut slice = 0u64;
 
         let (sound_clk_hz, ym_clk_hz, oki1_clk_hz, oki2_clk_hz, extra_clk_hz) =
             match self.state.cfg.sound {
@@ -1670,12 +1675,21 @@ impl ArcadeDriver for MegaSys1Board {
             0.0
         };
 
-        for scanline in 0..total_lines {
-            self.trigger_scanline_events(scanline);
+        for i in 0..total_lines {
+            let scanline = (VIS_MAX_Y as u32 + i) % total_lines;
+            if start >= 0 || scanline < VIS_MAX_Y as u32 {
+                self.trigger_scanline_events(scanline);
+            }
 
             for _ in 0..SLICES_PER_SCANLINE {
+                slice += 1;
+                let main_target = if slice == slices {
+                    end
+                } else {
+                    crate::frame::at(start, frame_cycles * slice / slices)
+                };
                 self.run_slice(
-                    main_cyc_slice,
+                    main_target,
                     sound_cyc_slice,
                     extra_cyc_slice,
                     ym_clk_slice,
