@@ -24,12 +24,15 @@ end
 local dbg = manager.machine.debugger
 local function on() dbg:command("trace " .. file .. "," .. cpu[1] .. ",noloop,{" .. fmt .. "}") end
 if from == 0 then on() end
--- The first frame_done comes at power on, so frame f ends at the (f + 2)th.
-local frame = 0
+-- Frames are counted by emulated time, as cabemu's frame k runs from k to k + 1 frame periods:
+-- when MAME's first frame_done comes differs between screens.
+local period = nil
+for _, s in pairs(manager.machine.screens) do period = period or s.frame_period end
+local state = from == 0 and 1 or 0
 emu.register_frame_done(function()
-  frame = frame + 1
-  if from > 0 and frame == from + 1 then on() end
-  if frame == to + 2 then dbg:command("trace off," .. cpu[1]) end
+  local f = manager.machine.time:as_double() / period
+  if state == 0 and f >= from - 0.5 then on(); state = 1
+  elseif state == 1 and f >= to + 0.5 then dbg:command("trace off," .. cpu[1]); state = 2
   -- The debugger writes the trace out only once a frame has passed after `trace off`.
-  if frame == to + 3 then manager.machine:exit() end
+  elseif state == 2 then manager.machine:exit() end
 end)
