@@ -1393,8 +1393,10 @@ impl ArcadeDriver for DowntownDriver {
             } else {
                 crate::frame::at(start, frame_cycles * (i as u64 + 1) / SCANLINES as u64)
             };
-            let line_main = main_target.saturating_sub(prev);
-            prev = main_target;
+            let line_start = prev;
+            let line_end = main_target;
+            let line_main = line_end.saturating_sub(line_start);
+            prev = line_end;
             let live = start >= 0 || line < vblank;
             self.hw.current_scanline = line;
 
@@ -1457,13 +1459,13 @@ impl ArcadeDriver for DowntownDriver {
             if v == Variant::Calibr50 {
                 // Fine-grained 68k <-> 65C02 interleave (32 main / 8 sub cycles = 4 usec)
                 let mut rem = line_main;
+                let mut chunk_end = line_start;
                 while rem > 0 {
                     let chunk = rem.min(32);
                     rem -= chunk;
-                    let main_target = self.maincpu.cycles() + chunk;
-                    while self.maincpu.cycles() < main_target {
-                        self.maincpu.step(&mut self.hw);
-                    }
+                    chunk_end += chunk;
+                    let main_target = chunk_end;
+                    crate::trace::run_m68k(&mut self.maincpu, &mut self.hw, main_target, |_| true);
                     if self.hw.sub_reset_pulse {
                         self.hw.sub_reset_pulse = false;
                         self.subcpu.reset();
@@ -1484,10 +1486,7 @@ impl ArcadeDriver for DowntownDriver {
                     }
                 }
             } else {
-                let main_target = self.maincpu.cycles() + line_main;
-                while self.maincpu.cycles() < main_target {
-                    self.maincpu.step(&mut self.hw);
-                }
+                crate::trace::run_m68k(&mut self.maincpu, &mut self.hw, line_end, |_| true);
 
                 if self.hw.sub_reset_pulse {
                     self.hw.sub_reset_pulse = false;
@@ -1541,7 +1540,7 @@ impl ArcadeDriver for DowntownDriver {
 
     fn reset(&mut self) {
         self.hw.reset_preserve_nvram();
-        self.maincpu.reset(&mut self.hw);
+        crate::m68k::reset(&mut self.maincpu, &mut self.hw);
         self.subcpu = Cpu6502::new(Variant6502::Cmos65sc02);
         self.subcpu.step(&mut self.hw);
         self.coins = CoinImpulse::default();
