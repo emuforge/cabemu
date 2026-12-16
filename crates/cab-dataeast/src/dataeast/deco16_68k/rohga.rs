@@ -16,8 +16,8 @@ use super::cninja::{
     draw_alt_format_to_raw_bitmap,
 };
 use super::common::{
-    cycles_per_frame, decode_planar_gfx, optional_region, read_rom_u8, read_rom_u16, read_word_ram,
-    require_region, stereo_frames_per_video_frame, write_word_ram,
+    decode_planar_gfx, frame_grid, optional_region, read_rom_u8, read_rom_u16, read_word_ram,
+    require_region, stereo_frames_per_video_frame, vblank_span, write_word_ram,
 };
 use crate::dataeast::shared::{
     Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoProtChip, DecoScreen, DecoSpr,
@@ -34,8 +34,6 @@ pub const FAMILY_NAME: &str = "Data East Rohga / Wizard Fire / Nitro Ball / Schm
 const ROHGA_CPU_HZ: u32 = 14_000_000;
 const ROHGA_REFRESH_HZ: f64 = 58.0;
 const ROHGA_TOTAL_LINES: u16 = 256;
-const ROHGA_VIS_TOP: u16 = 8;
-const ROHGA_VIS_BOTTOM: u16 = 247;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RohgaVariant {
@@ -1610,22 +1608,24 @@ impl ArcadeDriver for RohgaBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.input = *input;
-        let total_cycles =
-            cycles_per_frame(ROHGA_CPU_HZ, ROHGA_REFRESH_HZ, self.config.cpu_speed_percent);
-        let lines = u64::from(ROHGA_TOTAL_LINES);
+        // 58 Hz frames start at VBLANK, which lasts 529 us (`rohga.cpp`), with the VBL interrupt;
+        // none at power on. The 68000 runs on the frame grid.
+        let (start, span) =
+            frame_grid(self.cpu.cycles(), ROHGA_CPU_HZ, self.config.cpu_speed_percent, 58, 1);
+        let vblank = vblank_span(span, 529, 58, 1);
+        let lines = i64::from(ROHGA_TOTAL_LINES);
 
         let stereo_frames = stereo_frames_per_video_frame(DEFAULT_SAMPLE_RATE, ROHGA_REFRESH_HZ);
         self.mixer.begin_frame(stereo_frames);
 
         let mut cpu = core::mem::take(&mut self.cpu);
-        let frame_start = cpu.cycles();
-        for line in 0..ROHGA_TOTAL_LINES {
-            self.in_vblank = !(ROHGA_VIS_TOP..=ROHGA_VIS_BOTTOM).contains(&line);
-            if line == ROHGA_VIS_BOTTOM + 1 {
-                self.vbl_irq = true;
-                cpu.invalidate_irq_cache();
-            }
-            let target = frame_start + (total_cycles * u64::from(line + 1)) / lines;
+        if start >= 0 {
+            self.vbl_irq = true;
+            cpu.invalidate_irq_cache();
+        }
+        for l in 0..lines {
+            self.in_vblank = span * l / lines < vblank;
+            let target = (start + span * (l + 1) / lines) as u64;
             cpu.run(self, target);
         }
         self.cpu = cpu;
@@ -1709,5 +1709,9 @@ impl ArcadeDriver for RohgaBoard {
             self.audio.state(io);
             self.frame_count.state(io);
         });
+    }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.main_ram)
     }
 }

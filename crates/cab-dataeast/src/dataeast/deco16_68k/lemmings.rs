@@ -21,8 +21,8 @@ use crate::dataeast::shared::{
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 use super::common::{
-    Deco16Palette, cycles_per_frame, read_rom_u16, read_word_ram, require_region,
-    stereo_frames_per_video_frame, write_word_ram,
+    Deco16Palette, frame_grid, read_rom_u16, read_word_ram, require_region,
+    stereo_frames_per_video_frame, vblank_span, write_word_ram,
 };
 
 /// Unique driver identifier for the Data East Lemmings hardware family.
@@ -707,27 +707,27 @@ impl ArcadeDriver for LemmingsDriver {
         self.bus.trackballs[0].update(input, 0, false);
         self.bus.trackballs[1].update(input, 1, false);
 
-        let total = cycles_per_frame(MAIN_CLOCK_HZ, REFRESH_HZ, self.cpu_speed_percent);
-        let active = (total * 224) / 262;
-        let vblank = total.saturating_sub(active).max(1);
+        // 60 Hz frames start at VBLANK, which lasts 529 us (`lemmings.cpp`): its rising edge latches
+        // the sprite lists and raises `irq6_line_hold`, after the picture of the frame before is
+        // drawn; neither at power on.
+        let (start, span) =
+            frame_grid(self.cpu.cycles(), MAIN_CLOCK_HZ, self.cpu_speed_percent, 60, 1);
+        let vblank = vblank_span(span, 529, 60, 1);
 
+        self.bus.in_vblank = true;
+        if start >= 0 {
+            self.bus.sprite_triple_buf[0].copy_from_slice(&self.bus.spriteram_buf[0]);
+            self.bus.sprite_triple_buf[1].copy_from_slice(&self.bus.spriteram_buf[1]);
+            self.bus.vblank_irq = true;
+            self.cpu.invalidate_irq_cache();
+        }
+        self.cpu.run(&mut LemmingsBusView(&mut self.bus), (start + vblank).max(0) as u64);
         self.bus.in_vblank = false;
-        let target_active = self.cpu.cycles().wrapping_add(active);
-        self.cpu.run(&mut LemmingsBusView(&mut self.bus), target_active);
-
-        // VBlank rising edge latches the triple-buffered sprite lists before screen update.
-        self.bus.sprite_triple_buf[0].copy_from_slice(&self.bus.spriteram_buf[0]);
-        self.bus.sprite_triple_buf[1].copy_from_slice(&self.bus.spriteram_buf[1]);
+        self.cpu.run(&mut LemmingsBusView(&mut self.bus), (start + span) as u64);
 
         if render_video {
             self.render_frame();
         }
-
-        self.bus.in_vblank = true;
-        self.bus.vblank_irq = true;
-        self.cpu.invalidate_irq_cache();
-        let target_end = self.cpu.cycles().wrapping_add(vblank);
-        self.cpu.run(&mut LemmingsBusView(&mut self.bus), target_end);
 
         let stereo_frames = stereo_frames_per_video_frame(DEFAULT_SAMPLE_RATE, REFRESH_HZ);
         self.mixer.begin_frame(stereo_frames);
@@ -807,6 +807,10 @@ impl ArcadeDriver for LemmingsDriver {
             self.bus.in_vblank.state(io);
             self.frame_number.state(io);
         });
+    }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.bus.work_ram)
     }
 }
 

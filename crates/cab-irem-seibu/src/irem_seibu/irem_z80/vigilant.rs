@@ -73,6 +73,15 @@ impl VigilantVariant {
         }
     }
 
+    /// Pixel clock and pixels a line (`vigilant.cpp` `set_raw`; 284 lines).
+    const fn pixel_clock_htotal(self) -> (u64, u64) {
+        match self {
+            Self::Kikcubic => (8_000_000, 512),
+            Self::Bowmen => (6_000_000, 384),
+            _ => (6_144_000, 384),
+        }
+    }
+
     const fn fm_clock_hz(self) -> u64 {
         match self {
             Self::Vigilant | Self::Kikcubic => 3_579_545,
@@ -1041,29 +1050,36 @@ impl ArcadeDriver for VigilantDriver {
         let refresh_hz = self.desc.screen.refresh_hz;
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
 
-        let main_frame_cyc = ((self.variant.main_clock_hz() as f64 / refresh_hz)
-            * (speed_pct as f64 / 100.0))
-            .round() as u64;
-        let sound_frame_cyc = (self.variant.sound_clock_hz() as f64 / refresh_hz).round() as u64;
+        // Frames start at VBLANK (line 256 of 284), on each CPU's own clock.
+        let (pixel_clock, htotal) = self.variant.pixel_clock_htotal();
+        let line_den = htotal * u64::from(TOTAL_SCANLINES);
+        let main_clock = self.variant.main_clock_hz() * speed_pct / 100;
+        let (main_start, main_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), main_clock, pixel_clock, line_den);
+        let (sound_start, sound_end) = crate::frame::bounds_rate(
+            self.sound_cpu.cycles(),
+            self.variant.sound_clock_hz(),
+            pixel_clock,
+            line_den,
+        );
+        let main_span = main_end as i64 - main_start;
+        let sound_span = sound_end as i64 - sound_start;
         let fm_frame_cyc = (self.variant.fm_clock_hz() as f64 / refresh_hz).round() as u64;
 
-        let main_start = self.main_cpu.cycles();
-        let sound_start = self.sound_cpu.cycles();
         let mut prev_fm = 0u64;
         let uses_ym2203 = self.variant.uses_ym2203();
 
         self.stereo_buf.clear();
 
-        for sl in 0..u64::from(TOTAL_SCANLINES) {
-            if sl == u64::from(VISIBLE_SCANLINES) {
-                if render_video {
-                    self.render_frame();
-                }
-                self.main_vblank_irq = true;
-            }
+        if main_start >= 0 {
+            self.main_vblank_irq = true;
+        }
+        for l in 0..u64::from(TOTAL_SCANLINES) {
+            let sl = (u64::from(VISIBLE_SCANLINES) + l) % u64::from(TOTAL_SCANLINES);
 
             // 1. Run Main Z80 for one scanline (unless held by Captain X MCU).
-            let main_target = main_start + main_frame_cyc * (sl + 1) / u64::from(TOTAL_SCANLINES);
+            let main_target =
+                (main_start + main_span * (l as i64 + 1) / i64::from(TOTAL_SCANLINES)) as u64;
             if !self.main_halted {
                 let mut bus = MainBus {
                     variant: self.variant,
@@ -1086,7 +1102,7 @@ impl ArcadeDriver for VigilantDriver {
                     vblank_irq: &mut self.main_vblank_irq,
                     ports,
                 };
-                self.main_cpu.run(&mut bus, main_target);
+                crate::trace::run_z80(&mut self.main_cpu, &mut bus, main_target);
             }
 
             // 2. Pulse sound CPU NMI every 2nd scanline (1, 3, 5, ..., 283) for PCM DAC.
@@ -1096,7 +1112,7 @@ impl ArcadeDriver for VigilantDriver {
 
             // 3. Run Sound Z80 for one scanline.
             let sound_target =
-                sound_start + sound_frame_cyc * (sl + 1) / u64::from(TOTAL_SCANLINES);
+                (sound_start + sound_span * (l as i64 + 1) / i64::from(TOTAL_SCANLINES)) as u64;
             {
                 let mut sbus = SoundBus {
                     uses_ym2203,
@@ -1115,10 +1131,14 @@ impl ArcadeDriver for VigilantDriver {
             }
 
             // 4. Advance FM synth & DAC for this scanline.
-            let fm_next = fm_frame_cyc * (sl + 1) / u64::from(TOTAL_SCANLINES);
+            let fm_next = fm_frame_cyc * (l + 1) / u64::from(TOTAL_SCANLINES);
             let fm_delta = fm_next - prev_fm;
             prev_fm = fm_next;
             self.step_fm_samples(fm_delta, render_audio);
+        }
+
+        if render_video {
+            self.render_frame();
         }
 
         let hz_milli = (refresh_hz * 1000.0).round() as u64;

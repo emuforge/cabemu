@@ -658,7 +658,7 @@ pub static ROM_SETS: &[RomSetDesc] = &[
         screen: ScreenSpec {
             width: 320,
             height: 224,
-            refresh_hz: 60.96,
+            refresh_hz: 7_159_090.0 / (455.0 * 258.0),
             orientation: Orientation::Horizontal,
         },
         players: 2,

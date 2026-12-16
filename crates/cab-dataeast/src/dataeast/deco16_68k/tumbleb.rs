@@ -171,8 +171,12 @@ struct VariantConfig {
     ym2151_clock_hz: u32,
     oki_clock_hz: u32,
     refresh_hz: f64,
+    /// The frame rate, `num / den` Hz (`tumbleb.cpp`: `set_refresh_hz`, or `set_raw` for `suprtrio`).
+    rate: (u64, u64),
+    /// The part of a frame that VBLANK lasts (`set_vblank_time`, or the lines outside the visible
+    /// area).
+    vblank: (u64, u64),
     total_scanlines: u32,
-    active_scanlines: u32,
     spriteram_words: usize,
     pf1_words: usize,
     pf2_words: usize,
@@ -202,8 +206,9 @@ impl VariantConfig {
             ym2151_clock_hz: 3_750_000,
             oki_clock_hz: 1_024_000,
             refresh_hz: 60.0,
+            rate: (60, 1),
+            vblank: (2400 * 60, 1_000_000),
             total_scanlines: 282,
-            active_scanlines: 240,
             spriteram_words: 0x800,
             pf1_words: 0x1000,
             pf2_words: 0x800,
@@ -232,8 +237,9 @@ impl VariantConfig {
                 ym2151_clock_hz: 0,
                 oki_clock_hz: 800_000,
                 refresh_hz: 58.0,
+                rate: (58, 1),
+                vblank: (529 * 58, 1_000_000),
                 total_scanlines: 256,
-                active_scanlines: 248,
                 spriteram_words: 0x400,
                 pf1_words: 0x800,
                 pf2_words: 0x800,
@@ -260,8 +266,9 @@ impl VariantConfig {
                 ym2151_clock_hz: 0,
                 oki_clock_hz: 800_000,
                 refresh_hz: 58.0,
+                rate: (58, 1),
+                vblank: (529 * 58, 1_000_000),
                 total_scanlines: 256,
-                active_scanlines: 248,
                 spriteram_words: 0x400,
                 pf1_words: 0x800,
                 pf2_words: 0x800,
@@ -288,8 +295,9 @@ impl VariantConfig {
                 ym2151_clock_hz: 0,
                 oki_clock_hz: 1_000_000,
                 refresh_hz: 60.0,
+                rate: (60, 1),
+                vblank: (529 * 60, 1_000_000),
                 total_scanlines: 256,
-                active_scanlines: 248,
                 spriteram_words: 0x400,
                 pf1_words: 0x800,
                 pf2_words: 0x800,
@@ -316,8 +324,9 @@ impl VariantConfig {
                 ym2151_clock_hz: 0,
                 oki_clock_hz: 1_000_000,
                 refresh_hz: 58.0,
+                rate: (58, 1),
+                vblank: (1529 * 58, 1_000_000),
                 total_scanlines: 264,
-                active_scanlines: 240,
                 spriteram_words: 0x400,
                 pf1_words: 0x1000,
                 pf2_words: 0x1000,
@@ -344,8 +353,9 @@ impl VariantConfig {
                 ym2151_clock_hz: 0,
                 oki_clock_hz: 1_000_000,
                 refresh_hz: 7_000_000.0 / (442.0 * 274.0),
+                rate: (7_000_000, 442 * 274),
+                vblank: (34, 274),
                 total_scanlines: 274,
-                active_scanlines: 240,
                 spriteram_words: 0x800,
                 pf1_words: 0x800,
                 pf2_words: 0x800,
@@ -372,8 +382,9 @@ impl VariantConfig {
                 ym2151_clock_hz: 4_000_000,
                 oki_clock_hz: 1_000_000,
                 refresh_hz: 60.0,
+                rate: (60, 1),
+                vblank: (529 * 60, 1_000_000),
                 total_scanlines: 256,
-                active_scanlines: 248,
                 spriteram_words: 0x400,
                 pf1_words: 0x1000,
                 pf2_words: 0x1000,
@@ -400,8 +411,9 @@ impl VariantConfig {
                 ym2151_clock_hz: 4_000_000,
                 oki_clock_hz: 1_000_000,
                 refresh_hz: 60.0,
+                rate: (60, 1),
+                vblank: (529 * 60, 1_000_000),
                 total_scanlines: 256,
-                active_scanlines: 248,
                 spriteram_words: 0x400,
                 pf1_words: 0x1000,
                 pf2_words: 0x1000,
@@ -2455,9 +2467,7 @@ impl ArcadeDriver for TumblebBoard {
         self.st.input = *input;
         let cfg = self.st.cfg;
         let lines = f64::from(cfg.total_scanlines);
-        let speed = f64::from(self.cpu_speed_percent) / 100.0;
 
-        let m68k_per_line = (f64::from(cfg.m68k_clock_hz) * speed) / (cfg.refresh_hz * lines);
         let z80_per_line = if cfg.uses_z80() {
             f64::from(cfg.z80_clock_hz) / (cfg.refresh_hz * lines)
         } else {
@@ -2486,10 +2496,22 @@ impl ArcadeDriver for TumblebBoard {
         let sub_slices: u32 = if cfg.sound_kind == SoundKind::SuprtrioZ80 { 2 } else { 1 };
         let sub_div = f64::from(sub_slices);
 
+        // Frames start at VBLANK with `irq6_line_hold`, none at power on; the 68000 runs on the
+        // frame grid and VBLANK lasts the part of the frame MAME's screen gives it.
+        let (m68k_start, m68k_end) = crate::frame::bounds_rate(
+            self.m68k.cycles(),
+            u64::from(cfg.m68k_clock_hz) * u64::from(self.cpu_speed_percent) / 100,
+            cfg.rate.0,
+            cfg.rate.1,
+        );
+        let m68k_span = m68k_end as i64 - m68k_start;
+        let slices = i64::from(cfg.total_scanlines * sub_slices);
+        let mut slice = 0i64;
+
         for line in 0..cfg.total_scanlines {
-            let entering_vblank = line == cfg.active_scanlines;
-            self.st.in_vblank = line >= cfg.active_scanlines;
-            if entering_vblank {
+            self.st.in_vblank =
+                u64::from(line) * cfg.vblank.1 < cfg.vblank.0 * u64::from(cfg.total_scanlines);
+            if line == 0 && m68k_start >= 0 {
                 self.st.irq6_pending = true;
                 self.m68k.invalidate_irq_cache();
                 if cfg.sound_kind == SoundKind::Tumbleb2Sim {
@@ -2509,11 +2531,9 @@ impl ArcadeDriver for TumblebBoard {
                     }
                 }
 
-                self.m68k_frac += m68k_per_line / sub_div;
-                let m68k_step = self.m68k_frac as u64;
-                self.m68k_frac -= m68k_step as f64;
-                if m68k_step > 0 {
-                    let target = self.m68k.cycles().saturating_add(m68k_step);
+                slice += 1;
+                let target = (m68k_start + m68k_span * slice / slices) as u64;
+                if target > self.m68k.cycles() {
                     let mut bus = TumblebM68kBus { st: &mut self.st };
                     self.m68k.run(&mut bus, target);
                 }

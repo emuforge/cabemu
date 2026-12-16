@@ -20,7 +20,6 @@ use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 pub const DRIVER_ID: &str = "irem_m52";
 
 const CPU_CLOCK_HZ: u64 = 18_432_000 / 6;
-const TOTAL_SCANLINES: u32 = 282;
 const VIS_MIN_X: i32 = 136;
 const VIS_WIDTH: u32 = 240;
 
@@ -611,15 +610,17 @@ impl ArcadeDriver for M52Driver {
         let ports = self.build_ports(input);
         let refresh_hz = self.desc.screen.refresh_hz;
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let frame_cycles =
-            ((CPU_CLOCK_HZ as f64 / refresh_hz) * (speed_pct as f64 / 100.0)).round() as u64;
-        let vblank_line = if self.is_alpha1v { 272u64 } else { 274u64 };
-        let vblank_cycles = frame_cycles * vblank_line / u64::from(TOTAL_SCANLINES);
+        // 384x282 at 6.144 MHz on a 3.072 MHz Z80: 54,144 cycles a frame (`m52.cpp` `set_raw`).
+        let frame_cycles = ((CPU_CLOCK_HZ as f64 / refresh_hz).round() as u64 * speed_pct) / 100;
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_cycles);
 
-        let start_cycle = self.cpu.cycles();
-        self.audio_sync_cycle = start_cycle;
+        self.audio_sync_cycle = self.cpu.cycles();
         self.audio.begin_frame();
 
+        // The frame starts as VBLANK starts, with the held `/INT` (`irq0_line_hold`).
+        if start >= 0 {
+            self.vblank_irq = true;
+        }
         {
             let mut bus = M52Bus {
                 is_alpha1v: self.is_alpha1v,
@@ -639,34 +640,11 @@ impl ArcadeDriver for M52Driver {
                 bgcontrol: &mut self.bgcontrol,
                 ports,
             };
-            self.cpu.run(&mut bus, start_cycle + vblank_cycles);
+            crate::trace::run_z80(&mut self.cpu, &mut bus, end);
         }
 
         if render_video {
             self.render_frame();
-        }
-
-        self.vblank_irq = true;
-        {
-            let mut bus = M52Bus {
-                is_alpha1v: self.is_alpha1v,
-                main_rom: &self.main_rom,
-                work_ram: &mut self.work_ram,
-                video_ram: &mut self.video_ram,
-                color_ram: &mut self.color_ram,
-                sprite_ram: &mut self.sprite_ram,
-                audio: &mut self.audio,
-                audio_sync_cycle: &mut self.audio_sync_cycle,
-                render_audio,
-                vblank_irq: &mut self.vblank_irq,
-                flipscreen: &mut self.flipscreen,
-                scroll_reg: &mut self.scroll_reg,
-                bgxpos: &mut self.bgxpos,
-                bgypos: &mut self.bgypos,
-                bgcontrol: &mut self.bgcontrol,
-                ports,
-            };
-            self.cpu.run(&mut bus, start_cycle + frame_cycles);
         }
 
         let end_cycle = self.cpu.cycles();

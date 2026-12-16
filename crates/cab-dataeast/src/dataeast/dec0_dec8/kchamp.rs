@@ -44,7 +44,6 @@ const SCREEN_H: u32 = 224;
 const VISIBLE_Y_MIN: i32 = 16;
 const VISIBLE_Y_MAX: i32 = 240;
 const TOTAL_SCANLINES: u32 = 264;
-const VBLANK_SCANLINE: u32 = 240;
 
 const XTAL_12M: u64 = 12_000_000;
 const XTAL_8M: u64 = 8_000_000;
@@ -2820,23 +2819,21 @@ impl ArcadeDriver for KchampDriver {
 
         self.mono_buf.clear();
         let main_hz_scaled = MAIN_HZ * u64::from(self.hw.cpu_speed_percent.clamp(25, 400)) / 100;
-        let main_denom = REFRESH_HZ_MILLI * u64::from(TOTAL_SCANLINES);
+        // 384x264 at 6 MHz on a 3 MHz Z80: 192 cycles a line (`kchamp.cpp` `set_raw`). Frames
+        // start at VBLANK (line 240), which raises `/NMI` when it is enabled; none at power on.
+        let line_cycles = main_hz_scaled * 384 / 6_000_000;
+        let (start, _) =
+            crate::frame::bounds(self.main_cpu.cycles(), line_cycles * u64::from(TOTAL_SCANLINES));
+        if start >= 0 && self.hw.nmi_enable {
+            self.main_cpu.nmi();
+        }
 
         let mut samples_done = 0usize;
         for line in 0..TOTAL_SCANLINES {
-            // 1. Run main Z80 for one scanline.
-            let mnum = main_hz_scaled * 1_000 + self.main_cyc_rem;
-            let main_cycles = mnum / main_denom;
-            self.main_cyc_rem = mnum % main_denom;
-            if main_cycles > 0 {
-                let target = self.main_cpu.cycles() + main_cycles;
+            let target = (start + (line_cycles * u64::from(line + 1)) as i64) as u64;
+            {
                 let mut bus = MainBus(&mut self.hw);
-                self.main_cpu.run(&mut bus, target);
-            }
-
-            // 2. Fire VBlank NMI on scanline 240 when enabled.
-            if line == VBLANK_SCANLINE && self.hw.nmi_enable {
-                self.main_cpu.nmi();
+                crate::trace::run_z80(&mut self.main_cpu, &mut bus, target);
             }
 
             // 3. Interleave audio CPU + sound chips at 44.1 kHz sample granularity.

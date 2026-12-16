@@ -35,8 +35,6 @@ const REFRESH_HZ: f64 = 56.737_588_652_482_27;
 const MAIN_CPU_HZ: u64 = 3_072_000;
 /// Z80 T-states per frame (`3,072,000 * 384 * 282 / 6,144,000`).
 const CYCLES_PER_FRAME: u64 = 54_144;
-/// Z80 T-states from frame start until VBlank (`248 * 192`).
-const VBLANK_CYCLES: u64 = 47_616;
 
 /// Decoded M57 character and sprite palettes.
 struct M57Palette {
@@ -496,11 +494,14 @@ impl ArcadeDriver for M57Driver {
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let main_clock_hz = (MAIN_CPU_HZ * speed) / 100;
         let frame_cycles = (CYCLES_PER_FRAME * speed) / 100;
-        let vblank_cycles = (VBLANK_CYCLES * speed) / 100;
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_cycles);
 
         self.audio.begin_frame();
-        let start = self.cpu.cycles();
-        let mut audio_synced_at = start;
+        let mut audio_synced_at = self.cpu.cycles();
+        // The frame starts as VBLANK starts, with the held `/INT` (`irq0_line_hold`).
+        if start >= 0 {
+            self.irq_pending = true;
+        }
 
         {
             let mut bus = M57Bus {
@@ -521,9 +522,7 @@ impl ArcadeDriver for M57Driver {
                 dsw1,
                 dsw2,
             };
-            self.cpu.run(&mut bus, start + vblank_cycles);
-            *bus.irq_pending = true;
-            self.cpu.run(&mut bus, start + frame_cycles);
+            crate::trace::run_z80(&mut self.cpu, &mut bus, end);
         }
 
         let end = self.cpu.cycles();

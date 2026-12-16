@@ -1273,29 +1273,31 @@ impl ArcadeDriver for Raiden2Driver {
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let v30_hz = u64::from(V30_CLOCK_HZ) * speed_pct / 100;
-        let v30_frame_cycles = (v30_hz as f64 / REFRESH_HZ).round() as u32;
         let z80_frame_cycles = (f64::from(Z80_CLOCK_HZ) / REFRESH_HZ).round() as u64;
-
-        let v30_slice = (v30_frame_cycles / SLICES_PER_FRAME as u32).max(1);
         let z80_slice = (z80_frame_cycles / SLICES_PER_FRAME as u64).max(1);
-        let vblank_slice = (SLICES_PER_FRAME * 85) / 100;
+
+        // 512x282 pixels at 8 MHz (`raiden2.cpp` `set_raw`): 288,768 V30 clocks a frame. Frames
+        // start at VBLANK with the held `INT` (`irq0_line_hold`), none at power on; the picture is
+        // drawn at the frame's end.
+        let slices = SLICES_PER_FRAME as i64;
+        let (start, end) =
+            crate::frame::bounds_rate(self.cpu.cycles(), v30_hz, 8_000_000, 512 * 282);
+        let span = end as i64 - start;
 
         for s in 0..SLICES_PER_FRAME {
-            if s == vblank_slice {
-                if render_video && self.board.variant != Raiden2Variant::ZeroTeam {
-                    self.board.video.render(&mut self.fb);
-                }
+            if s == 0 && start >= 0 {
                 self.board.irq_pending = true;
             }
             {
+                let target = (start + span * (s as i64 + 1) / slices).max(0) as u64;
                 let mut bus = Raiden2Bus { board: &mut self.board, cop: &mut self.cop };
-                let used = self.cpu.run(&mut bus, v30_slice);
+                let used = self.cpu.run(&mut bus, target.saturating_sub(self.cpu.cycles()) as u32);
                 bus.board.total_cycles = bus.board.total_cycles.wrapping_add(u64::from(used));
             }
             self.board.sound.step_cycles(z80_slice, render_audio);
         }
 
-        if render_video && self.board.variant == Raiden2Variant::ZeroTeam {
+        if render_video {
             self.board.video.render(&mut self.fb);
         }
 

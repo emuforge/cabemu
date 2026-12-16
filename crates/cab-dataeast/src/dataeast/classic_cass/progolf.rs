@@ -702,28 +702,31 @@ impl ArcadeDriver for ProgolfDriver {
             || input.pads[0].has(ArcadePad::SERVICE);
         self.hw.synth.begin_frame();
 
-        let main_frame = (MAIN_HZ * u64::from(self.hw.cpu_speed_percent)) / (57 * 100);
-        let audio_frame = AUDIO_HZ / 57;
-        let main_per_slice = (main_frame / u64::from(SLICES_PER_FRAME)).max(1) as u32;
-        let audio_per_slice = (audio_frame / u64::from(SLICES_PER_FRAME)).max(1) as u32;
+        // 57 Hz frames start at VBLANK, which lasts 3072 us (`progolf.cpp`), on each CPU's clock.
+        let main_hz = MAIN_HZ * u64::from(self.hw.cpu_speed_percent) / 100;
+        let (main_start, main_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), main_hz, 57, 1);
+        let (audio_start, audio_end) =
+            crate::frame::bounds_rate(self.audio_cpu.cycles(), AUDIO_HZ, 57, 1);
+        let slices = i64::from(SLICES_PER_FRAME);
+        let main_span = main_end as i64 - main_start;
+        let audio_span = audio_end as i64 - audio_start;
         let ay_per_slice = (MAIN_HZ / 57) / u64::from(SLICES_PER_FRAME);
 
         for slice in 0..SLICES_PER_FRAME {
-            // VBlank covers ~3072 us out of 17544 us (~45 slices).
-            self.hw.vblank = slice >= 211;
+            self.hw.vblank = u64::from(slice) * 1_000_000 < 3072 * 57 * u64::from(SLICES_PER_FRAME);
 
-            let mut mran = 0u32;
-            while mran < main_per_slice {
+            let next = i64::from(slice) + 1;
+            let main_target = (main_start + main_span * next / slices) as u64;
+            while self.main_cpu.cycles() < main_target {
                 let mut bus = ProgolfMainBus(&mut self.hw);
-                mran += self.main_cpu.step(&mut bus).max(1);
+                self.main_cpu.step(&mut bus);
             }
 
-            let mut aran = 0u32;
-            while aran < audio_per_slice {
-                let before = self.audio_cpu.cycles();
+            let audio_target = (audio_start + audio_span * next / slices) as u64;
+            while self.audio_cpu.cycles() < audio_target {
                 let mut bus = ProgolfAudioBus(&mut self.hw);
                 self.audio_cpu.step(&mut bus);
-                aran += (self.audio_cpu.cycles().wrapping_sub(before)).max(1) as u32;
             }
 
             self.hw.synth.advance_ay_clocks(ay_per_slice, render_audio);

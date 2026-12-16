@@ -1230,24 +1230,32 @@ impl ArcadeDriver for LegionnaDriver {
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let refresh = self.desc.screen.refresh_hz;
-        let m68k_frame_cycles =
-            ((f64::from(M68K_CLOCK_HZ) * (speed_pct as f64 / 100.0)) / refresh).round() as u64;
+        // Frames start at VBLANK with the held IRQ4 (`irq4_line_hold`), none at power on: 60 Hz,
+        // 56 Hz (`denjinmk`) or 455x258 pixels at 7.15909 MHz (`godzilla` `set_raw`).
+        let (num, den) = match self.core.variant {
+            LegionnaVariant::Godzilla => (7_159_090, 455 * 258),
+            LegionnaVariant::Denjinmk => (56, 1),
+            _ => (60, 1),
+        };
+        let (m68k_start, m68k_end) = crate::frame::bounds_rate(
+            self.cpu.cycles(),
+            u64::from(M68K_CLOCK_HZ) * speed_pct / 100,
+            num,
+            den,
+        );
+        let m68k_span = m68k_end as i64 - m68k_start;
         let z80_frame_cycles = (f64::from(Z80_CLOCK_HZ) / refresh).round() as u64;
 
-        let m68k_start = self.cpu.cycles();
         let mut z80_done = 0u64;
 
         for slice in 0..SLICES_PER_FRAME {
-            if slice == SLICES_PER_FRAME - 4 {
+            if slice == 0 && m68k_start >= 0 {
                 self.core.irq4_asserted = true;
-                self.cpu.invalidate_irq_cache();
-            } else if slice == SLICES_PER_FRAME - 1 && self.core.irq4_asserted {
-                self.core.irq4_asserted = false;
                 self.cpu.invalidate_irq_cache();
             }
 
             let m68k_target =
-                m68k_start + (m68k_frame_cycles * (slice as u64 + 1)) / SLICES_PER_FRAME as u64;
+                (m68k_start + m68k_span * (slice as i64 + 1) / SLICES_PER_FRAME as i64) as u64;
             {
                 let mut bus = LegionnaBus { core: &mut self.core, cop: &mut self.cop };
                 self.cpu.run(&mut bus, m68k_target);

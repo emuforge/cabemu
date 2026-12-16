@@ -1328,13 +1328,38 @@ impl ArcadeDriver for M92Driver {
         self.ga20_buf.clear();
         self.oki_buf.clear();
 
-        let speed_scale = f64::from(self.state.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
+        let speed_pct = u64::from(self.state.config.cpu_speed_percent.clamp(25, 400));
+        // 424x262 pixels at 26.666666 MHz / 4 (`m92.cpp` `set_raw`): frames start at VBLANK (line
+        // 248), each CPU on its own clock. The scanline timer first fires at line 0, so the lines
+        // before it raise nothing at power on.
+        let lines = VTOTAL as i64;
+        let (pixel_num, frame_den) = (13_333_333, 2 * 424 * VTOTAL as u64);
+        let (main_start, main_end) = crate::frame::bounds_rate(
+            self.main_cpu.cycles(),
+            MAIN_CLOCK_HZ as u64 * speed_pct / 100,
+            pixel_num,
+            frame_den,
+        );
+        let main_span = main_end as i64 - main_start;
+        let (sound_start, sound_span) = match self.sound_cpu.as_ref() {
+            Some(scpu) => {
+                let (s, e) = crate::frame::bounds_rate(
+                    scpu.cycles(),
+                    SOUND_CPU_HZ as u64,
+                    pixel_num,
+                    frame_den,
+                );
+                (s, e as i64 - s)
+            }
+            None => (0, 0),
+        };
+        let vblank_line = VIS_MIN_Y as usize + SCREEN_H;
         let line_sec = 1.0 / (REFRESH_HZ * VTOTAL as f64);
-        let main_per_line = MAIN_CLOCK_HZ * speed_scale * line_sec;
-        let sound_per_line = SOUND_CPU_HZ * line_sec;
         let ym_per_line = (f64::from(SOUND_CHIP_HZ) / 64.0) * line_sec;
 
-        for scanline in 0..VTOTAL {
+        for l in 0..VTOTAL {
+            let scanline = (vblank_line + l) % VTOTAL;
+            let timed = main_start >= 0 || scanline < vblank_line;
             let in_vis = scanline >= VIS_MIN_Y as usize && scanline < VIS_MIN_Y as usize + SCREEN_H;
             if render_video && in_vis {
                 self.state.render_scanline(
@@ -1345,24 +1370,22 @@ impl ArcadeDriver for M92Driver {
             }
 
             // Raster IRQ (IR2) and VBLANK IRQ (IR0 at scanline 248).
-            let raster_hit = scanline as i32 == self.state.raster_irq_pos;
+            let raster_hit = timed && scanline as i32 == self.state.raster_irq_pos;
             self.state.pic.set_ir(2, raster_hit);
-            self.state.pic.set_ir(0, scanline == VIS_MIN_Y as usize + SCREEN_H);
+            self.state.pic.set_ir(0, timed && scanline == vblank_line);
 
-            self.main_cyc_frac += main_per_line;
-            let m_cyc = self.main_cyc_frac as u32;
-            self.main_cyc_frac -= f64::from(m_cyc);
-
+            let next = l as i64 + 1;
+            let m_target = (main_start + main_span * next / lines).max(0) as u64;
+            let m_cyc = m_target.saturating_sub(self.main_cpu.cycles()) as u32;
             if m_cyc > 0 {
                 let mut bus = M92MainBus(&mut self.state);
-                self.main_cpu.run(&mut bus, m_cyc);
-                self.state.tick_dma(m_cyc);
+                let ran = self.main_cpu.run(&mut bus, m_cyc);
+                self.state.tick_dma(ran);
             }
 
             if let Some(ref mut scpu) = self.sound_cpu {
-                self.sound_cyc_frac += sound_per_line;
-                let s_cyc = self.sound_cyc_frac as u32;
-                self.sound_cyc_frac -= f64::from(s_cyc);
+                let s_target = (sound_start + sound_span * next / lines).max(0) as u64;
+                let s_cyc = s_target.saturating_sub(scpu.cycles()) as u32;
                 if self.state.sound_in_reset {
                     scpu.reset();
                 } else {

@@ -22,7 +22,6 @@ use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, Video
 /// Driver family identifier registered in `cab-drivers`.
 pub const DRIVER_ID: &str = "irem_m62";
 
-const TOTAL_SCANLINES: u32 = 284;
 const VISIBLE_SCANLINES: u32 = 256;
 
 /// M62 hardware sub-variant selecting memory maps, banking, tile layouts, and priority rules.
@@ -1508,16 +1507,18 @@ impl ArcadeDriver for M62Driver {
         let cpu_clock = self.variant.cpu_clock_hz();
         let refresh_hz = self.desc.screen.refresh_hz;
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let frame_cycles =
-            ((cpu_clock as f64 / refresh_hz) * (speed_pct as f64 / 100.0)).round() as u64;
-        let vblank_cycles =
-            frame_cycles * u64::from(VISIBLE_SCANLINES) / u64::from(TOTAL_SCANLINES);
+        // 512x284 at 8 MHz (4 MHz Z80) or 384x284 at 6.144 MHz (3.072 MHz or 4 MHz Z80): a
+        // whole number of CPU cycles a frame (`m62.cpp` `set_raw`).
+        let frame_cycles = ((cpu_clock as f64 / refresh_hz).round() as u64 * speed_pct) / 100;
+        let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_cycles);
 
-        let start_cycle = self.cpu.cycles();
-        self.audio_sync_cycle = start_cycle;
+        self.audio_sync_cycle = self.cpu.cycles();
         self.audio.begin_frame();
 
-        // Active display period (scanlines 0..256).
+        // The frame starts as VBLANK starts, with the held `/INT` (`irq0_line_hold`).
+        if start >= 0 {
+            self.vblank_irq = true;
+        }
         {
             let mut bus = M62Bus {
                 variant: self.variant,
@@ -1545,43 +1546,11 @@ impl ArcadeDriver for M62Driver {
                 ldrun2_bankctrl: &mut self.ldrun2_bankctrl,
                 ports,
             };
-            self.cpu.run(&mut bus, start_cycle + vblank_cycles);
+            crate::trace::run_z80(&mut self.cpu, &mut bus, end);
         }
 
         if render_video {
             self.render_frame();
-        }
-
-        // Assert VBLANK IRQ at scanline 256 and run VBLANK period (scanlines 256..284).
-        self.vblank_irq = true;
-        {
-            let mut bus = M62Bus {
-                variant: self.variant,
-                main_rom: &self.main_rom,
-                work_ram: &mut self.work_ram,
-                tile_ram: &mut self.tile_ram,
-                text_ram: &mut self.text_ram,
-                sprite_ram: &mut self.sprite_ram,
-                scroll_ram: &mut self.scroll_ram,
-                audio: &mut self.audio,
-                audio_sync_cycle: &mut self.audio_sync_cycle,
-                cpu_clock_hz: cpu_clock,
-                render_audio,
-                vblank_irq: &mut self.vblank_irq,
-                flipscreen: &mut self.flipscreen,
-                bg_hscroll: &mut self.bg_hscroll,
-                bg_vscroll: &mut self.bg_vscroll,
-                kidniki_bg_bank: &mut self.kidniki_bg_bank,
-                kidniki_text_vscroll: &mut self.kidniki_text_vscroll,
-                ldrun3_mask: &mut self.ldrun3_mask,
-                spelunkr_palbank: &mut self.spelunkr_palbank,
-                bank1: &mut self.bank1,
-                bank2: &mut self.bank2,
-                ldrun2_bankswap: &mut self.ldrun2_bankswap,
-                ldrun2_bankctrl: &mut self.ldrun2_bankctrl,
-                ports,
-            };
-            self.cpu.run(&mut bus, start_cycle + frame_cycles);
         }
 
         let end_cycle = self.cpu.cycles();

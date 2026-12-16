@@ -785,27 +785,24 @@ impl ArcadeDriver for OlibochuDriver {
         let (in0, in1, in2, dsw0, dsw2) = self.build_ports(input);
         let cpu_speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 300));
 
-        for line in 0..VTOTAL {
+        // Frames start at VBLANK (line 248), on the main CPU's clock; the scanline timer
+        // first fires at line 0, so line 248 raises nothing at power on.
+        let frame_cycles = CYCLES_PER_LINE * VTOTAL as u64 * cpu_speed_pct / 100;
+        let (start, _) = crate::frame::bounds(self.main_cpu.cycles(), frame_cycles);
+        for l in 0..VTOTAL {
+            let line = (248 + l) % VTOTAL;
             if line == 128 {
                 self.main_irq_pending = true;
                 self.main_irq_vector = 0xCF; // Z80 RST 08h
                 self.sound.irq_pending = true;
-            } else if line == 248 {
+            } else if line == 248 && start >= 0 {
                 self.main_irq_pending = true;
                 self.main_irq_vector = 0xD7; // Z80 RST 10h
                 self.sound.irq_pending = true;
             }
 
-            let main_line_cycles = if cpu_speed_pct == 100 {
-                CYCLES_PER_LINE
-            } else {
-                let num = self.main_speed_rem + CYCLES_PER_LINE * cpu_speed_pct;
-                self.main_speed_rem = num % 100;
-                num / 100
-            };
-
             let line_start_cycle = self.main_cpu.cycles();
-            let target = line_start_cycle + main_line_cycles;
+            let target = (start + (l as i64 + 1) * frame_cycles as i64 / VTOTAL as i64) as u64;
             let mut line_sound_done = 0u64;
 
             {
@@ -831,7 +828,7 @@ impl ArcadeDriver for OlibochuDriver {
                     render_audio,
                 };
 
-                self.main_cpu.run(&mut bus, target);
+                crate::trace::run_z80(&mut self.main_cpu, &mut bus, target);
             }
 
             if CYCLES_PER_LINE > line_sound_done {

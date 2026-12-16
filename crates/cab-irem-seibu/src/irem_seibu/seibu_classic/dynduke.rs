@@ -32,9 +32,8 @@ pub const DRIVER_FACTORY: DriverFactory = DriverFactory {
 
 const SCREEN_W: u32 = 256;
 const SCREEN_H: u32 = 224;
-const TOTAL_SCANLINES: usize = 262;
+const TOTAL_SCANLINES: usize = 256;
 const VIS_Y_START: usize = 16;
-const VIS_Y_END: usize = 240;
 const REFRESH_HZ: f64 = 60.0;
 const V30_CLOCK_HZ: u32 = 8_000_000;
 const Z80_CLOCK_HZ: u32 = 3_579_545;
@@ -672,42 +671,34 @@ impl ArcadeDriver for DynDukeDriver {
         self.st.sound.begin_frame();
 
         let speed_pct = self.config.cpu_speed_percent.clamp(50, 200);
-        let v30_per_frame =
-            ((f64::from(V30_CLOCK_HZ) / REFRESH_HZ) * (f64::from(speed_pct) / 100.0)) as u64;
+        // 60 Hz frames start at VBLANK (`dynduke.cpp`), whose rising edge latches the sprites and
+        // raises both V30s' held `INT`; neither at power on. Both V30s run on the frame grid.
+        let v30_hz = u64::from(V30_CLOCK_HZ) * u64::from(speed_pct) / 100;
+        let (m_start, m_end) = crate::frame::bounds_rate(self.master.cycles(), v30_hz, 60, 1);
+        let (s_start, s_end) = crate::frame::bounds_rate(self.slave.cycles(), v30_hz, 60, 1);
+        let (m_span, s_span) = (m_end as i64 - m_start, s_end as i64 - s_start);
+        let lines = TOTAL_SCANLINES as i64;
+        if m_start >= 0 {
+            self.st.buffered_spriteram.copy_from_slice(&self.st.spriteram);
+            self.st.master_irq_pending = true;
+            self.st.slave_irq_pending = true;
+        }
         let z80_per_frame = (f64::from(Z80_CLOCK_HZ) / REFRESH_HZ) as u64;
 
-        let mut v30_done = 0u64;
         let mut z80_done = 0u64;
 
         for line in 0..TOTAL_SCANLINES {
-            let v30_target = (v30_per_frame * (line as u64 + 1)) / (TOTAL_SCANLINES as u64);
-            let v30_step = v30_target.saturating_sub(v30_done) as u32;
-            v30_done = v30_target;
-
-            // Fine interleaving between Master and Slave V30s (shared RAM sync)
-            let half = v30_step / 2;
-            let rem = v30_step - half;
-            {
+            // Two halves a line, so the V30s meet often over their shared RAM.
+            for half in 1..=2 {
+                let at = |start: i64, span: i64| {
+                    (start + span * (2 * line as i64 + half) / (2 * lines)).max(0) as u64
+                };
+                let target = at(m_start, m_span);
                 let mut bus = MasterBus(&mut self.st);
-                self.master.run(&mut bus, half);
-            }
-            {
+                self.master.run(&mut bus, target.saturating_sub(self.master.cycles()) as u32);
+                let target = at(s_start, s_span);
                 let mut bus = SlaveBus(&mut self.st);
-                self.slave.run(&mut bus, half);
-            }
-            {
-                let mut bus = MasterBus(&mut self.st);
-                self.master.run(&mut bus, rem);
-            }
-            {
-                let mut bus = SlaveBus(&mut self.st);
-                self.slave.run(&mut bus, rem);
-            }
-
-            if line == VIS_Y_END {
-                self.st.buffered_spriteram.copy_from_slice(&self.st.spriteram);
-                self.st.master_irq_pending = true;
-                self.st.slave_irq_pending = true;
+                self.slave.run(&mut bus, target.saturating_sub(self.slave.cycles()) as u32);
             }
 
             let z80_target = (z80_per_frame * (line as u64 + 1)) / (TOTAL_SCANLINES as u64);

@@ -21,8 +21,8 @@ use crate::dataeast::shared::{
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 use super::common::{
-    Deco16Palette, cycles_per_frame, read_rom_u16, read_word_ram, require_region,
-    stereo_frames_per_video_frame, write_word_ram,
+    Deco16Palette, frame_grid, read_rom_u16, read_word_ram, require_region,
+    stereo_frames_per_video_frame, vblank_span, write_word_ram,
 };
 
 /// Unique driver identifier for the Funky Jet / Sotsugyo Shousho hardware family.
@@ -471,23 +471,24 @@ impl ArcadeDriver for FunkyjetDriver {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.bus.input = *input;
-        let total = cycles_per_frame(MAIN_CLOCK_HZ, REFRESH_HZ, self.cpu_speed_percent);
-        let active = (total * 240) / 262;
-        let vblank = total.saturating_sub(active).max(1);
+        // 58 Hz frames start at VBLANK, which lasts 529 us (`funkyjet.cpp`), with `irq6_line_hold`;
+        // none at power on.
+        let (start, span) =
+            frame_grid(self.cpu.cycles(), MAIN_CLOCK_HZ, self.cpu_speed_percent, 58, 1);
+        let vblank = vblank_span(span, 529, 58, 1);
 
+        self.bus.in_vblank = true;
+        if start >= 0 {
+            self.bus.vblank_irq = true;
+            self.cpu.invalidate_irq_cache();
+        }
+        self.cpu.run(&mut FunkyjetBusView(&mut self.bus), (start + vblank).max(0) as u64);
         self.bus.in_vblank = false;
-        let target_active = self.cpu.cycles().wrapping_add(active);
-        self.cpu.run(&mut FunkyjetBusView(&mut self.bus), target_active);
+        self.cpu.run(&mut FunkyjetBusView(&mut self.bus), (start + span) as u64);
 
         if render_video {
             self.render_frame();
         }
-
-        self.bus.in_vblank = true;
-        self.bus.vblank_irq = true;
-        self.cpu.invalidate_irq_cache();
-        let target_end = self.cpu.cycles().wrapping_add(vblank);
-        self.cpu.run(&mut FunkyjetBusView(&mut self.bus), target_end);
 
         let stereo_frames = stereo_frames_per_video_frame(DEFAULT_SAMPLE_RATE, REFRESH_HZ);
         self.mixer.begin_frame(stereo_frames);
@@ -551,6 +552,10 @@ impl ArcadeDriver for FunkyjetDriver {
             self.bus.in_vblank.state(io);
             self.frame_number.state(io);
         });
+    }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.bus.work_ram)
     }
 }
 

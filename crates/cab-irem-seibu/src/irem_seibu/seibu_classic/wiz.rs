@@ -2282,25 +2282,25 @@ impl ArcadeDriver for WizDriver {
         self.audio_buf.clear();
 
         let speed_scale = f64::from(self.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
-        let main_per_line =
-            (Z80_CLOCK_HZ as f64 * speed_scale) / (REFRESH_HZ * TOTAL_SCANLINES as f64);
+        // 60 Hz frames start at VBLANK, with `/NMI` when unmasked (`vblank_interrupt`); none at
+        // power on. The sound NMI runs at 240 Hz from power on.
+        let frame_cycles = (Z80_CLOCK_HZ as f64 * speed_scale / REFRESH_HZ).round() as i64;
+        let (start, _) = crate::frame::bounds(self.main_cpu.cycles(), frame_cycles as u64);
         let snd_per_line = (Z80_CLOCK_HZ as f64) / (REFRESH_HZ * TOTAL_SCANLINES as f64);
 
         for line in 0..TOTAL_SCANLINES {
-            if line == 240 && (self.bus.main_nmi_mask & 1) != 0 {
+            if line == 0 && start >= 0 && (self.bus.main_nmi_mask & 1) != 0 {
                 self.main_cpu.nmi();
             }
-            if (line & 63) == 0 && (self.bus.sound_bus.sound_nmi_mask & 1) != 0 {
+            if (line & 63) == 0
+                && (line != 0 || start >= 0)
+                && (self.bus.sound_bus.sound_nmi_mask & 1) != 0
+            {
                 self.sound_cpu.nmi();
             }
 
-            self.main_cycle_rem += main_per_line;
-            let main_steps = self.main_cycle_rem as u64;
-            self.main_cycle_rem -= main_steps as f64;
-            if main_steps > 0 {
-                let target = self.main_cpu.cycles().saturating_add(main_steps);
-                self.main_cpu.run(&mut self.bus, target);
-            }
+            let target = (start + frame_cycles * (line as i64 + 1) / TOTAL_SCANLINES as i64) as u64;
+            crate::trace::run_z80(&mut self.main_cpu, &mut self.bus, target);
 
             self.snd_cycle_rem += snd_per_line;
             let snd_steps = self.snd_cycle_rem as u32;

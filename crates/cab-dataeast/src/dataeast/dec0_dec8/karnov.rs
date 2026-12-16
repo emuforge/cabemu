@@ -56,7 +56,6 @@ const YM2203_HZ: u64 = 1_500_000; // 12 MHz / 8
 const YM3526_HZ: u64 = 3_000_000; // 12 MHz / 4
 
 const SCANLINES_PER_FRAME: u32 = 262;
-const VBLANK_START_LINE: u32 = 223; // ~2500 us vblank at 60 Hz
 const SUB_SLICES_PER_LINE: u32 = 4;
 const TOTAL_SLICES: u32 = SCANLINES_PER_FRAME * SUB_SLICES_PER_LINE;
 
@@ -1892,29 +1891,24 @@ impl ArcadeDriver for KarnovBoard {
         self.state.ym2_buf.clear();
 
         let speed_pct = u64::from(self.state.cfg.cpu_speed_percent.clamp(25, 400));
-        let m68k_hz = (M68K_HZ * speed_pct) / 100;
+        // 60 Hz frames start at VBLANK, which lasts 2500 us (`karnov.cpp`); its rising edge raises
+        // IRQ7 when enabled, not at power on. The 68000 runs on the frame grid.
+        let (m68k_start, m68k_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), (M68K_HZ * speed_pct) / 100, 60, 1);
+        let m68k_span = m68k_end as i64 - m68k_start;
+        let slices = i64::from(TOTAL_SLICES);
+        let vblank_slices = i64::from(TOTAL_SLICES) * 2500 * 60 / 1_000_000;
+        if m68k_start >= 0 && self.state.vint_en {
+            self.state.irq7 = true;
+        }
         let denom = u64::from(TOTAL_SLICES) * 60;
         let mcu_denom = denom * 12;
 
         for slice in 0..TOTAL_SLICES {
-            let line = slice / SUB_SLICES_PER_LINE;
-            let sub = slice % SUB_SLICES_PER_LINE;
-            if sub == 0 {
-                if line == 0 {
-                    self.state.in_vblank = false;
-                } else if line == VBLANK_START_LINE {
-                    self.state.in_vblank = true;
-                    if self.state.vint_en {
-                        self.state.irq7 = true;
-                    }
-                }
-            }
+            self.state.in_vblank = i64::from(slice) < vblank_slices;
 
             // Advance M68000.
-            let m68k_num = m68k_hz + self.m68k_rem;
-            let m68k_step = m68k_num / denom;
-            self.m68k_rem = m68k_num % denom;
-            let m68k_target = self.main_cpu.cycles().wrapping_add(m68k_step);
+            let m68k_target = (m68k_start + m68k_span * (i64::from(slice) + 1) / slices) as u64;
             {
                 let mut bus = KarnovM68kBus(&mut self.state);
                 self.main_cpu.run(&mut bus, m68k_target);

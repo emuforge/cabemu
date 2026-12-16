@@ -16,7 +16,7 @@ use forge_ym2151::Ym2151;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::common::{
-    Deco16Palette, cycles_per_frame, decode_planar_gfx, optional_region, read_rom_u8, read_rom_u16,
+    Deco16Palette, decode_planar_gfx, frame_grid, optional_region, read_rom_u8, read_rom_u16,
     read_word_ram, require_region, stereo_frames_per_video_frame, write_word_ram,
 };
 use crate::dataeast::shared::{
@@ -2278,30 +2278,40 @@ impl ArcadeDriver for CninjaBoard {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.input = *input;
         let refresh = self.variant.refresh_hz();
-        let total_cycles =
-            cycles_per_frame(self.variant.cpu_clock_hz(), refresh, self.config.cpu_speed_percent);
-        let lines = u64::from(CNINJA_TOTAL_LINES);
+        // 376 or 442 x 274 pixels at 6 or 7 MHz (`cninja.cpp` `set_raw`): frames start at VBLANK
+        // (line 248), none raised at power on; the 68000 runs on the frame grid.
+        let (num, den) =
+            if self.variant.is_wide() { (7_000_000, 442 * 274) } else { (6_000_000, 376 * 274) };
+        let (start, span) = frame_grid(
+            self.cpu.cycles(),
+            self.variant.cpu_clock_hz(),
+            self.config.cpu_speed_percent,
+            num,
+            den,
+        );
+        let lines = i64::from(CNINJA_TOTAL_LINES);
 
         let stereo_frames = stereo_frames_per_video_frame(DEFAULT_SAMPLE_RATE, refresh);
         self.mixer.begin_frame(stereo_frames);
 
         let mut cpu = core::mem::take(&mut self.cpu);
-        let frame_start = cpu.cycles();
-        for line in 0..CNINJA_TOTAL_LINES {
+        for l in 0..CNINJA_TOTAL_LINES {
+            let line = (CNINJA_VIS_BOTTOM + 1 + l) % CNINJA_TOTAL_LINES;
+            let timed = start >= 0 || l > 0;
             self.in_vblank = !(CNINJA_VIS_TOP..=CNINJA_VIS_BOTTOM).contains(&line);
             if self.variant == CninjaVariant::Mutantf {
-                if line == CNINJA_VIS_BOTTOM + 1 {
+                if l == 0 && timed {
                     self.mutantf_vbl_irq = true;
                     cpu.invalidate_irq_cache();
                 }
-            } else {
+            } else if timed {
                 let prev = self.irq.active_ipl(3, 4, 5);
                 self.irq.step_scanline(line, CNINJA_VIS_TOP, CNINJA_VIS_BOTTOM);
                 if self.irq.active_ipl(3, 4, 5) != prev {
                     cpu.invalidate_irq_cache();
                 }
             }
-            let target = frame_start + (total_cycles * u64::from(line + 1)) / lines;
+            let target = (start + span * (i64::from(l) + 1) / lines) as u64;
             cpu.run(self, target);
         }
         self.cpu = cpu;
@@ -2391,7 +2401,7 @@ impl ArcadeDriver for CninjaBoard {
         });
     }
 
-    fn system_ram(&mut self) -> Option<&mut [u8]> {
-        None
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.main_ram)
     }
 }

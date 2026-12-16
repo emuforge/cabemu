@@ -1119,9 +1119,13 @@ impl ArcadeDriver for M63Driver {
         let (p1_port, p2_port, dsw1, dsw2) = self.build_ports(input);
         let cpu_speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 300));
         let frame_cycles = (CYCLES_PER_FRAME * cpu_speed_pct) / 100;
-        let target = self.main_cpu.cycles() + frame_cycles;
+        let (start, end) = crate::frame::bounds(self.main_cpu.cycles(), frame_cycles);
+        // The frame starts at VBLANK, which pulses `/NMI` when it is unmasked (`vblank_irq`).
+        if start >= 0 && self.nmi_mask {
+            self.main_cpu.nmi();
+        }
 
-        let fire_nmi = {
+        {
             let mut bus = M63MainBus {
                 variant: self.variant,
                 main_rom: &self.main_rom,
@@ -1149,14 +1153,9 @@ impl ArcadeDriver for M63Driver {
                 render_audio,
             };
 
-            self.main_cpu.run(&mut bus, target);
+            crate::trace::run_z80(&mut self.main_cpu, &mut bus, end);
             let end_cycle = self.main_cpu.cycles();
             bus.sync_sound(end_cycle);
-            *bus.nmi_mask
-        };
-
-        if fire_nmi {
-            self.main_cpu.nmi();
         }
 
         if render_video {

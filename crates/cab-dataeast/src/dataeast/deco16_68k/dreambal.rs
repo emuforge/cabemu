@@ -22,7 +22,7 @@ use crate::dataeast::shared::{
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 use super::common::{
-    Deco16Palette, OkiChipRunner, cycles_per_frame, read_rom_u8, read_rom_u16, require_region,
+    Deco16Palette, OkiChipRunner, frame_grid, read_rom_u8, read_rom_u16, require_region,
     stereo_frames_per_video_frame,
 };
 
@@ -36,7 +36,6 @@ const SCREEN_W: u32 = 320;
 const SCREEN_H: u32 = 240;
 const TOTAL_SCANLINES: u32 = 256;
 const VIS_TOP: u32 = 8;
-const VIS_BOTTOM: u32 = 248;
 const M68K_CLOCK_HZ: u32 = 14_000_000;
 const OKI_CLOCK_HZ: u32 = 9_830_400 / 8;
 const REFRESH_HZ: f64 = 58.0;
@@ -373,17 +372,19 @@ impl ArcadeDriver for DreambalBoard {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
-        let frame_cycles =
-            cycles_per_frame(M68K_CLOCK_HZ, REFRESH_HZ, self.config.cpu_speed_percent);
-        let start = self.main_cpu.cycles();
+        // 58 Hz frames start at VBLANK, (`dreambal.cpp`), with the vblank interrupt; none at power on.
+        let (start, span) =
+            frame_grid(self.main_cpu.cycles(), M68K_CLOCK_HZ, self.config.cpu_speed_percent, 58, 1);
+        let lines = i64::from(TOTAL_SCANLINES);
 
         for line in 0..TOTAL_SCANLINES {
-            if line == VIS_BOTTOM {
+            let l = i64::from(line);
+            if line == 0 && start >= 0 {
                 self.vblank_irq = true;
                 self.main_cpu.invalidate_irq_cache();
             }
             let (inputs, system, dsw) = self.build_inputs(input);
-            let target = start + (frame_cycles * u64::from(line + 1)) / u64::from(TOTAL_SCANLINES);
+            let target = (start + span * (l + 1) / lines) as u64;
             let mut cpu = core::mem::replace(&mut self.main_cpu, M68kCpu::new());
             {
                 let mut bus = DreambalBus { board: self, inputs, system, dsw };

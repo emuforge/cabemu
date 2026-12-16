@@ -24,8 +24,8 @@ use crate::dataeast::shared::{
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 use super::common::{
-    Deco16Palette, cycles_per_frame, optional_region, read_rom_u8, read_rom_u16, read_word_ram,
-    read_word_ram_u8, require_region, stereo_frames_per_video_frame, write_word_ram,
+    Deco16Palette, frame_grid, optional_region, read_rom_u8, read_rom_u16, read_word_ram,
+    read_word_ram_u8, require_region, stereo_frames_per_video_frame, vblank_span, write_word_ram,
     write_word_ram_u8,
 };
 
@@ -41,7 +41,6 @@ const VIS_Y_TOP: i32 = 8;
 const REFRESH_HZ: f64 = 58.0;
 const MAIN_CLOCK_HZ: u32 = 12_000_000;
 const SCANLINES_PER_FRAME: u32 = 256;
-const VBLANK_START_LINE: u32 = 248;
 
 /// Decrypts the Crude Buster / Two Crude big-endian M68000 program ROM in-place.
 fn decrypt_cbuster_main_rom(rom: &mut [u8]) {
@@ -734,20 +733,20 @@ impl ArcadeDriver for CbusterDriver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.board.update_inputs(input);
 
-        let total_cycles = cycles_per_frame(MAIN_CLOCK_HZ, REFRESH_HZ, self.cpu_speed_percent);
-        let start_cycle = self.cpu.cycles();
+        // 58 Hz frames start at VBLANK (line 248), which lasts 529 us, with the VBL interrupt;
+        // none at power on.
+        let (start, span) =
+            frame_grid(self.cpu.cycles(), MAIN_CLOCK_HZ, self.cpu_speed_percent, 58, 1);
+        let vblank = vblank_span(span, 529, 58, 1);
+        let lines = i64::from(SCANLINES_PER_FRAME);
+        if start >= 0 {
+            self.board.vbl_irq = true;
+            self.cpu.invalidate_irq_cache();
+        }
 
-        for line in 0..SCANLINES_PER_FRAME {
-            if line == VBLANK_START_LINE {
-                self.board.in_vblank = true;
-                self.board.vbl_irq = true;
-                self.cpu.invalidate_irq_cache();
-            } else if line == 0 {
-                self.board.in_vblank = false;
-            }
-
-            let target =
-                start_cycle + (total_cycles * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
+        for l in 0..lines {
+            self.board.in_vblank = span * l / lines < vblank;
+            let target = (start + span * (l + 1) / lines) as u64;
             let mut bus = CbusterBus(&mut self.board);
             self.cpu.run(&mut bus, target);
         }

@@ -993,13 +993,28 @@ impl ArcadeDriver for M107Driver {
 
         let speed_scale = f64::from(self.state.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
         let line_sec = 1.0 / (REFRESH_HZ * VTOTAL as f64);
-        let main_per_line = self.state.profile.main_hz * speed_scale * line_sec;
-        let sound_per_line = SOUND_CPU_HZ * line_sec;
+        // 60 Hz frames of 256 lines start at VBLANK (line 248), which lasts 2500 us (`m107.cpp`);
+        // each CPU runs on its own clock. The scanline timer first fires at line 0, so the lines
+        // before it raise nothing at power on.
+        let lines = VTOTAL as i64;
+        let (main_start, main_end) = crate::frame::bounds_rate(
+            self.main_cpu.cycles(),
+            (self.state.profile.main_hz * speed_scale) as u64,
+            60,
+            1,
+        );
+        let (sound_start, sound_end) =
+            crate::frame::bounds_rate(self.sound_cpu.cycles(), SOUND_CPU_HZ as u64, 60, 1);
+        let (main_span, sound_span) =
+            (main_end as i64 - main_start, sound_end as i64 - sound_start);
+        let vblank_line = VIS_MIN_Y as usize + SCREEN_H;
         let ym_per_line = (f64::from(SOUND_CHIP_HZ) / 64.0) * line_sec;
 
-        for scanline in 0..VTOTAL {
+        for l in 0..VTOTAL {
+            let scanline = (vblank_line + l) % VTOTAL;
+            let timed = main_start >= 0 || scanline < vblank_line;
             let in_vis = scanline >= VIS_MIN_Y as usize && scanline < VIS_MIN_Y as usize + SCREEN_H;
-            self.state.in_vblank = !in_vis;
+            self.state.in_vblank = (l as f64) * line_sec < 2500e-6;
 
             if render_video && in_vis {
                 self.state.render_scanline(
@@ -1009,26 +1024,27 @@ impl ArcadeDriver for M107Driver {
                 );
             }
 
-            if scanline as i32 == self.state.raster_irq_pos {
-                self.state.pic.set_ir(2, true);
-            } else if scanline == VIS_MIN_Y as usize + SCREEN_H {
-                self.state.pic.set_ir(0, true);
-                self.state.pic.set_ir(2, false);
-            } else {
-                self.state.pic.set_ir(0, false);
+            if timed {
+                if scanline as i32 == self.state.raster_irq_pos {
+                    self.state.pic.set_ir(2, true);
+                } else if scanline == vblank_line {
+                    self.state.pic.set_ir(0, true);
+                    self.state.pic.set_ir(2, false);
+                } else {
+                    self.state.pic.set_ir(0, false);
+                }
             }
 
-            self.main_cyc_frac += main_per_line;
-            let m_cyc = self.main_cyc_frac as u32;
-            self.main_cyc_frac -= f64::from(m_cyc);
+            let next = l as i64 + 1;
+            let m_target = (main_start + main_span * next / lines).max(0) as u64;
+            let m_cyc = m_target.saturating_sub(self.main_cpu.cycles()) as u32;
             if m_cyc > 0 {
                 let mut bus = M107MainBus(&mut self.state);
                 self.main_cpu.run(&mut bus, m_cyc);
             }
 
-            self.sound_cyc_frac += sound_per_line;
-            let s_cyc = self.sound_cyc_frac as u32;
-            self.sound_cyc_frac -= f64::from(s_cyc);
+            let s_target = (sound_start + sound_span * next / lines).max(0) as u64;
+            let s_cyc = s_target.saturating_sub(self.sound_cpu.cycles()) as u32;
             if self.state.sound_in_reset {
                 self.sound_cpu.reset();
             } else {

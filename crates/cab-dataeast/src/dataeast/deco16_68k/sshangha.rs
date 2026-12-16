@@ -24,8 +24,8 @@ use crate::dataeast::shared::{
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 use super::common::{
-    Deco16Palette, cycles_per_frame, optional_region, read_rom_u8, read_rom_u16, read_word_ram,
-    require_region, stereo_frames_per_video_frame, write_word_ram,
+    Deco16Palette, frame_grid, optional_region, read_rom_u8, read_rom_u16, read_word_ram,
+    require_region, stereo_frames_per_video_frame, vblank_span, write_word_ram,
 };
 
 /// Registered driver ID for the `sshangha` board family.
@@ -38,7 +38,6 @@ const SCREEN_W: u32 = 320;
 const SCREEN_H: u32 = 240;
 const TOTAL_SCANLINES: u32 = 256;
 const VIS_TOP: u32 = 8;
-const VIS_BOTTOM: u32 = 248;
 const M68K_CLOCK_HZ: u32 = 16_000_000;
 const Z80_CLOCK_HZ: u64 = 4_000_000;
 const YM_CLOCK_HZ: u64 = 4_000_000;
@@ -932,22 +931,26 @@ impl ArcadeDriver for SshanghaBoard {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
-        let m68k_frame = cycles_per_frame(M68K_CLOCK_HZ, REFRESH_HZ, self.config.cpu_speed_percent);
-        let z80_frame = ((Z80_CLOCK_HZ as f64) / REFRESH_HZ).round() as u64;
-        let m68k_start = self.main_cpu.cycles();
-        let z80_start = self.audio.cpu.cycles();
+        // 60 Hz frames start at VBLANK (line 248), which lasts 529 us (`sshangha.cpp`), with
+        // `irq6_line_hold`; none at power on. Each CPU runs on its own clock.
+        let (m68k_start, m68k_span) =
+            frame_grid(self.main_cpu.cycles(), M68K_CLOCK_HZ, self.config.cpu_speed_percent, 60, 1);
+        let (z80_start, z80_span) =
+            frame_grid(self.audio.cpu.cycles(), Z80_CLOCK_HZ as u32, 100, 60, 1);
+        let vblank = vblank_span(m68k_span, 529, 60, 1);
+        let lines = i64::from(TOTAL_SCANLINES);
 
         self.audio.begin_frame(render_audio);
 
         for line in 0..TOTAL_SCANLINES {
-            self.in_vblank = !(VIS_TOP..VIS_BOTTOM).contains(&line);
-            if line == VIS_BOTTOM {
+            let l = i64::from(line);
+            self.in_vblank = m68k_span * l / lines < vblank;
+            if line == 0 && m68k_start >= 0 {
                 self.vblank_irq = true;
                 self.main_cpu.invalidate_irq_cache();
             }
             let (inputs, system, dsw) = self.build_inputs(input);
-            let m68k_target =
-                m68k_start + (m68k_frame * u64::from(line + 1)) / u64::from(TOTAL_SCANLINES);
+            let m68k_target = (m68k_start + m68k_span * (l + 1) / lines) as u64;
             let mut cpu = core::mem::replace(&mut self.main_cpu, M68kCpu::new());
             {
                 let mut bus = SshanghaBus { board: self, inputs, system, dsw };
@@ -955,8 +958,7 @@ impl ArcadeDriver for SshanghaBoard {
             }
             self.main_cpu = cpu;
 
-            let z80_target =
-                z80_start + (z80_frame * u64::from(line + 1)) / u64::from(TOTAL_SCANLINES);
+            let z80_target = (z80_start + z80_span * (l + 1) / lines) as u64;
             self.audio.run_until(z80_target, &mut self.sound_shared_ram);
         }
 

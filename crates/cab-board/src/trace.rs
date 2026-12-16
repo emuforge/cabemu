@@ -66,6 +66,15 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// Writes lines a board's own tracer made (for a CPU this module does not step).
+pub fn write_lines(lines: &str) {
+    if let Ok(mut sink) = SINK.lock()
+        && let Some(s) = sink.as_mut()
+    {
+        let _ = s.out.write_all(lines.as_bytes());
+    }
+}
+
 /// Runs a Z80 until `until`, as [`forge_z80::Cpu::run`] does, writing a line
 /// before each instruction while the trace is active.
 pub fn run_z80(cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u64) {

@@ -791,27 +791,33 @@ impl ArcadeDriver for RaidenDriver {
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let v30_hz = u64::from(self.board.variant.v30_clock_hz()) * speed_pct / 100;
-        let v30_frame_cycles = (v30_hz as f64 / REFRESH_HZ).round() as u32;
         let z80_frame_cycles = (f64::from(Z80_CLOCK_HZ) / REFRESH_HZ).round() as u64;
-
-        let v30_slice = (v30_frame_cycles / SLICES_PER_FRAME as u32).max(1);
         let z80_slice = (z80_frame_cycles / SLICES_PER_FRAME as u64).max(1);
 
-        // Run active display slices, fire VBlank at ~87% of frame, then run VBlank slices.
-        let vblank_slice = (SLICES_PER_FRAME * 87) / 100;
+        // 59.60 Hz frames start at VBLANK (`raiden.cpp`), whose rising edge latches the sprites and
+        // raises both V30s' `INT` (held); neither at power on. Both V30s run on the frame grid.
+        let slices = SLICES_PER_FRAME as i64;
+        let (main_start, main_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), v30_hz, 5960, 100);
+        let (sub_start, sub_end) =
+            crate::frame::bounds_rate(self.sub_cpu.cycles(), v30_hz, 5960, 100);
+        let (main_span, sub_span) = (main_end as i64 - main_start, sub_end as i64 - sub_start);
         for s in 0..SLICES_PER_FRAME {
-            if s == vblank_slice {
+            let next = s as i64 + 1;
+            if s == 0 && main_start >= 0 {
                 self.board.spriteram_buf.copy_from_slice(&self.board.spriteram);
                 self.board.main_irq_pending = true;
                 self.board.sub_irq_pending = true;
             }
             {
+                let target = (main_start + main_span * next / slices).max(0) as u64;
                 let mut bus = MainV30Bus(&mut self.board);
-                self.main_cpu.run(&mut bus, v30_slice);
+                self.main_cpu.run(&mut bus, target.saturating_sub(self.main_cpu.cycles()) as u32);
             }
             {
+                let target = (sub_start + sub_span * next / slices).max(0) as u64;
                 let mut bus = SubV30Bus(&mut self.board);
-                self.sub_cpu.run(&mut bus, v30_slice);
+                self.sub_cpu.run(&mut bus, target.saturating_sub(self.sub_cpu.cycles()) as u32);
             }
             self.board.sound.step_cycles(z80_slice, render_audio);
         }
