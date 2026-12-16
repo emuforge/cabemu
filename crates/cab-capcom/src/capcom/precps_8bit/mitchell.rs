@@ -1077,7 +1077,7 @@ impl ArcadeDriver for MitchellDriver {
         {
             let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
             let mut bus = MitchellMainBus { drv: self, input, in_vblank: false };
-            cpu.run(&mut bus, target_active);
+            crate::trace::run_z80(&mut cpu, &mut bus, target_active);
             self.main_cpu = cpu;
         }
 
@@ -1088,7 +1088,7 @@ impl ArcadeDriver for MitchellDriver {
         {
             let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
             let mut bus = MitchellMainBus { drv: self, input, in_vblank: true };
-            cpu.run(&mut bus, target_end);
+            crate::trace::run_z80(&mut cpu, &mut bus, target_end);
             self.main_cpu = cpu;
         }
 
