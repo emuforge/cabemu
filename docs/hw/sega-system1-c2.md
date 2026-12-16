@@ -144,8 +144,11 @@ Interrupt wiring differs from the Mega Drive:
   315-5313's Z80 V-Int output, so it asserts unconditionally at line 224 and
   clears on IPL 6 acknowledge).
 
-The VDP raises IPL 4 and IPL 6 32 ticks of its clock / 4 (128 XL2 clocks, about 21 68000 cycles)
-after the line starts (MAME `315_5313.cpp`). A frame starts at VBLANK, line 224.
+IPL 6 is the VDP's Z80 interrupt line, raised as line 224 starts; IPL 4 (H-int) comes 32 ticks of
+the VDP clock / 4 (128 XL2 clocks, about 21 68000 cycles) into its line (MAME `segac2.cpp`,
+`315_5313.cpp`). A frame starts at VBLANK, line 224. The status register reads FIFO empty, H-blank
+from dot 401 to 460, and V-int pending from line 224 on. The YM3438 reads BUSY for 224 68000 cycles
+after a data write.
 
 ### External palette RAM and protection
 
