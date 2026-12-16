@@ -87,7 +87,9 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 ### Nichibutsu Crazy Climber / Crazy Kong / River Patrol (`cclimber`)
 
 - **CPU & Encryption**: Zilog Z80 at 3.072 MHz (`18.432 MHz / 6`) with VBlank
-  NMI (`$A000` latch bit 0). Separate M1 opcode fetch decryption (`Bus::fetch` vs
+  NMI (`$A000` latch bit 0); frames of 51,200 cycles (60 Hz), 60.57 Hz on Swimmer,
+  Guzzler and Au, each starting with VBlank. 1 KiB of work RAM at `$8000` (2 KiB on
+  Swimmer's boards, whose sound Z80 at 2 MHz takes an NMI every 8,192 cycles). Separate M1 opcode fetch decryption (`Bus::fetch` vs
   `Bus::read`) supports `cclimber` decryption PROMs alongside `ckongb`, `dking`,
   and `rpatrol` XOR schemes.
 - **Video & Audio**: 256x224 (`Rotate90`) 32x32 column-scrolled 2bpp playfield

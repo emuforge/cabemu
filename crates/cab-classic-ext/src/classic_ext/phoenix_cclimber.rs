@@ -1795,7 +1795,9 @@ impl Z80Bus for CClimberZ80Bus<'_> {
                 self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
             }
             0x6000..=0x6BFF => self.board.ckong_ram[usize::from(address - 0x6000)],
-            0x8000..=0x87FF => self.board.ram[usize::from(address - 0x8000)],
+            // Crazy Climber has 1 KiB of work RAM at 0x8000, Swimmer 2 KiB (`cclimber.cpp`).
+            0x8000..=0x83FF => self.board.ram[usize::from(address - 0x8000)],
+            0x8400..=0x87FF if is_swimmer => self.board.ram[usize::from(address - 0x8000)],
             0x8800..=0x8BFF => {
                 if self.board.hw_kind == CcHwKind::CannonBall && address < 0x8900 {
                     0x00
@@ -1847,7 +1849,8 @@ impl Z80Bus for CClimberZ80Bus<'_> {
             0x6000..=0x6BFF if !is_swimmer => {
                 self.board.ckong_ram[usize::from(address - 0x6000)] = value;
             }
-            0x8000..=0x87FF => self.board.ram[usize::from(address - 0x8000)] = value,
+            0x8000..=0x83FF => self.board.ram[usize::from(address - 0x8000)] = value,
+            0x8400..=0x87FF if is_swimmer => self.board.ram[usize::from(address - 0x8000)] = value,
             0x8800..=0x8BFF => {
                 if is_swimmer {
                     self.board.bigsprite_ram[usize::from(address & 0xFF)] = value;
@@ -2043,46 +2046,58 @@ impl ArcadeDriver for CClimberBoard {
         // - Standard: 1.536 MHz / 60 Hz = 25_600 clocks -> 800 blocks of 4 x 8 clocks (48_000 Hz exact).
         // - Swimmer:  2.000 MHz / 60 Hz = 33_333 clocks -> 1042 blocks of 4 x 8 clocks.
         let ay_blocks_total: usize = if is_swimmer { 1042 } else { 800 };
-        let audio_frame_cycles: u64 = if self.hw_kind == CcHwKind::Au { 51_200 } else { 33_333 };
+        // Crazy Climber runs at 60 Hz, Swimmer's boards at 60.57 Hz (`cclimber.cpp`); both
+        // with a 3.072 MHz Z80. The frame starts as VBLANK starts, with its NMI.
+        let main_clock = (3_072_000 * speed_pct) / 100;
+        let (fstart, fend) = if is_swimmer {
+            crate::frame::bounds_rate(self.z80.cycles(), main_clock, 6057, 100)
+        } else {
+            crate::frame::bounds(self.z80.cycles(), main_frame_cycles)
+        };
+        let frame_len = (fend as i64 - fstart) as u64;
+        // Swimmer's sound Z80 runs at 2 MHz, Au's at 3.072 MHz.
+        let audio_clock: u64 = if self.hw_kind == CcHwKind::Au { 3_072_000 } else { 2_000_000 };
+        if fstart >= 0 {
+            if self.nmi_mask {
+                self.nmi_pending = true;
+            }
+            if self.hw_kind == CcHwKind::Au && !self.audio_nmi_line {
+                self.audio_nmi_line = true;
+                self.audio_nmi_pending = true;
+            }
+        }
 
         for line in 0..264usize {
-            if line == 240 {
-                if self.nmi_mask {
-                    self.nmi_pending = true;
-                }
-                if self.hw_kind == CcHwKind::Au && !self.audio_nmi_line {
-                    self.audio_nmi_line = true;
-                    self.audio_nmi_pending = true;
-                }
-            }
-            let c0 = (line as u64 * main_frame_cycles) / 264;
-            let c1 = ((line + 1) as u64 * main_frame_cycles) / 264;
-            let target = self.z80.cycles() + (c1 - c0);
+            let target = if line == 263 {
+                fend
+            } else {
+                crate::frame::at(fstart, (line as u64 + 1) * frame_len / 264)
+            };
             let mut z80 = self.z80;
             let mut bus = CClimberZ80Bus { board: self };
             z80.run(&mut bus, target);
             self.z80 = z80;
 
             if is_swimmer {
-                let a0 = (line as u64 * audio_frame_cycles) / 264;
-                let a1 = ((line + 1) as u64 * audio_frame_cycles) / 264;
-                let step_a = a1 - a0;
-                if self.hw_kind == CcHwKind::Swimmer {
-                    self.audio_nmi_accum += step_a as u32;
-                    // Periodic NMI every 0x4000 / 2 = 8192 audio Z80 cycles (`4 MHz / 0x4000` = 244.14 Hz).
-                    if self.audio_nmi_accum >= 8192 {
-                        self.audio_nmi_accum -= 8192;
-                        if !self.audio_nmi_line {
-                            self.audio_nmi_line = true;
-                            self.audio_nmi_pending = true;
-                        }
+                let atarget =
+                    (u128::from(target) * u128::from(audio_clock) / u128::from(main_clock)) as u64;
+                loop {
+                    // Swimmer's sound NMI every 0x4000 ticks of 4 MHz: 8,192 of its 2 MHz
+                    // cycles, raised one cycle early (frame rule 3).
+                    let next = ((self.audio_z80.cycles() + 1) / 8192 + 1) * 8192 - 1;
+                    let nmi = self.hw_kind == CcHwKind::Swimmer && next <= atarget;
+                    let mut az80 = self.audio_z80;
+                    let mut abus = SwimmerAudioBus { board: self };
+                    az80.run(&mut abus, if nmi { next } else { atarget });
+                    self.audio_z80 = az80;
+                    if !nmi {
+                        break;
+                    }
+                    if !self.audio_nmi_line {
+                        self.audio_nmi_line = true;
+                        self.audio_nmi_pending = true;
                     }
                 }
-                let atarget = self.audio_z80.cycles() + step_a;
-                let mut az80 = self.audio_z80;
-                let mut abus = SwimmerAudioBus { board: self };
-                az80.run(&mut abus, atarget);
-                self.audio_z80 = az80;
             }
 
             if render_audio {
@@ -2230,7 +2245,9 @@ impl ArcadeDriver for CClimberBoard {
         });
     }
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        Some(&mut self.ram)
+        let len =
+            if matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au) { 0x800 } else { 0x400 };
+        Some(&mut self.ram[..len])
     }
 }
 
