@@ -56,9 +56,7 @@ together.
    cycle budgets: scanline and VBlank interrupts fire at hardware scanline
    boundaries, and main-to-sound command latches synchronize sound CPUs and audio
    chips before mutating latch state.
-   Boards place their frames with `cab_drivers::frame` (the Pac-Man, Galaxian,
-   Frogger/Scramble, Space Invaders and Donkey Kong boards so far; the others
-   follow):
+   Boards place their frames with `cab_drivers::frame`:
    - A frame starts as vertical blank starts, as the raster does at power on,
      with the vertical-blank interrupt; the visible lines follow, and the picture
      is drawn at the frame's end. No interrupt is raised at power on.

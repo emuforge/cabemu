@@ -659,7 +659,6 @@ impl ArcadeDriver for PacmanDriver {
         let (in0, in1, dsw1, dsw2) = self.build_inputs(input);
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let frame_total = (CYCLES_PER_FRAME * speed) / 100;
-        // A frame starts as vertical blank starts, with its interrupt (`crate::frame`).
         let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_total);
 
         let mut bus = PacmanBus {

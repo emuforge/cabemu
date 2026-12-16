@@ -1780,7 +1780,6 @@ impl ArcadeDriver for CentipedExtDriver {
         let mut remaining_track_slices = 4i32;
 
         if self.variant == BoardVariant::BullsEyeDarts {
-            // Frames start on the board's clock (see `pacman`): not where the CPU's last run ended.
             let start = self.s2650.cycles() / u64::from(frame_cycles) * u64::from(frame_cycles);
             for line in 0..TOTAL_SCANLINES {
                 self.scanline = line;
@@ -1800,7 +1799,6 @@ impl ArcadeDriver for CentipedExtDriver {
             }
             self.sn.run_to(self.sn_cycles);
         } else {
-            // Frames start on the board's clock (see `pacman`): not where the CPU's last run ended.
             let frame_start = self.cpu.cycles() / u64::from(frame_cycles) * u64::from(frame_cycles);
             let dual_pokey = matches!(
                 self.variant,

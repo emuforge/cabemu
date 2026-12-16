@@ -2510,7 +2510,6 @@ impl ArcadeDriver for GalaxianExtDriver {
             }
             self.main.s2650_vblank = false;
         } else {
-            // A frame starts as vertical blank starts, with its NMI (`crate::frame`).
             let (start, end) = crate::frame::bounds(self.z80.cycles(), GALAXIAN_CYCLES_PER_FRAME);
             if start >= 0 && self.main.irq_enable {
                 self.z80.nmi();

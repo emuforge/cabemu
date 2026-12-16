@@ -837,8 +837,7 @@ struct DkongHw {
     sprite_ram: [u8; 0x0400],
     video_ram: [u8; 0x0400],
     dma: Dma8257,
-    /// Cycles for which the 8257 holds the Z80 off the bus (`/BUSREQ`), from the write
-    /// that started a transfer; asked once at the end of that instruction.
+    /// Cycles for which the 8257 holds the Z80 off the bus (`/BUSREQ`).
     dma_hold: u64,
     /// `ls175.3d` sound command latch written by Z80 at `$7C00`.
     sound_cmd: u8,
@@ -969,8 +968,7 @@ impl DkongHw {
         self.dma.addr[0] = src;
         self.dma.addr[1] = dst;
         self.dma.status |= 0x03;
-        // Each byte is read on channel 0 and written on channel 1, four 1H clocks (the Z80's
-        // clock) for each transfer, while the 8257 holds the bus.
+        // Two transfers a byte (channel 0 reads, channel 1 writes), four 1H clocks each.
         self.dma_hold = count as u64 * 2 * 4;
     }
 
@@ -1392,8 +1390,7 @@ impl ArcadeDriver for DkongBoard {
         let mut samples_emitted = 0usize;
 
         // Step scanline-by-scanline (264 lines) so Z80 <-> I8035 communication and DAC
-        // audio timing stay tightly synchronized. A frame starts as vertical blank starts
-        // (scanline 240), with the VBlank NMI (`crate::frame`); the visible lines are its last.
+        // audio timing stay tightly synchronized.
         let z80_due = (Z80_CYCLES_PER_LINE * z80_speed) / 100;
         let (start, end) = crate::frame::bounds(self.z80.cycles(), z80_due * VTOTAL as u64);
         if start >= 0 && self.hw.nmi_mask {

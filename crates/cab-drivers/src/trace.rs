@@ -1,11 +1,9 @@
 //! Developer instruction trace, for comparing a board's CPU with a reference
 //! emulator's trace instruction by instruction (`cabemu-dev --trace`).
 //!
-//! It is off unless a developer tool starts it, and then costs one relaxed atomic
-//! load for each CPU run. While a frame inside the window runs, a board that
-//! runs its CPU through [`run_z80`] steps it one instruction at a time and writes
-//! a line before each step, in the same layout as `tools/mame_audit.py trace`
-//! asks of MAME: `PC AF BC DE HL IX IY SP` in hexadecimal, then the CPU's cycle count.
+//! Off unless a developer tool starts it. Inside the frame window, [`run_z80`] steps the CPU
+//! one instruction at a time and writes `PC AF BC DE HL IX IY SP` (hexadecimal) and the cycle
+//! count before each, the layout `docs/development.md` gives for MAME's trace.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -78,7 +76,6 @@ pub fn run_z80(cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u
     let mut lines = String::new();
     while cpu.cycles() < until {
         if cpu.halted {
-            // A halted CPU runs no instruction: a reference trace has no line for it.
             cpu.step(bus);
             continue;
         }
@@ -97,9 +94,8 @@ pub fn run_z80(cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u
         );
         let (sp, cycles) = (cpu.sp, cpu.cycles());
         cpu.step(bus);
-        // An interrupt's entry is no instruction, and a reference trace has no line
-        // for it: NMI lands on 0066 (no RST does), mode 1 on 0038 in 13 cycles
-        // (RST 38h takes 11), mode 2 anywhere in 19.
+        // Interrupt entries are marked: NMI lands on 0066, mode 1 on 0038 in 13 cycles
+        // (RST 38h takes 11), mode 2 takes 19.
         let took = cpu.cycles() - cycles;
         let pushed = cpu.sp == sp.wrapping_sub(2);
         let entry = pushed

@@ -872,15 +872,12 @@ impl ArcadeDriver for FroggerScrambleDriver {
 
         self.scratch_mono.clear();
         let mut sound_budget_acc = 0u64;
-        // The sound CPU runs SOUND_CYCLES_PER_FRAME a frame, from a frame start on its clock.
         let snd_frame_start =
             self.sound_cpu.cycles() / SOUND_CYCLES_PER_FRAME * SOUND_CYCLES_PER_FRAME;
         let mut snd_done = 0u64;
         let mut audio_sample_acc = 0usize;
         let total_lines_usize = TOTAL_LINES as usize;
 
-        // A frame starts as vertical blank starts, with its NMI (`crate::frame`); the 224
-        // visible lines are its last.
         let (main_start, main_end) =
             crate::frame::bounds(self.main_cpu.cycles(), main_slice * TOTAL_LINES);
         if main_start >= 0 && self.irq_enable {
@@ -889,7 +886,6 @@ impl ArcadeDriver for FroggerScrambleDriver {
 
         for line in 0..TOTAL_LINES {
             // 1. Main Z80 slice
-            // Targets fall on the board's clock (see `pacman`), not where the CPU's last run ended.
             let main_target = if line + 1 == TOTAL_LINES {
                 main_end
             } else {

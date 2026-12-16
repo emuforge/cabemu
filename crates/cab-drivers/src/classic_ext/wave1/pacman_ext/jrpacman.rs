@@ -349,7 +349,6 @@ impl ArcadeDriver for JrPacmanDriver {
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let vblank_at = (Z80_VBLANK_CYCLES * speed) / 100;
         let frame_total = (Z80_CYCLES_PER_FRAME * speed) / 100;
-        // Frames start on the board's clock (see `pacman`): not where the CPU's last run ended.
         let start = self.cpu.cycles() / frame_total * frame_total;
 
         self.wsg.begin_frame(start);

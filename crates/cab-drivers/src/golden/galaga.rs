@@ -1333,7 +1333,6 @@ impl ArcadeDriver for GalagaDriver {
 
         for line in 0..TOTAL_LINES {
             // 1. Main CPU slice
-            // Targets fall on the board's clock (see `pacman`), not where the CPU's last run ended.
             let main_target = (self.main_cpu.cycles() / slice_cycles + 1) * slice_cycles;
             {
                 let mut bus =

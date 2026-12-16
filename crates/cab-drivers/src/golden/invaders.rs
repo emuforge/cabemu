@@ -1176,8 +1176,7 @@ impl ArcadeDriver for Mw8080bwDriver {
         let (in0, in1, in2) = self.build_inputs(input);
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let frame_cycles = (CYCLES_PER_FRAME * speed) / 100;
-        // A frame starts as vertical blank starts (line 224), with RST 2 (`crate::frame`),
-        // so RST 1 at line 96 comes 134 lines in.
+        // RST 2 at VBLANK (line 224, the frame's start); RST 1 at line 96, 134 lines later.
         let mid_cycles =
             ((TOTAL_LINES - VBLANK_IRQ_LINE + MID_IRQ_LINE) * CYCLES_PER_LINE * speed) / 100;
 
@@ -1209,9 +1208,7 @@ impl ArcadeDriver for Mw8080bwDriver {
             flip_screen: &mut self.flip_screen,
         };
 
-        // Vblank: RST 2 (0x0010); mid-screen scanline 96: RST 1 (0x0008). The interrupt
-        // flip-flop is held clear while the 8080's INTE output is low, so an interrupt due
-        // while interrupts are disabled is lost, not kept for later.
+        // The interrupt flip-flop is held clear while INTE is low (MAME `mw8080bw.cpp`).
         let raise = |cpu: &mut Cpu, vector: u8| {
             if cpu.inte {
                 cpu.rst(vector);

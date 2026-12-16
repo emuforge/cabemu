@@ -1155,7 +1155,6 @@ impl ArcadeDriver for GalaxianDriver {
         let (in0, in1, in2) = self.build_inputs(input);
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let frame_total = (GALAXIAN_CYCLES_PER_FRAME * speed) / 100;
-        // A frame starts as vertical blank starts, with its NMI (`crate::frame`).
         let (start, end) = crate::frame::bounds(self.cpu.cycles(), frame_total);
 
         let mut bus = GalaxianBus {

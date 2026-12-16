@@ -730,7 +730,7 @@ impl XeviousDriver {
                     ((attr & 0x3C) >> 2) | (((code as u8) & 0x80) >> 3) | ((attr & 0x03) << 5),
                 );
                 let tile_code = (code + (usize::from(attr & 1) << 8)) % self.bg_tiles.len();
-                // `TILE_FLIPYX((attr & 0xc0) >> 6)`: bit 6 flips X, bit 7 flips Y.
+                // Bit 6 flips X, bit 7 flips Y (MAME `xevious.cpp`).
                 let fx = (attr & 0x40) != 0;
                 let fy = (attr & 0x80) != 0;
                 let src_y = if fy { 7 - py_raw } else { py_raw };
@@ -884,7 +884,6 @@ impl XeviousDriver {
                     usize::from(self.shared.fg_videoram[tile_idx]) | if flip { 0x100 } else { 0 };
                 let attr = self.shared.fg_colorram[tile_idx];
                 let color = usize::from(((attr & 0x03) << 4) | ((attr & 0x3C) >> 2));
-                // Bit 6 flips X (with the screen's flip), bit 7 flips Y.
                 let fx = ((attr & 0x40) != 0) ^ flip;
                 let fy = (attr & 0x80) != 0;
                 let src_y = if fy { 7 - py_raw } else { py_raw };
