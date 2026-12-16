@@ -2953,7 +2953,13 @@ impl ArcadeDriver for Dec8Driver {
         self.hw.opl_buf.clear();
         self.hw.msm_buf.clear();
 
-        for line in 0..TOTAL_SCANLINES {
+        // Frames start at VBLANK (line 248). At power on the screen is in VBLANK, but no edge
+        // has reached the interrupt lines yet (MAME `screen.cpp`).
+        if self.hw.frame_number == 0 {
+            self.hw.in_vblank = true;
+        }
+        for l in 0..TOTAL_SCANLINES {
+            let line = (VBLANK_START_LINE + l) % TOTAL_SCANLINES;
             let vblank = !(VBLANK_END_LINE..VBLANK_START_LINE).contains(&line);
             self.set_vblank(vblank);
             for _ in 0..SLICES_PER_LINE {

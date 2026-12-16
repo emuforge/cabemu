@@ -882,21 +882,26 @@ impl ArcadeDriver for LiberateDriver {
         self.hw.input = *input;
         self.hw.synth.begin_frame();
 
-        let main_frame = (MAIN_HZ * u64::from(self.hw.cpu_speed_percent)) / (60 * 100);
-        let main_per_slice = (main_frame / u64::from(SLICES_PER_FRAME)).max(1) as u32;
-        let audio_per_slice = ((AUDIO_HZ / 60) / u64::from(SLICES_PER_FRAME)).max(1) as u32;
+        // 60 Hz frames start at VBLANK, which lasts 529 us (`liberate.cpp`), on each CPU's clock.
+        let main_hz = MAIN_HZ * u64::from(self.hw.cpu_speed_percent) / 100;
+        let (main_start, main_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), main_hz, 60, 1);
+        let (audio_start, audio_end) =
+            crate::frame::bounds_rate(self.audio_cpu.cycles(), AUDIO_HZ, 60, 1);
+        let slices = i64::from(SLICES_PER_FRAME);
+        let main_span = main_end as i64 - main_start;
+        let audio_span = audio_end as i64 - audio_start;
         let ay_per_slice = (AY_HZ / 60) / u64::from(SLICES_PER_FRAME);
 
         for slice in 0..SLICES_PER_FRAME {
-            // 16 periodic audio NMIs per frame (960 Hz) -> every 16 slices.
-            if (slice & 15) == 0 {
+            // 16 periodic audio NMIs per frame (960 Hz), the first 1/960 s after power on.
+            if (slice & 15) == 0 && (slice != 0 || main_start >= 0) {
                 self.audio_cpu.trigger_nmi();
             }
 
-            // VBlank triggers deco16_interrupt on entry (slice == 240).
             let prev_vblank = self.hw.vblank;
-            self.hw.vblank = slice >= 240;
-            if self.hw.vblank && !prev_vblank {
+            self.hw.vblank = u64::from(slice) * 1_000_000 < 529 * 60 * u64::from(SLICES_PER_FRAME);
+            if self.hw.vblank && !prev_vblank && main_start >= 0 {
                 let p = !self.hw.read_in3();
                 if (p & 0x43) != 0 && !self.hw.coin_latch {
                     self.hw.main_irq = true;
@@ -906,16 +911,17 @@ impl ArcadeDriver for LiberateDriver {
                 }
             }
 
-            let mut mran = 0u32;
-            while mran < main_per_slice {
+            let next = i64::from(slice) + 1;
+            let main_target = (main_start + main_span * next / slices) as u64;
+            while self.main_cpu.cycles() < main_target {
                 let mut bus = LiberateMainBus(&mut self.hw);
-                mran += self.main_cpu.step(&mut bus).max(1);
+                self.main_cpu.step(&mut bus);
             }
 
-            let mut aran = 0u32;
-            while aran < audio_per_slice {
+            let audio_target = (audio_start + audio_span * next / slices) as u64;
+            while self.audio_cpu.cycles() < audio_target {
                 let mut bus = LiberateAudioBus(&mut self.hw);
-                aran += self.audio_cpu.step(&mut bus).max(1);
+                self.audio_cpu.step(&mut bus);
             }
 
             self.hw.synth.advance_ay_clocks(ay_per_slice, render_audio);

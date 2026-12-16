@@ -1604,10 +1604,21 @@ impl ArcadeDriver for BtimeDriver {
         let has_audio_cpu = self.board.variant.has_audio_cpu();
         let is_scregg = matches!(self.board.variant, BtimeVariant::Dommy | BtimeVariant::Scregg);
 
-        for scanline in 0..TOTAL_LINES {
+        // Frames start at VBLANK (line 248 of 272), on each CPU's clock. The 8VCK timers first
+        // fire at line 0, so line 248 changes nothing at power on.
+        let (main_start, _) = crate::frame::bounds(
+            self.main_cpu.cycles(),
+            u64::from(main_per_line) * u64::from(TOTAL_LINES),
+        );
+        let (audio_start, _) = crate::frame::bounds(
+            self.audio_cpu.cycles(),
+            u64::from(audio_per_line) * u64::from(TOTAL_LINES),
+        );
+        for l in 0..TOTAL_LINES {
+            let scanline = (248 + l) % TOTAL_LINES;
             self.board.vblank = !(8..248).contains(&scanline);
 
-            if (scanline & 7) == 0 {
+            if (scanline & 7) == 0 && (l != 0 || main_start >= 0) {
                 let phase = (scanline & 8) != 0;
                 if has_audio_cpu {
                     self.board.audio_nmi_clk = phase;
@@ -1618,20 +1629,19 @@ impl ArcadeDriver for BtimeDriver {
             }
 
             // Step main CPU for one scanline.
-            let mut main_ran = 0u32;
-            while main_ran < main_per_line {
+            let main_target = (main_start + i64::from(main_per_line) * i64::from(l + 1)) as u64;
+            while self.main_cpu.cycles() < main_target {
                 let mut bus = MainBus { board: &mut self.board };
-                main_ran += self.main_cpu.step(&mut bus).max(1);
+                self.main_cpu.step(&mut bus);
             }
 
             // Step audio CPU for one scanline (when present).
             if has_audio_cpu {
-                let mut aud_ran = 0u32;
-                while aud_ran < audio_per_line {
-                    let before = self.audio_cpu.cycles();
+                let audio_target =
+                    (audio_start + i64::from(audio_per_line) * i64::from(l + 1)) as u64;
+                while self.audio_cpu.cycles() < audio_target {
                     let mut bus = AudioBus { board: &mut self.board, ram: &mut self.audio_ram };
                     self.audio_cpu.step(&mut bus);
-                    aud_ran += (self.audio_cpu.cycles().wrapping_sub(before)).max(1) as u32;
                 }
             }
 
