@@ -31,6 +31,7 @@ use crate::sega16::manifests_s16::{find_game_meta, find_rom_layout};
 use crate::sega16::rom_layout::{SegaGameMeta, unpack_set_roms};
 use crate::sega16::segaic16::{
     PaletteMode, SegaPalette, SegaTilemap, SpriteConfig, TileLayer, TilemapType, decode_tiles_3bpp,
+    decode_tiles_4bpp,
     render_sprites_s16a, render_sprites_s16b,
 };
 use crate::sega16::vdp315_5313::Vdp315_5313;
@@ -2945,7 +2946,9 @@ impl SegaS16BDriver {
             .or_else(|| regions.get("gfx1"))
             .cloned()
             .unwrap_or_else(|| vec![0; 0x60000]);
-        let tiles_chunky = decode_tiles_3bpp(&tiles_raw);
+        // Lock-On's bootleg board has 4bpp tiles (MAME `gfx_lockonph`).
+        let tiles_chunky =
+            if is_lockonph { decode_tiles_4bpp(&tiles_raw) } else { decode_tiles_3bpp(&tiles_raw) };
         let sprite_rom = regions.get("sprites").cloned().unwrap_or_else(|| vec![0; 0x80000]);
         let mut sound_rom = regions.get("soundcpu").cloned().unwrap_or_else(|| vec![0; 0x10000]);
         let mut sound_opcodes = None;
@@ -2974,6 +2977,9 @@ impl SegaS16BDriver {
             TilemapType::Sys16B
         };
         let mut tilemap = SegaTilemap::new(tilemap_kind, 0x000, 0, 2);
+        if is_lockonph {
+            tilemap.color_shift = 4;
+        }
         let disable_blanking = matches!(romboard, S16BRomBoard::Korean | S16BRomBoard::BootlegFlat);
         if disable_blanking {
             tilemap.display_enable = true;
