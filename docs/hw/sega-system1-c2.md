@@ -97,6 +97,7 @@ Sprites (up to 32 active entries, terminated by `spriteram[i*16] == 0xFF`)
 stream 4bpp nibble pairs from 32 KiB sprite ROM banks, halting each scanline at
 nibble `0x0F`, and draw onto a 512-dot horizontal line buffer so half-pixel
 sprite positioning and `32x32` sprite-sprite collision bits match hardware. The
+picture is that 512-dot line, 512x224, so the half-pixel sprite positions show. The
 256-byte `lookup_proms` combines sprite transparency, FG transparency/priority,
 and BG transparency/priority to select the winning layer (`0` = sprite `$000`,
 `1` = FG `$200`, `2` = BG `$400`) and latch mixer collision bits (PROM bit 2

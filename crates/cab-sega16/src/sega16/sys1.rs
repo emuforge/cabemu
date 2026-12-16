@@ -34,9 +34,11 @@ use crate::sega16::manifests_s1c2::{find_game_meta, find_rom_layout};
 use crate::sega16::rom_layout::unpack_set_roms;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
-const SCREEN_W: usize = 256;
+/// The picture is 512 dots wide, two for each tile pixel, as sprites are placed by the half
+/// pixel (MAME system1.cpp: 640 x 260 at 10 MHz, 512 visible).
+const SCREEN_W: usize = 512;
 const SCREEN_H: usize = 224;
-const INTERNAL_W: usize = 512;
+const INTERNAL_W: usize = SCREEN_W;
 const SCANLINES_PER_FRAME: u16 = 260;
 const MAIN_Z80_CYCLES_PER_LINE: u64 = 256; // 4 MHz / (60.096 Hz * 260)
 const AUDIO_FRAMES_PER_VIDEO_FRAME: usize = 735;
@@ -999,8 +1001,7 @@ impl Sys1State {
                 self.mix_collide_summary = 1;
             }
 
-            if (x & 1) == 0
-                && let Some(row) = row_rgba.as_deref_mut()
+            if let Some(row) = row_rgba.as_deref_mut()
             {
                 let pal_idx = match lookup_val & 3 {
                     0 => usize::from(sprpix & 0x1FF),
@@ -1008,7 +1009,7 @@ impl Sys1State {
                     _ => 0x400 | usize::from(bgpix & 0x1FF),
                 };
                 let color = self.indirect_palette[usize::from(self.paletteram[pal_idx])];
-                let o = (x >> 1) * 4;
+                let o = x * 4;
                 row[o..o + 4].copy_from_slice(&color);
             }
         }
