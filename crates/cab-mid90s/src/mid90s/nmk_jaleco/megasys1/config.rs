@@ -196,18 +196,20 @@ impl GameConfig {
         }
     }
 
-    /// Total scanlines per video frame.
+    /// Total scanlines per video frame: the `set_raw` totals of MAME `megasys1.cpp`, and its
+    /// `set_size(32*8, 32*8)` where it gives a refresh rate instead.
     #[must_use]
     pub const fn total_scanlines(&self) -> u32 {
         match self.system {
             SystemKind::SystemB | SystemKind::SystemC => {
                 if matches!(self.io, IoKind::DirectEdfbl) {
-                    263
+                    256
                 } else {
                     278
                 }
             }
-            SystemKind::SystemZ | SystemKind::SystemA | SystemKind::SystemD => 263,
+            SystemKind::SystemA => 263,
+            SystemKind::SystemZ | SystemKind::SystemD => 256,
         }
     }
 
