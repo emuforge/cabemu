@@ -37,6 +37,7 @@ const VIS_Y0: i32 = 16;
 const PIXEL_CLOCK_HZ: u64 = 6_000_000;
 const PIXELS_PER_LINE: u64 = 384;
 const SCANLINES_PER_FRAME: u32 = 260;
+const VBLANK_LINE: u32 = 240;
 const FRAME_PIXELS: u64 = PIXELS_PER_LINE * (SCANLINES_PER_FRAME as u64);
 
 const M68K_CLOCK_HZ: u64 = 12_000_000;
@@ -791,7 +792,8 @@ impl BioniccBoard {
 
     fn step_slice(&mut self, slice_pixels: u64) {
         self.master_pixels += slice_pixels;
-        let m68k_until = self.target_m68k(self.master_pixels);
+        // The next slice's events fall just below its first cycle (`crate::frame`).
+        let m68k_until = self.target_m68k(self.master_pixels) - 1;
         let z80_until = Self::target_z80(self.master_pixels);
         let mcu_until = Self::target_mcu(self.master_pixels);
 
@@ -864,14 +866,13 @@ impl ArcadeDriver for BioniccBoard {
         self.state.render_audio_now = render_audio;
         self.state.ym_buf.clear();
 
-        for line in 0..SCANLINES_PER_FRAME {
+        // The frame starts at VBLANK (line 240); no interrupt is raised at power on.
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (VBLANK_LINE + i) % SCANLINES_PER_FRAME;
             if line == 128 {
                 self.state.irq4 = true;
                 self.m68k.invalidate_irq_cache();
-            } else if line == 240 {
-                if render_video {
-                    self.state.render_frame(&mut self.fb);
-                }
+            } else if line == VBLANK_LINE && self.master_pixels > 0 {
                 self.state.irq2 = true;
                 self.m68k.invalidate_irq_cache();
             }
@@ -883,6 +884,9 @@ impl ArcadeDriver for BioniccBoard {
             for _ in 0..SLICES_PER_LINE {
                 self.step_slice(SLICE_PIXELS);
             }
+        }
+        if render_video {
+            self.state.render_frame(&mut self.fb);
         }
 
         // Catch up YM2151 to end of frame.
