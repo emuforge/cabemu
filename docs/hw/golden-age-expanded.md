@@ -126,7 +126,10 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 - **Hardware**: Zilog Z80 at 3.043 MHz (`24.344 MHz / 8`), 11-bit diagonal
   isometric background scroll (`tilemap_dat` + 3bpp `gfx_bg`), 32x32 3bpp
   sprites (`gfx_spr`), 8x8 2bpp foreground overlay (`gfx_tx`), and latched coin
-  inputs (`mainlatch[0]`).
+  inputs (`mainlatch[0]`). Frames of 50,688 cycles start with VBlank's interrupt, which
+  stays asserted until the game clears INTON. Congo Bongo has its own map (4 KiB of RAM at
+  `$8000`, video and colour RAM at `$A000`, I/O at `$C000`) and a sprite DMA custom that
+  copies four-byte sprites from RAM to sprite RAM and holds the CPU 5 cycles a sprite.
 - **Audio**: `zaxxon` drives an i8255 PPI (`$E03C-$E03F`) into discrete ship
   engine, missile, laser, battleship, explosion, cannon, shot, and alarm SFX
   (`zaxxon_a.cpp`). `congo` uses a Z80 sound sub-CPU driving dual TI SN76489

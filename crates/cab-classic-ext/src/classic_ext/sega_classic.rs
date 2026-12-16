@@ -1116,6 +1116,12 @@ struct ZaxxonBoard {
     fg_color: u8,
     int_enable: bool,
     irq_pending: bool,
+    /// Congo Bongo's sprite DMA registers (`congo_sprite_custom_w`).
+    congo_custom: [u8; 4],
+    /// Cycles the sprite DMA holds the CPU for.
+    congo_stall: u64,
+    /// Congo Bongo's sound latch, read by the sound CPU's 8255 port A.
+    sound_latch: u8,
     coin_status: [bool; 3],
     prev_coin: [bool; 3],
     sw00: u8,
@@ -1170,6 +1176,9 @@ impl ZaxxonBoard {
             vram: vec![0u8; 0x400],
             color_ram: vec![0u8; 0x400],
             sprite_ram: vec![0u8; 0x100],
+            congo_custom: [0; 4],
+            congo_stall: 0,
+            sound_latch: 0,
             mainlatch0: 0x07,
             mainlatch1: 0,
             bg_position: 0,
@@ -1217,11 +1226,14 @@ impl ZaxxonBoard {
         if p1.has(ArcadePad::LEFT) {
             sw0 |= 0x02;
         }
+        // Zaxxon has down at bit 2 and up at bit 3, Congo Bongo the other way (`zaxxon.cpp`).
+        let (down, up) =
+            if self.variant == SegaClassicVariant::Congo { (0x08, 0x04) } else { (0x04, 0x08) };
         if p1.has(ArcadePad::DOWN) {
-            sw0 |= 0x04;
+            sw0 |= down;
         }
         if p1.has(ArcadePad::UP) {
-            sw0 |= 0x08;
+            sw0 |= up;
         }
         if p1.has(ArcadePad::BTN1) {
             sw0 |= 0x10;
@@ -1377,8 +1389,131 @@ struct ZaxxonZ80Bus<'a> {
     board: &'a mut ZaxxonBoard,
 }
 
+impl ZaxxonZ80Bus<'_> {
+    /// SW100's coin bits over its base value.
+    fn sw100(&self) -> u8 {
+        let mut v = self.board.sw100_base;
+        for (n, bit) in [0x20, 0x40, 0x80].into_iter().enumerate() {
+            if self.board.coin_status[n] {
+                v |= bit;
+            }
+        }
+        v
+    }
+
+    /// An LS259 latch at `latch`: bit `bit` of it set to `high`; returns the latch.
+    fn latch(latch: &mut u8, bit: u16, high: bool) -> u8 {
+        if high {
+            *latch |= 1 << bit;
+        } else {
+            *latch &= !(1 << bit);
+        }
+        *latch
+    }
+
+    /// Congo Bongo's map (`zaxxon.cpp` congo_map).
+    fn congo_read(&mut self, address: u16) -> u8 {
+        match address {
+            0x0000..=0x7FFF => self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0),
+            0x8000..=0x8FFF => self.board.ram[usize::from(address & 0x0FFF)],
+            0xA000..=0xBFFF if address & 0x0400 == 0 => {
+                self.board.vram[usize::from(address & 0x3FF)]
+            }
+            0xA000..=0xBFFF => self.board.color_ram[usize::from(address & 0x3FF)],
+            0xC000..=0xDFFF => match address & 0x3F {
+                a if a & 0x38 == 0x08 => self.sw100(),
+                a if a & 0x3B == 0x00 => self.board.sw00,
+                a if a & 0x3B == 0x01 => self.board.sw01,
+                a if a & 0x3B == 0x02 => self.board.dsw02,
+                a if a & 0x3B == 0x03 => self.board.dsw03,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    fn congo_write(&mut self, address: u16, value: u8) {
+        let high = value & 1 != 0;
+        match address {
+            0x8000..=0x8FFF => self.board.ram[usize::from(address & 0x0FFF)] = value,
+            0xA000..=0xBFFF if address & 0x0400 == 0 => {
+                self.board.vram[usize::from(address & 0x3FF)] = value;
+            }
+            0xA000..=0xBFFF => self.board.color_ram[usize::from(address & 0x3FF)] = value,
+            0xC000..=0xDFFF => match address & 0x3F {
+                // U52: coin enables, BEN, INTON.
+                a @ 0x18..=0x1F => {
+                    let l = Self::latch(&mut self.board.mainlatch0, a & 7, high);
+                    for (n, status) in self.board.coin_status.iter_mut().enumerate() {
+                        if (l >> n) & 1 == 0 {
+                            *status = false;
+                        }
+                    }
+                    match a & 7 {
+                        5 => self.board.bg_enable = high,
+                        7 => {
+                            self.board.int_enable = high;
+                            if !high {
+                                self.board.irq_pending = false;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                // U53: CREF 1, CREF 3, the foreground's bank and colour bank.
+                a @ 0x20..=0x27 => {
+                    Self::latch(&mut self.board.mainlatch1, a & 7, high);
+                    match a & 7 {
+                        1 => self.board.fg_color = if high { 0x80 } else { 0 },
+                        3 => self.board.bg_color = if high { 0x80 } else { 0 },
+                        _ => {}
+                    }
+                }
+                a if a & 0x3A == 0x28 => {
+                    if a & 1 == 0 {
+                        self.board.bg_position =
+                            (self.board.bg_position & 0x700) | u16::from(value);
+                    } else {
+                        self.board.bg_position =
+                            (self.board.bg_position & 0x0FF) | (u16::from(value & 7) << 8);
+                    }
+                }
+                a if a & 0x38 == 0x30 => self.congo_custom(usize::from(a & 3), value),
+                0x38..=0x3F => self.board.sound_latch = value,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// The sprite DMA custom: a write of 1 to its fourth byte copies `count + 1` four-byte
+    /// sprites from main RAM, 0x20 apart, to sprite RAM at the index each names, and holds
+    /// the CPU 5 cycles a sprite (`zaxxon_v.cpp` congo_sprite_custom_w).
+    fn congo_custom(&mut self, offset: usize, value: u8) {
+        self.board.congo_custom[offset] = value;
+        if offset != 3 || value != 1 {
+            return;
+        }
+        let c = self.board.congo_custom;
+        let mut saddr = u16::from(c[0]) | (u16::from(c[1]) << 8);
+        let count = i32::from(c[2]);
+        self.board.congo_stall += u64::from(c[2]) * 5;
+        for _ in 0..=count {
+            let d = usize::from(self.congo_read(saddr)) * 4;
+            for k in 0..4u16 {
+                let v = self.congo_read(saddr.wrapping_add(1 + k));
+                self.board.sprite_ram[(d + usize::from(k)) & 0xFF] = v;
+            }
+            saddr = saddr.wrapping_add(0x20);
+        }
+    }
+}
+
 impl Z80Bus for ZaxxonZ80Bus<'_> {
     fn read(&mut self, address: u16, _at: u64) -> u8 {
+        if self.board.variant == SegaClassicVariant::Congo {
+            return self.congo_read(address);
+        }
         match address {
             0x0000..=0x5FFF => {
                 self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
@@ -1413,6 +1548,10 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
     }
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
+        if self.board.variant == SegaClassicVariant::Congo {
+            self.congo_write(address, value);
+            return;
+        }
         match address {
             0x6000..=0x6FFF => self.board.ram[usize::from(address - 0x6000)] = value,
             0x8000..=0x9FFF => self.board.vram[usize::from(address & 0x3FF)] = value,
@@ -1481,9 +1620,12 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
     fn int(&mut self, _at: u64) -> bool {
         self.board.irq_pending
     }
+    // The line stays asserted until the game clears INTON (`zaxxon.cpp` int_enable_w).
     fn acknowledge(&mut self, _at: u64) -> u8 {
-        self.board.irq_pending = false;
         0xFF
+    }
+    fn bus_request(&mut self, _at: u64) -> u64 {
+        std::mem::take(&mut self.board.congo_stall)
     }
 }
 
@@ -1497,7 +1639,7 @@ impl Z80Bus for CongoSubBus<'_> {
             0x0000..=0x1FFF => self.board.sound_rom.get(usize::from(address)).copied().unwrap_or(0),
             0x4000..=0x5FFF => self.board.sub_ram[usize::from(address & 0x7FF)],
             0x8000..=0x9FFF => match address & 3 {
-                0 => self.board.ppi.pa_out,
+                0 => self.board.sound_latch,
                 1 => self.board.ppi.pb_out,
                 2 => self.board.ppi.pc_out,
                 _ => 0,
@@ -1542,20 +1684,27 @@ impl ArcadeDriver for ZaxxonBoard {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.update_inputs(input);
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
+        // 384 x 264 at 6.0825 MHz: 192 cycles of the 3.04125 MHz Z80 a line; the frame starts as
+        // VBLANK starts, with its interrupt (`zaxxon.cpp` vblank_int).
         let z80_per_line = (192 * speed_pct) / 100;
+        let (fstart, fend) = crate::frame::bounds(self.z80.cycles(), z80_per_line * 264);
+        if fstart >= 0 && self.int_enable {
+            self.irq_pending = true;
+        }
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
         self.audio_buf.clear();
 
         for line in 0..264usize {
-            if line == 240 && self.int_enable {
-                self.irq_pending = true;
-            }
-            let target = self.z80.cycles() + z80_per_line;
+            let target = if line == 263 {
+                fend
+            } else {
+                crate::frame::at(fstart, (line as u64 + 1) * z80_per_line)
+            };
             let mut z80 = self.z80;
             let mut bus = ZaxxonZ80Bus { board: self };
-            z80.run(&mut bus, target);
+            crate::trace::run_z80(&mut z80, &mut bus, target);
             self.z80 = z80;
 
             if self.variant == SegaClassicVariant::Congo {
@@ -1610,6 +1759,9 @@ impl ArcadeDriver for ZaxxonBoard {
         self.bg_color = 0;
         self.fg_color = 0;
         self.int_enable = false;
+        self.congo_custom = [0; 4];
+        self.congo_stall = 0;
+        self.sound_latch = 0;
         self.irq_pending = false;
         self.coin_status = [false; 3];
         self.prev_coin = [false; 3];
@@ -1623,11 +1775,13 @@ impl ArcadeDriver for ZaxxonBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        self.dsw02 = if config.free_play { 0x43 } else { 0x73 };
+        // DSW02 as MAME 0.289 sets it with nothing changed: 0x7F on Zaxxon, 0x77 on Congo Bongo.
+        let dsw02 = if self.variant == SegaClassicVariant::Congo { 0x77 } else { 0x7F };
+        self.dsw02 = if config.free_play { 0x43 } else { dsw02 };
         self.dsw03 = 0x33;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"ZAXX", 1, |io, _| {
+        io.section(*b"ZAXX", 2, |io, v| {
             self.z80.state(io);
             self.sub_z80.state(io);
             self.sn1.state(io);
@@ -1650,6 +1804,11 @@ impl ArcadeDriver for ZaxxonBoard {
             self.coin_status.state(io);
             self.prev_coin.state(io);
             self.mixer.state(io);
+            if v >= 2 {
+                self.congo_custom.state(io);
+                self.congo_stall.state(io);
+                self.sound_latch.state(io);
+            }
         });
     }
     fn system_ram(&mut self) -> Option<&mut [u8]> {
