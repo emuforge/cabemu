@@ -1952,7 +1952,12 @@ impl Seta1Hw {
             }
             0xB00000..=0xB00FFE => {
                 let idx = ((a - 0xB00000) >> 1) as usize;
-                self.pal1.get(idx).copied().unwrap_or(0)
+                match self.pal1.get(idx) {
+                    Some(v) => *v,
+                    // Pair Love's palette RAM is 4 KiB (MAME `pairlove_map`); the rest is RAM.
+                    None if self.spec.map == MapKind::Pairlove => self.pal_scratch[idx],
+                    None => 0,
+                }
             }
             0xC00000..=0xC03FFE => self.spritegen.spritecode_r16(((a - 0xC00000) >> 1) as usize),
             0xE00000..=0xE005FE => self.spritegen.spriteylow_r16(((a - 0xE00000) >> 1) as usize),
@@ -1994,6 +1999,8 @@ impl Seta1Hw {
                 let idx = ((a - 0xB00000) >> 1) as usize;
                 if idx < self.pal1.len() {
                     self.pal1[idx] = (self.pal1[idx] & !mask) | (data & mask);
+                } else if self.spec.map == MapKind::Pairlove {
+                    self.pal_scratch[idx] = (self.pal_scratch[idx] & !mask) | (data & mask);
                 }
             }
             0xC00000..=0xC03FFE => {
@@ -2017,6 +2024,8 @@ impl Seta1Hw {
             0x000000..=0x03FFFE => read_be16(&self.main_rom, a as usize),
             0x200000..=0x20FFFE => read_be16(&self.main_ram, (a - 0x200000) as usize),
             0x300000..=0x3003FE => self.pal1[((a - 0x300000) >> 1) as usize],
+            // RAM after the palette (MAME `umanclub_map`), tested at boot.
+            0x300400..=0x300FFE => self.pal_scratch[((a - 0x300400) >> 1) as usize],
             0x400000 => self.in_p1,
             0x400002 => self.in_p2,
             0x400004 => self.in_coins,
@@ -2037,6 +2046,10 @@ impl Seta1Hw {
             0x300000..=0x3003FE => {
                 let idx = ((a - 0x300000) >> 1) as usize;
                 self.pal1[idx] = (self.pal1[idx] & !mask) | (data & mask);
+            }
+            0x300400..=0x300FFE => {
+                let idx = ((a - 0x300400) >> 1) as usize;
+                self.pal_scratch[idx] = (self.pal_scratch[idx] & !mask) | (data & mask);
             }
             0xA00000..=0xA005FE => {
                 self.spritegen.spriteylow_w16(((a - 0xA00000) >> 1) as usize, data, mask);
@@ -3156,9 +3169,7 @@ impl ArcadeDriver for Seta1Driver {
             };
             let cyc = target.saturating_sub(prev);
             prev = target;
-            while self.maincpu.cycles() < target {
-                self.maincpu.step(&mut self.hw);
-            }
+            crate::trace::run_m68k(&mut self.maincpu, &mut self.hw, target, |_| true);
 
             if spec.has_pit {
                 // PIT channel 0 @ 1 MHz (16 MHz / 16) -> asserts 68k IPL 4
@@ -3213,7 +3224,7 @@ impl ArcadeDriver for Seta1Driver {
 
     fn reset(&mut self) {
         self.hw.reset_preserve_nvram();
-        self.maincpu.reset(&mut self.hw);
+        crate::m68k::reset(&mut self.maincpu, &mut self.hw);
         if let Some(ref mut z80) = self.z80 {
             *z80 = crate::z80::power_on();
         }
