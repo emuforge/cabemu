@@ -13,7 +13,7 @@
 use forge_oki6295::Oki6295;
 use forge_opl::Opl;
 use forge_state::{StateIo, Stateful};
-use forge_tlcs90::{Bank as TlcsBank, Bus as TlcsBus, Cpu as TlcsCpu, Model as TlcsModel};
+use forge_tlcs90::{Bus as TlcsBus, Cpu as TlcsCpu, Model as TlcsModel};
 use forge_ym2203::Ym2203;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80};
 
@@ -866,10 +866,6 @@ pub struct NmkProtMcu {
     pub rom: Vec<u8>,
     /// Extended 512 B internal RAM (`0xFDC0..=0xFFBF`) used when `kind == Tmp91640`.
     pub ram512: Vec<u8>,
-    /// Current `BX` bank register (`0x8000..=0xBFFF` -> `A19..A16`).
-    pub bx: u8,
-    /// Current `BY` bank register (`0xC000..=0xFEBF` -> `A19..A16`).
-    pub by: u8,
     /// Bus grant status toggle read on Port 6.
     pub bus_status: u8,
     /// Whether the MCU currently holds the 68000 `HALT` line asserted.
@@ -910,8 +906,6 @@ impl NmkProtMcu {
             cpu,
             rom,
             ram512: vec![0u8; 512],
-            bx: 0,
-            by: 0,
             bus_status: 0x04,
             main_halted: false,
             nmk214: [Nmk214::new(0, NMK214_SPRITE_ADDR_SWAP), Nmk214::new(1, NMK214_BG_ADDR_SWAP)],
@@ -937,8 +931,6 @@ impl NmkProtMcu {
             self.cpu.set_internal_ram_enabled(false);
         }
         self.ram512.fill(0);
-        self.bx = 0;
-        self.by = 0;
         self.bus_status = 0x04;
         self.main_halted = false;
         self.nmk214[0].reset();
@@ -976,8 +968,6 @@ impl NmkProtMcu {
             is_nmk215,
             port7_in,
             vpos,
-            bx: &mut self.bx,
-            by: &mut self.by,
             bus_status: &mut self.bus_status,
             main_halted: &mut self.main_halted,
             nmk214: &mut self.nmk214,
@@ -998,8 +988,6 @@ struct ProtBus<'a, H: ProtHost> {
     is_nmk215: bool,
     port7_in: u8,
     vpos: u32,
-    bx: &'a mut u8,
-    by: &'a mut u8,
     bus_status: &'a mut u8,
     main_halted: &'a mut bool,
     nmk214: &'a mut [Nmk214; 2],
@@ -1007,29 +995,6 @@ struct ProtBus<'a, H: ProtHost> {
     init_clock_nmk214: &'a mut u8,
     gfx_unscramble_enabled: &'a mut bool,
     host: &'a mut H,
-}
-
-impl<H: ProtHost> ProtBus<'_, H> {
-    /// Translates a 16-bit TLCS-90 address into the 20-bit external bus address using `BX`/`BY`.
-    ///
-    /// On Toshiba TMP90840/TMP91640:
-    /// - `0x0000..=0x7FFF`: bank 0 (`0x00000..=0x07FFF`)
-    /// - `0x8000..=0xBFFF`: `(BX << 16) | addr` (wait: MAME tlcs90 uses `(BX << 16) | addr` for
-    ///   `0x8000..=0xBFFF`? Let's note: on TMP90840/TMP91640, `BX` maps `0x8000..=0xBFFF` in 16 KiB
-    ///   windows? No: `BX` is 4-bit `A19..A16` on `0x8000..=0xBFFF` or 4-bit `A19..A16` on
-    ///   `0x0000..=0xFFFF`? In MAME `tlcs90.cpp`: `0x8000..=0xBFFF` -> `0x8000 + (addr & 0x3FFF) +
-    ///   (bx << 16)` when 4-bit, wait: `0x0000..=0x7FFF` is bank 0, `0x8000..=0xBFFF` uses `BX` as
-    ///   `A19..A16` and `0xC000..=0xFEBF` uses `BY` as `A19..A16`.)
-    #[inline]
-    fn ext_addr(&self, addr: u16) -> u32 {
-        if addr < 0x8000 {
-            u32::from(addr)
-        } else if addr < 0xC000 {
-            (u32::from(*self.bx & 0x0F) << 16) | u32::from(addr)
-        } else {
-            (u32::from(*self.by & 0x0F) << 16) | u32::from(addr)
-        }
-    }
 }
 
 impl<H: ProtHost> TlcsBus for ProtBus<'_, H> {
@@ -1040,8 +1005,16 @@ impl<H: ProtHost> TlcsBus for ProtBus<'_, H> {
         if self.is_tmp91640 && (0xFDC0..=0xFFBF).contains(&addr) {
             return self.ram512[usize::from(addr - 0xFDC0)];
         }
-        let a20 = self.ext_addr(addr);
-        self.host.read_main(a20)
+        self.host.read_main(u32::from(addr))
+    }
+
+    // An `IX`/`IY` operand with a bank register set reaches the 68000's space beyond 64 KiB.
+    fn read_far(&mut self, addr: u32) -> u8 {
+        self.host.read_main(addr)
+    }
+
+    fn write_far(&mut self, addr: u32, val: u8) {
+        self.host.write_main(addr, val);
     }
 
     fn write(&mut self, addr: u16, val: u8) {
@@ -1052,8 +1025,7 @@ impl<H: ProtHost> TlcsBus for ProtBus<'_, H> {
             self.ram512[usize::from(addr - 0xFDC0)] = val;
             return;
         }
-        let a20 = self.ext_addr(addr);
-        self.host.write_main(a20, val);
+        self.host.write_main(u32::from(addr), val);
     }
 
     fn read_port(&mut self, port: u8) -> u8 {
@@ -1098,21 +1070,12 @@ impl<H: ProtHost> TlcsBus for ProtBus<'_, H> {
             _ => {}
         }
     }
-
-    fn write_bank(&mut self, bank: TlcsBank, val: u8) {
-        match bank {
-            TlcsBank::Bx => *self.bx = val & 0x0F,
-            TlcsBank::By => *self.by = val & 0x0F,
-        }
-    }
 }
 
 impl Stateful for NmkProtMcu {
     fn state(&mut self, io: &mut StateIo) {
         self.cpu.state(io);
         self.ram512.state(io);
-        self.bx.state(io);
-        self.by.state(io);
         self.bus_status.state(io);
         self.main_halted.state(io);
         self.nmk214[0].state(io);
