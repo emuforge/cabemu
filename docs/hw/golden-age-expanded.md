@@ -28,7 +28,8 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   `$4000-$4017` RAM write-conflict tap, and VBlank NMI on both CPUs), resampled
   via `AudioMixer::mix_resampled_mono`.
 - **Radar Scope (`radarscp`) and DK Conversions**: Z80 (`radarscp`, `pestplce`,
-  `drakton`, `strtheat`) and Signetics 2650 (`forge-s2650` at 1.536 MHz: `hunchbkd`,
+  `drakton`, `strtheat`), whose program ROM Epos's board decodes four ways, picked by a
+  counter that each I/O read steps (`init_drakton`, `epos_decrypt_rom`), and Signetics 2650 (`forge-s2650` at 1.536 MHz: `hunchbkd`,
   `herodk`, `sbdk`, `shootgal`, `8ballact`, `herbiedk`, `spclforc`). The 2650 reaches the
   board through `s2650_map` (RAM at `$1600` and `$1C00`, I/O at `$1400-$15FF`, sprites at
   `$1000`, video at `$1800`, mirrored every `$2000`), takes VBlank's interrupt (vector
@@ -99,6 +100,10 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   Swimmer's boards, whose sound Z80 at 2 MHz takes an NMI every 8,192 cycles). Separate M1 opcode fetch decryption (`Bus::fetch` vs
   `Bus::read`) supports `cclimber` decryption PROMs alongside `ckongb`, `dking`,
   and `rpatrol` XOR schemes.
+- **Yamato**: Sega's 315-5018 encrypted Z80 at 3 MHz (opcodes and data decoded apart), 4 KiB
+  of RAM at `$6000`, a background of 128 colours from the gradient ROM (bank from latch bits
+  3, 5 and 6), a 12-bit character palette, and a 1.5 MHz sound Z80 that polls two latches
+  and drives two AY-3-8910s.
 - **Video & Audio**: 256x224 (`Rotate90`) 32x32 column-scrolled 2bpp playfield
   (`$9800-$981F`), 128x128 big sprite (`$8800-$88FF`), and 8 hardware 16x16
   sprites (`$9880-$989F`). Audio combines an AY-3-8910 (`forge-ym2149`,
@@ -160,7 +165,9 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 ## Bally Midway MCR 1/2/3/68k and Astrocade (`bally/`)
 
 - **MCR 1/2/3 (`bally_mcr`)**: Zilog Z80 (`forge-z80`, 2.5-5 MHz) with Z80 CTC
-  IM2 timers, tilemap + 16x16/32x32 sprite engine, and authentic Bally Midway
+  IM2 timers on the Z80 daisy chain (a channel in service holds off lower ones until
+  `RETI`, which the CTC reads off the data bus), frames of 30 Hz on the clock's grid,
+  tilemap + 16x16/32x32 sprite engine, and authentic Bally Midway
   sound boards with **zero external `midssio.zip` dependency**: SSIO (Z80 + dual
   AY-3-8910 `forge-ym2149` + duty-cycle volume curve), Cheap Squeak Deluxe
   (`forge-m68000` + PIA + 10-bit DAC), Turbo Cheap Squeak (`forge-m6809` + PIA +

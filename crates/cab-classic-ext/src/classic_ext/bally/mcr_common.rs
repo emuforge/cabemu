@@ -24,6 +24,8 @@ struct CtcChannel {
     running: bool,
     irq_pending: bool,
     last_trg: bool,
+    /// Acknowledged and not yet ended by `RETI`: it holds off this channel and lower ones.
+    in_service: bool,
 }
 
 impl Stateful for CtcChannel {
@@ -190,18 +192,39 @@ impl Z80Ctc {
         }
     }
 
-    /// Returns `true` if any channel has an active interrupt pending.
+    /// Whether the CTC holds `/INT` low: a channel has an interrupt pending and no channel of
+    /// higher or equal priority is in service (the Z80 daisy chain: channel 0 first).
     #[inline]
     #[must_use]
     pub fn irq_pending(&self) -> bool {
-        self.channels.iter().any(|c| c.irq_pending)
+        for ch in &self.channels {
+            if ch.in_service {
+                return false;
+            }
+            if ch.irq_pending {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The CPU ran `RETI` (`ED 4D`, which the CTC reads off the data bus): the channel in
+    /// service ends its interrupt.
+    pub fn reti(&mut self) {
+        if let Some(ch) = self.channels.iter_mut().find(|c| c.in_service) {
+            ch.in_service = false;
+        }
     }
 
     /// Acknowledges the highest-priority pending channel interrupt and returns its IM2 vector.
     pub fn acknowledge(&mut self) -> u8 {
         for (idx, ch) in self.channels.iter_mut().enumerate() {
+            if ch.in_service {
+                break;
+            }
             if ch.irq_pending {
                 ch.irq_pending = false;
+                ch.in_service = true;
                 return self.vector_base | ((idx as u8) << 1);
             }
         }
@@ -211,11 +234,16 @@ impl Z80Ctc {
 
 impl Stateful for Z80Ctc {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"ZCTC", 1, |io, _| {
+        io.section(*b"ZCTC", 2, |io, v| {
             for ch in &mut self.channels {
                 ch.state(io);
             }
             self.vector_base.state(io);
+            if v >= 2 {
+                for ch in &mut self.channels {
+                    ch.in_service.state(io);
+                }
+            }
         });
     }
 }

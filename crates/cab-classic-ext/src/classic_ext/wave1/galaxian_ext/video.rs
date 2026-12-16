@@ -161,6 +161,8 @@ pub(crate) struct VideoRenderParams<'a> {
     pub frogger_adjust: bool,
     /// Nihon SFX coordinate adjustment.
     pub sfx_adjust: bool,
+    /// Three bit planes, eight pens a colour (New Sinbad 7).
+    pub pens8: bool,
 }
 
 #[inline]
@@ -330,14 +332,25 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
         let eff_y = if p.flip_y { 239 - sy } else { sy + 16 };
         for sx in 0..256usize {
             let eff_x = if p.flip_x { 255 - sx } else { sx };
-            let col = eff_x >> 3;
-            let raw_scroll = p.objram[col * 2];
-            let scroll = if p.frogger_adjust { raw_scroll.rotate_left(4) } else { raw_scroll };
-            let attrib = p.objram[col * 2 + 1];
-            let tile_y = (eff_y + usize::from(scroll)) & 0xFF;
-            let row = tile_y >> 3;
+            // Galaxian's tilemap is in rows with each column scrolled; Nihon's SF-X board turns it
+            // to columns with each row scrolled (`galaxian_v.cpp` video_start, sfx_adjust).
+            let (row, col, attrib, tile_y, tile_x) = if p.sfx_adjust {
+                let row = (eff_y >> 3) & 0x1F;
+                let tile_x = (eff_x + usize::from(p.objram[row * 2])) & 0xFF;
+                (row, tile_x >> 3, p.objram[row * 2 + 1], eff_y, tile_x)
+            } else {
+                let col = eff_x >> 3;
+                let raw_scroll = p.objram[col * 2];
+                let scroll = if p.frogger_adjust { raw_scroll.rotate_left(4) } else { raw_scroll };
+                let tile_y = (eff_y + usize::from(scroll)) & 0xFF;
+                (tile_y >> 3, col, p.objram[col * 2 + 1], tile_y, eff_x)
+            };
 
-            let mut code = u16::from(p.vram[row * 32 + col]);
+            let mut code = u16::from(if p.sfx_adjust {
+                p.vram[col * 32 + row]
+            } else {
+                p.vram[row * 32 + col]
+            });
             let mut color = attrib & 0x07;
 
             match p.extend {
@@ -416,9 +429,9 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                 }
             }
 
-            let pen = p.tiles[usize::from(code) % tile_count][(tile_y & 7) * 8 + (eff_x & 7)];
+            let pen = p.tiles[usize::from(code) % tile_count][(tile_y & 7) * 8 + (tile_x & 7)];
             if pen != 0 {
-                let pal_idx = (usize::from(color) * 4 + usize::from(pen)) & 0x3F;
+                let pal_idx = pen_index(p, color, pen);
                 let off = (sy * 256 + sx) * 4;
                 pixels[off..off + 4].copy_from_slice(&p.palette[pal_idx]);
             }
@@ -645,11 +658,21 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                 let src_x = if flipx { 15 - px } else { px };
                 let pen = spr[src_y * 16 + src_x];
                 if pen != 0 {
-                    let pal_idx = (usize::from(color) * 4 + usize::from(pen)) & 0x3F;
+                    let pal_idx = pen_index(p, color, pen);
                     let off = (out_y * 256 + out_x) * 4;
                     pixels[off..off + 4].copy_from_slice(&p.palette[pal_idx]);
                 }
             }
         }
+    }
+}
+
+/// The palette entry of `pen` in `color`: four pens a colour, or eight on three-plane boards,
+/// whose 32 entries make four colours (`scramble.cpp` gfx_newsin7).
+fn pen_index(p: &VideoRenderParams<'_>, color: u8, pen: u8) -> usize {
+    if p.pens8 {
+        (usize::from(color & 3) * 8 + usize::from(pen)) & 0x1F
+    } else {
+        (usize::from(color) * 4 + usize::from(pen)) & 0x3F
     }
 }

@@ -567,3 +567,32 @@ pub fn decode_harem_banks(rom: &[u8]) -> ([Vec<u8>; 3], [Vec<u8>; 3]) {
     }
     (data_banks, op_banks)
 }
+
+/// New Sinbad 7's three-plane graphics: 256 characters from offset 0 and 64 sprites from 0x800 of
+/// each 0x1000-byte plane, the planes at 0x2000 (most significant), 0 and 0x1000
+/// (`scramble.cpp` newsin7_charlayout, newsin7_spritelayout).
+#[must_use]
+pub fn decode_newsin7_gfx(gfx: &[u8]) -> (Vec<[u8; 64]>, Vec<[u8; 256]>) {
+    let px = |off: usize, bit: usize| {
+        let b = |p: usize| (gfx.get(p + off).copied().unwrap_or(0) >> bit) & 1;
+        (b(0x2000) << 2) | (b(0) << 1) | b(0x1000)
+    };
+    let mut tiles = vec![[0u8; 64]; 256];
+    for (t, tile) in tiles.iter_mut().enumerate() {
+        for y in 0..8 {
+            for x in 0..8 {
+                tile[y * 8 + x] = px(t * 8 + y, 7 - x);
+            }
+        }
+    }
+    let mut sprites = vec![[0u8; 256]; 64];
+    for (s, sprite) in sprites.iter_mut().enumerate() {
+        for y in 0..16usize {
+            let y_off = if y < 8 { y } else { 16 + (y - 8) };
+            for x in 0..16usize {
+                sprite[y * 16 + x] = px(0x800 + s * 32 + y_off + (x / 8) * 8, 7 - (x % 8));
+            }
+        }
+    }
+    (tiles, sprites)
+}
