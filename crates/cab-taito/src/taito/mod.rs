@@ -6,6 +6,7 @@ pub mod classic_mod;
 pub mod f2;
 pub mod f2_roms;
 pub mod m68k_sub_mod;
+pub mod ports;
 
 use std::sync::OnceLock;
 

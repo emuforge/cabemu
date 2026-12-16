@@ -2917,6 +2917,9 @@ pub struct TaitoZ80Sound {
     oki_cycle_rem: u64,
     /// Last Z80 cycle at which synth was caught up.
     last_z80_cycle: u64,
+    /// Board time on the Z80 clock less the Z80's own cycle count: time passes while the Z80 is
+    /// held in reset ([`Self::run_until`]).
+    z80_skew: u64,
     /// Whether the Z80 is currently generating audio samples.
     render_audio: bool,
     /// Per-frame stereo output scratch buffer (`L, R, L, R, ...`) at primary synth native rate.
@@ -2966,6 +2969,7 @@ impl TaitoZ80Sound {
             synth_cycle_rem: 0,
             oki_cycle_rem: 0,
             last_z80_cycle: 0,
+            z80_skew: 0,
             render_audio: false,
             stereo_buf: Vec::with_capacity(2048),
             oki_buf: Vec::with_capacity(256),
@@ -2996,20 +3000,42 @@ impl TaitoZ80Sound {
         self.msm.reset();
         self.synth_cycle_rem = 0;
         self.oki_cycle_rem = 0;
-        self.last_z80_cycle = 0;
+        self.last_z80_cycle = self.z80_time();
         self.stereo_buf.clear();
         self.oki_buf.clear();
     }
 
     /// Resets only the Z80 CPU (called on `TC0140SYT` mode 4 hi->lo transition).
     pub fn pulse_z80_reset(&mut self) {
-        let cur = self.z80.cycles();
         self.z80.reset();
         self.bank = if self.f2_map { 0 } else { 1 };
-        self.last_z80_cycle = 0;
-        self.synth_cycle_rem = 0;
-        self.oki_cycle_rem = 0;
-        let _ = cur;
+    }
+
+    /// Board time on the Z80's clock: its cycles plus the time it was held in reset.
+    #[must_use]
+    pub fn z80_time(&self) -> u64 {
+        self.z80.cycles() + self.z80_skew
+    }
+
+    /// Runs the Z80 to board time `target` on its clock (held in reset, time passes without it)
+    /// and catches up the synth chips.
+    pub fn run_until(&mut self, target: u64) {
+        if self.rom.is_empty() || self.syt.sound_reset {
+            let now = self.z80_time();
+            if target > now {
+                self.z80_skew += target - now;
+            }
+            self.catch_up_synth(self.z80_time());
+            return;
+        }
+        let until = target.saturating_sub(self.z80_skew);
+        let mut z80 = std::mem::replace(&mut self.z80, crate::z80::power_on());
+        {
+            let mut bus = TaitoSoundZ80Bus { snd: self };
+            z80.run(&mut bus, until);
+        }
+        self.z80 = z80;
+        self.catch_up_synth(self.z80_time());
     }
 
     /// Native stereo sample rate in Hz of the primary synth chip.
@@ -3032,21 +3058,7 @@ impl TaitoZ80Sound {
 
     /// Advances the Z80 sound CPU by `z80_cycles` T-states and catches up the synth chips.
     pub fn run_cycles(&mut self, z80_cycles: u64) {
-        if self.rom.is_empty() || self.syt.sound_reset {
-            // Still advance synth clocks so timers/audio remain deterministic even if sound ROM is empty.
-            let target = self.last_z80_cycle + z80_cycles;
-            self.catch_up_synth(target);
-            return;
-        }
-        let target = self.z80.cycles() + z80_cycles;
-        let mut z80 = std::mem::replace(&mut self.z80, crate::z80::power_on());
-        {
-            let mut bus = TaitoSoundZ80Bus { snd: self };
-            z80.run(&mut bus, target);
-        }
-        self.z80 = z80;
-        let now = self.z80.cycles();
-        self.catch_up_synth(now);
+        self.run_until(self.z80_time() + z80_cycles);
     }
 
     fn catch_up_synth(&mut self, z80_at: u64) {
@@ -3152,7 +3164,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
             match address {
                 0x8000..=0x9FFF | 0xC000..=0xDFFF => self.snd.ram[usize::from(address & 0x1FFF)],
                 0xA000..=0xA003 | 0xE000..=0xE003 => {
-                    self.snd.catch_up_synth(at);
+                    self.snd.catch_up_synth(at + self.snd.z80_skew);
                     let port = (address & 3) as u8;
                     match self.snd.chip {
                         TaitoSoundChip::Ym2610 => self.snd.ym2610.read_port(port),
@@ -3173,7 +3185,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
             match address {
                 0x8000..=0x8FFF | 0xC000..=0xDFFF => self.snd.ram[usize::from(address & 0x1FFF)],
                 0x9000..=0x9003 => {
-                    self.snd.catch_up_synth(at);
+                    self.snd.catch_up_synth(at + self.snd.z80_skew);
                     let port = (address & 3) as u8;
                     match self.snd.chip {
                         TaitoSoundChip::Ym2610 => self.snd.ym2610.read_port(port),
@@ -3183,7 +3195,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
                 }
                 0xA001 => self.snd.syt.slave_comm_r(),
                 0xB000..=0xB001 if self.snd.has_oki => {
-                    self.snd.catch_up_synth(at);
+                    self.snd.catch_up_synth(at + self.snd.z80_skew);
                     self.snd.oki.read_status()
                 }
                 _ => 0xFF,
@@ -3198,7 +3210,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
                     self.snd.ram[usize::from(address & 0x1FFF)] = value;
                 }
                 0xA000..=0xA003 | 0xE000..=0xE003 => {
-                    self.snd.catch_up_synth(at);
+                    self.snd.catch_up_synth(at + self.snd.z80_skew);
                     let port = (address & 3) as u8;
                     match self.snd.chip {
                         TaitoSoundChip::Ym2610 => self.snd.ym2610.write_port(port, value),
@@ -3222,7 +3234,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
                     self.snd.ram[usize::from(address & 0x1FFF)] = value;
                 }
                 0x9000..=0x9003 => {
-                    self.snd.catch_up_synth(at);
+                    self.snd.catch_up_synth(at + self.snd.z80_skew);
                     let port = (address & 3) as u8;
                     match self.snd.chip {
                         TaitoSoundChip::Ym2610 => self.snd.ym2610.write_port(port, value),
@@ -3233,7 +3245,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
                 0xA000 => self.snd.syt.slave_port_w(value),
                 0xA001 => self.snd.syt.slave_comm_w(value),
                 0xB000..=0xB001 if self.snd.has_oki => {
-                    self.snd.catch_up_synth(at);
+                    self.snd.catch_up_synth(at + self.snd.z80_skew);
                     self.snd.oki.write(value, &self.snd.sample_rom);
                 }
                 0xE000 | 0xF000 => {
@@ -3247,7 +3259,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
     fn input(&mut self, port: u16, at: u64) -> u8 {
         match port & 0xFF {
             0x00..=0x03 => {
-                self.snd.catch_up_synth(at);
+                self.snd.catch_up_synth(at + self.snd.z80_skew);
                 let p = (port & 3) as u8;
                 match self.snd.chip {
                     TaitoSoundChip::Ym2610 => self.snd.ym2610.read_port(p),
@@ -3267,7 +3279,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
     }
 
     fn int(&mut self, at: u64) -> bool {
-        self.snd.catch_up_synth(at);
+        self.snd.catch_up_synth(at + self.snd.z80_skew);
         self.snd.synth_irq()
     }
 
@@ -3282,7 +3294,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
 
 impl Stateful for TaitoZ80Sound {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TSND", 2, |io, v| {
+        io.section(*b"TSND", 3, |io, v| {
             self.z80.state(io);
             self.syt.state(io);
             io.bytes(&mut self.ram);
@@ -3298,6 +3310,11 @@ impl Stateful for TaitoZ80Sound {
                 self.oki_cycle_rem.state(io);
             } else {
                 self.oki_cycle_rem = 0;
+            }
+            if v >= 3 {
+                self.z80_skew.state(io);
+            } else {
+                self.z80_skew = self.last_z80_cycle.saturating_sub(self.z80.cycles());
             }
         });
     }
