@@ -1919,6 +1919,8 @@ pub struct GalaxianExtDriver {
     star_blink: u8,
     star_blink_accum: u32,
     dial_pos: u8,
+    /// The game's input ports as MAME defines them (`input_ports.tsv`).
+    layout: Option<Layout>,
     fb: Framebuffer,
     mixer: AudioMixer,
     native_audio: Vec<i16>,
@@ -2081,6 +2083,7 @@ impl GalaxianExtDriver {
             star_blink: 0,
             star_blink_accum: 0,
             dial_pos: 0,
+            layout: layout(rom_set.desc.shortname),
             fb: Framebuffer::new(256, 224),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             native_audio: Vec::with_capacity(4096),
@@ -2098,6 +2101,48 @@ impl GalaxianExtDriver {
         let right = p1.has(ArcadePad::RIGHT) || input.axes[0][0] > 10_000;
         let up = p1.has(ArcadePad::UP) || input.axes[0][1] > 10_000;
         let down = p1.has(ArcadePad::DOWN) || input.axes[0][1] < -10_000;
+        let dial = matches!(
+            self.main.profile.input_style,
+            InputStyle::DarkplntDial | InputStyle::MoonwarDial
+        );
+        if let (Some(l), false) = (&self.layout, dial) {
+            let held = |tok: &str| match tok {
+                "P1_JOYSTICK_UP" | "P1_JOYSTICKLEFT_UP" => up,
+                "P1_JOYSTICK_DOWN" | "P1_JOYSTICKLEFT_DOWN" => down,
+                "P1_JOYSTICK_LEFT" | "P1_JOYSTICKLEFT_LEFT" => left,
+                "P1_JOYSTICK_RIGHT" | "P1_JOYSTICKLEFT_RIGHT" => right,
+                "P1_BUTTON1" => p1.has(ArcadePad::BTN1),
+                "P1_BUTTON2" => p1.has(ArcadePad::BTN2),
+                "P1_BUTTON3" => p1.has(ArcadePad::BTN3),
+                "P2_JOYSTICK_UP" => p2.has(ArcadePad::UP),
+                "P2_JOYSTICK_DOWN" => p2.has(ArcadePad::DOWN),
+                "P2_JOYSTICK_LEFT" => p2.has(ArcadePad::LEFT),
+                "P2_JOYSTICK_RIGHT" => p2.has(ArcadePad::RIGHT),
+                "P2_BUTTON1" => p2.has(ArcadePad::BTN1),
+                "P2_BUTTON2" => p2.has(ArcadePad::BTN2),
+                "START1" => p1.has(ArcadePad::START),
+                "START2" => p2.has(ArcadePad::START),
+                "COIN1" => p1.has(ArcadePad::COIN),
+                "COIN2" => p2.has(ArcadePad::COIN),
+                "SERVICE" | "SERVICE1" => p1.has(ArcadePad::SERVICE) || input.service_active,
+                _ => false,
+            };
+            let mut ports = l.idle;
+            for (port, mask, active_low, tok) in &l.fields {
+                if held(tok) {
+                    if *active_low {
+                        ports[*port] &= !mask;
+                    } else {
+                        ports[*port] |= mask;
+                    }
+                }
+            }
+            self.main.in0 = ports[0];
+            self.main.in1 = ports[1];
+            self.main.in2 = ports[2];
+            self.main.in3 = ports[3];
+            return;
+        }
 
         // Spinner / dial update for Dark Planet / Moon War
         let dial_delta = (input.pointer.dx * 2.0) as i32
@@ -2687,4 +2732,40 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(GalaxianExtDriver::new(rom_set, config)?))
+}
+
+/// A game's input ports IN0-IN3 as MAME defines them: their values with nothing pressed, and
+/// each input as (port, bit mask, active low, MAME's token).
+struct Layout {
+    idle: [u8; 4],
+    fields: Vec<(usize, u8, bool, String)>,
+}
+
+/// `game`'s layout from `input_ports.tsv`.
+fn layout(game: &str) -> Option<Layout> {
+    include_str!("input_ports.tsv").lines().filter(|l| !l.starts_with('#')).find_map(|l| {
+        let mut f = l.split('\t');
+        if f.next()? != game {
+            return None;
+        }
+        let mut idle = [0u8; 4];
+        for v in &mut idle {
+            *v = u8::from_str_radix(f.next()?, 16).unwrap_or(0);
+        }
+        let fields = f
+            .next()
+            .unwrap_or("")
+            .split(' ')
+            .filter_map(|x| {
+                let mut p = x.split('/');
+                let port =
+                    p.next()?.strip_prefix("IN")?.parse::<usize>().ok().filter(|&n| n < 4)?;
+                let mask = u8::from_str_radix(p.next()?, 16).ok()?;
+                let def = u8::from_str_radix(p.next()?, 16).ok()?;
+                Some((port, mask, def & mask != 0, p.next()?.to_string()))
+            })
+            .collect::<Vec<_>>();
+        // A board whose inputs sit on other ports (Ghostmuncher's game select) keeps its own code.
+        fields.iter().any(|f| f.3 == "COIN1").then_some(Layout { idle, fields })
+    })
 }
