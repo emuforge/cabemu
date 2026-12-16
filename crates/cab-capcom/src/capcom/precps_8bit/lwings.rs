@@ -22,7 +22,7 @@ use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::common::{
-    DecodedGfx, GfxLayout, OpnIrqMode, OpnMapKind, OpnSoundBoard, OpnSoundConfig,
+    DecodedGfx, GfxLayout, LineGrid, OpnIrqMode, OpnMapKind, OpnSoundBoard, OpnSoundConfig,
     capcom_rgb444_rg_b, scale_cycles,
 };
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
@@ -39,6 +39,7 @@ const OKI_CLOCK_HZ: u64 = 1_000_000;
 const MCU_OSC_HZ: u64 = 6_000_000;
 const REFRESH_HZ: f64 = 6_000_000.0 / (384.0 * 282.0);
 const TOTAL_SCANLINES: usize = 282;
+const VBLANK_LINE: u32 = 248;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LwingsVariant {
@@ -899,29 +900,32 @@ impl ArcadeDriver for LwingsDriver {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         let main_hz = self.main_clock_hz();
-        let base_cycles = ((main_hz as f64) / REFRESH_HZ).round() as u64;
+        let base_cycles = main_hz * 384 * TOTAL_SCANLINES as u64 / 6_000_000;
         let frame_cycles = scale_cycles(base_cycles, self.cpu_speed_percent);
+        let grid = LineGrid::new(
+            self.main_cpu.cycles(),
+            frame_cycles,
+            TOTAL_SCANLINES as u32,
+            VBLANK_LINE,
+        );
         let has_mcu = self.variant == LwingsVariant::Avengers && !self.mcu_rom.is_empty();
         let mcu_frame_cycles = ((MCU_OSC_HZ / 12) as f64 / REFRESH_HZ).round() as u64;
 
-        let mut prev_main = 0u64;
         let mut prev_mcu = 0u64;
 
         // Step scanline-by-scanline (282 scanlines) for exact V128 IRQ, V248 NMI, VBlank DMA, and MCU sync.
-        for scanline in 0..TOTAL_SCANLINES {
+        for i in 0..TOTAL_SCANLINES {
+            let scanline = grid.scanline(i as u32) as usize;
             let in_vblank = !(8..248).contains(&scanline);
-            if scanline == 128 {
+            let live = grid.live(i as u32);
+            if live && scanline == 128 {
                 self.main_irq_pending = true;
             }
-            if scanline == 248 && self.nmi_mask {
+            if live && scanline == 248 && self.nmi_mask {
                 self.main_cpu.nmi();
             }
 
-            let target_rel = (frame_cycles * (scanline as u64 + 1)) / (TOTAL_SCANLINES as u64);
-            let delta = target_rel - prev_main;
-            prev_main = target_rel;
-
-            let target_abs = self.main_cpu.cycles().saturating_add(delta);
+            let target_abs = grid.line_end(i as u32);
             {
                 let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
                 let mut bus = LwingsMainBus { drv: self, input, in_vblank };
@@ -930,7 +934,7 @@ impl ArcadeDriver for LwingsDriver {
             }
 
             if has_mcu {
-                let mcu_rel = (mcu_frame_cycles * (scanline as u64 + 1)) / (TOTAL_SCANLINES as u64);
+                let mcu_rel = (mcu_frame_cycles * (i as u64 + 1)) / (TOTAL_SCANLINES as u64);
                 let mcu_delta = mcu_rel - prev_mcu;
                 prev_mcu = mcu_rel;
                 let mcu_target = self.mcu_cpu.cycles().saturating_add(mcu_delta);

@@ -21,8 +21,8 @@ use forge_ym2151::{CLOCKS_PER_SAMPLE as OPM_CLOCKS_PER_SAMPLE, Ym2151};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::common::{
-    DecodedGfx, GfxLayout, OpnIrqMode, OpnMapKind, OpnSoundBoard, OpnSoundConfig, pal4bit,
-    scale_cycles,
+    DecodedGfx, GfxLayout, LineGrid, OpnIrqMode, OpnMapKind, OpnSoundBoard, OpnSoundConfig,
+    pal4bit, scale_cycles,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -34,6 +34,7 @@ const SCREEN_H: u32 = 224;
 const VIS_X0: i32 = 64;
 const VIS_Y0: i32 = 16;
 const TOTAL_LINES: u32 = 256;
+const VBLANK_LINE: u32 = 240;
 const SOUND_CLOCK_HZ: u64 = 4_000_000;
 const YM_CLOCK_HZ: u64 = 4_000_000;
 const REFRESH_HZ: f64 = 8_000_000.0 / (512.0 * 256.0);
@@ -1081,23 +1082,21 @@ impl ArcadeDriver for SidearmsDriver {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         let total_cycles = scale_cycles(MAIN_CYCLES_PER_FRAME, self.config.cpu_speed_percent);
-        // Split frame into scanline intervals reflecting VBlank (0..16, 240..256) and IRQs (112, 240).
+        let grid = LineGrid::new(self.main_cpu.cycles(), total_cycles, TOTAL_LINES, VBLANK_LINE);
+        // Frame lines from VBLANK (240): VBlank to line 16, IRQs at lines 240 and 112.
         let spans: [(u32, u32, bool, bool); 4] = [
-            (0, 16, true, false),
-            (16, 112, false, false),
-            (112, 240, false, true),
-            (240, TOTAL_LINES, true, true),
+            (0, 16, true, true),
+            (16, 32, true, false),
+            (32, 128, false, false),
+            (128, 256, false, true),
         ];
 
         for (start_l, end_l, in_vblank, fire_irq) in spans {
-            if fire_irq {
+            if fire_irq && grid.live(start_l) {
                 self.irq_pending = true;
             }
-            let c0 = total_cycles * u64::from(start_l) / u64::from(TOTAL_LINES);
-            let c1 = total_cycles * u64::from(end_l) / u64::from(TOTAL_LINES);
-            let delta = c1 - c0;
             let ports = self.build_ports(input, in_vblank);
-            let target_abs = self.main_cpu.cycles().saturating_add(delta);
+            let target_abs = grid.line_end(end_l - 1);
             let mut bus = SidearmsBus {
                 variant: self.variant,
                 rom: &self.main_rom,

@@ -38,6 +38,11 @@ The 8-bit generation spans three audio/video eras:
    - `egghunt` (*Egg Hunt*): Mitchell-style unencrypted Z80 + OKI MSM6295.
    - `supduck` (*Super Duck*): 8 MHz MC68000 + 2 MHz Z80 + banked OKI MSM6295 + Tiger Road sprites.
 
+The Z80 boards' frames are counted on the main CPU's clock and start as VBLANK starts
+(line 240 of 262; line 248 of 282 on `lwings`, line 240 of 256 on `sidearms`), with the
+IRQ PROM's or the fixed lines' interrupts raised at the start of their line
+(`LineGrid` in `common.rs`). No interrupt is raised before the first line after power on.
+
 ## Pre-CPS 16-bit 68000 and CPS-1 bootleg boards (`precps_16bit`)
 
 All eight driver families in `precps_16bit` use a Motorola MC68000 main CPU paired

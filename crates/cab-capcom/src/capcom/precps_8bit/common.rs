@@ -171,6 +171,54 @@ pub fn scale_cycles(base_cycles: u64, speed_percent: u32) -> u64 {
     ((base_cycles * pct) / 100).max(1)
 }
 
+/// A frame of `lines` scanlines on the main CPU's clock, counted from VBLANK start
+/// (`crate::frame`): `frame` cycles long, starting at `start` and ending at `end`.
+#[derive(Clone, Copy, Debug)]
+pub struct LineGrid {
+    /// Cycle the frame starts at (`-1` for the first).
+    pub start: i64,
+    /// Cycle the frame ends at.
+    pub end: u64,
+    /// Cycles in a frame.
+    pub frame: u64,
+    /// Scanlines in a frame.
+    pub lines: u32,
+    /// The scanline VBLANK starts at (the frame's first).
+    pub vblank: u32,
+}
+
+impl LineGrid {
+    /// The frame a CPU at `cycles` runs next.
+    #[must_use]
+    pub fn new(cycles: u64, frame: u64, lines: u32, vblank: u32) -> Self {
+        let (start, end) = crate::frame::bounds(cycles, frame);
+        Self { start, end, frame, lines, vblank }
+    }
+
+    /// The scanline that the frame's `i`th line is.
+    #[must_use]
+    pub const fn scanline(&self, i: u32) -> u32 {
+        (self.vblank + i) % self.lines
+    }
+
+    /// Whether the frame's `i`th line has been reached since power on: MAME's scanline
+    /// timers first fire at their first line after power on, which starts at VBLANK.
+    #[must_use]
+    pub const fn live(&self, i: u32) -> bool {
+        self.start >= 0 || i >= self.lines - self.vblank
+    }
+
+    /// The cycle the frame's `i`th line ends at (where line `i + 1` starts).
+    #[must_use]
+    pub fn line_end(&self, i: u32) -> u64 {
+        if i + 1 >= self.lines {
+            self.end
+        } else {
+            crate::frame::at(self.start, self.frame * u64::from(i + 1) / u64::from(self.lines))
+        }
+    }
+}
+
 /// Expands a 4-bit color nibble (`0..=15`) to an 8-bit channel (`0..=255`).
 #[inline]
 #[must_use]
@@ -1034,5 +1082,32 @@ impl Stateful for AySoundBoard {
             self.sample_frac.state(io);
             self.mixer.state(io);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LineGrid;
+
+    #[test]
+    fn frames_start_at_vblank_and_lines_end_on_the_clock_grid() {
+        let first = LineGrid::new(0, 50_304, 262, 240);
+        assert_eq!((first.start, first.end), (-1, 50_303));
+        assert_eq!(first.scanline(0), 240);
+        assert_eq!(first.scanline(22), 0);
+        assert_eq!(first.line_end(0), 191);
+        assert_eq!(first.line_end(261), 50_303);
+        // A CPU that overshot the last frame's end still starts on the grid.
+        let next = LineGrid::new(50_310, 50_304, 262, 240);
+        assert_eq!(next.line_end(0), 50_303 + 192);
+    }
+
+    #[test]
+    fn no_line_interrupt_fires_before_line_zero_after_power_on() {
+        let first = LineGrid::new(0, 50_304, 262, 240);
+        assert!(!first.live(0));
+        assert!(!first.live(21));
+        assert!(first.live(22));
+        assert!(LineGrid::new(50_303, 50_304, 262, 240).live(0));
     }
 }
