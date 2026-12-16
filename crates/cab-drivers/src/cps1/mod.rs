@@ -1490,7 +1490,14 @@ impl ArcadeDriver for Cps1Board {
 
         let has_audio_cpu = !self.state.audio_rom.is_empty();
 
-        for line in 0..SCANLINES_PER_FRAME {
+        // The frame starts at VBLANK (scanline 240); see `crate::frame`.
+        if self.state.master_cycle > 0 {
+            self.state.video.latch_objram(self.state.cfg);
+            self.state.irq_ipl1 = true;
+            self.m68k.invalidate_irq_cache();
+        }
+        for step in 0..SCANLINES_PER_FRAME {
+            let line = (VBLANK_SCANLINE + step) % SCANLINES_PER_FRAME;
             self.state.current_scanline = line as u16;
 
             // Raster counter update for CPS-B-21 boards with raster IRQ enabled (ganbare).
@@ -1514,22 +1521,6 @@ impl ArcadeDriver for Cps1Board {
                 }
             }
 
-            // VBlank at scanline 240: assert 68000 IPL1 (level 2 autovector) and latch OBJ RAM.
-            if line == VBLANK_SCANLINE {
-                if render_video {
-                    self.state.video.render_frame(
-                        &mut self.fb,
-                        &self.state.gfx_chunky,
-                        self.state.stars_rom.as_deref(),
-                        self.state.cfg,
-                        self.frame_count,
-                    );
-                }
-                self.state.video.latch_objram(self.state.cfg);
-                self.state.irq_ipl1 = true;
-                self.m68k.invalidate_irq_cache();
-            }
-
             let next_master = self.state.master_cycle + MASTER_CYCLES_PER_LINE;
             let m68k_until = self.target_m68k_cycles(next_master);
             if self.m68k.cycles() < m68k_until {
@@ -1547,6 +1538,15 @@ impl ArcadeDriver for Cps1Board {
             }
 
             self.state.master_cycle = next_master;
+        }
+        if render_video {
+            self.state.video.render_frame(
+                &mut self.fb,
+                &self.state.gfx_chunky,
+                self.state.stars_rom.as_deref(),
+                self.state.cfg,
+                self.frame_count,
+            );
         }
 
         // Flush sound chips cleanly to the exact frame boundary.
