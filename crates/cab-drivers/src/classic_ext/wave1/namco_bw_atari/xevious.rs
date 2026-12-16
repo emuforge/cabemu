@@ -550,9 +550,9 @@ impl XeviousDriver {
             palette,
             bg_lut,
             sprite_lut,
-            main_cpu: Cpu::new(),
-            sub_cpu: Cpu::new(),
-            sub2_cpu: Cpu::new(),
+            main_cpu: crate::z80::power_on(),
+            sub_cpu: crate::z80::power_on(),
+            sub2_cpu: crate::z80::power_on(),
             shared,
             fb: Framebuffer::new(288, 224),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -730,8 +730,9 @@ impl XeviousDriver {
                     ((attr & 0x3C) >> 2) | (((code as u8) & 0x80) >> 3) | ((attr & 0x03) << 5),
                 );
                 let tile_code = (code + (usize::from(attr & 1) << 8)) % self.bg_tiles.len();
-                let fy = (attr & 0x40) != 0;
-                let fx = (attr & 0x80) != 0;
+                // `TILE_FLIPYX((attr & 0xc0) >> 6)`: bit 6 flips X, bit 7 flips Y.
+                let fx = (attr & 0x40) != 0;
+                let fy = (attr & 0x80) != 0;
                 let src_y = if fy { 7 - py_raw } else { py_raw };
                 let src_x = if fx { 7 - px_raw } else { px_raw };
                 let pen = usize::from(self.bg_tiles[tile_code][src_y * 8 + src_x]);
@@ -883,8 +884,9 @@ impl XeviousDriver {
                     usize::from(self.shared.fg_videoram[tile_idx]) | if flip { 0x100 } else { 0 };
                 let attr = self.shared.fg_colorram[tile_idx];
                 let color = usize::from(((attr & 0x03) << 4) | ((attr & 0x3C) >> 2));
-                let fy = (attr & 0x40) != 0;
-                let fx = ((attr & 0x80) != 0) ^ flip;
+                // Bit 6 flips X (with the screen's flip), bit 7 flips Y.
+                let fx = ((attr & 0x40) != 0) ^ flip;
+                let fy = (attr & 0x80) != 0;
                 let src_y = if fy { 7 - py_raw } else { py_raw };
                 let src_x = if fx { 7 - px_raw } else { px_raw };
                 if self.fg_tiles[code % self.fg_tiles.len()][src_y * 8 + src_x] == 0 {
@@ -1010,9 +1012,9 @@ impl ArcadeDriver for XeviousDriver {
     }
 
     fn reset(&mut self) {
-        self.main_cpu = Cpu::new();
-        self.sub_cpu = Cpu::new();
-        self.sub2_cpu = Cpu::new();
+        self.main_cpu = crate::z80::power_on();
+        self.sub_cpu = crate::z80::power_on();
+        self.sub2_cpu = crate::z80::power_on();
         self.shared.share1.fill(0);
         self.shared.sr1.fill(0);
         self.shared.sr2.fill(0);
