@@ -1152,24 +1152,28 @@ impl M72State {
         let is_m82 = self.profile.variant == BoardVariant::M82;
         let m82_large = is_m82 && (self.m82_tmcontrol & 0x40) != 0;
 
-        let fg_sx = i32::from(self.scrollx[0]) + fg_dx;
-        let fg_sy = i32::from(self.scrolly[0]) + fg_dy;
+        // MAME places a tilemap at its dx/dy less its scroll (`tilemap.cpp` `effective_rowscroll`):
+        // a pixel comes from screen + scroll - dx/dy.
+        let fg_sx = i32::from(self.scrollx[0]) - fg_dx;
+        let fg_sy = i32::from(self.scrolly[0]) - fg_dy;
 
-        let bg_sy = i32::from(self.scrolly[1]) + bg_dy;
+        let bg_sy = i32::from(self.scrolly[1]) - bg_dy;
         let bg_sx = if is_m82 {
             let base_dx = if m82_large { 4 } else { 6 - 256 };
             if self.m82_rowscroll {
-                let rs_idx = ((screen_y + i32::from(self.scrolly[1])) & 0x1FF) as usize;
+                // Tilemap row `(i + scrolly) & 0x1ff` scrolls by `256 + rowscroll[i]`.
+                let row = (screen_y + bg_sy) & 0x1FF;
+                let rs_idx = ((row - i32::from(self.scrolly[1])) & 0x1FF) as usize;
                 let rs_val = u16::from_le_bytes([
                     self.rowscroll_ram[rs_idx * 2],
                     self.rowscroll_ram[rs_idx * 2 + 1],
                 ]);
-                256 + i32::from(rs_val) + base_dx
+                256 + i32::from(rs_val) - base_dx
             } else {
-                256 + i32::from(self.scrollx[1]) + base_dx
+                256 + i32::from(self.scrollx[1]) - base_dx
             }
         } else {
-            i32::from(self.scrollx[1]) + bg_dx
+            i32::from(self.scrollx[1]) - bg_dx
         };
 
         let bg_tiles = if self.profile.bg_uses_tiles1 && self.num_tiles1 > 0 {
