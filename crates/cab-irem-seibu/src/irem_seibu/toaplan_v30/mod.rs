@@ -169,6 +169,9 @@ struct ToaplanState {
     line_start_master: u64,
     line_start_m68k_cycle: u64,
     current_scanline: u32,
+    /// The 68000 cycle the VINT was raised at: it latches it from the sample after (`crate::m68k::Irqs`).
+    /// Not saved.
+    vint_at: u64,
     ym_master_cycle: u64,
     ym_sample_rem: u64,
     opl_master_cycle: u64,
@@ -1493,12 +1496,16 @@ impl M68kBus for Main68kBus<'_> {
         self.0.m68k_write_word(address, value, 0xFFFF);
     }
 
-    fn ipl(&mut self, _at: u64) -> u8 {
-        if self.0.vdp0.vint_irq { self.0.vint_ipl() } else { 0 }
+    fn ipl(&mut self, at: u64) -> u8 {
+        self.ipl_sampled(at.saturating_sub(4), at)
+    }
+
+    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+        if self.0.vdp0.vint_irq && sample > self.0.vint_at { self.0.vint_ipl() } else { 0 }
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.0.vdp0.vint_irq { at } else { u64::MAX }
+        if self.0.vdp0.vint_irq { (self.0.vint_at + 5).max(at) } else { u64::MAX }
     }
 
     fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
@@ -1853,6 +1860,7 @@ impl ToaplanV30Board {
             line_start_master: 0,
             line_start_m68k_cycle: 0,
             current_scanline: 0,
+            vint_at: 0,
             ym_master_cycle: 0,
             ym_sample_rem: 0,
             opl_master_cycle: 0,
@@ -1897,27 +1905,26 @@ impl ToaplanV30Board {
         Ok(board)
     }
 
-    fn step_scanline(&mut self, line: u32) {
+    /// Runs `line`, the 68000 from cycle `m68k.0` to `m68k.1`; `first` is the frame after power
+    /// on, whose VBLANK has raised nothing.
+    fn step_scanline(&mut self, line: u32, first: bool, m68k: (i64, i64)) {
         self.state.current_scanline = line;
         self.state.line_start_master = self.state.master_cycle;
         self.state.line_start_m68k_cycle = self.m68k.cycles();
 
-        if line == VINT_LINE {
-            self.state.vdp0.raise_vint();
-            self.m68k.invalidate_irq_cache();
-        }
-        if line == VBLANK_LINE {
+        // Each VBLANK but the one at power on shifts the sprite buffer and sets the VINT for line
+        // 0xE6 (MAME `gp9001.cpp` `screen_eof`).
+        if line == VBLANK_LINE && !first {
             self.state.vdp0.screen_eof();
             if let Some(ref mut v1) = self.state.vdp1 {
                 v1.screen_eof();
             }
         }
-
-        // Compute M68k and audio CPU budgets for this scanline.
-        let m68k_hz = self.state.m68k_clock_hz();
-        let m68k_num = self.m68k_cycle_rem + MASTER_CYCLES_PER_LINE * m68k_hz;
-        let m68k_budget = (m68k_num / MASTER_CLOCK_HZ) as u32;
-        self.m68k_cycle_rem = m68k_num % MASTER_CLOCK_HZ;
+        if line == VINT_LINE && !first {
+            self.state.vdp0.raise_vint();
+            self.state.vint_at = m68k.0.max(0) as u64;
+            self.m68k.invalidate_irq_cache();
+        }
 
         let audio_hz = self.state.audio_cpu_clock_hz();
         let audio_budget = if audio_hz > 0 {
@@ -1931,18 +1938,17 @@ impl ToaplanV30Board {
 
         // Run in 2 sub-slices per scanline for tight 68k <-> audio CPU synchronization.
         let slices = 2u32;
-        let m68k_slice = m68k_budget / slices;
         let audio_slice = audio_budget / slices;
         let master_slice = MASTER_CYCLES_PER_LINE / u64::from(slices);
 
         for s in 0..slices {
-            let m_cyc = if s + 1 == slices { m68k_budget - m68k_slice * s } else { m68k_slice };
             let a_cyc = if s + 1 == slices { audio_budget - audio_slice * s } else { audio_slice };
 
             {
-                let target = self.m68k.cycles() + u64::from(m_cyc);
+                let target =
+                    (m68k.0 + (m68k.1 - m68k.0) * i64::from(s + 1) / i64::from(slices)) as u64;
                 let mut bus = Main68kBus(&mut self.state);
-                self.m68k.run(&mut bus, target);
+                crate::trace::run_m68k(&mut self.m68k, &mut bus, target, |_| true);
             }
 
             // Detect reset transitions on the audio CPU.
@@ -2022,11 +2028,28 @@ impl ArcadeDriver for ToaplanV30Board {
         self.state.oki1_buf.clear();
         self.state.oki2_buf.clear();
 
-        for line in 0..TOTAL_VTOTAL {
-            self.step_scanline(line);
-            if render_video && line == VBLANK_LINE - 1 {
-                self.state.render_frame(&mut self.fb);
-            }
+        // 432x262 pixels at 27 MHz / 4: frames start at VBLANK (line 240), the 68000 on its clock.
+        let m68k_hz = self.state.m68k_clock_hz();
+        let (start, end) = crate::frame::bounds_rate(
+            self.m68k.cycles(),
+            m68k_hz,
+            MASTER_CLOCK_HZ,
+            MASTER_CYCLES_PER_FRAME,
+        );
+        let span = end as i64 - start;
+        let lines = i64::from(TOTAL_VTOTAL);
+        let first = start < 0;
+        for i in 0..TOTAL_VTOTAL {
+            let line = (VBLANK_LINE + i) % TOTAL_VTOTAL;
+            let l = i64::from(i);
+            self.step_scanline(
+                line,
+                first,
+                (start + span * l / lines, start + span * (l + 1) / lines),
+            );
+        }
+        if render_video {
+            self.state.render_frame(&mut self.fb);
         }
 
         // Flush sound chips to exact end-of-frame master cycle.
@@ -2063,7 +2086,7 @@ impl ArcadeDriver for ToaplanV30Board {
         self.state.reset();
         {
             let mut bus = Main68kBus(&mut self.state);
-            self.m68k.reset(&mut bus);
+            crate::m68k::reset(&mut self.m68k, &mut bus);
         }
         self.v25.reset();
         self.z80.reset();
