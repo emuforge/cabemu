@@ -499,6 +499,10 @@ impl ArcadeDriver for CulturesDriver {
             self.oki_rom.rebuild(None);
         }
     }
+
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.ram_cd)
+    }
 }
 
 // ============================================================================
@@ -968,6 +972,10 @@ impl ArcadeDriver for DdealerDriver {
                 *dst = nmk_palette_rgba(raw);
             }
         }
+    }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.work_ram)
     }
 }
 
@@ -1548,6 +1556,10 @@ impl ArcadeDriver for QuizDnaDriver {
             }
         }
     }
+
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.work_ram)
+    }
 }
 
 // ============================================================================
@@ -1949,6 +1961,10 @@ impl ArcadeDriver for QuizPaniDriver {
             }
             self.oki_rom.rebuild(Some(&self.nmk112));
         }
+    }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.work_ram)
     }
 }
 

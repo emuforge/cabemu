@@ -114,8 +114,9 @@ every frame, its screen's raw pixels every 30 frames and its sound. cabemu runs
 in the same process, untouched and then with the same inputs, and is compared
 as it goes:
 
-- **RAM:** where cabemu's work RAM sits in MAME's address space (as a whole, or
-  page by page when the board's buffer is larger or in pieces), the sync point
+- **RAM:** where cabemu's work RAM sits in MAME's address space (as a whole,
+  equal at some frame or 90% equal near the same frame, or page by page when
+  the board's buffer is larger or in pieces), the sync point
   (the first frame after cold boot from which the two stay equal), and, with
   inputs given at the same frames counted from that point, the first frame
   from which they part. `LOCKSTEP` is equal to the end; `CONTAINED` differs in
@@ -151,7 +152,11 @@ library) is listed as not compared; its pictures are looked at instead.
 whose mapper moves RAM at run time (Sega's 315-5195) is read where the game uses it. The
 bytes around the main CPU's stack (from its stack pointers each frame) are left out: what
 lies there depends on where the CPU was when the frame was sampled. cabemu's RAM is placed
-in MAME's from attract mode, where neither run has inputs.
+in MAME's from attract mode, where neither run has inputs. A board exposes its work RAM as
+bytes in address order (`system_ram`) or, for a 16-bit board that keeps it as words,
+`system_ram_words`, read high byte first. A game without either is `NO_RAM`; one whose RAM
+is not found in MAME's is `NOT_FOUND`, usually a board exposing a larger or different block
+than the RAM MAME lists (`sync.mame_ram` in its report gives MAME's ranges and shares).
 
 **Watching a game.** `cabemu-dev reference watch ... GAME` runs both from power on with
 nothing pressed and prints, each frame where it changes, how many RAM bytes differ and the

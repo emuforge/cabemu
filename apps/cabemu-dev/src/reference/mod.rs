@@ -505,7 +505,9 @@ fn ram_sync(
             &pictures_at(offset),
         )
     };
-    let mut s = json!({"cabemu_ram_bytes": quiet.size});
+    let mame_ram: Vec<String> =
+        m.ranges.iter().zip(&m.shares).map(|((a, b), sh)| format!("{a:x}-{b:x} {sh}")).collect();
+    let mut s = json!({"cabemu_ram_bytes": quiet.size, "mame_ram": mame_ram});
     let mrows = Rows { data: m.ram.clone(), width: m.per };
     let crows = Rows { data: quiet.ram.clone(), width: quiet.size };
     // Mapped from attract mode only, where neither run has inputs.

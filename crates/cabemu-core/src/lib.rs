@@ -424,6 +424,21 @@ impl Console {
         self.driver.system_ram()
     }
 
+    /// Optional primary work RAM of a 16-bit board kept as words.
+    #[must_use]
+    pub fn system_ram_words(&self) -> Option<&[u16]> {
+        self.driver.system_ram_words()
+    }
+
+    /// Work RAM in address order: `system_ram`, else the words high byte first (68000 order).
+    pub fn work_ram(&mut self) -> Option<std::borrow::Cow<'_, [u8]>> {
+        if self.driver.system_ram().is_some() {
+            return self.driver.system_ram().map(|r| std::borrow::Cow::Borrowed(&*r));
+        }
+        let words = self.driver.system_ram_words()?;
+        Some(std::borrow::Cow::Owned(words.iter().flat_map(|w| w.to_be_bytes()).collect()))
+    }
+
     /// Passes an external firmware/BIOS dump override to the active driver (`--features firmware`).
     pub fn set_firmware_override(&mut self, bytes: Vec<u8>) {
         self.driver.set_firmware_override(bytes);

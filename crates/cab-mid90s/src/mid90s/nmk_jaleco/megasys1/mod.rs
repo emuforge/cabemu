@@ -1801,6 +1801,10 @@ impl ArcadeDriver for MegaSys1Board {
             }
         });
     }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.state.work_ram)
+    }
 }
 
 #[cfg(test)]

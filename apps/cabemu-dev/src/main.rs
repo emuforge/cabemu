@@ -708,9 +708,9 @@ fn dump_ram(
     console: &mut Console,
 ) -> Result<(), DevErr> {
     if let Some(w) = out
-        && let Some(ram) = console.system_ram()
+        && let Some(ram) = console.work_ram()
     {
-        std::io::Write::write_all(w, ram)
+        std::io::Write::write_all(w, &ram)
             .map_err(|e| DevErr::Fatal(format!("failed to write RAM dump: {e}")))?;
     }
     Ok(())

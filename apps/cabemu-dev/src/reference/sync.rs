@@ -152,8 +152,19 @@ pub fn map_columns(cab: &Rows, mame: &Rows, ranges: &[(u32, u32)]) -> Option<Map
             best = Some((cc, mc, swap));
         }
     }
-    if let Some((cab, mame, swap)) = best {
-        return Some(Map { cab, mame, swap, how: "pages" });
+    // The whole, never equal: a range start where most bytes agree with a MAME frame near by. The
+    // pages win when most of them lie where it puts them (the bytes always apart left out).
+    let near = near_whole(cab, mame, &starts);
+    if let Some((cc, mc, swap)) = best {
+        let placed = |(p, s): (usize, bool)| {
+            s == swap && cc.iter().zip(&mc).filter(|(c, m)| p + **c == **m).count() * 2 > cc.len()
+        };
+        if near.is_none_or(placed) {
+            return Some(Map { cab: cc, mame: mc, swap, how: "pages" });
+        }
+    }
+    if let Some((p, swap)) = near {
+        return Some(Map { how: "near", ..all(p, swap) });
     }
     // Where most bytes agree, never equal.
     let mut best: Option<(usize, usize, bool)> = None;
@@ -171,6 +182,55 @@ pub fn map_columns(cab: &Rows, mame: &Rows, ranges: &[(u32, u32)]) -> Option<Map
         }
     }
     best.map(|(_, p, swap)| Map { how: "closest", ..all(p, swap) })
+}
+
+/// Frames either side searched by `near_whole`.
+const NEAR: usize = 16;
+/// Share of the bytes not zero on both sides that `near_whole` needs equal.
+const NEAR_EQUAL: f64 = 0.9;
+
+/// Bytes equal and not zero, and bytes not zero on either side, between cabemu's bytes `c` at
+/// frame `j` (byte order applied) and as many of MAME's from `p`, at the MAME frame within NEAR
+/// frames where the most are equal and not zero. Zero on both sides says nothing of where the
+/// RAM lies.
+fn near_equal(c: &[u8], mame: &Rows, j: usize, p: usize) -> (usize, usize) {
+    let lo = j.saturating_sub(NEAR);
+    let hi = (j + NEAR).min(mame.len() - 1);
+    (lo..=hi)
+        .map(|i| {
+            let m = &mame.row(i)[p..p + c.len()];
+            let same = c.iter().zip(m).filter(|(a, b)| a == b && **a != 0).count();
+            let live = c.iter().zip(m).filter(|(a, b)| **a != 0 || **b != 0).count();
+            (same, live)
+        })
+        .max_by_key(|(same, _)| *same)
+        .unwrap_or((0, 0))
+}
+
+/// The range start and byte order where cabemu's whole RAM agrees most with MAME's, each sampled
+/// cabemu frame (30 over the run) against the best of MAME's within NEAR frames; when
+/// NEAR_EQUAL of it agrees.
+fn near_whole(cab: &Rows, mame: &Rows, starts: &[usize]) -> Option<(usize, bool)> {
+    let samples: Vec<usize> = (30..cab.len().min(mame.len()))
+        .step_by((cab.len() / 30).max(1))
+        .filter(|&j| distinct(cab.row(j)) >= 4)
+        .collect();
+    let mut best: Option<(usize, usize, usize, bool)> = None;
+    for swap in [false, true] {
+        let rows: Vec<Vec<u8>> = samples.iter().map(|&j| swapped(cab.row(j), swap)).collect();
+        for &p in starts {
+            let (same, live) = rows
+                .iter()
+                .zip(&samples)
+                .map(|(c, &j)| near_equal(c, mame, j, p))
+                .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            if best.is_none_or(|(s, ..)| same > s) {
+                best = Some((same, live, p, swap));
+            }
+        }
+    }
+    let (same, live, p, swap) = best?;
+    (live > 0 && same as f64 >= NEAR_EQUAL * live as f64).then_some((p, swap))
 }
 
 /// cabemu's and MAME's RAM cut to the mapped bytes, frame by frame.

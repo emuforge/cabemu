@@ -2170,6 +2170,10 @@ impl ArcadeDriver for CisCheatDriver {
             self.st.rebuild_palette();
         }
     }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.st.main_ram)
+    }
 }
 
 /// Constructs a Jaleco `cischeat` board driver instance.
