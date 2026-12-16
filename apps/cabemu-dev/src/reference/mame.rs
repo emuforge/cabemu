@@ -249,7 +249,9 @@ impl Mame {
         };
         fs::write(work.join("driver.lua"), lua(total, spans, checkpoints, record, &root))
             .map_err(|e| e.to_string())?;
-        let seconds = (total / 50 + 15).max(30).to_string();
+        // A cap only: the script ends the run at `total` frames. Room for boards down to 20 Hz
+        // (Midway MCR draws 30 frames a second).
+        let seconds = (total / 20 + 15).max(30).to_string();
         let script = format!("{root}/driver.lua");
         let nvram = format!("{root}/nvram");
         let cfg = format!("{root}/cfg");
