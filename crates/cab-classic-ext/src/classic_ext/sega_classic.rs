@@ -20,6 +20,7 @@ use forge_ym2149::Ym2149;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::sega_classic_roms::{SegaClassicVariant, rom_chunk_map, variant_for};
+use super::vicdual_io::{self, Layout, Machine, Reads, Signal};
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Sega Vic Dual boards.
@@ -382,8 +383,19 @@ struct VicDualBoard {
     coin_timer_frames: u8,
     prev_coin: bool,
     frame_tick: u64,
-    scanline: usize,
     tranq_prot: u8,
+    /// MAME's machine for this set (`vicdual.cpp`).
+    machine: Machine,
+    /// The set's input ports as MAME defines them, when `vicdual_ports.tsv` has them.
+    layout: Option<Layout>,
+    /// Signals wired to input bits.
+    signals: &'static [(usize, u8, Signal)],
+    /// Safari's extra work RAM.
+    safari_ram: Vec<u8>,
+    /// The cycle where the coin switch opens again, 70 ms after a coin (`coin_in`); 0 if none.
+    coin_clear_at: u64,
+    /// Samurai's protection latch.
+    samurai_prot: u8,
     in0: u8,
     in1: u8,
     in2: u8,
@@ -401,6 +413,9 @@ impl VicDualBoard {
         let main_rom = load_unpacked_region(rom_set, "maincpu", 0x4000);
         let audio_rom = load_unpacked_region(rom_set, "audiocpu", 0x400);
         let proms = rom_set.region("proms").unwrap_or(&[]).to_vec();
+        let (machine_name, ports) =
+            vicdual_io::game(rom_set.desc.shortname).unwrap_or(("vicdual", "vicdual"));
+        let machine = vicdual_io::machine(machine_name);
 
         let mut board = Self {
             desc: rom_set.desc,
@@ -425,8 +440,13 @@ impl VicDualBoard {
             coin_timer_frames: 0,
             prev_coin: false,
             frame_tick: 0,
-            scanline: 0,
             tranq_prot: 0,
+            machine,
+            layout: vicdual_io::layout(ports),
+            signals: vicdual_io::signals(ports),
+            safari_ram: vec![0u8; 0x1000],
+            coin_clear_at: 0,
+            samurai_prot: 0,
             in0: 0xFF,
             in1: 0xFF,
             in2: 0xFF,
@@ -446,19 +466,19 @@ impl VicDualBoard {
         let p1 = input.pads[0];
         let p2 = input.pads[1];
         let coin = p1.has(ArcadePad::COIN) || p2.has(ArcadePad::COIN);
-        // On Vic Dual hardware (`vicdual.cpp`), coin_status starts at 0 at cold boot;
-        // the game sets coin_status = 1 via OUT $08 (`assert_coin_status`), and coin_in()
-        // pulses Z80 RESET while coin_status remains 1 for ~70ms before clearing to 0.
+        // A coin pulses the Z80's RESET and holds the coin switch closed for 70 ms; the game
+        // sets coin status by a write, and the switch opening clears it (`vicdual.cpp`
+        // coin_in, assert_coin_status, clear_coin_status). MAME's reset keeps AF, SP and IM.
         if coin && !self.prev_coin {
-            self.z80 = crate::z80::power_on();
-            self.coin_timer_frames = 5;
+            let (a, f, sp, im) = (self.z80.a, self.z80.f, self.z80.sp, self.z80.im);
+            self.z80.reset();
+            (self.z80.a, self.z80.f, self.z80.sp, self.z80.im) = (a, f, sp, im);
+            self.coin_clear_at = self.z80.cycles() + vicdual_io::CPU_HZ * 70 / 1000;
         }
         self.prev_coin = coin;
-        if self.coin_timer_frames > 0 {
-            self.coin_timer_frames -= 1;
-            if self.coin_timer_frames == 0 {
-                self.coin_status = false;
-            }
+        if let Some(l) = &self.layout {
+            [self.in0, self.in1, self.in2, self.in3] = l.ports(input);
+            return;
         }
 
         if matches!(self.variant, SegaClassicVariant::CarnivalAy | SegaClassicVariant::CarnivalPit)
@@ -563,97 +583,162 @@ impl VicDualBoard {
     }
 }
 
+impl VicDualBoard {
+    /// The coin switch opens at its time: coin status clears unless set again since.
+    fn settle_coin(&mut self, at: u64) {
+        if self.coin_clear_at != 0 && at >= self.coin_clear_at {
+            self.coin_status = false;
+            self.coin_clear_at = 0;
+        }
+    }
+
+    /// Input port `n` at cycle `at`, its signal bits included.
+    fn port(&mut self, n: usize, at: u64) -> u8 {
+        // MAME's Z80 reads at the start of the I/O cycle, two T-states before its wait state
+        // (`z80.lst` in, `z80make.py`): the time its screen and timer see.
+        let at = at.saturating_sub(2);
+        self.settle_coin(at);
+        let mut v = [self.in0, self.in1, self.in2, self.in3][n];
+        if self.signals.is_empty() {
+            return v;
+        }
+        let (v64, vblank_comp, cblank) = vicdual_io::beam(at);
+        for &(port, bit, signal) in self.signals {
+            if port != n {
+                continue;
+            }
+            let on = match signal {
+                Signal::V64 => v64,
+                Signal::Cblank => cblank,
+                Signal::Vblank => vblank_comp,
+                Signal::Timer => vicdual_io::timer(at),
+                Signal::Coin => self.coin_status,
+                Signal::CoinLow => !self.coin_status,
+                Signal::Lives(p) => {
+                    let lives =
+                        self.layout.as_ref().map_or(0, |l| l.lives[usize::from(p >> 8 & 1)]);
+                    lives & (p & 0xFF) as u8 == 0
+                }
+                Signal::Samurai(b) => {
+                    let answer: u8 = match self.samurai_prot {
+                        0xAB => 0x02,
+                        0x1D => 0x0C,
+                        _ => 0,
+                    };
+                    (answer >> b) & 1 != 0
+                }
+            };
+            v = if on { v | bit } else { v & !bit };
+        }
+        v
+    }
+}
+
 struct VicDualZ80Bus<'a> {
     board: &'a mut VicDualBoard,
 }
 
 impl Z80Bus for VicDualZ80Bus<'_> {
     fn read(&mut self, address: u16, _at: u64) -> u8 {
-        if self.board.variant == SegaClassicVariant::TranqGun && address == 0x7800 {
-            return self.board.tranq_prot;
-        }
+        let m = self.board.machine;
         if address < 0x8000 {
-            self.board.main_rom.get(usize::from(address & 0x3FFF)).copied().unwrap_or(0xFF)
-        } else {
-            match address & 0x0FFF {
-                0x000..=0x3FF => self.board.vram[usize::from(address & 0x3FF)],
-                0x400..=0x7FF => self.board.ram[usize::from(address & 0x3FF)],
-                _ => self.board.char_ram[usize::from(address & 0x7FF)],
+            if m.tranqgun_prot && address >= 0x4000 {
+                return if address == 0x7800 { self.board.tranq_prot } else { 0 };
             }
+            if address >= m.rom_top {
+                return 0;
+            }
+            return self
+                .board
+                .main_rom
+                .get(usize::from(address & m.rom_mask))
+                .copied()
+                .unwrap_or(0);
+        }
+        if address < m.ram_base {
+            return if m.safari_ram {
+                self.board.safari_ram[usize::from(address & 0x0FFF)]
+            } else {
+                0
+            };
+        }
+        match address & 0x0FFF {
+            0x000..=0x3FF => self.board.vram[usize::from(address & 0x3FF)],
+            0x400..=0x7FF => self.board.ram[usize::from(address & 0x3FF)],
+            _ => self.board.char_ram[usize::from(address & 0x7FF)],
         }
     }
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
-        if self.board.variant == SegaClassicVariant::TranqGun && address == 0x4000 {
-            self.board.tranq_prot = match value {
-                0xD8 => 0x02,
-                0x3A => 0x01,
-                0x6A => 0x06,
-                _ => self.board.tranq_prot,
-            };
+        let m = self.board.machine;
+        if address < 0x8000 {
+            if m.tranqgun_prot && address == 0x4000 {
+                self.board.tranq_prot = match value {
+                    0xD8 => 0x02,
+                    0x3A => 0x01,
+                    0x6A => 0x06,
+                    _ => self.board.tranq_prot,
+                };
+            } else if m.samurai_prot {
+                self.board.samurai_prot = value;
+            }
             return;
         }
-        if address >= 0x8000 {
-            match address & 0x0FFF {
-                0x000..=0x3FF => self.board.vram[usize::from(address & 0x3FF)] = value,
-                0x400..=0x7FF => self.board.ram[usize::from(address & 0x3FF)] = value,
-                _ => self.board.char_ram[usize::from(address & 0x7FF)] = value,
+        if address < m.ram_base {
+            if m.safari_ram {
+                self.board.safari_ram[usize::from(address & 0x0FFF)] = value;
+            }
+            return;
+        }
+        match address & 0x0FFF {
+            0x000..=0x3FF => self.board.vram[usize::from(address & 0x3FF)] = value,
+            0x400..=0x7FF => self.board.ram[usize::from(address & 0x3FF)] = value,
+            _ => self.board.char_ram[usize::from(address & 0x7FF)] = value,
+        }
+    }
+
+    fn input(&mut self, port: u16, at: u64) -> u8 {
+        let m = self.board.machine;
+        let offset = (port as u8) & m.io_mask;
+        match m.reads {
+            Reads::Decoded => self.board.port(usize::from(offset & 3), at),
+            Reads::Gates(sel) => {
+                let mut v = 0xFF;
+                for (n, &bit) in sel.iter().enumerate() {
+                    if bit != 0 && offset & bit != 0 {
+                        v &= self.board.port(n, at);
+                    }
+                }
+                v
             }
         }
     }
 
-    fn input(&mut self, port: u16, _at: u64) -> u8 {
-        match port & 3 {
-            0 => self.board.in0,
-            1 => {
-                // Bit 3 = cblank_comp_r (high during active display, low during vblank).
-                let cblank = if self.board.scanline < 224 { 0x08 } else { 0x00 };
-                (self.board.in1 & !0x08) | cblank
-            }
-            2 => {
-                // Bit 3 = 500 Hz timer square wave (~8.3 cycles per frame -> toggles every 16 lines).
-                let t =
-                    ((self.board.frame_tick * 16 + (self.board.scanline as u64 / 16)) & 1) as u8;
-                (self.board.in2 & !0x08) | (t << 3)
-            }
-            _ => {
-                // Bit 3 = coin_status_r
-                let cs = if self.board.coin_status { 0x08 } else { 0x00 };
-                (self.board.in3 & !0x08) | cs
-            }
-        }
-    }
-
-    fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
-        let p = (port & 0x7F) as u8;
-        let is_carnival = matches!(
-            self.board.variant,
-            SegaClassicVariant::CarnivalAy | SegaClassicVariant::CarnivalPit
-        );
-        if (p & 0x01) != 0 {
-            if is_carnival {
+    fn output(&mut self, port: u16, value: u8, at: u64) -> u32 {
+        let m = self.board.machine;
+        let p = (port as u8) & m.io_mask;
+        if m.carnival {
+            if (p & 0x01) != 0 {
                 self.board.sfx.write_carnival_1(value);
-            } else {
-                self.board.sfx.write_headon(value);
             }
-        }
-        if (p & 0x02) != 0 {
-            if is_carnival {
+            if (p & 0x02) != 0 {
                 self.board.sfx.write_carnival_2(value);
                 let hold_rst = (value & 0x10) == 0;
                 if self.board.mcu_in_reset && !hold_rst {
                     self.board.mcu = Mcs48Cpu::new(Mcs48Model::I8048);
                 }
                 self.board.mcu_in_reset = hold_rst;
-            } else {
-                self.board.palette_bank = value & 3;
             }
         }
-        if (p & 0x08) != 0 {
+        if (p & m.headon_audio) != 0 {
+            self.board.sfx.write_headon(value);
+        }
+        if (p & m.coin) != 0 {
+            self.board.settle_coin(at);
             self.board.coin_status = true;
         }
-        if (p & 0x40) != 0 {
-            self.board.palette_bank = value & 3;
+        if (p & m.palette.0) != 0 {
+            self.board.palette_bank = (value & 3) ^ m.palette.1;
         }
         0
     }
@@ -718,7 +803,10 @@ impl ArcadeDriver for VicDualBoard {
         self.update_inputs(input);
         self.frame_tick = self.frame_tick.wrapping_add(1);
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let z80_per_line = (123 * speed_pct) / 100; // 1.933 MHz / 60 Hz / 262 lines
+        // 123 cycles a line, 262 lines; the frame starts as VBLANK starts (`vicdual.cpp`).
+        let z80_per_line = (vicdual_io::LINE * speed_pct) / 100;
+        let (fstart, fend) =
+            crate::frame::bounds(self.z80.cycles(), z80_per_line * vicdual_io::LINES);
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
@@ -730,11 +818,14 @@ impl ArcadeDriver for VicDualBoard {
         self.sfx_buf.clear();
 
         for line in 0..262usize {
-            self.scanline = line;
-            let target = self.z80.cycles() + z80_per_line;
+            let target = if line == 261 {
+                fend
+            } else {
+                crate::frame::at(fstart, (line as u64 + 1) * z80_per_line)
+            };
             let mut z80 = self.z80;
             let mut bus = VicDualZ80Bus { board: self };
-            z80.run(&mut bus, target);
+            crate::trace::run_z80(&mut z80, &mut bus, target);
             self.z80 = z80;
 
             if is_carnival && !self.mcu_in_reset {
@@ -802,6 +893,9 @@ impl ArcadeDriver for VicDualBoard {
         self.prev_coin = false;
         self.frame_tick = 0;
         self.tranq_prot = 0;
+        self.safari_ram.fill(0);
+        self.coin_clear_at = 0;
+        self.samurai_prot = 0;
         self.mixer.reset();
     }
     fn video_frame(&self) -> VideoFrame<'_> {
@@ -814,7 +908,7 @@ impl ArcadeDriver for VicDualBoard {
         self.config = *config;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"VICD", 1, |io, _| {
+        io.section(*b"VICD", 2, |io, v| {
             self.z80.state(io);
             self.mcu.state(io);
             self.ay.state(io);
@@ -834,6 +928,11 @@ impl ArcadeDriver for VicDualBoard {
             self.frame_tick.state(io);
             self.tranq_prot.state(io);
             self.mixer.state(io);
+            if v >= 2 {
+                self.safari_ram.state(io);
+                self.coin_clear_at.state(io);
+                self.samurai_prot.state(io);
+            }
         });
     }
     fn system_ram(&mut self) -> Option<&mut [u8]> {
@@ -1017,6 +1116,12 @@ struct ZaxxonBoard {
     fg_color: u8,
     int_enable: bool,
     irq_pending: bool,
+    /// Congo Bongo's sprite DMA registers (`congo_sprite_custom_w`).
+    congo_custom: [u8; 4],
+    /// Cycles the sprite DMA holds the CPU for.
+    congo_stall: u64,
+    /// Congo Bongo's sound latch, read by the sound CPU's 8255 port A.
+    sound_latch: u8,
     coin_status: [bool; 3],
     prev_coin: [bool; 3],
     sw00: u8,
@@ -1071,6 +1176,9 @@ impl ZaxxonBoard {
             vram: vec![0u8; 0x400],
             color_ram: vec![0u8; 0x400],
             sprite_ram: vec![0u8; 0x100],
+            congo_custom: [0; 4],
+            congo_stall: 0,
+            sound_latch: 0,
             mainlatch0: 0x07,
             mainlatch1: 0,
             bg_position: 0,
@@ -1118,11 +1226,14 @@ impl ZaxxonBoard {
         if p1.has(ArcadePad::LEFT) {
             sw0 |= 0x02;
         }
+        // Zaxxon has down at bit 2 and up at bit 3, Congo Bongo the other way (`zaxxon.cpp`).
+        let (down, up) =
+            if self.variant == SegaClassicVariant::Congo { (0x08, 0x04) } else { (0x04, 0x08) };
         if p1.has(ArcadePad::DOWN) {
-            sw0 |= 0x04;
+            sw0 |= down;
         }
         if p1.has(ArcadePad::UP) {
-            sw0 |= 0x08;
+            sw0 |= up;
         }
         if p1.has(ArcadePad::BTN1) {
             sw0 |= 0x10;
@@ -1278,8 +1389,131 @@ struct ZaxxonZ80Bus<'a> {
     board: &'a mut ZaxxonBoard,
 }
 
+impl ZaxxonZ80Bus<'_> {
+    /// SW100's coin bits over its base value.
+    fn sw100(&self) -> u8 {
+        let mut v = self.board.sw100_base;
+        for (n, bit) in [0x20, 0x40, 0x80].into_iter().enumerate() {
+            if self.board.coin_status[n] {
+                v |= bit;
+            }
+        }
+        v
+    }
+
+    /// An LS259 latch at `latch`: bit `bit` of it set to `high`; returns the latch.
+    fn latch(latch: &mut u8, bit: u16, high: bool) -> u8 {
+        if high {
+            *latch |= 1 << bit;
+        } else {
+            *latch &= !(1 << bit);
+        }
+        *latch
+    }
+
+    /// Congo Bongo's map (`zaxxon.cpp` congo_map).
+    fn congo_read(&mut self, address: u16) -> u8 {
+        match address {
+            0x0000..=0x7FFF => self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0),
+            0x8000..=0x8FFF => self.board.ram[usize::from(address & 0x0FFF)],
+            0xA000..=0xBFFF if address & 0x0400 == 0 => {
+                self.board.vram[usize::from(address & 0x3FF)]
+            }
+            0xA000..=0xBFFF => self.board.color_ram[usize::from(address & 0x3FF)],
+            0xC000..=0xDFFF => match address & 0x3F {
+                a if a & 0x38 == 0x08 => self.sw100(),
+                a if a & 0x3B == 0x00 => self.board.sw00,
+                a if a & 0x3B == 0x01 => self.board.sw01,
+                a if a & 0x3B == 0x02 => self.board.dsw02,
+                a if a & 0x3B == 0x03 => self.board.dsw03,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    fn congo_write(&mut self, address: u16, value: u8) {
+        let high = value & 1 != 0;
+        match address {
+            0x8000..=0x8FFF => self.board.ram[usize::from(address & 0x0FFF)] = value,
+            0xA000..=0xBFFF if address & 0x0400 == 0 => {
+                self.board.vram[usize::from(address & 0x3FF)] = value;
+            }
+            0xA000..=0xBFFF => self.board.color_ram[usize::from(address & 0x3FF)] = value,
+            0xC000..=0xDFFF => match address & 0x3F {
+                // U52: coin enables, BEN, INTON.
+                a @ 0x18..=0x1F => {
+                    let l = Self::latch(&mut self.board.mainlatch0, a & 7, high);
+                    for (n, status) in self.board.coin_status.iter_mut().enumerate() {
+                        if (l >> n) & 1 == 0 {
+                            *status = false;
+                        }
+                    }
+                    match a & 7 {
+                        5 => self.board.bg_enable = high,
+                        7 => {
+                            self.board.int_enable = high;
+                            if !high {
+                                self.board.irq_pending = false;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                // U53: CREF 1, CREF 3, the foreground's bank and colour bank.
+                a @ 0x20..=0x27 => {
+                    Self::latch(&mut self.board.mainlatch1, a & 7, high);
+                    match a & 7 {
+                        1 => self.board.fg_color = if high { 0x80 } else { 0 },
+                        3 => self.board.bg_color = if high { 0x80 } else { 0 },
+                        _ => {}
+                    }
+                }
+                a if a & 0x3A == 0x28 => {
+                    if a & 1 == 0 {
+                        self.board.bg_position =
+                            (self.board.bg_position & 0x700) | u16::from(value);
+                    } else {
+                        self.board.bg_position =
+                            (self.board.bg_position & 0x0FF) | (u16::from(value & 7) << 8);
+                    }
+                }
+                a if a & 0x38 == 0x30 => self.congo_custom(usize::from(a & 3), value),
+                0x38..=0x3F => self.board.sound_latch = value,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// The sprite DMA custom: a write of 1 to its fourth byte copies `count + 1` four-byte
+    /// sprites from main RAM, 0x20 apart, to sprite RAM at the index each names, and holds
+    /// the CPU 5 cycles a sprite (`zaxxon_v.cpp` congo_sprite_custom_w).
+    fn congo_custom(&mut self, offset: usize, value: u8) {
+        self.board.congo_custom[offset] = value;
+        if offset != 3 || value != 1 {
+            return;
+        }
+        let c = self.board.congo_custom;
+        let mut saddr = u16::from(c[0]) | (u16::from(c[1]) << 8);
+        let count = i32::from(c[2]);
+        self.board.congo_stall += u64::from(c[2]) * 5;
+        for _ in 0..=count {
+            let d = usize::from(self.congo_read(saddr)) * 4;
+            for k in 0..4u16 {
+                let v = self.congo_read(saddr.wrapping_add(1 + k));
+                self.board.sprite_ram[(d + usize::from(k)) & 0xFF] = v;
+            }
+            saddr = saddr.wrapping_add(0x20);
+        }
+    }
+}
+
 impl Z80Bus for ZaxxonZ80Bus<'_> {
     fn read(&mut self, address: u16, _at: u64) -> u8 {
+        if self.board.variant == SegaClassicVariant::Congo {
+            return self.congo_read(address);
+        }
         match address {
             0x0000..=0x5FFF => {
                 self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
@@ -1314,6 +1548,10 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
     }
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
+        if self.board.variant == SegaClassicVariant::Congo {
+            self.congo_write(address, value);
+            return;
+        }
         match address {
             0x6000..=0x6FFF => self.board.ram[usize::from(address - 0x6000)] = value,
             0x8000..=0x9FFF => self.board.vram[usize::from(address & 0x3FF)] = value,
@@ -1382,9 +1620,12 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
     fn int(&mut self, _at: u64) -> bool {
         self.board.irq_pending
     }
+    // The line stays asserted until the game clears INTON (`zaxxon.cpp` int_enable_w).
     fn acknowledge(&mut self, _at: u64) -> u8 {
-        self.board.irq_pending = false;
         0xFF
+    }
+    fn bus_request(&mut self, _at: u64) -> u64 {
+        std::mem::take(&mut self.board.congo_stall)
     }
 }
 
@@ -1398,7 +1639,7 @@ impl Z80Bus for CongoSubBus<'_> {
             0x0000..=0x1FFF => self.board.sound_rom.get(usize::from(address)).copied().unwrap_or(0),
             0x4000..=0x5FFF => self.board.sub_ram[usize::from(address & 0x7FF)],
             0x8000..=0x9FFF => match address & 3 {
-                0 => self.board.ppi.pa_out,
+                0 => self.board.sound_latch,
                 1 => self.board.ppi.pb_out,
                 2 => self.board.ppi.pc_out,
                 _ => 0,
@@ -1443,20 +1684,27 @@ impl ArcadeDriver for ZaxxonBoard {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.update_inputs(input);
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
+        // 384 x 264 at 6.0825 MHz: 192 cycles of the 3.04125 MHz Z80 a line; the frame starts as
+        // VBLANK starts, with its interrupt (`zaxxon.cpp` vblank_int).
         let z80_per_line = (192 * speed_pct) / 100;
+        let (fstart, fend) = crate::frame::bounds(self.z80.cycles(), z80_per_line * 264);
+        if fstart >= 0 && self.int_enable {
+            self.irq_pending = true;
+        }
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
         self.audio_buf.clear();
 
         for line in 0..264usize {
-            if line == 240 && self.int_enable {
-                self.irq_pending = true;
-            }
-            let target = self.z80.cycles() + z80_per_line;
+            let target = if line == 263 {
+                fend
+            } else {
+                crate::frame::at(fstart, (line as u64 + 1) * z80_per_line)
+            };
             let mut z80 = self.z80;
             let mut bus = ZaxxonZ80Bus { board: self };
-            z80.run(&mut bus, target);
+            crate::trace::run_z80(&mut z80, &mut bus, target);
             self.z80 = z80;
 
             if self.variant == SegaClassicVariant::Congo {
@@ -1511,6 +1759,9 @@ impl ArcadeDriver for ZaxxonBoard {
         self.bg_color = 0;
         self.fg_color = 0;
         self.int_enable = false;
+        self.congo_custom = [0; 4];
+        self.congo_stall = 0;
+        self.sound_latch = 0;
         self.irq_pending = false;
         self.coin_status = [false; 3];
         self.prev_coin = [false; 3];
@@ -1524,11 +1775,13 @@ impl ArcadeDriver for ZaxxonBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        self.dsw02 = if config.free_play { 0x43 } else { 0x73 };
+        // DSW02 as MAME 0.289 sets it with nothing changed: 0x7F on Zaxxon, 0x77 on Congo Bongo.
+        let dsw02 = if self.variant == SegaClassicVariant::Congo { 0x77 } else { 0x7F };
+        self.dsw02 = if config.free_play { 0x43 } else { dsw02 };
         self.dsw03 = 0x33;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"ZAXX", 1, |io, _| {
+        io.section(*b"ZAXX", 2, |io, v| {
             self.z80.state(io);
             self.sub_z80.state(io);
             self.sn1.state(io);
@@ -1551,6 +1804,11 @@ impl ArcadeDriver for ZaxxonBoard {
             self.coin_status.state(io);
             self.prev_coin.state(io);
             self.mixer.state(io);
+            if v >= 2 {
+                self.congo_custom.state(io);
+                self.congo_stall.state(io);
+                self.sound_latch.state(io);
+            }
         });
     }
     fn system_ram(&mut self) -> Option<&mut [u8]> {

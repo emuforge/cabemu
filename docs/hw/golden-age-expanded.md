@@ -87,7 +87,9 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 ### Nichibutsu Crazy Climber / Crazy Kong / River Patrol (`cclimber`)
 
 - **CPU & Encryption**: Zilog Z80 at 3.072 MHz (`18.432 MHz / 6`) with VBlank
-  NMI (`$A000` latch bit 0). Separate M1 opcode fetch decryption (`Bus::fetch` vs
+  NMI (`$A000` latch bit 0); frames of 51,200 cycles (60 Hz), 60.57 Hz on Swimmer,
+  Guzzler and Au, each starting with VBlank. 1 KiB of work RAM at `$8000` (2 KiB on
+  Swimmer's boards, whose sound Z80 at 2 MHz takes an NMI every 8,192 cycles). Separate M1 opcode fetch decryption (`Bus::fetch` vs
   `Bus::read`) supports `cclimber` decryption PROMs alongside `ckongb`, `dking`,
   and `rpatrol` XOR schemes.
 - **Video & Audio**: 256x224 (`Rotate90`) 32x32 column-scrolled 2bpp playfield
@@ -106,8 +108,14 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 
 - **Hardware**: Zilog Z80 at 1.933 MHz (`15.46848 MHz / 8`), 1 KiB tile VRAM,
   2 KiB dynamic 1bpp character RAM (`$8800-$8FFF`), color PROM per 32-char block
-  with palette banking, 500 Hz timer input, and coin-triggered CPU reset with
-  70 ms coin-status latch (`OUT $08` clears).
+  with palette banking. Frames of 32,226 cycles (123 a line, 262 lines) start with
+  VBlank. Each machine of `vicdual.cpp` keeps its own ROM and RAM decoding and I/O
+  (logic-gate selects or decoded ports, the write bits for coin status, palette bank
+  and sound); input ports come from `vicdual_ports.tsv` (MAME 0.289's defaults and
+  input bits), with the signals each set wires in: 64V, VBlank and composite blank as
+  the beam stands when the Z80 reads, the 500 Hz timer, coin status and the lives
+  settings. A coin pulses the Z80's reset and holds the coin switch for 70 ms; a write
+  sets coin status and the switch opening clears it. Depthcharge's 8080 runs as a Z80.
 - **Audio**: `carnival` runs an Intel 8035 (`forge-mcs48`, 3.579545 MHz)
   driving an AY-3-8912 (`forge-ym2149`, 1.193182 MHz) or 3-channel Intel 8253
   PIT (`carnivalb`) plus discrete rifle, clang, duck, pipe, and bonus SFX.
@@ -118,7 +126,10 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 - **Hardware**: Zilog Z80 at 3.043 MHz (`24.344 MHz / 8`), 11-bit diagonal
   isometric background scroll (`tilemap_dat` + 3bpp `gfx_bg`), 32x32 3bpp
   sprites (`gfx_spr`), 8x8 2bpp foreground overlay (`gfx_tx`), and latched coin
-  inputs (`mainlatch[0]`).
+  inputs (`mainlatch[0]`). Frames of 50,688 cycles start with VBlank's interrupt, which
+  stays asserted until the game clears INTON. Congo Bongo has its own map (4 KiB of RAM at
+  `$8000`, video and colour RAM at `$A000`, I/O at `$C000`) and a sprite DMA custom that
+  copies four-byte sprites from RAM to sprite RAM and holds the CPU 5 cycles a sprite.
 - **Audio**: `zaxxon` drives an i8255 PPI (`$E03C-$E03F`) into discrete ship
   engine, missile, laser, battleship, explosion, cannon, shot, and alarm SFX
   (`zaxxon_a.cpp`). `congo` uses a Z80 sound sub-CPU driving dual TI SN76489

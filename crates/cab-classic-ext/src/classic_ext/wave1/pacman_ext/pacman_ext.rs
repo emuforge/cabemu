@@ -21,8 +21,8 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::common::{
     AyRunner, SAMPLES_PER_FRAME, SnRunner, SpriteRenderParams, WsgRunner, Z80_CYCLES_PER_FRAME,
-    Z80_VBLANK_CYCLES, assemble_optional_region, assemble_region, decode_alibaba_clock,
-    decode_color_lut, decode_crush4_tiles_and_sprites, decode_namco_32_rbg, decode_namco_32_rgb,
+    assemble_optional_region, assemble_region, decode_alibaba_clock, decode_color_lut,
+    decode_crush4_tiles_and_sprites, decode_namco_32_rbg, decode_namco_32_rgb,
     decode_tiles_and_sprites, render_alibaba_clock, render_pacman_sprites, render_s2650_video,
     render_standard_tilemap,
 };
@@ -45,8 +45,8 @@ const Z80_CLOCK_HZ: u64 = 3_072_000;
 const S2650_CYCLE_RATE_HZ: u64 = 512_000;
 /// S2650 processor cycles per frame (`512,000 / 60.606061 = 8,448`).
 const S2650_CYCLES_PER_FRAME: u64 = 8_448;
-/// S2650 processor cycles until VBLANK (`224 / 264` of frame = `7,168`).
-const S2650_VBLANK_CYCLES: u64 = 7_168;
+/// S2650 processor cycles of VBLANK (`2,500 us` at `512,000 Hz` = `1,280`).
+const S2650_VBLANK_LEN: u64 = 1_280;
 /// Sound chip clock (`14.318 MHz / 8 ~= 1,789,750 Hz`) used by `dremshpr`, `vanvan`, `crushs`.
 const NTSC_SUB_CLOCK_HZ: u64 = 1_789_750;
 
@@ -439,13 +439,13 @@ struct PacmanExtZ80Bus<'a> {
 }
 
 impl PacmanExtZ80Bus<'_> {
+    /// Ali Baba's mystery item: what the board reads there is not documented; MAME 0.289 answers
+    /// with its machine's random numbers (`pacman.cpp` mystery_1_r, `machine.cpp` rand), seeded
+    /// at power on, and so does this.
     fn next_prng(&mut self) -> u8 {
-        let mut x = *self.prng_state;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
+        let x = self.prng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         *self.prng_state = x;
-        (x & 0x0F) as u8
+        (x.rotate_left(16) & 0x0F) as u8
     }
 
     fn read_maketrax_port2(&self, offset: u16) -> u8 {
@@ -1129,8 +1129,8 @@ struct PacmanExtS2650Bus<'a> {
     sn: &'a mut SnRunner,
     flip_screen: &'a mut bool,
     irq_pending: &'a mut bool,
-    vblank_at: u64,
-    frame_start: u64,
+    /// The cycle where this frame's VBLANK ends.
+    vblank_end: u64,
     last_fetch_pc: u16,
     in0: u8,
     in1: u8,
@@ -1217,8 +1217,9 @@ impl S2650Bus for PacmanExtS2650Bus<'_> {
     }
 
     fn sense(&mut self, at: u64) -> bool {
-        // Inverted VBLANK: true during active display, false during VBLANK.
-        at < self.frame_start + self.vblank_at
+        // Inverted VBLANK: false for the 2,500 us of VBLANK that start each frame
+        // (`pacman.cpp` s2650games set_vblank_time).
+        at >= self.vblank_end
     }
 
     fn int(&mut self, _at: u64) -> bool {
@@ -1431,7 +1432,7 @@ impl PacmanExtDriver {
             mystery_control: 0,
             mystery_clock: 0,
             mystery_prescaler: 0,
-            prng_state: 0x1234_5678,
+            prng_state: 0x9D14_ABD7,
             sublatch: 0,
             latch_bits: 0,
             mschamp_bank: 1,
@@ -2111,10 +2112,10 @@ impl ArcadeDriver for PacmanExtDriver {
         let speed = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
 
         if let BoardKind::S2650(s2650_kind) = self.profile.board {
-            let vblank_at = (S2650_VBLANK_CYCLES * speed) / 100;
+            let vblank_len = (S2650_VBLANK_LEN * speed) / 100;
             let frame_total = (S2650_CYCLES_PER_FRAME * speed) / 100;
-            let start = self.s2650.cycles();
-            self.sound.begin_frame(start);
+            let (fstart, fend) = crate::frame::bounds(self.s2650.cycles(), frame_total);
+            self.sound.begin_frame(self.s2650.cycles());
 
             let SoundChip::SingleSn(ref mut sn) = self.sound else {
                 unreachable!("S2650 board always uses SingleSn");
@@ -2136,16 +2137,18 @@ impl ArcadeDriver for PacmanExtDriver {
                     sn,
                     flip_screen: &mut self.flip_screen,
                     irq_pending: &mut self.irq_pending,
-                    vblank_at,
-                    frame_start: start,
+                    vblank_end: crate::frame::at(fstart, vblank_len),
                     last_fetch_pc: 0,
                     in0,
                     in1,
                     dsw1,
                 };
-                self.s2650.run(&mut bus, start + vblank_at);
-                *bus.irq_pending = true;
-                self.s2650.run(&mut bus, start + frame_total);
+                // The frame starts as VBLANK starts, with its interrupt (`pacman.cpp`
+                // s2650_interrupt).
+                if fstart >= 0 {
+                    *bus.irq_pending = true;
+                }
+                self.s2650.run(&mut bus, fend);
             }
             self.ram[0..0x0400].copy_from_slice(&work_tmp);
 
@@ -2172,10 +2175,9 @@ impl ArcadeDriver for PacmanExtDriver {
             ay.set_port_a(dsw2);
         }
 
-        let vblank_at = (Z80_VBLANK_CYCLES * speed) / 100;
         let frame_total = (Z80_CYCLES_PER_FRAME * speed) / 100;
-        let start = self.z80.cycles();
-        self.sound.begin_frame(start);
+        let (fstart, fend) = crate::frame::bounds(self.z80.cycles(), frame_total);
+        self.sound.begin_frame(self.z80.cycles());
 
         {
             let mut bus = PacmanExtZ80Bus {
@@ -2225,17 +2227,22 @@ impl ArcadeDriver for PacmanExtDriver {
             };
 
             if self.profile.board == BoardKind::BigBucks {
-                // Big Bucks periodic IRQ at 20 * 60 Hz = 20 slices per frame.
-                let slices = 20u64;
-                for s in 1..=slices {
-                    let target = start + (frame_total * s) / slices;
-                    self.z80.run(&mut bus, target);
+                // A periodic IRQ at 20 * 60 Hz, apart from the screen (`pacman.cpp` bigbucks):
+                // every 2,560 cycles of the 3.072 MHz Z80, raised one cycle early (frame rule 3).
+                let period = (Z80_CLOCK_HZ / 1200 * speed) / 100;
+                loop {
+                    let next = ((self.z80.cycles() + 1) / period + 1) * period - 1;
+                    if next > fend {
+                        break;
+                    }
+                    self.z80.run(&mut bus, next);
                     if *bus.irq_enable {
                         *bus.irq_pending = true;
                     }
                 }
-            } else {
-                self.z80.run(&mut bus, start + vblank_at);
+            } else if fstart >= 0 {
+                // The frame starts as VBLANK starts, with its interrupt (`pacman.cpp` vblank_irq,
+                // vblank_nmi).
                 if matches!(self.profile.board, BoardKind::Dremshpr | BoardKind::Vanvan) {
                     if *bus.irq_enable {
                         *bus.nmi_pending = true;
@@ -2249,8 +2256,8 @@ impl ArcadeDriver for PacmanExtDriver {
                         *bus.mystery_clock = bus.mystery_clock.wrapping_add(1) & 0x1F;
                     }
                 }
-                self.z80.run(&mut bus, start + frame_total);
             }
+            crate::trace::run_z80(&mut self.z80, &mut bus, fend);
         }
 
         if render_video {
@@ -2305,7 +2312,7 @@ impl ArcadeDriver for PacmanExtDriver {
         self.mystery_control = 0;
         self.mystery_clock = 0;
         self.mystery_prescaler = 0;
-        self.prng_state = 0x1234_5678;
+        self.prng_state = 0x9D14_ABD7;
         self.sublatch = 0;
         self.latch_bits = 0;
         self.mschamp_bank = 1;

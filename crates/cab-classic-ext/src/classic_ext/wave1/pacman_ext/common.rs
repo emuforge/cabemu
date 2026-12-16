@@ -15,8 +15,6 @@ use forge_ym2149::Ym2149;
 
 /// Z80 T-states per video frame (`18.432 MHz / 6 / 60.606061 Hz = 50,688`).
 pub const Z80_CYCLES_PER_FRAME: u64 = 50_688;
-/// Z80 T-states from frame start to VBLANK (`224 / 264` of frame = `43,008`).
-pub const Z80_VBLANK_CYCLES: u64 = 43_008;
 /// Stereo PCM output frames per video frame at `44,100 Hz` (`44,100 / 60.606061 ~= 728`).
 pub const SAMPLES_PER_FRAME: usize = 728;
 /// Native Namco WSG ticks per video frame (`96,000 Hz / 60.606061 Hz = 1,584` exact).

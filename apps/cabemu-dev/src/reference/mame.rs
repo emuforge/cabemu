@@ -51,9 +51,11 @@ pub struct Run {
 }
 
 impl Run {
-    /// MAME's RAM addresses around the main CPU's stack (512 bytes below its lowest value, 256
-    /// above its highest), from frame 60 on: what lies there
-    /// depends on where the CPU was when the frame was sampled.
+    /// MAME's RAM addresses around the main CPU's stack, from frame 60 on: what lies there
+    /// depends on where the CPU was when the frame was sampled. The stack pointer's values fall
+    /// in clusters (a game may move its stack, or point it at data to copy with PUSH and POP);
+    /// around each, 512 bytes below its lowest value and 256 above its highest, or an eighth
+    /// and a sixteenth of its RAM range when that is smaller than 4 KiB.
     pub fn stack(&self) -> std::collections::HashSet<u32> {
         let in_ram = |a: u32| self.ranges.iter().any(|(s, e)| (*s..=*e).contains(&a));
         // A mirror of a RAM range: the range's address bits set, the rest within its size; the
@@ -80,11 +82,30 @@ impl Run {
             let page1 = !vals.is_empty() && vals.iter().all(|&v| v < 0x100);
             let vals: Vec<u32> =
                 vals.iter().filter_map(|&v| unmirror(if page1 { v | 0x100 } else { v })).collect();
-            let (Some(lo), Some(hi)) = (vals.iter().min(), vals.iter().max()) else { continue };
-            if hi - lo > 0x1000 {
-                continue;
+            let mut vals = vals;
+            vals.sort_unstable();
+            vals.dedup();
+            let mut clusters: Vec<(u32, u32)> = Vec::new();
+            for v in vals {
+                match clusters.last_mut() {
+                    Some((_, hi)) if v - *hi <= 0x40 => *hi = v,
+                    _ => clusters.push((v, v)),
+                }
             }
-            out.extend((lo.saturating_sub(512)..hi.saturating_add(256)).filter(|&a| in_ram(a)));
+            for (lo, hi) in clusters {
+                if hi - lo > 0x1000 {
+                    continue;
+                }
+                let size = self
+                    .ranges
+                    .iter()
+                    .find(|(s, e)| (*s..=*e).contains(&lo))
+                    .map_or(0x1000, |(s, e)| e - s + 1);
+                let (below, above) = (512.min(size / 8), 256.min(size / 16));
+                out.extend(
+                    (lo.saturating_sub(below)..hi.saturating_add(above)).filter(|&a| in_ram(a)),
+                );
+            }
         }
         // The same bytes where their share is mapped again.
         let alias: Vec<u32> = out
@@ -228,7 +249,9 @@ impl Mame {
         };
         fs::write(work.join("driver.lua"), lua(total, spans, checkpoints, record, &root))
             .map_err(|e| e.to_string())?;
-        let seconds = (total / 50 + 15).max(30).to_string();
+        // A cap only: the script ends the run at `total` frames. Room for boards down to 20 Hz
+        // (Midway MCR draws 30 frames a second).
+        let seconds = (total / 20 + 15).max(30).to_string();
         let script = format!("{root}/driver.lua");
         let nvram = format!("{root}/nvram");
         let cfg = format!("{root}/cfg");
