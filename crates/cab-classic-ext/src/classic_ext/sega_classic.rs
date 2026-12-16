@@ -13,6 +13,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
+use forge_i8080::{Bus as I8080Bus, Cpu as I8080Cpu};
 use forge_mcs48::{Bus as Mcs48Bus, Cpu as Mcs48Cpu, Model as Mcs48Model};
 use forge_sn76489::{Kind as PsgKind, Psg as Sn76489};
 use forge_state::{StateIo, Stateful};
@@ -383,6 +384,8 @@ struct VicDualBoard {
     coin_timer_frames: u8,
     prev_coin: bool,
     frame_tick: u64,
+    /// Depthcharge's 8080, in place of the Z80 (`vicdual.cpp` depthch).
+    i8080: Option<I8080Cpu>,
     tranq_prot: u8,
     /// MAME's machine for this set (`vicdual.cpp`).
     machine: Machine,
@@ -441,6 +444,7 @@ impl VicDualBoard {
             prev_coin: false,
             frame_tick: 0,
             tranq_prot: 0,
+            i8080: machine.i8080.then(I8080Cpu::new),
             machine,
             layout: vicdual_io::layout(ports),
             signals: vicdual_io::signals(ports),
@@ -470,10 +474,14 @@ impl VicDualBoard {
         // sets coin status by a write, and the switch opening clears it (`vicdual.cpp`
         // coin_in, assert_coin_status, clear_coin_status). MAME's reset keeps AF, SP and IM.
         if coin && !self.prev_coin {
-            let (a, f, sp, im) = (self.z80.a, self.z80.f, self.z80.sp, self.z80.im);
-            self.z80.reset();
-            (self.z80.a, self.z80.f, self.z80.sp, self.z80.im) = (a, f, sp, im);
-            self.coin_clear_at = self.z80.cycles() + vicdual_io::CPU_HZ * 70 / 1000;
+            if let Some(cpu) = &mut self.i8080 {
+                cpu.reset();
+            } else {
+                let (a, f, sp, im) = (self.z80.a, self.z80.f, self.z80.sp, self.z80.im);
+                self.z80.reset();
+                (self.z80.a, self.z80.f, self.z80.sp, self.z80.im) = (a, f, sp, im);
+            }
+            self.coin_clear_at = self.cpu_cycles() + vicdual_io::CPU_HZ * 70 / 1000;
         }
         self.prev_coin = coin;
         if let Some(l) = &self.layout {
@@ -584,6 +592,11 @@ impl VicDualBoard {
 }
 
 impl VicDualBoard {
+    /// The main CPU's cycles.
+    fn cpu_cycles(&self) -> u64 {
+        self.i8080.as_ref().map_or(self.z80.cycles(), I8080Cpu::cycles)
+    }
+
     /// The coin switch opens at its time: coin status clears unless set again since.
     fn settle_coin(&mut self, at: u64) {
         if self.coin_clear_at != 0 && at >= self.coin_clear_at {
@@ -594,9 +607,6 @@ impl VicDualBoard {
 
     /// Input port `n` at cycle `at`, its signal bits included.
     fn port(&mut self, n: usize, at: u64) -> u8 {
-        // MAME's Z80 reads at the start of the I/O cycle, two T-states before its wait state
-        // (`z80.lst` in, `z80make.py`): the time its screen and timer see.
-        let at = at.saturating_sub(2);
         self.settle_coin(at);
         let mut v = [self.in0, self.in1, self.in2, self.in3][n];
         if self.signals.is_empty() {
@@ -634,79 +644,67 @@ impl VicDualBoard {
     }
 }
 
-struct VicDualZ80Bus<'a> {
-    board: &'a mut VicDualBoard,
-}
-
-impl Z80Bus for VicDualZ80Bus<'_> {
-    fn read(&mut self, address: u16, _at: u64) -> u8 {
-        let m = self.board.machine;
+impl VicDualBoard {
+    /// A memory read on the board's map.
+    fn mem_read(&mut self, address: u16) -> u8 {
+        let m = self.machine;
         if address < 0x8000 {
             if m.tranqgun_prot && address >= 0x4000 {
-                return if address == 0x7800 { self.board.tranq_prot } else { 0 };
+                return if address == 0x7800 { self.tranq_prot } else { 0 };
             }
             if address >= m.rom_top {
                 return 0;
             }
-            return self
-                .board
-                .main_rom
-                .get(usize::from(address & m.rom_mask))
-                .copied()
-                .unwrap_or(0);
+            return self.main_rom.get(usize::from(address & m.rom_mask)).copied().unwrap_or(0);
         }
         if address < m.ram_base {
-            return if m.safari_ram {
-                self.board.safari_ram[usize::from(address & 0x0FFF)]
-            } else {
-                0
-            };
+            return if m.safari_ram { self.safari_ram[usize::from(address & 0x0FFF)] } else { 0 };
         }
         match address & 0x0FFF {
-            0x000..=0x3FF => self.board.vram[usize::from(address & 0x3FF)],
-            0x400..=0x7FF => self.board.ram[usize::from(address & 0x3FF)],
-            _ => self.board.char_ram[usize::from(address & 0x7FF)],
+            0x000..=0x3FF => self.vram[usize::from(address & 0x3FF)],
+            0x400..=0x7FF => self.ram[usize::from(address & 0x3FF)],
+            _ => self.char_ram[usize::from(address & 0x7FF)],
         }
     }
 
-    fn write(&mut self, address: u16, value: u8, _at: u64) {
-        let m = self.board.machine;
+    fn mem_write(&mut self, address: u16, value: u8) {
+        let m = self.machine;
         if address < 0x8000 {
             if m.tranqgun_prot && address == 0x4000 {
-                self.board.tranq_prot = match value {
+                self.tranq_prot = match value {
                     0xD8 => 0x02,
                     0x3A => 0x01,
                     0x6A => 0x06,
-                    _ => self.board.tranq_prot,
+                    _ => self.tranq_prot,
                 };
             } else if m.samurai_prot {
-                self.board.samurai_prot = value;
+                self.samurai_prot = value;
             }
             return;
         }
         if address < m.ram_base {
             if m.safari_ram {
-                self.board.safari_ram[usize::from(address & 0x0FFF)] = value;
+                self.safari_ram[usize::from(address & 0x0FFF)] = value;
             }
             return;
         }
         match address & 0x0FFF {
-            0x000..=0x3FF => self.board.vram[usize::from(address & 0x3FF)] = value,
-            0x400..=0x7FF => self.board.ram[usize::from(address & 0x3FF)] = value,
-            _ => self.board.char_ram[usize::from(address & 0x7FF)] = value,
+            0x000..=0x3FF => self.vram[usize::from(address & 0x3FF)] = value,
+            0x400..=0x7FF => self.ram[usize::from(address & 0x3FF)] = value,
+            _ => self.char_ram[usize::from(address & 0x7FF)] = value,
         }
     }
 
-    fn input(&mut self, port: u16, at: u64) -> u8 {
-        let m = self.board.machine;
+    fn io_input(&mut self, port: u16, at: u64) -> u8 {
+        let m = self.machine;
         let offset = (port as u8) & m.io_mask;
         match m.reads {
-            Reads::Decoded => self.board.port(usize::from(offset & 3), at),
+            Reads::Decoded => self.port(usize::from(offset & 3), at),
             Reads::Gates(sel) => {
                 let mut v = 0xFF;
                 for (n, &bit) in sel.iter().enumerate() {
                     if bit != 0 && offset & bit != 0 {
-                        v &= self.board.port(n, at);
+                        v &= self.port(n, at);
                     }
                 }
                 v
@@ -714,37 +712,78 @@ impl Z80Bus for VicDualZ80Bus<'_> {
         }
     }
 
-    fn output(&mut self, port: u16, value: u8, at: u64) -> u32 {
-        let m = self.board.machine;
+    fn io_output(&mut self, port: u16, value: u8, at: u64) {
+        let m = self.machine;
         let p = (port as u8) & m.io_mask;
         if m.carnival {
             if (p & 0x01) != 0 {
-                self.board.sfx.write_carnival_1(value);
+                self.sfx.write_carnival_1(value);
             }
             if (p & 0x02) != 0 {
-                self.board.sfx.write_carnival_2(value);
+                self.sfx.write_carnival_2(value);
                 let hold_rst = (value & 0x10) == 0;
-                if self.board.mcu_in_reset && !hold_rst {
-                    self.board.mcu = Mcs48Cpu::new(Mcs48Model::I8048);
+                if self.mcu_in_reset && !hold_rst {
+                    self.mcu = Mcs48Cpu::new(Mcs48Model::I8048);
                 }
-                self.board.mcu_in_reset = hold_rst;
+                self.mcu_in_reset = hold_rst;
             }
         }
         if (p & m.headon_audio) != 0 {
-            self.board.sfx.write_headon(value);
+            self.sfx.write_headon(value);
         }
         if (p & m.coin) != 0 {
-            self.board.settle_coin(at);
-            self.board.coin_status = true;
+            self.settle_coin(at);
+            self.coin_status = true;
         }
         if (p & m.palette.0) != 0 {
-            self.board.palette_bank = (value & 3) ^ m.palette.1;
+            self.palette_bank = (value & 3) ^ m.palette.1;
         }
+    }
+}
+
+struct VicDualZ80Bus<'a> {
+    board: &'a mut VicDualBoard,
+}
+
+// MAME's Z80 reads and writes I/O at the start of the I/O cycle, two T-states before its wait
+// state (`z80.lst` in, out; `z80make.py`): the time its screen and timer see.
+impl Z80Bus for VicDualZ80Bus<'_> {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        self.board.mem_read(address)
+    }
+    fn write(&mut self, address: u16, value: u8, _at: u64) {
+        self.board.mem_write(address, value);
+    }
+    fn input(&mut self, port: u16, at: u64) -> u8 {
+        self.board.io_input(port, at.saturating_sub(2))
+    }
+    fn output(&mut self, port: u16, value: u8, at: u64) -> u32 {
+        self.board.io_output(port, value, at.saturating_sub(2));
         0
     }
-
     fn int(&mut self, _at: u64) -> bool {
         false
+    }
+}
+
+struct VicDual8080Bus<'a> {
+    board: &'a mut VicDualBoard,
+}
+
+// MAME's 8080 takes an instruction's cycles before it runs it (`i8085.cpp` execute_one), so its
+// I/O falls at the instruction's end: two cycles after T2 of the I/O cycle of IN and OUT.
+impl I8080Bus for VicDual8080Bus<'_> {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        self.board.mem_read(address)
+    }
+    fn write(&mut self, address: u16, value: u8, _at: u64) {
+        self.board.mem_write(address, value);
+    }
+    fn input(&mut self, port: u8, at: u64) -> u8 {
+        self.board.io_input(u16::from(port), at + 2)
+    }
+    fn output(&mut self, port: u8, value: u8, at: u64) {
+        self.board.io_output(u16::from(port), value, at + 2);
     }
 }
 
@@ -806,7 +845,7 @@ impl ArcadeDriver for VicDualBoard {
         // 123 cycles a line, 262 lines; the frame starts as VBLANK starts (`vicdual.cpp`).
         let z80_per_line = (vicdual_io::LINE * speed_pct) / 100;
         let (fstart, fend) =
-            crate::frame::bounds(self.z80.cycles(), z80_per_line * vicdual_io::LINES);
+            crate::frame::bounds(self.cpu_cycles(), z80_per_line * vicdual_io::LINES);
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
@@ -823,10 +862,15 @@ impl ArcadeDriver for VicDualBoard {
             } else {
                 crate::frame::at(fstart, (line as u64 + 1) * z80_per_line)
             };
-            let mut z80 = self.z80;
-            let mut bus = VicDualZ80Bus { board: self };
-            crate::trace::run_z80(&mut z80, &mut bus, target);
-            self.z80 = z80;
+            if let Some(mut cpu) = self.i8080.take() {
+                cpu.run(&mut VicDual8080Bus { board: self }, target);
+                self.i8080 = Some(cpu);
+            } else {
+                let mut z80 = self.z80;
+                let mut bus = VicDualZ80Bus { board: self };
+                crate::trace::run_z80(&mut z80, &mut bus, target);
+                self.z80 = z80;
+            }
 
             if is_carnival && !self.mcu_in_reset {
                 // I8035 at 3.579545 MHz -> 238,636 machine cycles/sec -> 15 cycles/line.
@@ -878,6 +922,7 @@ impl ArcadeDriver for VicDualBoard {
         self.z80 = crate::z80::power_on();
         self.mcu = Mcs48Cpu::new(Mcs48Model::I8048);
         self.ay = Ym2149::ay38910();
+        self.i8080 = self.machine.i8080.then(I8080Cpu::new);
         self.ay_addr = 0;
         self.pit = Pit8253::default();
         self.sfx = VicDualDiscreteSfx::default();
@@ -908,7 +953,7 @@ impl ArcadeDriver for VicDualBoard {
         self.config = *config;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"VICD", 2, |io, v| {
+        io.section(*b"VICD", 3, |io, v| {
             self.z80.state(io);
             self.mcu.state(io);
             self.ay.state(io);
@@ -932,6 +977,11 @@ impl ArcadeDriver for VicDualBoard {
                 self.safari_ram.state(io);
                 self.coin_clear_at.state(io);
                 self.samurai_prot.state(io);
+            }
+            if v >= 3
+                && let Some(cpu) = &mut self.i8080
+            {
+                cpu.state(io);
             }
         });
     }

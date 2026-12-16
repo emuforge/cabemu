@@ -122,7 +122,8 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   input bits), with the signals each set wires in: 64V, VBlank and composite blank as
   the beam stands when the Z80 reads, the 500 Hz timer, coin status and the lives
   settings. A coin pulses the Z80's reset and holds the coin switch for 70 ms; a write
-  sets coin status and the switch opening clears it. Depthcharge's 8080 runs as a Z80.
+  sets coin status and the switch opening clears it. Depthcharge runs an Intel 8080
+  (`forge-i8080`) in place of the Z80.
 - **Audio**: `carnival` runs an Intel 8035 (`forge-mcs48`, 3.579545 MHz)
   driving an AY-3-8912 (`forge-ym2149`, 1.193182 MHz) or 3-channel Intel 8253
   PIT (`carnivalb`) plus discrete rifle, clang, duck, pipe, and bonus SFX.
