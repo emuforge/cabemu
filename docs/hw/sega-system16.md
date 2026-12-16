@@ -103,7 +103,7 @@ uses a linear `sRRR RRGG GGGB BBBB` layout instead.
 | Driver ID | Family | CPUs | Audio | Video |
 |---|---|---|---|---|
 | `sega_s16a` | System 16A | MC68000 (10 MHz, optional FD1089/FD1094) + Z80 (4 MHz) + optional i8751 MCU | YM2151 (4 MHz) | 320x224, `315-5049` tilemap, S16A sprites, 2048-color palette |
-| `sega_s16b` | System 16B / 16C / ISGSM | MC68000 (10 MHz; 16 MHz ISGSM; optional FD1089/FD1094) + Z80 (5 MHz, optional MC-8123) + optional i8751 MCU | YM2151 (4 MHz) + uPD7759 slave ADPCM (640 kHz); YM2413 on Korean `atomicp` | 320x224, `315-5197` tilemap, S16B sprites, `315-5195` mapper |
+| `sega_s16b` | System 16B / 16C / ISGSM | MC68000 (10 MHz; 16 MHz ISGSM; optional FD1089/FD1094) + Z80 (5 MHz, optional MC-8123) + optional i8751 MCU | YM2151 (4 MHz) + uPD7759 slave ADPCM (640 kHz); YM2413 on Korean `atomicp` | 320x224 at 60.054 Hz (25.1748 MHz / 4, 400x262), `315-5197` tilemap, S16B sprites, `315-5195` mapper |
 | `sega_s18` | System 18 | MC68000 (10 MHz, optional FD1094) + Z80 (8 MHz) + optional i8751 MCU | Dual YM3438 (8 MHz) + Ricoh RF5C68 8-ch PCM (10 MHz) | 320x224, `315-5197` tilemap + S16B sprites + clean-room `315-5313` Mode 5 VDP layer + grayscale mode |
 | `sega_hangon` | Hang-On / Space Harrier | Dual MC68000 (10 MHz) + Z80 (4 MHz) + optional i8751 | YM2203 / YM2151 + SegaPCM 16-ch PCM (4 MHz) | 320x224, 4-page tilemap + scaling sprites + Hang-On/Space Harrier road |
 | `sega_outrun` | OutRun / Super Hang-On | Dual MC68000 (12.5 MHz, optional FD1089/FD1094) + Z80 (4 MHz) | YM2151 (4 MHz) + SegaPCM (4 MHz) | 320x224, S16B tilemap + OutRun scaling sprites + dual-road generator |
