@@ -44,7 +44,6 @@ const SCREEN_W: u32 = 256;
 const SCREEN_H: u32 = 224;
 const VIS_Y0: i32 = 16;
 const TOTAL_SCANLINES: usize = 256;
-const VBLANK_START_LINE: usize = 240;
 const REFRESH_HZ: f64 = 58.0;
 const MAIN_E_HZ: u64 = 2_000_000;
 const AUDIO_HZ: u64 = 1_500_000;
@@ -405,11 +404,6 @@ fn pad_with_stick(input: &FrameInput, player: usize) -> u16 {
         bits |= ArcadePad::DOWN;
     }
     bits
-}
-
-#[inline]
-fn scale_cycles(base: u64, pct: u32) -> u64 {
-    ((base * u64::from(pct.clamp(25, 400))) / 100).max(1)
 }
 
 #[inline]
@@ -954,34 +948,39 @@ impl ArcadeDriver for SidepcktDriver {
         self.hw.ym1_buf.clear();
         self.hw.ym2_buf.clear();
 
-        let main_frame_cyc =
-            scale_cycles((MAIN_E_HZ as f64 / REFRESH_HZ).round() as u64, self.hw.cpu_speed_percent);
-        let audio_frame_cyc = (AUDIO_HZ as f64 / REFRESH_HZ).round() as u64;
         let ym1_frame_clk = (YM1_CLK_HZ as f64 / REFRESH_HZ).round() as u64;
         let ym2_frame_clk = (YM2_CLK_HZ as f64 / REFRESH_HZ).round() as u64;
 
-        let mut main_done = 0u64;
-        let mut audio_done = 0u64;
+        // 58 Hz frames start at VBLANK, which drives `/NMI` for 2500 us (`sidepckt.cpp`); at power on
+        // the line is not yet driven. Each CPU runs on its own clock.
+        let main_clock = MAIN_E_HZ * u64::from(self.hw.cpu_speed_percent.clamp(25, 400)) / 100;
+        let (main_start, main_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), main_clock, 58, 1);
+        let (audio_start, audio_end) =
+            crate::frame::bounds_rate(self.audio_cpu.cycles(), AUDIO_HZ, 58, 1);
+        let lines = TOTAL_SCANLINES as i64;
+        let vblank_lines = lines * 2500 * 58 / 1_000_000;
         let mut ym1_done = 0u64;
         let mut ym2_done = 0u64;
 
         for line in 0..TOTAL_SCANLINES {
-            let in_vblank = !(VIS_Y0 as usize..VBLANK_START_LINE).contains(&line);
-            self.main_cpu.set_nmi(in_vblank);
+            let l = line as i64;
+            self.main_cpu.set_nmi(main_start >= 0 && l < vblank_lines);
 
             let step_idx = (line + 1) as u64;
-            let main_target = (main_frame_cyc * step_idx) / (TOTAL_SCANLINES as u64);
-            let audio_target = (audio_frame_cyc * step_idx) / (TOTAL_SCANLINES as u64);
+            let main_target =
+                (main_start + (main_end as i64 - main_start) * (l + 1) / lines) as u64;
+            let audio_target =
+                (audio_start + (audio_end as i64 - audio_start) * (l + 1) / lines) as u64;
             let ym1_target = (ym1_frame_clk * step_idx) / (TOTAL_SCANLINES as u64);
             let ym2_target = (ym2_frame_clk * step_idx) / (TOTAL_SCANLINES as u64);
 
-            while main_done < main_target {
+            while self.main_cpu.cycles() < main_target {
                 self.main_cpu.set_firq(self.hw.main_firq);
                 let c = {
                     let mut bus = MainBus(&mut self.hw);
                     self.main_cpu.step(&mut bus)
                 };
-                main_done += u64::from(c);
                 // Keep i8751 MCU tightly synchronized with main 6809.
                 self.advance_mcu(c);
             }
@@ -990,12 +989,9 @@ impl ArcadeDriver for SidepcktDriver {
             ym1_done = ym1_target;
             ym2_done = ym2_target;
 
-            while audio_done < audio_target {
-                let before = self.audio_cpu.cycles();
+            while self.audio_cpu.cycles() < audio_target {
                 let mut bus = AudioBus(&mut self.hw);
                 self.audio_cpu.step(&mut bus);
-                let delta = self.audio_cpu.cycles().wrapping_sub(before).max(1);
-                audio_done += delta;
             }
         }
 

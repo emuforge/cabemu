@@ -1504,37 +1504,39 @@ impl ArcadeDriver for ExprraidDriver {
         let ym1_frame_clk = (YM1_CLK_HZ as f64 / REFRESH_HZ).round() as u64;
         let ym2_frame_clk = (YM2_CLK_HZ as f64 / REFRESH_HZ).round() as u64;
 
-        let mut main_done = 0u64;
-        let mut slave_done = 0u64;
+        // 384x262 pixels at 6 MHz (`exprraid.cpp` `set_raw`): frames start at VBLANK (line 248), each
+        // CPU on its own clock.
+        let (main_start, _) = crate::frame::bounds(self.main_cpu.cycles(), main_frame_cyc);
+        let (slave_start, _) = crate::frame::bounds(self.slave_cpu.cycles(), slave_frame_cyc);
         let mut ym1_done = 0u64;
         let mut ym2_done = 0u64;
 
-        for line in 0..TOTAL_SCANLINES {
+        for l in 0..TOTAL_SCANLINES {
+            let line = (VBLANK_START_LINE + l) % TOTAL_SCANLINES;
             self.hw.vblank = !(VIS_Y0 as usize..VBLANK_START_LINE).contains(&line);
 
-            let step_idx = (line + 1) as u64;
-            let main_target = (main_frame_cyc * step_idx) / (TOTAL_SCANLINES as u64);
-            let slave_target = (slave_frame_cyc * step_idx) / (TOTAL_SCANLINES as u64);
+            let step_idx = (l + 1) as u64;
+            let main_target =
+                (main_start + (main_frame_cyc * step_idx / TOTAL_SCANLINES as u64) as i64) as u64;
+            let slave_target =
+                (slave_start + (slave_frame_cyc * step_idx / TOTAL_SCANLINES as u64) as i64) as u64;
             let ym1_target = (ym1_frame_clk * step_idx) / (TOTAL_SCANLINES as u64);
             let ym2_target = (ym2_frame_clk * step_idx) / (TOTAL_SCANLINES as u64);
 
-            while main_done < main_target {
+            while self.main_cpu.cycles() < main_target {
                 let mut bus = MainBus(&mut self.hw);
-                main_done += u64::from(self.main_cpu.step(&mut bus));
+                self.main_cpu.step(&mut bus);
             }
 
             self.hw.step_sound_chips(ym1_target - ym1_done, ym2_target - ym2_done, render_audio);
             ym1_done = ym1_target;
             ym2_done = ym2_target;
 
-            while slave_done < slave_target {
+            while self.slave_cpu.cycles() < slave_target {
                 self.slave_cpu.set_nmi(self.hw.slave_nmi_pending);
                 self.slave_cpu.set_irq(self.hw.ym2.irq());
-                let c = {
-                    let mut bus = SlaveBus(&mut self.hw);
-                    self.slave_cpu.step(&mut bus)
-                };
-                slave_done += u64::from(c);
+                let mut bus = SlaveBus(&mut self.hw);
+                self.slave_cpu.step(&mut bus);
             }
         }
 
