@@ -102,8 +102,9 @@ local function main_cpu()
   return best and best[2]
 end
 
--- Every RAM range of the main CPU below 128 KiB, after each frame: ram.bin, listed in ram.txt.
--- A range with a memory share is read through it, as a mapper may move it in the address space.
+-- Every RAM range of the main CPU up to 256 KiB, after each frame: ram.bin, listed in ram.txt.
+-- A range with a memory share is read through it, as a mapper may move it in the address space,
+-- and a share mapped at several addresses (a mirror) is read once.
 local ram_ranges, ram_out, ram_space = {}, nil, nil
 local function read_share(sh, n)
   local fmt = sh.endianness == "little" and "<i8" or ">i8"
@@ -116,8 +117,11 @@ local function dump_ram()
     ram_space = main_cpu().spaces["program"]
     local shares = manager.machine.memory.shares
     local list = io.open(root .. "/ram.txt", "w")
+    local seen = {}
     for _, e in ipairs(ram_space.map.entries) do
-      if e.read and e.read.handlertype == "ram" and (e.address_end - e.address_start) < 0x20000 then
+      if e.read and e.read.handlertype == "ram" and (e.address_end - e.address_start) < 0x40000
+          and not (e.share and seen[e.share]) then
+        if e.share then seen[e.share] = true end
         local sh = e.share and shares[":" .. e.share]
         if sh and sh.size < e.address_end - e.address_start + 1 then sh = nil end
         table.insert(ram_ranges, { e.address_start, e.address_end, sh })
