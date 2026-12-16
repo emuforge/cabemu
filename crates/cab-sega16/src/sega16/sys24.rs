@@ -2241,6 +2241,9 @@ pub struct SegaS24Driver {
     sub_cpu: M68kCpu,
     board: S24Board,
     audio_mixer: AudioMixer,
+    /// A frame has run since power on: the scanline timer's first line is 0, so the first
+    /// frame's VBLANK raises nothing (MAME `configure_scanline`).
+    started: bool,
 }
 
 impl SegaS24Driver {
@@ -2261,6 +2264,7 @@ impl SegaS24Driver {
             sub_cpu: M68kCpu::new(),
             board,
             audio_mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            started: false,
         };
         driver.reset();
         driver
@@ -2430,8 +2434,11 @@ impl ArcadeDriver for SegaS24Driver {
         let mut rendered_lines = 0usize;
         let frame_start = self.board.board_cycle;
 
-        for line in 0..TOTAL_SCANLINES {
-            let line_start = frame_start + (line as u64) * CYCLES_PER_LINE;
+        // A frame starts at VBLANK, line 384 (`crate::frame`).
+        let started = std::mem::replace(&mut self.started, true);
+        for i in 0..TOTAL_SCANLINES {
+            let line = (SCREEN_H + i) % TOTAL_SCANLINES;
+            let line_start = frame_start + (i as u64) * CYCLES_PER_LINE;
             let line_end = line_start + CYCLES_PER_LINE;
 
             // Scanline boundary interrupts (exact match to MAME segas24.cpp irq_vbl).
@@ -2449,11 +2456,7 @@ impl ArcadeDriver for SegaS24Driver {
                 self.board.irq_vblank = false;
                 self.main_cpu.invalidate_irq_cache();
                 self.sub_cpu.invalidate_irq_cache();
-            } else if line == SCREEN_H {
-                if render_video && rendered_lines < SCREEN_H {
-                    self.board.render_scanlines(rendered_lines, SCREEN_H);
-                    rendered_lines = SCREEN_H;
-                }
+            } else if line == SCREEN_H && started {
                 self.board.irq_timer_sync(line_start);
                 self.board.check_timer_overflow();
                 self.board.irq_vsynctime = line_start;
@@ -2510,6 +2513,7 @@ impl ArcadeDriver for SegaS24Driver {
 
     fn reset(&mut self) {
         self.board.reset_hw();
+        self.started = false;
         self.audio_mixer.reset();
 
         self.main_cpu = M68kCpu::new();
