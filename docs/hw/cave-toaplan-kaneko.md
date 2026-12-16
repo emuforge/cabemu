@@ -200,6 +200,14 @@ Module: `crates/cab-drivers/src/shmup16/vda/` (14 drivers, 38 parents, 104 ROM s
     - **Left Stick / D-pad** controls 8-way character movement, while face
       buttons fire and use special weapons.
 
+## Frame Timing
+
+On Kaneko 16, Snow Bros, Toaplan 1, Twin Cobra, Raizing and Dooyong boards a frame is
+counted on the main CPU's clock and starts as VBLANK starts, as MAME's screens do: the
+line after the visible area (line 240 on most; 256 on *Hellfire*, *Zero Wing* and *Demon's
+World*; 248 on Dooyong; 232 / 224 / 0 on the 240-line Kaneko 16 boards). Line timers first
+fire at line 0 after power on, and no VBLANK interrupt is raised at power on.
+
 ## Savestates and Verification
 
 Every driver in `crates/cab-drivers/src/shmup16/` implements full `forge-state`

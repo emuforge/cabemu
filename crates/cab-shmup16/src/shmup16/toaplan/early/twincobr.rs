@@ -1121,41 +1121,42 @@ impl ArcadeDriver for TwincobrDriver {
 
         self.opl_mono_buf.clear();
 
-        for line in 0..VTOTAL {
+        // The frame starts at VBLANK (line 240) on the 68000's clock (`crate::frame`).
+        let frame_main = main_clk * frame_pixels / PIXEL_CLOCK_HZ;
+        let (start, _) = crate::frame::bounds(self.main_cpu.cycles(), frame_main);
+        let slices = u64::from(VTOTAL) * SLICES_PER_LINE;
+        for i in 0..VTOTAL {
+            let line = (VVISIBLE + i) % VTOTAL;
             if line == 0 {
                 self.in_vblank = false;
             } else if line == VVISIBLE {
-                if render_video {
-                    self.video.render();
-                }
                 self.in_vblank = true;
-                self.video.copy_spriteram();
-                if self.int_enable {
-                    self.vblank_irq_pending = true;
-                    self.main_cpu.invalidate_irq_cache();
+                if start >= 0 {
+                    self.video.copy_spriteram();
+                    if self.int_enable {
+                        self.vblank_irq_pending = true;
+                        self.main_cpu.invalidate_irq_cache();
+                    }
                 }
             }
 
-            // Exact main 68000 cycles for this scanline.
-            self.main_cyc_accum += main_clk * HTOTAL;
-            let line_main = self.main_cyc_accum / PIXEL_CLOCK_HZ;
-            self.main_cyc_accum %= PIXEL_CLOCK_HZ;
-
             for slice in 0..SLICES_PER_LINE {
-                let main_slice = ((line_main * (slice + 1)) / SLICES_PER_LINE)
-                    - ((line_main * slice) / SLICES_PER_LINE);
+                let k = u64::from(i) * SLICES_PER_LINE + slice + 1;
+                let main_target = crate::frame::at(start, frame_main * k / slices);
                 let audio_slice = ((AUDIO_CYCLES_PER_LINE * (slice + 1)) / SLICES_PER_LINE)
                     - ((AUDIO_CYCLES_PER_LINE * slice) / SLICES_PER_LINE);
                 let dsp_slice = ((DSP_CYCLES_PER_LINE * (slice + 1)) / SLICES_PER_LINE)
                     - ((DSP_CYCLES_PER_LINE * slice) / SLICES_PER_LINE);
 
-                // Run M68000 (stops immediately if DSP halts host mid-slice).
-                if !self.main_halted && main_slice > 0 {
-                    let target = self.main_cpu.cycles() + main_slice;
+                // Run M68000 (stops immediately if DSP halts host mid-slice; time goes on).
+                {
                     let mut cpu = std::mem::replace(&mut self.main_cpu, M68kCpu::new());
-                    while !self.main_halted && cpu.cycles() < target {
+                    while !self.main_halted && cpu.cycles() < main_target {
                         let mut bus = TwincobrM68kBus { drv: self };
                         cpu.step(&mut bus);
+                    }
+                    if self.main_halted && cpu.cycles() < main_target {
+                        cpu.set_cycles(main_target);
                     }
                     self.main_cpu = cpu;
                 }
@@ -1179,6 +1180,10 @@ impl ArcadeDriver for TwincobrDriver {
                     self.step_opl_clocks(audio_slice, render_audio);
                 }
             }
+        }
+
+        if render_video {
+            self.video.render();
         }
 
         if render_audio {

@@ -1070,11 +1070,9 @@ impl ArcadeDriver for SfBoard {
 
         let lines_per_sec = u64::from(SCANLINES_PER_FRAME) * FRAME_HZ;
 
-        for line in 0..SCANLINES_PER_FRAME {
-            if line == 240 {
-                if render_video {
-                    self.state.render_frame(&mut self.fb);
-                }
+        // The frame starts at VBLANK (line 240); no interrupt is raised at power on.
+        for i in 0..SCANLINES_PER_FRAME {
+            if i == 0 && self.total_lines > 0 {
                 self.state.irq_vblank = true;
                 self.m68k.invalidate_irq_cache();
             }
@@ -1082,11 +1080,12 @@ impl ArcadeDriver for SfBoard {
             self.total_lines += 1;
             let base_m68k = (u128::from(self.total_lines) * u128::from(M68K_CLOCK_HZ))
                 / u128::from(lines_per_sec);
+            // The next line's events fall just below its first cycle (`crate::frame`).
             let m68k_until = if self.cpu_speed_percent == 100 {
                 base_m68k as u64
             } else {
                 ((base_m68k * u128::from(self.cpu_speed_percent)) / 100) as u64
-            };
+            } - 1;
             let z80_until = ((u128::from(self.total_lines) * u128::from(Z80_CLOCK_HZ))
                 / u128::from(lines_per_sec)) as u64;
 
@@ -1138,6 +1137,9 @@ impl ArcadeDriver for SfBoard {
                     self.state.msm_buf[1].push(s1);
                 }
             }
+        }
+        if render_video {
+            self.state.render_frame(&mut self.fb);
         }
 
         let z80_end = self.z80_1.cycles();

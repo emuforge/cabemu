@@ -43,6 +43,7 @@ const VIS_Y0: i32 = 16;
 const PIXEL_CLOCK_HZ: u64 = 6_000_000;
 const PIXELS_PER_LINE: u64 = 384;
 const SCANLINES_PER_FRAME: u32 = 260;
+const VBLANK_LINE: u32 = 240;
 const FRAME_PIXELS: u64 = PIXELS_PER_LINE * (SCANLINES_PER_FRAME as u64);
 
 const MCU_8751_MCYCLE_HZ: u64 = 500_000; // 6 MHz / 12
@@ -1084,22 +1085,22 @@ impl ArcadeDriver for TigeroadBoard {
         let sub_slices: u32 = if self.mcu6805.is_some() { 4 } else { 1 };
         let px_per_sub = PIXELS_PER_LINE / u64::from(sub_slices);
 
-        for line in 0..SCANLINES_PER_FRAME {
-            self.state.in_vblank = !(16..240).contains(&line);
+        // The frame starts at VBLANK (line 240); no interrupt is raised at power on.
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (VBLANK_LINE + i) % SCANLINES_PER_FRAME;
+            self.state.in_vblank = !(16..VBLANK_LINE).contains(&line);
             if line == 128 {
                 self.state.irq4 = true;
                 self.m68k.invalidate_irq_cache();
-            } else if line == 240 {
-                if render_video {
-                    self.state.render_frame(&mut self.fb);
-                }
+            } else if line == VBLANK_LINE && self.master_pixels > 0 {
                 self.state.irq2 = true;
                 self.m68k.invalidate_irq_cache();
             }
 
             for _ in 0..sub_slices {
                 self.master_pixels += px_per_sub;
-                let m68k_until = self.target_m68k(self.master_pixels);
+                // The next slice's events fall just below its first cycle (`crate::frame`).
+                let m68k_until = self.target_m68k(self.master_pixels) - 1;
                 let z80_until = self.target_z80(self.master_pixels);
 
                 while self.m68k.cycles() < m68k_until {
@@ -1165,6 +1166,9 @@ impl ArcadeDriver for TigeroadBoard {
                     sz80.run(&mut sbus, z80_until);
                 }
             }
+        }
+        if render_video {
+            self.state.render_frame(&mut self.fb);
         }
 
         let num = u128::from(FRAME_PIXELS) * u128::from(DEFAULT_SAMPLE_RATE)

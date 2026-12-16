@@ -22,7 +22,8 @@ use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::common::{
-    DecodedGfx, GfxLayout, OpnIrqMode, OpnMapKind, OpnSoundBoard, OpnSoundConfig, scale_cycles,
+    DecodedGfx, GfxLayout, LineGrid, OpnIrqMode, OpnMapKind, OpnSoundBoard, OpnSoundConfig,
+    scale_cycles,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -32,6 +33,7 @@ pub const DRIVER_ID: &str = "1943";
 const SCREEN_W: u32 = 256;
 const SCREEN_H: u32 = 224;
 const TOTAL_LINES: u32 = 262;
+const VBLANK_LINE: u32 = 240;
 const SOUND_CLOCK_HZ: u64 = 3_000_000;
 const YM_CLOCK_HZ: u64 = 1_500_000;
 const REFRESH_HZ: f64 = 6_000_000.0 / (384.0 * 262.0);
@@ -624,23 +626,20 @@ impl ArcadeDriver for C1943Driver {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         let total_cycles = scale_cycles(MAIN_CYCLES_PER_FRAME, self.config.cpu_speed_percent);
-        let mut prev_rel = 0u64;
+        let grid = LineGrid::new(self.main_cpu.cycles(), total_cycles, TOTAL_LINES, VBLANK_LINE);
 
-        for scanline in 0..TOTAL_LINES {
+        for i in 0..TOTAL_LINES {
+            let scanline = grid.scanline(i);
             let in_vblank = !(16..240).contains(&scanline);
             self.mcu.vpos = (scanline & 0xFF) as u8;
             self.mcu.in_vblank = in_vblank;
 
-            if scanline == 144 || scanline == 240 {
+            if grid.live(i) && (scanline == 144 || scanline == 240) {
                 self.irq_pending = true;
             }
 
-            let target_rel = total_cycles * u64::from(scanline + 1) / u64::from(TOTAL_LINES);
-            let delta = target_rel - prev_rel;
-            prev_rel = target_rel;
-
             let ports = self.build_ports(input, in_vblank);
-            let target_abs = self.main_cpu.cycles().saturating_add(delta);
+            let target_abs = grid.line_end(i);
             let mut bus = C1943Bus {
                 rom: &self.main_rom,
                 main_bank: &mut self.main_bank,

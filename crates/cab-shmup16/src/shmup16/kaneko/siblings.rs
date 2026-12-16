@@ -596,6 +596,10 @@ impl AirbustrBoard {
 }
 
 impl ArcadeDriver for AirbustrBoard {
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.st.main_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
@@ -1223,6 +1227,10 @@ impl DjboyBoard {
 }
 
 impl ArcadeDriver for DjboyBoard {
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.st.shared_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
@@ -2774,6 +2782,10 @@ impl HvyunitBoard {
 }
 
 impl ArcadeDriver for HvyunitBoard {
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.st.main_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
@@ -3299,6 +3311,10 @@ impl SandscrpBoard {
 }
 
 impl ArcadeDriver for SandscrpBoard {
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.st.ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

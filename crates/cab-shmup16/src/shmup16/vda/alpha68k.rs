@@ -2225,8 +2225,8 @@ impl ArcadeDriver for Alpha68kDriver {
         });
     }
 
-    fn system_ram(&mut self) -> Option<&mut [u8]> {
-        None
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.board.shared_ram)
     }
 }
 
@@ -2698,6 +2698,10 @@ fn create_alpha68k_i_driver(
 }
 
 impl ArcadeDriver for Alpha68kIDriver {
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.board.work_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -3507,6 +3511,10 @@ fn create_alpha68k_n_driver(
 }
 
 impl ArcadeDriver for Alpha68kNDriver {
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.board.shared_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -4161,6 +4169,10 @@ fn create_meijinsn_driver(
 }
 
 impl ArcadeDriver for MeijinsnDriver {
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.board.work_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

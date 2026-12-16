@@ -1842,24 +1842,26 @@ impl ArcadeDriver for RaizingBoard {
         let m68k_clock_hz = self.state.m68k_clock_hz();
         let (z80_num, z80_den) = self.z80_clock_ratio();
 
-        for line in 0..TOTAL_VTOTAL {
+        // The frame starts at VBLANK. Each VBLANK but the one at power on (`crate::frame`) shifts
+        // the sprite buffer and sets the VINT for line 0xE6 (MAME `gp9001.cpp` `screen_eof`).
+        let first = self.state.master_cycle == 0;
+        for i in 0..TOTAL_VTOTAL {
+            let line = (VBLANK_LINE + i) % TOTAL_VTOTAL;
             self.state.current_scanline = line;
             self.state.line_start_master = self.state.master_cycle;
 
-            if line == VINT_LINE {
+            if line == VBLANK_LINE && !first {
+                self.state.vdp.screen_eof();
+            }
+
+            if line == VINT_LINE && !first {
                 self.state.vdp.raise_vint();
                 self.m68k.invalidate_irq_cache();
             }
 
-            if line == VBLANK_LINE {
-                if render_video {
-                    self.state.render_rgba(&mut self.fb);
-                }
-                self.state.vdp.screen_eof();
-            }
-
             let next_master = self.state.master_cycle + MASTER_CYCLES_PER_LINE;
-            let m68k_until = self.target_m68k_cycles(next_master);
+            // The next line's events fall just below its first cycle (`crate::frame`).
+            let m68k_until = self.target_m68k_cycles(next_master) - 1;
             if self.m68k.cycles() < m68k_until {
                 let mut bus = M68kBusView { st: &mut self.state, m68k_clock_hz };
                 self.m68k.run(&mut bus, m68k_until);
@@ -1888,6 +1890,9 @@ impl ArcadeDriver for RaizingBoard {
             }
 
             self.state.master_cycle = next_master;
+        }
+        if render_video {
+            self.state.render_rgba(&mut self.fb);
         }
 
         // Catch all sound chips up to the exact frame boundary.

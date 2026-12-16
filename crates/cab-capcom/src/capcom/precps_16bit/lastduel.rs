@@ -37,6 +37,7 @@ const VIS_Y0: i32 = 8;
 const PIXEL_CLOCK_HZ: u64 = 8_000_000;
 const PIXELS_PER_LINE: u64 = 512;
 const SCANLINES_PER_FRAME: u32 = 272;
+const VBLANK_LINE: u32 = 248;
 const FRAME_PIXELS: u64 = PIXELS_PER_LINE * (SCANLINES_PER_FRAME as u64);
 
 const M68K_CLOCK_HZ: u64 = 10_000_000;
@@ -238,7 +239,8 @@ impl LastDuelState {
         if p1.has(ArcadePad::COIN) {
             v &= !0x80;
         }
-        0xFF00 | u16::from(v)
+        // An 8-bit port: the upper byte reads 0 (MAME `lastduel.cpp` SYSTEM).
+        u16::from(v)
     }
 
     fn read_ld_dsw1(&self) -> u16 {
@@ -260,7 +262,8 @@ impl LastDuelState {
     }
 
     fn read_ld_dsw2(&self) -> u16 {
-        0xFFFF
+        // An 8-bit port: the upper byte reads 0 (MAME `lastduel.cpp` DSW2).
+        0x00FF
     }
 
     fn read_mg_p1_p2(&self) -> u16 {
@@ -1099,20 +1102,20 @@ impl ArcadeDriver for LastDuelBoard {
         self.state.ym2_buf.clear();
         self.state.oki_buf.clear();
 
-        for line in 0..SCANLINES_PER_FRAME {
+        // The frame starts at VBLANK (line 248); no interrupt is raised at power on.
+        for i in 0..SCANLINES_PER_FRAME {
+            let line = (VBLANK_LINE + i) % SCANLINES_PER_FRAME;
             if line == 8 {
                 self.state.irq_ctrl = true;
                 self.m68k.invalidate_irq_cache();
-            } else if line == 248 {
-                if render_video {
-                    self.state.render_frame(&mut self.fb);
-                }
+            } else if line == VBLANK_LINE && self.master_pixels > 0 {
                 self.state.irq_vblank = true;
                 self.m68k.invalidate_irq_cache();
             }
 
             self.master_pixels += PIXELS_PER_LINE;
-            let m68k_until = self.target_m68k(self.master_pixels);
+            // The next line's events fall just below its first cycle (`crate::frame`).
+            let m68k_until = self.target_m68k(self.master_pixels) - 1;
             let z80_until = Self::target_z80(self.master_pixels);
 
             {
@@ -1131,6 +1134,9 @@ impl ArcadeDriver for LastDuelBoard {
                 let mut z80_bus = LastDuelZ80Bus(&mut self.state);
                 self.z80.run(&mut z80_bus, z80_until);
             }
+        }
+        if render_video {
+            self.state.render_frame(&mut self.fb);
         }
 
         let num = u128::from(FRAME_PIXELS) * u128::from(DEFAULT_SAMPLE_RATE)

@@ -27,8 +27,6 @@ pub const DRIVER_ID: &str = "gunsmoke";
 
 const SCREEN_W: u32 = 256;
 const SCREEN_H: u32 = 224;
-const TOTAL_LINES: u32 = 262;
-const VBLANK_LINE: u32 = 240;
 const SOUND_CLOCK_HZ: u64 = 3_000_000;
 const YM_CLOCK_HZ: u64 = 1_500_000;
 const REFRESH_HZ: f64 = 6_000_000.0 / (384.0 * 262.0);
@@ -413,14 +411,13 @@ impl ArcadeDriver for GunsmokeDriver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         let ports = self.build_ports(input);
         let total_cycles = scale_cycles(MAIN_CYCLES_PER_FRAME, self.config.cpu_speed_percent);
-        let vblank_cycles = total_cycles * u64::from(VBLANK_LINE) / u64::from(TOTAL_LINES);
+        let (start, end) = crate::frame::bounds(self.main_cpu.cycles(), total_cycles);
 
-        let phases = [(vblank_cycles, false), (total_cycles - vblank_cycles, true)];
-        for (delta, fire_irq) in phases {
-            if fire_irq {
-                self.irq_pending = true;
-            }
-            let target_abs = self.main_cpu.cycles().saturating_add(delta);
+        if start >= 0 {
+            self.irq_pending = true;
+        }
+        {
+            let target_abs = end;
             let mut bus = GunsmokeBus {
                 rom: &self.main_rom,
                 main_bank: &mut self.main_bank,

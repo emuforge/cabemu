@@ -5283,6 +5283,10 @@ impl VSystemBoard {
 }
 
 impl ArcadeDriver for VSystemBoard {
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.hw.work_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

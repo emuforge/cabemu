@@ -19,7 +19,7 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
-use super::common::{DecodedGfx, GfxLayout, scale_cycles};
+use super::common::{DecodedGfx, GfxLayout, LineGrid, scale_cycles};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Driver family identifier registered in `cab-drivers`.
@@ -29,6 +29,7 @@ const SCREEN_W: u32 = 256;
 const SCREEN_H: u32 = 224;
 const VIS_Y0: i32 = 16;
 const TOTAL_SCANLINES: usize = 262;
+const VBLANK_LINE: u32 = 240;
 const CYCLES_PER_LINE: u64 = 192; // 3 MHz / 6 MHz * 384 pixels
 const AY_CLOCK_HZ: u64 = 1_500_000;
 const REFRESH_HZ: f64 = 6_000_000.0 / (384.0 * 262.0);
@@ -682,20 +683,29 @@ impl ArcadeDriver for C1942Board {
         self.mixer.begin_frame(out_frames);
         self.audio_buf.clear();
 
-        let main_line_cycles = scale_cycles(CYCLES_PER_LINE, self.config.cpu_speed_percent);
+        let main_frame_cycles =
+            scale_cycles(CYCLES_PER_LINE * TOTAL_SCANLINES as u64, self.config.cpu_speed_percent);
+        let grid = LineGrid::new(
+            self.main_cpu.cycles(),
+            main_frame_cycles,
+            TOTAL_SCANLINES as u32,
+            VBLANK_LINE,
+        );
 
         for sl in 0..TOTAL_SCANLINES {
-            let irq = self.irqprom[sl & 0xFF];
-            if (irq & 0x08) != 0 {
+            let i = sl as u32;
+            let irq = self.irqprom[grid.scanline(i) as usize & 0xFF];
+            let live = grid.live(i);
+            if live && (irq & 0x08) != 0 {
                 self.main_irq_vector = 0xC7 | ((irq << 3) & 0x18);
                 self.main_irq_pending = true;
             }
-            if (irq & 0x04) != 0 {
+            if live && (irq & 0x04) != 0 {
                 self.audio_irq_pending = true;
             }
 
             let mut audio_reset_pulse = false;
-            let main_target = self.main_cpu.cycles().saturating_add(main_line_cycles);
+            let main_target = grid.line_end(i);
             {
                 let mut bus = MainBus {
                     rom: &self.main_rom,
