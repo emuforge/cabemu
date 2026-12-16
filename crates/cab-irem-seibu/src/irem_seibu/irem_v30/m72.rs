@@ -46,8 +46,6 @@ const V30_CLOCK_HZ: f64 = MASTER_CLOCK_HZ / 4.0;
 const V35_CLOCK_HZ: f64 = MASTER_CLOCK_HZ / 2.0;
 /// Sound Z80 and YM2151 clock (3.579545 MHz).
 const SOUND_CLOCK_HZ: f64 = 3_579_545.0;
-/// i8751 / i80C31 MCU oscillator clock (8 MHz; 12 clocks per machine cycle).
-const MCU_MCYCLE_HZ: f64 = 8_000_000.0 / 12.0;
 /// Sample playback NMI / DAC rate (`MASTER_CLOCK / 8 / 512 = 7812.5 Hz`).
 const SAMPLE_NMI_HZ: f64 = MASTER_CLOCK_HZ / 8.0 / 512.0;
 /// Exact vertical refresh rate (`8 MHz / (512 * 284) = 55.0176... Hz`).
@@ -1878,46 +1876,43 @@ pub fn create_driver(
 
 impl M72Driver {
     /// Steps one sub-slice of the Z80, MCU, YM2151, and sample DAC.
+    /// Runs one line: each CPU from its line start to its line end (`(from, to)` on its clock).
     fn step_slice(
         &mut self,
-        main_cyc: u32,
-        sound_cyc: u32,
-        mcu_cyc: u32,
+        main: (i64, i64),
+        sound: (i64, i64),
+        mcu: (i64, i64),
         ym_samples: u32,
         render_audio: bool,
     ) {
         // Interleave finely when MCU is active so dual-port RAM handshakes stay tight.
-        let sub_steps: u32 = if self.mcu.is_some() { 32 } else { 1 };
-        let m_per = main_cyc / sub_steps;
-        let m_rem = main_cyc % sub_steps;
-        let s_per = sound_cyc / sub_steps;
-        let s_rem = sound_cyc % sub_steps;
-        let u_per = mcu_cyc / sub_steps;
-        let u_rem = mcu_cyc % sub_steps;
+        let sub_steps: i64 = if self.mcu.is_some() { 32 } else { 1 };
+        let at = |(from, to): (i64, i64), i: i64| {
+            (from + (to - from) * (i + 1) / sub_steps).max(0) as u64
+        };
 
-        for step_idx in 0..sub_steps {
-            let m_budget = m_per + u32::from(step_idx == 0) * m_rem;
+        for i in 0..sub_steps {
+            let m_target = at(main, i);
+            let m_budget = m_target.saturating_sub(self.main_cpu.cycles());
             if m_budget > 0 {
                 let mut bus = M72MainBus(&mut self.state);
-                self.main_cpu.run(&mut bus, m_budget);
+                self.main_cpu.run(&mut bus, m_budget as u32);
             }
 
-            if let Some(ref mut mcu) = self.mcu {
-                let u_budget = u_per + u32::from(step_idx == 0) * u_rem;
-                if u_budget > 0 {
-                    let target = mcu.cycles().saturating_add(u64::from(u_budget));
+            if let Some(ref mut cpu) = self.mcu {
+                let target = at(mcu, i);
+                if target > cpu.cycles() {
                     let mut mbus = M72McuBus(&mut self.state);
-                    mcu.run(&mut mbus, target);
+                    cpu.run(&mut mbus, target);
                 }
             }
 
-            let s_budget = s_per + u32::from(step_idx == 0) * s_rem;
+            let s_target = at(sound, i);
             if self.state.sound_in_reset {
                 self.sound_cpu.reset();
-            } else if s_budget > 0 {
-                let target = self.sound_cpu.cycles().saturating_add(u64::from(s_budget));
+            } else if s_target > self.sound_cpu.cycles() {
                 let mut sbus = M72SoundBus(&mut self.state);
-                self.sound_cpu.run(&mut sbus, target);
+                self.sound_cpu.run(&mut sbus, s_target);
             }
         }
 
@@ -1964,35 +1959,60 @@ impl ArcadeDriver for M72Driver {
         self.ym_buf.clear();
         self.dac_buf.clear();
 
-        let speed_scale = f64::from(self.state.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
+        let speed_pct = u64::from(self.state.config.cpu_speed_percent.clamp(25, 400));
         let main_hz = match self.state.profile.variant {
             BoardVariant::M84V35 => V35_CLOCK_HZ,
-            // `forge-v30` uses ~2x fewer cycles/instruction than real NEC uPD70116 V30;
-            // match real V30 instruction rate when tightly synchronized with the cycle-exact i8751 MCU.
-            BoardVariant::M72Mcu | BoardVariant::M72McuAirduel => V30_CLOCK_HZ / 3.5,
             _ => V30_CLOCK_HZ,
-        } * speed_scale;
+        };
+        // Frames start at VBLANK (line 256 of 284), each CPU on its own clock: 512x284 pixels at
+        // 8 MHz (`m72.cpp` `set_raw`).
+        let lines = VTOTAL as i64;
+        let pixel_hz = (MASTER_CLOCK_HZ / 4.0) as u64;
+        let frame_den = 512 * VTOTAL as u64;
+        let (main_start, main_end) = crate::frame::bounds_rate(
+            self.main_cpu.cycles(),
+            (main_hz as u64) * speed_pct / 100,
+            pixel_hz,
+            frame_den,
+        );
+        let (sound_start, sound_end) = crate::frame::bounds_rate(
+            self.sound_cpu.cycles(),
+            SOUND_CLOCK_HZ as u64,
+            pixel_hz,
+            frame_den,
+        );
+        let (mcu_start, mcu_end) = match self.mcu.as_ref() {
+            Some(mcu) => {
+                crate::frame::bounds_rate(mcu.cycles(), 8_000_000, pixel_hz * 12, frame_den)
+            }
+            None => (0, 0),
+        };
+        let main_span = main_end as i64 - main_start;
+        let sound_span = sound_end as i64 - sound_start;
+        let mcu_span = mcu_end as i64 - mcu_start;
         let line_sec = 1.0 / (REFRESH_HZ * VTOTAL as f64);
-        let main_per_line = main_hz * line_sec;
-        let sound_per_line = SOUND_CLOCK_HZ * line_sec;
-        let mcu_per_line = MCU_MCYCLE_HZ * line_sec;
         let ym_per_line = (SOUND_CLOCK_HZ / 64.0) * line_sec;
         let nmi_per_line = SAMPLE_NMI_HZ * line_sec;
 
-        for scanline in 0..VTOTAL {
+        for l in 0..VTOTAL {
+            let scanline = (256 + l) % VTOTAL;
+            // The scanline timer first fires at line 0, so the lines before it raise nothing at
+            // power on.
+            let timed = main_start >= 0 || scanline < 256;
             // Render visible scanline BEFORE firing raster IRQ for this scanline (matches update_partial).
             if render_video && scanline < SCREEN_H {
                 self.state.render_scanline(scanline, &mut self.fb, &mut self.pri_buf);
             }
 
             // Raster IRQ (IR2 / INTP2) and VBLANK IRQ (IR0 / INTP0 at scanline 256).
-            let raster_hit = scanline as i32 == self.state.raster_irq_pos;
+            let raster_hit = timed && scanline as i32 == self.state.raster_irq_pos;
+            let vblank_hit = timed && scanline == 256;
             if self.state.profile.variant == BoardVariant::M84V35 {
                 self.main_cpu.set_intp(2, raster_hit);
-                self.main_cpu.set_intp(0, scanline == 256);
+                self.main_cpu.set_intp(0, vblank_hit);
             } else {
                 self.state.pic.set_ir(2, raster_hit);
-                self.state.pic.set_ir(0, scanline == 256);
+                self.state.pic.set_ir(0, vblank_hit);
             }
 
             // Periodic 7812.5 Hz sample NMI / fake NMI.
@@ -2011,28 +2031,24 @@ impl ArcadeDriver for M72Driver {
                 }
             }
 
-            self.main_cyc_frac += main_per_line;
-            let m_cyc = self.main_cyc_frac as u32;
-            self.main_cyc_frac -= f64::from(m_cyc);
-
-            self.sound_cyc_frac += sound_per_line;
-            let s_cyc = self.sound_cyc_frac as u32;
-            self.sound_cyc_frac -= f64::from(s_cyc);
-
-            let u_cyc = if self.mcu.is_some() {
-                self.mcu_cyc_frac += mcu_per_line;
-                let u = self.mcu_cyc_frac as u32;
-                self.mcu_cyc_frac -= f64::from(u);
-                u
-            } else {
-                0
+            let next = l as i64 + 1;
+            let line_start = |start: i64, span: i64| (start + span * (next - 1) / lines, span);
+            let line = |start: i64, span: i64| {
+                let (from, span) = line_start(start, span);
+                (from, start + span * next / lines)
             };
 
             self.ym_sample_frac += ym_per_line;
             let ym_n = self.ym_sample_frac as u32;
             self.ym_sample_frac -= f64::from(ym_n);
 
-            self.step_slice(m_cyc, s_cyc, u_cyc, ym_n, render_audio);
+            self.step_slice(
+                line(main_start, main_span),
+                line(sound_start, sound_span),
+                line(mcu_start, mcu_span),
+                ym_n,
+                render_audio,
+            );
         }
 
         if render_video {

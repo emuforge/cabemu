@@ -1193,11 +1193,17 @@ impl ArcadeDriver for M90Driver {
         let speed_scale = f64::from(self.state.config.cpu_speed_percent.clamp(25, 400)) / 100.0;
         let main_hz = (if is_bootleg { V30_BOOTLEG_HZ } else { V35_CLOCK_HZ }) * speed_scale;
 
-        // 256 slices per frame (active 0..240, vblank 240..256).
+        // 60 Hz frames start at VBLANK, which has no length (`m90.cpp` `set_vblank_time(0)`): the
+        // interrupt is an edge at the frame's start, none at power on, and the status bit (an
+        // unconnected `IPT_CUSTOM`) reads 0. Each CPU runs on its own clock in 256 slices.
         let slices = 256usize;
         let slice_sec = 1.0 / (REFRESH_HZ * slices as f64);
-        let main_per = main_hz * slice_sec;
-        let sound_per = SOUND_CLOCK_HZ * slice_sec;
+        let (main_start, main_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), main_hz as u64, 60, 1);
+        let (sound_start, sound_end) =
+            crate::frame::bounds_rate(self.sound_cpu.cycles(), SOUND_CLOCK_HZ as u64, 60, 1);
+        let (main_span, sound_span) =
+            (main_end as i64 - main_start, sound_end as i64 - sound_start);
         let ym_per = (SOUND_CLOCK_HZ / 64.0) * slice_sec;
         let nmi_hz = if self.state.profile.variant == M90Variant::Dynablsb {
             64.0 * 60.0
@@ -1206,15 +1212,15 @@ impl ArcadeDriver for M90Driver {
         };
         let nmi_per = nmi_hz * slice_sec;
 
+        self.state.in_vblank = false;
         for slice in 0..slices {
-            let vblank_now = slice >= 240;
-            self.state.in_vblank = vblank_now;
-            if is_bootleg {
-                if slice == 240 {
+            if slice == 0 && main_start >= 0 {
+                if is_bootleg {
                     self.state.bootleg_irq_pending = true;
+                } else {
+                    self.main_cpu.set_intp(0, true);
+                    self.main_cpu.set_intp(0, false);
                 }
-            } else {
-                self.main_cpu.set_intp(0, vblank_now);
             }
 
             self.nmi_frac += nmi_per;
@@ -1242,19 +1248,16 @@ impl ArcadeDriver for M90Driver {
                 }
             }
 
-            self.main_cyc_frac += main_per;
-            let m_cyc = self.main_cyc_frac as u32;
-            self.main_cyc_frac -= f64::from(m_cyc);
+            let next = slice as i64 + 1;
+            let m_target = (main_start + main_span * next / slices as i64).max(0) as u64;
+            let m_cyc = m_target.saturating_sub(self.main_cpu.cycles()) as u32;
             if m_cyc > 0 {
                 let mut bus = M90MainBus(&mut self.state);
                 self.main_cpu.run(&mut bus, m_cyc);
             }
 
-            self.sound_cyc_frac += sound_per;
-            let s_cyc = self.sound_cyc_frac as u32;
-            self.sound_cyc_frac -= f64::from(s_cyc);
-            if s_cyc > 0 {
-                let target = self.sound_cpu.cycles().saturating_add(u64::from(s_cyc));
+            let target = (sound_start + sound_span * next / slices as i64).max(0) as u64;
+            if target > self.sound_cpu.cycles() {
                 let mut sbus = M90SoundBus(&mut self.state);
                 self.sound_cpu.run(&mut sbus, target);
             }
@@ -1275,10 +1278,9 @@ impl ArcadeDriver for M90Driver {
                 }
                 self.state.refresh_sound_irq();
             }
-
-            if slice == 239 && render_video {
-                self.state.render_frame(&mut self.fb, &mut self.pri_buf);
-            }
+        }
+        if render_video {
+            self.state.render_frame(&mut self.fb, &mut self.pri_buf);
         }
 
         self.out_sample_frac += f64::from(DEFAULT_SAMPLE_RATE) / REFRESH_HZ;
