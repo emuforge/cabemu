@@ -22,7 +22,7 @@ use forge_ym2151::Ym2151;
 
 use crate::irem_seibu::irem_v30::common::{
     Eeprom2864, Pic8259, SoundLatch8, decode_8x8_planar4, decode_16x16_planar4_linear,
-    decode_16x16_planar4_split, xbgr555_to_rgba,
+    decode_16x16_planar4_split, run_v30, xbgr555_to_rgba,
 };
 use crate::irem_seibu::irem_v30::irem_cpu::{
     BOMBERMAN_DECRYPT, DSOCCR94_DECRYPT, DYNABLASTER_DECRYPT, GUNFORCE_DECRYPT, HOOK_DECRYPT,
@@ -1332,27 +1332,20 @@ impl ArcadeDriver for M92Driver {
         // 424x262 pixels at 26.666666 MHz / 4 (`m92.cpp` `set_raw`): frames start at VBLANK (line
         // 248), each CPU on its own clock. The scanline timer first fires at line 0, so the lines
         // before it raise nothing at power on.
-        let lines = VTOTAL as i64;
-        let (pixel_num, frame_den) = (13_333_333, 2 * 424 * VTOTAL as u64);
-        let (main_start, main_end) = crate::frame::bounds_rate(
-            self.main_cpu.cycles(),
-            MAIN_CLOCK_HZ as u64 * speed_pct / 100,
-            pixel_num,
-            frame_den,
-        );
-        let main_span = main_end as i64 - main_start;
-        let (sound_start, sound_span) = match self.sound_cpu.as_ref() {
-            Some(scpu) => {
-                let (s, e) = crate::frame::bounds_rate(
-                    scpu.cycles(),
-                    SOUND_CPU_HZ as u64,
-                    pixel_num,
-                    frame_den,
-                );
-                (s, e as i64 - s)
-            }
-            None => (0, 0),
-        };
+        // Each line ends where MAME's scanline timer ends the CPUs' slices (`frame::line_end`).
+        // `set_raw` takes the pixel clock as a whole number: 26.666666 MHz / 4 is 6,666,666 Hz.
+        let (pixel_num, line_den) = (6_666_666, 424);
+        let frame_den = line_den * VTOTAL as u64;
+        let main_clock = MAIN_CLOCK_HZ as u64 * speed_pct / 100;
+        let (main_start, main_end) =
+            crate::frame::bounds_rate(self.main_cpu.cycles(), main_clock, pixel_num, frame_den);
+        let main_line0 = (crate::frame::index_rate(main_end, main_clock, pixel_num, frame_den) - 1)
+            * VTOTAL as u64;
+        let sound_line0 = self.sound_cpu.as_ref().map_or(0, |scpu| {
+            let clock = SOUND_CPU_HZ as u64;
+            let (_, end) = crate::frame::bounds_rate(scpu.cycles(), clock, pixel_num, frame_den);
+            (crate::frame::index_rate(end, clock, pixel_num, frame_den) - 1) * VTOTAL as u64
+        });
         let vblank_line = VIS_MIN_Y as usize + SCREEN_H;
         let line_sec = 1.0 / (REFRESH_HZ * VTOTAL as f64);
         let ym_per_line = (f64::from(SOUND_CHIP_HZ) / 64.0) * line_sec;
@@ -1375,16 +1368,22 @@ impl ArcadeDriver for M92Driver {
             self.state.pic.set_ir(0, timed && scanline == vblank_line);
 
             let next = l as i64 + 1;
-            let m_target = (main_start + main_span * next / lines).max(0) as u64;
+            let m_target =
+                crate::frame::line_end(main_line0 + next as u64, main_clock, pixel_num, line_den);
             let m_cyc = m_target.saturating_sub(self.main_cpu.cycles()) as u32;
             if m_cyc > 0 {
                 let mut bus = M92MainBus(&mut self.state);
-                let ran = self.main_cpu.run(&mut bus, m_cyc);
+                let ran = run_v30(&mut self.main_cpu, &mut bus, m_cyc);
                 self.state.tick_dma(ran);
             }
 
             if let Some(ref mut scpu) = self.sound_cpu {
-                let s_target = (sound_start + sound_span * next / lines).max(0) as u64;
+                let s_target = crate::frame::line_end(
+                    sound_line0 + next as u64,
+                    SOUND_CPU_HZ as u64,
+                    pixel_num,
+                    line_den,
+                );
                 let s_cyc = s_target.saturating_sub(scpu.cycles()) as u32;
                 if self.state.sound_in_reset {
                     scpu.reset();
