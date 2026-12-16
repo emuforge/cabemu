@@ -136,9 +136,33 @@ as it goes:
   octave-band spectrum before and after the first input, with symptoms such as
   `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`.
 
-Each game runs in a child process; one that takes longer than 3 minutes is
-stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given only the
-buttons MAME finds on the game.
+Each game runs in a child process; one whose cabemu part takes longer than 3
+minutes is stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given
+only the buttons MAME finds on the game.
+
+**MAME's runs are cached.** MAME's output for a game does not change while what
+goes into it stays the same, so `sweep`, `watch`, `shot` and `trace` keep each run
+of MAME and use it again: a game swept again runs only cabemu. An entry is kept
+under a key made of the Docker image's ID (or the SHA-256 of the `--mame`
+binary), the SHA-256 of every ROM file MAME may load for the game (its zip, its
+parents and BIOS, and its devices' ROMs, as MAME's `-listxml` names them), and
+every argument and generated Lua script of each start of MAME (so the frame
+counts, the input schedule, `start.tsv`'s rule and any change to `mame.lua` are
+in it). A change to any of them misses. A game MAME cannot run is kept too, and
+runs again when its key changes; a run stopped from outside, crashed, or whose
+script could not write its files is never kept. `watch` uses a sweep's entry of
+the game when there is one, as both runs are the same until the first input.
+
+The cache is `--mame-cache DIR`, else `CABEMU_MAME_CACHE`, else
+`~/emuforge/work/cabemu/mame-cache`; `--mame-cache off` leaves it alone and
+`--refresh-mame-cache` runs MAME again and replaces what is kept. Entries are
+`DIR/GAME/run-HASH` (or `trace-HASH`), written whole and renamed into place, so
+many sweeps may share the folder at once. RAM is kept as each frame XORed with
+the one before, sound as differences of samples, everything through zstd: 2 to 8
+MB a game, mostly its pictures and sound whatever the size of its RAM (about 4 GB
+for 1,430 games). `cabemu-dev reference cache --prune DAYS` removes entries not
+used in DAYS days. Each report says `mame_cache`: `hit`, `miss`, `refresh` or
+`off`, and the sweep prints it on each game's line and the totals at the end.
 
 Each game's folder has `report.json`; the results folder has `reference.json`,
 `reference.tsv` and `families.tsv`, the families ranked by what fixing them
