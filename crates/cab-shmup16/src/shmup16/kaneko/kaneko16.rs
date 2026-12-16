@@ -1606,6 +1606,10 @@ impl Kaneko16Board {
 }
 
 impl ArcadeDriver for Kaneko16Board {
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        Some(&mut self.st.work_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

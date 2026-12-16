@@ -1642,6 +1642,10 @@ impl SnowBrosBoard {
 }
 
 impl ArcadeDriver for SnowBrosBoard {
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.st.ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

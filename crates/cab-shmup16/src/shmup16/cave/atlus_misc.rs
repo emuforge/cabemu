@@ -387,6 +387,10 @@ impl M68kBus for OhMyGodBus<'_> {
 }
 
 impl ArcadeDriver for OhMyGodBoard {
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.ram30)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -795,6 +799,10 @@ impl M68kBus for PataPataBus<'_> {
 }
 
 impl ArcadeDriver for PataPataBoard {
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.work_ram)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
