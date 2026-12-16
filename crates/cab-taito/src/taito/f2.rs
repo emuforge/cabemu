@@ -2776,11 +2776,13 @@ impl ArcadeDriver for TaitoF2Board {
                 }
             }
             // IRQ 5 at VBLANK, IRQ 6 from a timer 500 cycles later (`taitof2_state::interrupt`).
-            self.state.irqs.raise(5, crate::frame::at(start, 0));
-            self.m68k.invalidate_irq_cache();
+            self.state.irqs.raise_on(&mut self.m68k, 5, crate::frame::at(start, 0));
             self.run_m68k(crate::frame::at(start, F2_INT6_DELAY_CYCLES), clock);
-            self.state.irqs.raise(6, crate::frame::at(start, F2_INT6_DELAY_CYCLES));
-            self.m68k.invalidate_irq_cache();
+            self.state.irqs.raise_on(
+                &mut self.m68k,
+                6,
+                crate::frame::at(start, F2_INT6_DELAY_CYCLES),
+            );
         }
         self.run_m68k(end, clock);
         let z80_end = (u128::from(end + 1) * u128::from(self.state.profile.z80_clock_hz)

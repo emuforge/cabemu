@@ -1359,14 +1359,12 @@ impl ArcadeDriver for TaitoBBoard {
         if start >= 0 {
             self.state.vcu.vblank_update(SCREEN_WIDTH, SCREEN_HEIGHT + VIS_Y as usize);
             let (inth, intl) = (self.state.spec.inth_irq, self.state.spec.intl_irq);
-            self.state.irqs.raise(inth, crate::frame::at(start, 0));
-            self.m68k.invalidate_irq_cache();
+            self.state.irqs.raise_on(&mut self.m68k, inth, crate::frame::at(start, 0));
             let frame = end - start as u64;
             let intl_at = crate::frame::at(start, frame * INTL_LINES / FRAME_LINES);
             self.run_m68k(intl_at, clock);
             self.state.irqs.clear(inth);
-            self.state.irqs.raise(intl, intl_at);
-            self.m68k.invalidate_irq_cache();
+            self.state.irqs.raise_on(&mut self.m68k, intl, intl_at);
         }
         self.run_m68k(end, clock);
         self.run_z80_to(self.z80_time_of(end + 1, clock));
