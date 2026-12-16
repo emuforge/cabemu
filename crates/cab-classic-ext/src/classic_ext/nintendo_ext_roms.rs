@@ -11162,9 +11162,10 @@ pub enum NintendoVariant {
     PestPlce,
     /// Donkey Kong / Braze hack variant.
     DkongBase,
-    /// S2650 conversion on Donkey Kong board (`hunchbkd`, `herodk`, `herodku`, `sbdk`, `shootgal`).
+    /// Signetics 2650 conversions of the Donkey Kong board (`hunchbkd`, `herodk`, `8ballact`,
+    /// `herbiedk`, `spclforc` and their sets).
     S2650Conv,
-    /// Herbie / 8-Ball Action / Drakton / Special Forces / Street Heat Z80 conversion.
+    /// Drakton / Street Heat / Jammin Z80 conversions.
     DkongConv,
     /// Mario Bros. (Z80 + M58715 MCS-48 + Z80 DMA + discrete walk/skid).
     Mario,
@@ -11213,16 +11214,16 @@ pub fn variant_for(shortname: &str) -> NintendoVariant {
         "dkong3b" => NintendoVariant::Dkong3Bootleg,
         "dkong3hs" => NintendoVariant::Dkong3,
         "pestplce" => NintendoVariant::PestPlce,
-        "herbiedk" => NintendoVariant::DkongConv,
+        "herbiedk" => NintendoVariant::S2650Conv,
         "hunchbkd" => NintendoVariant::S2650Conv,
         "sbdk" => NintendoVariant::S2650Conv,
         "herodk" => NintendoVariant::S2650Conv,
         "herodku" => NintendoVariant::S2650Conv,
-        "8ballact" => NintendoVariant::DkongConv,
-        "8ballact2" => NintendoVariant::DkongConv,
+        "8ballact" => NintendoVariant::S2650Conv,
+        "8ballact2" => NintendoVariant::S2650Conv,
         "shootgal" => NintendoVariant::S2650Conv,
-        "spclforc" => NintendoVariant::DkongConv,
-        "spcfrcii" => NintendoVariant::DkongConv,
+        "spclforc" => NintendoVariant::S2650Conv,
+        "spcfrcii" => NintendoVariant::S2650Conv,
         "drakton" => NintendoVariant::DkongConv,
         "drktnjr" => NintendoVariant::DkongConv,
         "strtheat" => NintendoVariant::DkongConv,

@@ -13,13 +13,16 @@ use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_6502::{Bus as Cpu6502Bus, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_mcs48::{Bus as Mcs48Bus, Cpu as Mcs48Cpu, Model as Mcs48Model};
-use forge_s2650::{Bus as S2650Bus, Cpu as S2650Cpu};
+use forge_s2650::Cpu as S2650Cpu;
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::nintendo_ext_roms::{NintendoVariant, rom_chunk_map, variant_for};
+
+mod dkong_s2650;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use dkong_s2650::{DkongExtS2650Bus, S2650Conv};
 
 /// Board driver identifier for extended Donkey Kong family boards.
 pub const DKONG_EXT_DRIVER_ID: &str = "dkong_ext";
@@ -1336,10 +1339,14 @@ struct DkongExtBoard {
     variant: NintendoVariant,
     z80: Z80Cpu,
     s2650: S2650Cpu,
+    /// The 2650 conversion's own state, on the boards that have one.
+    s2650_conv: Option<S2650Conv>,
     mcu: Mcs48Cpu,
     rp2a03a: Rp2a03Unit,
     rp2a03b: Rp2a03Unit,
     dma8257: Dma8257,
+    /// Cycles the 8257 still holds the Z80 off the bus for.
+    dma_hold: u64,
     z80dma: Z80Dma,
     discrete: NintendoDiscreteSfx,
     main_rom: Vec<u8>,
@@ -1384,7 +1391,17 @@ struct DkongExtBoard {
 impl DkongExtBoard {
     fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let variant = variant_for(rom_set.desc.shortname);
-        let main_rom = load_unpacked_region(rom_set, "maincpu", 0x10000);
+        let mut main_rom = load_unpacked_region(rom_set, "maincpu", 0x10000);
+        if rom_set.desc.shortname == "herodk" {
+            // Data lines D3 and D4 swapped outside 0x1000-0x1FFF (`dkong.cpp` init_herodk).
+            for (a, v) in main_rom.iter_mut().enumerate().take(0x8000) {
+                if a & 0x1000 == 0 {
+                    *v = (*v & 0xE7) | ((*v & 0x10) >> 1) | ((*v & 0x08) << 1);
+                }
+            }
+        }
+        let s2650_conv =
+            S2650Conv::for_set(rom_set.desc.shortname, rom_set.region("user1").unwrap_or(&[]));
         let sound_rom = load_unpacked_region(rom_set, "soundcpu", 0x1800);
         let gfx1 = load_unpacked_region(rom_set, "gfx1", 0x1000);
         let gfx2 = load_unpacked_region(rom_set, "gfx2", 0x2000);
@@ -1419,10 +1436,12 @@ impl DkongExtBoard {
             variant,
             z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
+            s2650_conv,
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             rp2a03a,
             rp2a03b,
             dma8257: Dma8257::default(),
+            dma_hold: 0,
             z80dma: Z80Dma::default(),
             discrete: NintendoDiscreteSfx::new(),
             main_rom,
@@ -1743,12 +1762,29 @@ impl DkongExtBoard {
 
     fn do_dma8257(&mut self) {
         if let Some((mut src, mut dst, len)) = self.dma8257.collect_transfer() {
+            if self.s2650_conv.is_some() {
+                // The 8257 reaches the 2650's space through the conversion's PROM
+                // (`hb_dma_read_byte`, `hb_dma_write_byte`).
+                for _ in 0..len {
+                    let c = self.s2650_conv.as_ref().expect("a 2650 board");
+                    if let (Some(s), Some(d)) = (c.dma_address(src), c.dma_address(dst)) {
+                        let b = self.s2650_read(s);
+                        self.s2650_write(d, b);
+                    }
+                    src = src.wrapping_add(1);
+                    dst = dst.wrapping_add(1);
+                }
+                return;
+            }
             for _ in 0..len {
                 let b = self.read_mem(src);
                 self.write_mem(dst, b);
                 src = src.wrapping_add(1);
                 dst = dst.wrapping_add(1);
             }
+            // Two transfers a byte (channel 0 reads, channel 1 writes), four 1H clocks each,
+            // with the Z80 held off the bus (as `classic::dkong`).
+            self.dma_hold = len as u64 * 2 * 4;
         }
     }
 
@@ -1888,6 +1924,9 @@ struct DkongExtZ80Bus<'a> {
 }
 
 impl Z80Bus for DkongExtZ80Bus<'_> {
+    fn bus_request(&mut self, _at: u64) -> u64 {
+        std::mem::take(&mut self.board.dma_hold)
+    }
     fn read(&mut self, address: u16, _at: u64) -> u8 {
         self.board.read_mem(address)
     }
@@ -1914,19 +1953,6 @@ impl Z80Bus for DkongExtZ80Bus<'_> {
         let p = self.board.nmi_pending;
         self.board.nmi_pending = false;
         p
-    }
-}
-
-struct DkongExtS2650Bus<'a> {
-    board: &'a mut DkongExtBoard,
-}
-
-impl S2650Bus for DkongExtS2650Bus<'_> {
-    fn read(&mut self, address: u16, _at: u64) -> u8 {
-        self.board.read_mem(address & 0x7FFF)
-    }
-    fn write(&mut self, address: u16, value: u8, _at: u64) {
-        self.board.write_mem(address & 0x7FFF, value);
     }
 }
 
@@ -2034,31 +2060,42 @@ impl ArcadeDriver for DkongExtBoard {
         self.audio_b.clear();
         self.discrete_buf.clear();
 
-        for line in 0..264usize {
-            if line == 240 {
-                if self.nmi_mask {
-                    self.nmi_pending = true;
-                }
-                if is_dk3 {
-                    self.rp2a03a.nmi_line = true;
-                    self.rp2a03b.nmi_line = true;
-                }
-            } else if line == 242 && is_dk3 {
-                self.rp2a03a.nmi_line = false;
-                self.rp2a03b.nmi_line = false;
+        // 384 x 264 pixels at 6.144 MHz a frame; it starts as VBLANK starts, with the Z80's NMI
+        // or the 2650's interrupt (`dkong.cpp` vblank_irq, s2650_interrupt).
+        let s2650_per_line = (dkong_s2650::LINE * speed_pct) / 100;
+        let (fstart, fend) = if self.s2650_conv.is_some() {
+            crate::frame::bounds(self.s2650.cycles(), s2650_per_line * 264)
+        } else {
+            crate::frame::bounds(self.z80.cycles(), main_per_line * 264)
+        };
+        if let Some(c) = &mut self.s2650_conv {
+            c.vblank_end = crate::frame::at(fstart, dkong_s2650::VBLANK_LINES * s2650_per_line);
+            if fstart >= 0 {
+                c.irq = true;
             }
-
-            if self.variant == NintendoVariant::S2650Conv {
-                let target = self.s2650.cycles() + 64;
+        } else if fstart >= 0 && self.nmi_mask {
+            self.nmi_pending = true;
+        }
+        for line in 0..264usize {
+            if is_dk3 && line < 2 {
+                self.rp2a03a.nmi_line = line == 0;
+                self.rp2a03b.nmi_line = line == 0;
+            }
+            let per_line = if self.s2650_conv.is_some() { s2650_per_line } else { main_per_line };
+            let target = if line == 263 {
+                fend
+            } else {
+                crate::frame::at(fstart, (line as u64 + 1) * per_line)
+            };
+            if self.s2650_conv.is_some() {
                 let mut cpu = self.s2650;
                 let mut bus = DkongExtS2650Bus { board: self };
                 cpu.run(&mut bus, target);
                 self.s2650 = cpu;
             } else {
-                let target = self.z80.cycles() + main_per_line;
                 let mut cpu = self.z80;
                 let mut bus = DkongExtZ80Bus { board: self };
-                cpu.run(&mut bus, target);
+                crate::trace::run_z80(&mut cpu, &mut bus, target);
                 self.z80 = cpu;
             }
 
@@ -2104,6 +2141,7 @@ impl ArcadeDriver for DkongExtBoard {
         self.rp2a03a.reset();
         self.rp2a03b.reset();
         self.dma8257 = Dma8257::default();
+        self.dma_hold = 0;
         self.z80dma.reset();
         self.discrete = NintendoDiscreteSfx::new();
         self.ram.fill(0);
@@ -2120,6 +2158,9 @@ impl ArcadeDriver for DkongExtBoard {
         self.dev_6h = 0;
         self.ls259_5h = 0;
         self.mcu_irq = false;
+        if let Some(c) = &mut self.s2650_conv {
+            c.reset();
+        }
         self.mcu_p2_out = 0xFF;
         self.mixer.reset();
     }
@@ -2135,7 +2176,7 @@ impl ArcadeDriver for DkongExtBoard {
         self.dsw1 = 0x00;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"DKEX", 2, |io, ver| {
+        io.section(*b"DKEX", 3, |io, ver| {
             self.z80.state(io);
             self.s2650.state(io);
             self.mcu.state(io);
@@ -2165,10 +2206,26 @@ impl ArcadeDriver for DkongExtBoard {
             self.grid_on.state(io);
             self.grid_col.state(io);
             self.mixer.state(io);
+            if ver >= 3
+                && let Some(c) = &mut self.s2650_conv
+            {
+                c.state(io);
+            }
+            if ver >= 3 {
+                self.dma_hold.state(io);
+            }
         });
     }
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        Some(&mut self.ram)
+        // The work RAM MAME maps: 0x6000-0x6BFF, 0x6000-0x67FF on Donkey Kong 3 (`dkong.cpp`).
+        let len = if self.s2650_conv.is_some() {
+            dkong_s2650::RAM_LEN
+        } else if self.variant == NintendoVariant::Dkong3 {
+            0x800
+        } else {
+            0xC00
+        };
+        Some(&mut self.ram[..len])
     }
 }
 
@@ -4060,10 +4117,12 @@ mod tests {
             variant: NintendoVariant::DkongJr,
             z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
+            s2650_conv: None,
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             rp2a03a: Rp2a03Unit::new(&[]),
             rp2a03b: Rp2a03Unit::new(&[]),
             dma8257: Dma8257::default(),
+            dma_hold: 0,
             z80dma: Z80Dma::default(),
             discrete: NintendoDiscreteSfx::new(),
             main_rom: vec![0; 0x6000],

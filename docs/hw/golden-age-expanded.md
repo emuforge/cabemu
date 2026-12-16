@@ -28,8 +28,15 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   `$4000-$4017` RAM write-conflict tap, and VBlank NMI on both CPUs), resampled
   via `AudioMixer::mix_resampled_mono`.
 - **Radar Scope (`radarscp`) and DK Conversions**: Z80 (`radarscp`, `pestplce`,
-  `herbiedk`, `8ballact`, `drakton`) and Signetics 2650 (`forge-s2650`:
-  `hunchbkd`, `herodk`, `herodku`, `sbdk`, `shootgal`).
+  `drakton`, `strtheat`) and Signetics 2650 (`forge-s2650` at 1.536 MHz: `hunchbkd`,
+  `herodk`, `sbdk`, `shootgal`, `8ballact`, `herbiedk`, `spclforc`). The 2650 reaches the
+  board through `s2650_map` (RAM at `$1600` and `$1C00`, I/O at `$1400-$15FF`, sprites at
+  `$1000`, video at `$1800`, mirrored every `$2000`), takes VBlank's interrupt (vector
+  `$03`), reads VBlank on SENSE (inverted on the `herbiedk` boards), and reads its
+  protection on extended ports 0 and 1 (a loopback latch written by `WRTD` and the FLAG
+  line). The 8257 reaches the 2650's space through the conversion's PROM.
+- **Frames**: 384 x 264 at 6.144 MHz; each frame starts as VBlank starts, with the Z80's
+  NMI or the 2650's interrupt. The 8257 holds the Z80 off the bus 8 cycles a byte.
 
 ### Mario Bros. and Masao (`mario`)
 
@@ -115,7 +122,8 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   input bits), with the signals each set wires in: 64V, VBlank and composite blank as
   the beam stands when the Z80 reads, the 500 Hz timer, coin status and the lives
   settings. A coin pulses the Z80's reset and holds the coin switch for 70 ms; a write
-  sets coin status and the switch opening clears it. Depthcharge's 8080 runs as a Z80.
+  sets coin status and the switch opening clears it. Depthcharge runs an Intel 8080
+  (`forge-i8080`) in place of the Z80.
 - **Audio**: `carnival` runs an Intel 8035 (`forge-mcs48`, 3.579545 MHz)
   driving an AY-3-8912 (`forge-ym2149`, 1.193182 MHz) or 3-channel Intel 8253
   PIT (`carnivalb`) plus discrete rifle, clang, duck, pipe, and bonus SFX.

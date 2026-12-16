@@ -28,6 +28,8 @@ pub const SCREEN_WIDTH: usize = 256;
 pub const SCREEN_HEIGHT: usize = 240;
 /// Total scanlines per frame (32 * 8 = 256).
 const TOTAL_SCANLINES: u16 = 256;
+/// The first line of vertical blank, where a frame starts (240 lines shown).
+const VBLANK_START: u16 = 240;
 /// Exact 6502 CPU cycles per 60 Hz frame (`1_512_000 / 60 = 25_200`).
 const CYCLES_PER_FRAME: u32 = 25_200;
 /// Exact stereo PCM sample pairs per 60 Hz frame (`44_100 / 60 = 735`).
@@ -713,16 +715,17 @@ impl ArcadeDriver for CentipedBoard {
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
         let frame_cycles = ((u64::from(CYCLES_PER_FRAME) * speed_pct) / 100) as u32;
-        let frame_start_cycles =
-            self.cpu.cycles() / u64::from(frame_cycles) * u64::from(frame_cycles);
+        // The frame starts as VBLANK starts, at line 240 (`centiped.cpp`: 256 lines, 240
+        // shown), on the clock's grid; the 32V timer fires as the beam reaches its lines.
+        let (fstart, fend) = crate::frame::bounds(self.cpu.cycles(), u64::from(frame_cycles));
         let mut remaining_track_slices = 4i32;
 
-        // Run scanline by scanline across 256 total scanlines (25,200 cycles at 100%).
-        for line in 0..TOTAL_SCANLINES {
+        for i in 0..TOTAL_SCANLINES {
+            let line = (VBLANK_START + i) % TOTAL_SCANLINES;
             self.scanline = line;
 
             // Step optical trackball smoothly at 240 Hz (every 64 scanlines).
-            if (line & 63) == 0 {
+            if (i & 63) == 0 {
                 self.step_trackball_slice(remaining_track_slices);
                 remaining_track_slices -= 1;
             }
@@ -734,8 +737,14 @@ impl ArcadeDriver for CentipedBoard {
                 self.irq_line = (prev & 32) != 0;
             }
 
-            let target = ((u32::from(line) + 1) * frame_cycles) / u32::from(TOTAL_SCANLINES);
-            let desired = frame_start_cycles + u64::from(target);
+            let desired = if i + 1 == TOTAL_SCANLINES {
+                fend
+            } else {
+                crate::frame::at(
+                    fstart,
+                    u64::from(i + 1) * u64::from(frame_cycles) / u64::from(TOTAL_SCANLINES),
+                )
+            };
 
             let mut cpu = std::mem::replace(&mut self.cpu, Cpu6502::new(Cpu6502Variant::Nmos));
             let slice_start = cpu.cycles();

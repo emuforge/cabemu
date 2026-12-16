@@ -11,7 +11,8 @@ a dedicated MC6808 + MC6821 + MC1408 DAC sound board.
 - **Master oscillator**: 12.000 MHz (`8.0 MHz` pixel clock, 512x260 raster at
   60.096 Hz).
 - **Main CPU**: Motorola MC6809E (`forge-m6809`) at 1.000 MHz (`12 MHz / 3 / 4`),
-  stepping 64 E-cycles per scanline (16,640 E-cycles per frame).
+  stepping 64 E-cycles per scanline (16,640 E-cycles per frame). Frames lie on the
+  E-clock's grid and start as VBLANK starts, at scanline 247.
 - **Main interrupts**: Main PIA1 (`m_pia[1]`) merges `IRQA | IRQB` onto the 6809
   `IRQ` line. `VA11` clocks PIA1 `CB1` every 32 scanlines (`0..224`, skipped at
   256), and `COUNT240` asserts PIA1 `CA1` at scanline 240 (cleared at scanline

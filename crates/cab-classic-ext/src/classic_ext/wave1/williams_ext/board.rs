@@ -491,6 +491,8 @@ pub struct WilliamsExtBoard {
     s11_cycles_in_frame: u32,
     blitter_halt_cycles: u32,
     main_cycle_debt: i32,
+    /// The 6809's E-cycles since power on, for the frame grid.
+    total_cycles: u64,
     audio_sample_frac: u64,
     stereo_scratch: Vec<i16>,
 
@@ -637,6 +639,7 @@ impl WilliamsExtBoard {
             s11_cycles_in_frame: 0,
             blitter_halt_cycles: 0,
             main_cycle_debt: 0,
+            total_cycles: 0,
             audio_sample_frac: 0,
             stereo_scratch: Vec::with_capacity(2048),
             input: FrameInput::default(),
@@ -2259,6 +2262,7 @@ impl ArcadeDriver for WilliamsExtBoard {
         self.s11_cycles_in_frame = 0;
         self.blitter_halt_cycles = 0;
         self.main_cycle_debt = 0;
+        self.total_cycles = 0;
         self.audio_sample_frac = 0;
 
         self.pia0.reset();
@@ -2308,9 +2312,14 @@ impl ArcadeDriver for WilliamsExtBoard {
         self.audio_sample_frac %= MAIN_CLOCK_HZ;
 
         let speed_pct = u32::from(self.config.cpu_speed_percent.clamp(50, 400) as u16);
-        let line_cycles = (CYCLES_PER_SCANLINE * speed_pct) / 100;
-
-        for line in 0..total_scanlines {
+        let line_cycles = u64::from((CYCLES_PER_SCANLINE * speed_pct) / 100);
+        // The frame starts as VBLANK starts (`williams.cpp` set_raw: line 247, 248 on the second
+        // generation), on the E-clock's grid; the scan line timers fire as the beam reaches them.
+        let vblank_start = if self.variant.is_gen2() { 248 } else { 247 };
+        let (fstart, fend) =
+            crate::frame::bounds(self.total_cycles, line_cycles * u64::from(total_scanlines));
+        for i in 0..total_scanlines {
+            let line = (vblank_start + i) % total_scanlines;
             self.scanline = line;
 
             if self.variant.is_gen2() {
@@ -2319,7 +2328,8 @@ impl ArcadeDriver for WilliamsExtBoard {
                     let _ = self.pia0.set_cb1(bit5);
                     let _ = self.pia1.set_ca1(bit5);
                 }
-                if line == 0 {
+                // /ENDSCREEN: high from line 8, low from line 254 (`endscreen_callback`).
+                if line == 8 {
                     let _ = self.pia0.set_ca1(true);
                 } else if line == 254 {
                     let _ = self.pia0.set_ca1(false);
@@ -2337,11 +2347,13 @@ impl ArcadeDriver for WilliamsExtBoard {
                 }
             }
 
-            let target_main = (u32::from(line) + 1) * CYCLES_PER_SCANLINE;
-            let mut budget = (line_cycles as i32) - self.main_cycle_debt;
+            let target = if i + 1 == total_scanlines {
+                fend
+            } else {
+                crate::frame::at(fstart, u64::from(i + 1) * line_cycles)
+            };
             let mut cpu = std::mem::take(&mut self.cpu);
-
-            while budget > 0 {
+            while self.total_cycles < target {
                 self.update_main_cpu_interrupts(&mut cpu);
                 self.blitter_halt_cycles = 0;
                 let ran = {
@@ -2349,16 +2361,12 @@ impl ArcadeDriver for WilliamsExtBoard {
                     cpu.step(&mut bus)
                 };
                 let total_ran = ran.saturating_add(self.blitter_halt_cycles);
-                self.main_cycles_in_frame = self.main_cycles_in_frame.saturating_add(total_ran);
-                budget -= total_ran as i32;
+                self.total_cycles += u64::from(total_ran);
             }
             self.update_main_cpu_interrupts(&mut cpu);
             self.cpu = cpu;
-            self.main_cycle_debt = -budget;
-
-            if self.main_cycles_in_frame < target_main {
-                self.main_cycles_in_frame = target_main;
-            }
+            self.main_cycles_in_frame =
+                u32::try_from(self.total_cycles as i64 - fstart - 1).unwrap_or(0);
             self.sync_sound();
 
             self.render_scanline(line, render_video);
@@ -2442,7 +2450,7 @@ impl ArcadeDriver for WilliamsExtBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"WLEX", 1, |io, _| {
+        io.section(*b"WLEX", 2, |io, v| {
             self.cpu.state(io);
             self.pia0.state(io);
             self.pia1.state(io);
@@ -2488,6 +2496,9 @@ impl ArcadeDriver for WilliamsExtBoard {
             self.audio_sample_frac.state(io);
             self.audio_mixer.state(io);
             self.frame_count.state(io);
+            if v >= 2 {
+                self.total_cycles.state(io);
+            }
         });
         if io.loading() {
             self.rebuild_gen2_palette();

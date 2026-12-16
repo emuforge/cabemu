@@ -33,6 +33,8 @@ pub const SCREEN_WIDTH: usize = 292;
 pub const SCREEN_HEIGHT: usize = 240;
 /// Total scanlines per frame.
 const TOTAL_SCANLINES: u16 = 260;
+/// The first line of vertical blank (`williams.cpp` set_raw: VBSTART 247), where a frame starts.
+const VBLANK_START: u16 = 247;
 /// Main MC6809E clock frequency in Hz (`12_000_000 / 3 / 4`).
 const MAIN_CLOCK_HZ: u64 = 1_000_000;
 /// Exact 6809 E-cycles per scanline (`512 / 8 = 64`).
@@ -372,6 +374,8 @@ pub struct WilliamsBoard {
     blitter_halt_cycles: u32,
     main_cycle_debt: i32,
     audio_sample_frac: u64,
+    /// The 6809's E-cycles since power on, for the frame grid.
+    total_cycles: u64,
 
     // Cached input snapshot
     input: FrameInput,
@@ -431,6 +435,7 @@ impl WilliamsBoard {
             sound_cycles_in_frame: 0,
             blitter_halt_cycles: 0,
             main_cycle_debt: 0,
+            total_cycles: 0,
             audio_sample_frac: 0,
             input: FrameInput::default(),
             framebuffer: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
@@ -972,6 +977,7 @@ impl ArcadeDriver for WilliamsBoard {
         self.sound_cycles_in_frame = 0;
         self.blitter_halt_cycles = 0;
         self.main_cycle_debt = 0;
+        self.total_cycles = 0;
         self.audio_sample_frac = 0;
         self.pia0.reset();
         self.pia1.reset();
@@ -1002,9 +1008,13 @@ impl ArcadeDriver for WilliamsBoard {
         self.audio_sample_frac %= MAIN_CLOCK_HZ;
 
         let speed_pct = u32::from(self.config.cpu_speed_percent.clamp(50, 400) as u16);
-        let line_cycles = (CYCLES_PER_SCANLINE * speed_pct) / 100;
-
-        for line in 0..TOTAL_SCANLINES {
+        let line_cycles = u64::from((CYCLES_PER_SCANLINE * speed_pct) / 100);
+        // The frame starts as VBLANK starts, at line 247 (`williams.cpp` set_raw), on the
+        // clock's grid; the scan line timers fire as the beam reaches their lines.
+        let (fstart, fend) =
+            crate::frame::bounds(self.total_cycles, line_cycles * u64::from(TOTAL_SCANLINES));
+        for i in 0..TOTAL_SCANLINES {
+            let line = (VBLANK_START + i) % TOTAL_SCANLINES;
             self.scanline = line;
 
             // VA11 timer fires every 32 scanlines (except 256) into PIA1 CB1.
@@ -1018,11 +1028,13 @@ impl ArcadeDriver for WilliamsBoard {
                 self.pia1.set_ca1(true);
             }
 
-            let target_main = (u32::from(line) + 1) * CYCLES_PER_SCANLINE;
-            let mut budget = (line_cycles as i32) - self.main_cycle_debt;
+            let target = if i + 1 == TOTAL_SCANLINES {
+                fend
+            } else {
+                crate::frame::at(fstart, u64::from(i + 1) * line_cycles)
+            };
             let mut cpu = std::mem::take(&mut self.cpu);
-
-            while budget > 0 {
+            while self.total_cycles < target {
                 cpu.set_irq(self.pia1.irq());
                 self.blitter_halt_cycles = 0;
                 let ran = {
@@ -1030,16 +1042,12 @@ impl ArcadeDriver for WilliamsBoard {
                     cpu.step(&mut bus)
                 };
                 let total_ran = ran.saturating_add(self.blitter_halt_cycles);
-                self.main_cycles_in_frame = self.main_cycles_in_frame.saturating_add(total_ran);
-                budget -= total_ran as i32;
+                self.total_cycles += u64::from(total_ran);
             }
             cpu.set_irq(self.pia1.irq());
             self.cpu = cpu;
-            self.main_cycle_debt = -budget;
-
-            if self.main_cycles_in_frame < target_main {
-                self.main_cycles_in_frame = target_main;
-            }
+            self.main_cycles_in_frame =
+                u32::try_from(self.total_cycles as i64 - fstart - 1).unwrap_or(0);
             self.sync_sound();
 
             if render_video {
@@ -1101,7 +1109,7 @@ impl ArcadeDriver for WilliamsBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"WLMS", 1, |io, _| {
+        io.section(*b"WLMS", 2, |io, v| {
             self.cpu.state(io);
             self.pia0.state(io);
             self.pia1.state(io);
@@ -1121,6 +1129,9 @@ impl ArcadeDriver for WilliamsBoard {
             self.audio_sample_frac.state(io);
             self.audio_mixer.state(io);
             self.frame_count.state(io);
+            if v >= 2 {
+                self.total_cycles.state(io);
+            }
         });
         if io.loading() {
             self.render_full_frame();

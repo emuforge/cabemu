@@ -1236,6 +1236,8 @@ impl S2650Bus for PacmanExtS2650Bus<'_> {
 pub struct PacmanExtDriver {
     desc: &'static RomSetDesc,
     profile: BoardProfile,
+    /// The game's input ports as MAME defines them, when `input_ports.tsv` has them.
+    ports: Option<crate::ports::Ports>,
     rom_main: Vec<u8>,
     rom_alt: Vec<u8>,
     epos_banks: [[u8; 0x4000]; 4],
@@ -1395,6 +1397,11 @@ impl PacmanExtDriver {
         Ok(Self {
             desc: rom_set.desc,
             profile,
+            ports: crate::ports::Ports::find(
+                include_str!("input_ports.tsv"),
+                rom_set.desc.shortname,
+                &["IN0", "IN1", "DSW1", "DSW2"],
+            ),
             rom_main,
             rom_alt,
             epos_banks,
@@ -1984,6 +1991,10 @@ impl PacmanExtDriver {
             dsw1 &= !0x03;
         }
 
+        if let Some(p) = &self.ports {
+            let v = p.read(input);
+            return (v[0], v[1], p1_nibble, p2_nibble, v[2], v[3]);
+        }
         (in0, in1, p1_nibble, p2_nibble, dsw1, dsw2)
     }
 

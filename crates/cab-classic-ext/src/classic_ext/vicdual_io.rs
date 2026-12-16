@@ -36,6 +36,8 @@ pub(super) struct Machine {
     pub tranqgun_prot: bool,
     /// Samurai's protection latch, written through the ROM's addresses.
     pub samurai_prot: bool,
+    /// An 8080 runs the board instead of the Z80.
+    pub i8080: bool,
     /// The I/O address bits decoded.
     pub io_mask: u8,
     /// How reads select the input ports.
@@ -57,6 +59,7 @@ const BASE: Machine = Machine {
     safari_ram: false,
     tranqgun_prot: false,
     samurai_prot: false,
+    i8080: false,
     io_mask: 0x7F,
     reads: Reads::Decoded,
     coin: 0x08,
@@ -73,7 +76,8 @@ pub(super) fn machine(name: &str) -> Machine {
     let headon_map = Machine { rom_mask: 0x1FFF, ram_base: 0xC000, ..BASE };
     let gates = |reads, io_mask| Machine { io_mask, reads, coin: 0x01, palette: (0, 0), ..BASE };
     match name {
-        "depthch" | "frogs" => gates(GATES2, 0x0F),
+        "depthch" => Machine { i8080: true, ..gates(GATES2, 0x0F) },
+        "frogs" => gates(GATES2, 0x0F),
         "safari" => {
             Machine { rom_top: 0x4000, ram_base: 0xC000, safari_ram: true, ..gates(GATES2, 0x0F) }
         }
