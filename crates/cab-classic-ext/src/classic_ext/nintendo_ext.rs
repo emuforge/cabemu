@@ -21,8 +21,10 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 use super::nintendo_ext_roms::{NintendoVariant, rom_chunk_map, variant_for};
 
 mod dkong_s2650;
+mod epos;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 use dkong_s2650::{DkongExtS2650Bus, S2650Conv};
+use epos::Epos;
 
 /// Board driver identifier for extended Donkey Kong family boards.
 pub const DKONG_EXT_DRIVER_ID: &str = "dkong_ext";
@@ -1343,6 +1345,8 @@ struct DkongExtBoard {
     s2650: S2650Cpu,
     /// The 2650 conversion's own state, on the boards that have one.
     s2650_conv: Option<S2650Conv>,
+    /// Epos's decoding of the program ROM, on Drakton and Street Heat.
+    epos: Option<Epos>,
     mcu: Mcs48Cpu,
     rp2a03a: Rp2a03Unit,
     rp2a03b: Rp2a03Unit,
@@ -1402,6 +1406,7 @@ impl DkongExtBoard {
                 }
             }
         }
+        let epos = Epos::for_set(rom_set.desc.shortname, &main_rom);
         let s2650_conv =
             S2650Conv::for_set(rom_set.desc.shortname, rom_set.region("user1").unwrap_or(&[]));
         let sound_rom = load_unpacked_region(rom_set, "soundcpu", 0x1800);
@@ -1439,6 +1444,7 @@ impl DkongExtBoard {
             z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
             s2650_conv,
+            epos,
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             rp2a03a,
             rp2a03b,
@@ -1596,6 +1602,9 @@ impl DkongExtBoard {
 
     fn read_mem(&self, addr: u16) -> u8 {
         match addr {
+            0x0000..=0x3FFF if self.epos.is_some() => {
+                self.epos.as_ref().map_or(0xFF, |e| e.read(addr))
+            }
             0x0000..=0x5FFF => self.main_rom.get(usize::from(addr)).copied().unwrap_or(0xFF),
             0x6000..=0x6FFF => self.ram[usize::from(addr - 0x6000)],
             0x7000..=0x73FF => self.sprite_ram[usize::from(addr - 0x7000)],
@@ -1936,6 +1945,9 @@ impl Z80Bus for DkongExtZ80Bus<'_> {
         self.board.write_mem(address, value);
     }
     fn input(&mut self, port: u16, _at: u64) -> u8 {
+        if let Some(e) = &mut self.board.epos {
+            return e.io_read(port as u8);
+        }
         if self.board.variant == NintendoVariant::Dkong3 && (port & 0xFF) == 0 {
             self.board.z80dma.read()
         } else {
@@ -2163,6 +2175,9 @@ impl ArcadeDriver for DkongExtBoard {
         if let Some(c) = &mut self.s2650_conv {
             c.reset();
         }
+        if let Some(e) = &mut self.epos {
+            e.reset();
+        }
         self.mcu_p2_out = 0xFF;
         self.mixer.reset();
     }
@@ -2215,6 +2230,11 @@ impl ArcadeDriver for DkongExtBoard {
             }
             if ver >= 3 {
                 self.dma_hold.state(io);
+            }
+            if ver >= 3
+                && let Some(e) = &mut self.epos
+            {
+                e.state(io);
             }
         });
     }
@@ -4120,6 +4140,7 @@ mod tests {
             z80: crate::z80::power_on(),
             s2650: S2650Cpu::new(),
             s2650_conv: None,
+            epos: None,
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             rp2a03a: Rp2a03Unit::new(&[]),
             rp2a03b: Rp2a03Unit::new(&[]),

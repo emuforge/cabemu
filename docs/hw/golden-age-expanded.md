@@ -28,7 +28,8 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   `$4000-$4017` RAM write-conflict tap, and VBlank NMI on both CPUs), resampled
   via `AudioMixer::mix_resampled_mono`.
 - **Radar Scope (`radarscp`) and DK Conversions**: Z80 (`radarscp`, `pestplce`,
-  `drakton`, `strtheat`) and Signetics 2650 (`forge-s2650` at 1.536 MHz: `hunchbkd`,
+  `drakton`, `strtheat`), whose program ROM Epos's board decodes four ways, picked by a
+  counter that each I/O read steps (`init_drakton`, `epos_decrypt_rom`), and Signetics 2650 (`forge-s2650` at 1.536 MHz: `hunchbkd`,
   `herodk`, `sbdk`, `shootgal`, `8ballact`, `herbiedk`, `spclforc`). The 2650 reaches the
   board through `s2650_map` (RAM at `$1600` and `$1C00`, I/O at `$1400-$15FF`, sprites at
   `$1000`, video at `$1800`, mirrored every `$2000`), takes VBlank's interrupt (vector

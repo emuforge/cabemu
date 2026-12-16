@@ -11225,7 +11225,7 @@ pub fn variant_for(shortname: &str) -> NintendoVariant {
         "spclforc" => NintendoVariant::S2650Conv,
         "spcfrcii" => NintendoVariant::S2650Conv,
         "drakton" => NintendoVariant::DkongConv,
-        "drktnjr" => NintendoVariant::DkongConv,
+        "drktnjr" => NintendoVariant::DkongJr,
         "strtheat" => NintendoVariant::DkongConv,
         "strtheata" => NintendoVariant::DkongConv,
         "jammin" => NintendoVariant::DkongConv,
