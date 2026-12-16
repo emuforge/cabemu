@@ -128,6 +128,23 @@ emu.register_frame_done(function()
   if not initialized then
     index_inputs()
     initialized = true
+    if record then
+      -- Each input port's value with nothing pressed: the game's DIP switch defaults.
+      local ports = io.open(root .. "/ports.txt", "w")
+      local fields = io.open(root .. "/fields.txt", "w")
+      for tag, port in pairs(manager.machine.ioport.ports) do
+        ports:write(string.format("%s %x\n", tag, port:read()))
+        -- Each input: port, bit mask, value with nothing pressed, what it is.
+        for _, field in pairs(port.fields) do
+          local ok, tok = pcall(function() return manager.machine.ioport:input_type_to_token(field.type, field.player) end)
+          if ok and type(tok) == "string" and #tok > 0 then
+            fields:write(string.format("%s %x %x %s\n", tag, field.mask, field.defvalue, tok))
+          end
+        end
+      end
+      ports:close()
+      fields:close()
+    end
   end
   if record then
     if checkpoints[frame] then dump_frame(frame) end

@@ -39,13 +39,33 @@ const USAGE: &str = "usage:
       [--mame-docker IMAGE | --mame PATH] [--attract N] [--play N] [--games-file FILE] [GAME...]
       each game against MAME 0.289 from power on: RAM frame by frame, pictures and sound;
       a folder for each game, reference.json, reference.tsv and families.tsv in DIR
+  cabemu-dev reference ports --out DIR --tags IN0,IN1,...
+      each game's input ports with nothing pressed, as MAME has them (its DIP switch
+      defaults), from the games' reports in DIR: a tab-separated line a game, hex, - if absent
   cabemu-dev reference report --out DIR
       families.tsv again from the games' reports in DIR";
 
 /// Runs `cabemu-dev reference ...`.
 pub fn cmd(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
-        Some("sweep") => sweep(parse(&args[1..])?),
+        Some("sweep") => sweep(parse(&args[1..])?, args[1..].to_vec()),
+        Some("game") => {
+            // One game, run by `sweep` in a child process so that a hang can be stopped.
+            let o = parse(&args[1..])?;
+            let g = o.games.first().ok_or(USAGE)?.clone();
+            let r = game(&o, &g);
+            fs::write(
+                o.out.join(&g).join("report.json"),
+                serde_json::to_string_pretty(&r).unwrap_or_default(),
+            )
+            .map_err(|e| e.to_string())
+        }
+        Some("ports") => {
+            let get = |flag: &str| args.iter().skip_while(|a| *a != flag).nth(1).cloned();
+            let out = get("--out").ok_or(USAGE)?;
+            let tags = get("--tags").ok_or(USAGE)?;
+            ports(Path::new(&out), &tags.split(',').map(String::from).collect::<Vec<_>>())
+        }
         Some("report") => {
             let out = args.iter().skip_while(|a| *a != "--out").nth(1).ok_or(USAGE)?;
             report(Path::new(out))
@@ -98,7 +118,69 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     Ok(Opts { roms: roms.ok_or(USAGE)?, out, work, mame, jobs: jobs.max(1), attract, play, games })
 }
 
-fn sweep(o: Opts) -> Result<(), String> {
+/// Longest a game may take before it is stopped and reported as `TIMEOUT`.
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// Runs one game in a child process (`reference game`), stopping it after LIMIT.
+fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
+    let mut args: Vec<String> = vec!["reference".into(), "game".into()];
+    let mut it = options.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--games-file" | "--jobs" => {
+                it.next();
+            }
+            x if !x.starts_with("--") => {}
+            _ => {
+                args.push(a.clone());
+                if let Some(v) = it.next() {
+                    args.push(v.clone());
+                }
+            }
+        }
+    }
+    args.push(g.to_string());
+    let report = o.out.join(g).join("report.json");
+    let _ = fs::remove_file(&report);
+    let started = std::time::Instant::now();
+    let child =
+        std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(&args).spawn());
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => return json!({"game": g, "error": e.to_string()}),
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() > LIMIT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_dir_all(o.work.join(g));
+                let r = json!({"game": g, "driver": driver_of(&o.roms.join(format!("{g}.zip"))),
+                    "sync": {"verdict": "TIMEOUT"}, "pictures": {"verdict": "TIMEOUT"},
+                    "error": format!("stopped after {} s", LIMIT.as_secs())});
+                let _ = fs::create_dir_all(o.out.join(g));
+                let _ = fs::write(&report, serde_json::to_string_pretty(&r).unwrap_or_default());
+                return r;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err(e) => return json!({"game": g, "error": e.to_string()}),
+        }
+    }
+    fs::read_to_string(&report)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| json!({"game": g, "error": "the game's run ended without a report"}))
+}
+
+fn driver_of(zip: &Path) -> String {
+    let settings =
+        cabemu_core::CoreSettings { save_nvram: false, ..cabemu_core::CoreSettings::default() };
+    cabemu_core::Console::load_file(zip, settings)
+        .map_or_else(|_| "unknown".into(), |c| c.rom_set().driver_id.to_string())
+}
+
+fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
     let version = o.mame.version()?;
     if version != mame::VERSION {
         return Err(format!("MAME {version}: the reference is {}", mame::VERSION));
@@ -112,14 +194,11 @@ fn sweep(o: Opts) -> Result<(), String> {
     let o = Arc::new(o);
     let mut workers = Vec::new();
     for _ in 0..o.jobs.min(games.len().max(1)) {
-        let (queue, tx, o) = (Arc::clone(&queue), tx.clone(), Arc::clone(&o));
+        let (queue, tx, o, options) =
+            (Arc::clone(&queue), tx.clone(), Arc::clone(&o), options.clone());
         workers.push(std::thread::spawn(move || {
             while let Some(g) = next(&queue) {
-                let r = game(&o, &g);
-                let _ = fs::write(
-                    o.out.join(&g).join("report.json"),
-                    serde_json::to_string_pretty(&r).unwrap_or_default(),
-                );
+                let r = game_in_child(&o, &options, &g);
                 if tx.send(r).is_err() {
                     break;
                 }
@@ -196,6 +275,29 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
         }
     };
     r["mame_inputs_matched"] = json!(m.matched);
+    r["mame_fields"] = json!(
+        m.fields
+            .iter()
+            .map(|(t, mask, def, tok)| format!("{t} {mask:x} {def:x} {tok}"))
+            .collect::<Vec<_>>()
+    );
+    r["mame_ports"] = json!(
+        m.ports.iter().map(|(k, v)| (k.clone(), format!("{v:02x}"))).collect::<BTreeMap<_, _>>()
+    );
+    // cabemu gets only the buttons MAME found on the game.
+    let spans: Vec<schedule::Span> = spans
+        .iter()
+        .map(|sp| schedule::Span {
+            buttons: sp
+                .buttons
+                .iter()
+                .copied()
+                .filter(|b| m.matched.iter().any(|t| t == schedule::mame_token(b)))
+                .collect(),
+            ..sp.clone()
+        })
+        .filter(|sp| !sp.buttons.is_empty())
+        .collect();
     let quiet = cab::run(&zip, total, &[], &BTreeSet::new())?;
     r["driver"] = json!(quiet.driver);
     let (offset, lead, run) = ram_sync(o, g, &zip, &m, &quiet, &spans, r)?;
@@ -365,6 +467,41 @@ fn write_tsv(path: &Path, results: &[Value]) -> Result<(), String> {
     fs::write(path, t).map_err(|e| e.to_string())
 }
 
+/// Prints each game's idle input port values for `tags`, from the games' reports in `out`.
+fn ports(out: &Path, tags: &[String]) -> Result<(), String> {
+    let mut lines = Vec::new();
+    for entry in fs::read_dir(out).map_err(|e| e.to_string())?.flatten() {
+        let Ok(text) = fs::read_to_string(entry.path().join("report.json")) else { continue };
+        let Ok(r) = serde_json::from_str::<Value>(&text) else { continue };
+        let p = &r["mame_ports"];
+        if !p.is_object() {
+            continue;
+        }
+        let vals: Vec<String> =
+            tags.iter().map(|t| p[format!(":{t}")].as_str().unwrap_or("-").to_string()).collect();
+        // The game's inputs on those ports: tag/mask/idle/token, space-separated.
+        let fields: Vec<String> = r["mame_fields"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|f| tags.iter().any(|t| f.starts_with(&format!(":{t} "))))
+                    .map(|f| f.trim_start_matches(':').replace(' ', "/"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        lines.push(format!(
+            "{}\t{}\t{}",
+            r["game"].as_str().unwrap_or(""),
+            vals.join("\t"),
+            fields.join(" ")
+        ));
+    }
+    lines.sort();
+    println!("{}", lines.join("\n"));
+    Ok(())
+}
+
 /// families.tsv: the games' results by board family, the family with most to gain first.
 fn report(out: &Path) -> Result<(), String> {
     let mut fams: BTreeMap<String, [i64; 9]> = BTreeMap::new(); // games, in step, parts, no sync, not compared, blank, pictures, palette, sound
@@ -380,6 +517,10 @@ fn report(out: &Path) -> Result<(), String> {
         match r["sync"]["verdict"].as_str().unwrap_or("") {
             "LOCKSTEP" | "CONTAINED" => f[1] += 1,
             "NO_SYNC" => f[3] += 1,
+            "TIMEOUT" => {
+                f[4] += 1;
+                ex.entry("timeout").or_insert(g.clone());
+            }
             "MAME_FAILED" | "NOT_FOUND" | "NO_RAM" | "" => {
                 f[4] += 1;
                 ex.entry("not_compared").or_insert(g.clone());

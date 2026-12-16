@@ -40,6 +40,10 @@ pub struct Run {
     pub wav: Option<Wav>,
     /// The inputs the script found.
     pub matched: Vec<String>,
+    /// Each input port's value with nothing pressed, by tag.
+    pub ports: BTreeMap<String, u32>,
+    /// Each input field: port tag, bit mask, value with nothing pressed, MAME's token.
+    pub fields: Vec<(String, u32, u32, String)>,
 }
 
 impl Mame {
@@ -110,7 +114,26 @@ impl Mame {
             .find_map(|l| l.strip_prefix("MAME_MATCHED="))
             .map(|s| s.split(',').filter(|x| !x.is_empty()).map(String::from).collect())
             .unwrap_or_default();
-        Ok(Run { ranges, per, ram, frames, wav, matched })
+        let ports = fs::read_to_string(work.join("ports.txt"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let (tag, v) = l.rsplit_once(' ')?;
+                Some((tag.to_string(), u32::from_str_radix(v, 16).ok()?))
+            })
+            .collect();
+        let fields = fs::read_to_string(work.join("fields.txt"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split(' ');
+                let tag = f.next()?.to_string();
+                let mask = u32::from_str_radix(f.next()?, 16).ok()?;
+                let def = u32::from_str_radix(f.next()?, 16).ok()?;
+                Some((tag, mask, def, f.next()?.to_string()))
+            })
+            .collect();
+        Ok(Run { ranges, per, ram, frames, wav, matched, ports, fields })
     }
 
     #[allow(clippy::too_many_arguments)]
