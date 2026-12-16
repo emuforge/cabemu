@@ -2,3 +2,4 @@
 # no correct emulator can match, because MAME's own scheduling decides them.
 # Fields: game	addresses (hex, ranges with -, separated by ,)	why
 dkong	6018-6019	random numbers: main-loop passes per frame, which MAME's 8257 DMA hold (released on its 60 kHz quantum) decides
+dkongjr	6018-6019	random numbers, as on dkong: MAME holds the Z80 3,121 cycles for a 385-byte 8257 transfer (3,080 at 8 a byte) and resumes it 3,553 cycles into the frame
