@@ -1514,25 +1514,35 @@ impl ArcadeDriver for SegaS16ADriver {
         self.board.ports.update(input, &self.config, false);
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let m68k_frame = (M68K_CLOCK_HZ / S16_FRAME_HZ_NUM) * speed_pct / 100;
-        let z80_frame: u64 = 4_000_000 / S16_FRAME_HZ_NUM;
+        let (m68k_start, m68k_end) = crate::frame::bounds_rate(
+            self.maincpu.cycles(),
+            M68K_CLOCK_HZ * speed_pct / 100,
+            S16_FRAME_HZ_NUM,
+            1,
+        );
+        let (z80_start, z80_end) =
+            crate::frame::bounds_rate(self.soundcpu.cycles(), 4_000_000, S16_FRAME_HZ_NUM, 1);
+        let m68k_frame = m68k_end - (m68k_start + 1) as u64;
+        let z80_frame = z80_end - (z80_start + 1) as u64;
         let mcu_frame: u64 = 6_000_000 / 12 / S16_FRAME_HZ_NUM;
         // YM2151 native rate = 4_000_000 / 64 = 62_500 Hz -> ~1042 samples/frame
         let ym_total_samples: usize = 1042;
         self.ym_buf.clear();
 
         let slices: usize = if self.board.has_mcu { TOTAL_LINES } else { 64 };
-        let m68k_start = self.maincpu.cycles();
-        let z80_start = self.soundcpu.cycles();
         let mcu_start = self.mcu.cycles();
-        let vblank_slice = (slices * 224) / TOTAL_LINES;
 
+        // A frame starts at VBLANK (`crate::frame`).
         for s in 0..slices {
-            let m68k_target = m68k_start + (m68k_frame * (s as u64 + 1)) / (slices as u64);
-            let z80_target = z80_start + (z80_frame * (s as u64 + 1)) / (slices as u64);
-            let mcu_target = mcu_start + (mcu_frame * (s as u64 + 1)) / (slices as u64);
+            let last = s + 1 == slices;
+            let part = |n: u64| (n * (s as u64 + 1)) / (slices as u64);
+            let m68k_target =
+                if last { m68k_end } else { crate::frame::at(m68k_start, part(m68k_frame)) };
+            let z80_target =
+                if last { z80_end } else { crate::frame::at(z80_start, part(z80_frame)) };
+            let mcu_target = mcu_start + part(mcu_frame);
 
-            if s == vblank_slice {
+            if s == 0 && m68k_start >= 0 {
                 if self.board.dumpmtmt_hle {
                     self.board.run_dumpmtmt_vblank();
                 } else if self.board.has_mcu {
@@ -1540,7 +1550,7 @@ impl ArcadeDriver for SegaS16ADriver {
                 } else {
                     self.board.main_irq_level = 4;
                 }
-            } else if s == vblank_slice + 1 && self.board.has_mcu {
+            } else if s == 1 && self.board.has_mcu {
                 self.board.mcu_int0 = false;
             }
 
@@ -4198,27 +4208,44 @@ impl ArcadeDriver for SegaS18Driver {
         self.board.ports.update(input, &self.config, true);
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let m68k_frame = (M68K_CLOCK_HZ / S16_FRAME_HZ_NUM) * speed_pct / 100;
-        let z80_frame: u64 = 8_000_000 / S16_FRAME_HZ_NUM;
-        let mcu_frame: u64 = 8_000_000 / 12 / S16_FRAME_HZ_NUM;
-        // YM3438 @ 8 MHz / 144 = 55555 Hz (~926 samples/frame); RF5C68 @ 10 MHz / 384 = 26041 Hz (~434 samples/frame)
-        let ym_total: usize = 926;
-        let pcm_total: usize = 434;
+        // MAME's System 18 screen runs at 57.23 Hz (measured on a board); a frame starts at VBLANK.
+        let (m68k_start, m68k_end) = crate::frame::bounds_rate(
+            self.maincpu.cycles(),
+            M68K_CLOCK_HZ * speed_pct / 100,
+            5723,
+            100,
+        );
+        let (z80_start, z80_end) =
+            crate::frame::bounds_rate(self.soundcpu.cycles(), 8_000_000, 5723, 100);
+        let mcu_frame: u64 = 8_000_000 / 12 * 100 / 5723;
+        // YM3438s at 8 MHz / 144 and the RF5C68 at 10 MHz / 384, counted on the Z80's 8 MHz.
+        let on_z80 = |per: u64, mul: u64| {
+            let n = |c: i64| ((c + 1) as u64 * mul / per) as usize;
+            (n(z80_start), n(z80_end as i64))
+        };
+        let (ym_first, ym_last) = on_z80(144, 1);
+        let (pcm_first, pcm_last) = on_z80(3072, 10);
         self.ym_buf.clear();
         self.pcm_buf.clear();
 
-        let z80_start = self.soundcpu.cycles();
         let mcu_start = self.mcu.cycles();
+        let lines = TOTAL_LINES as u64;
+        let m68k_frame = m68k_end - (m68k_start + 1) as u64;
+        let z80_frame = z80_end - (z80_start + 1) as u64;
 
-        for line in 0..TOTAL_LINES {
+        for i in 0..TOTAL_LINES {
+            let line = (224 + i) % TOTAL_LINES;
             self.board.vdp.begin_scanline(line as u16);
 
-            let m68k_prev = (m68k_frame * (line as u64)) / (TOTAL_LINES as u64);
-            let m68k_next = (m68k_frame * (line as u64 + 1)) / (TOTAL_LINES as u64);
-            let z80_target = z80_start + (z80_frame * (line as u64 + 1)) / (TOTAL_LINES as u64);
-            let mcu_target = mcu_start + (mcu_frame * (line as u64 + 1)) / (TOTAL_LINES as u64);
+            let last = i + 1 == TOTAL_LINES;
+            let part = |n: u64| n * (i as u64 + 1) / lines;
+            let m68k_target =
+                if last { m68k_end } else { crate::frame::at(m68k_start, part(m68k_frame)) };
+            let z80_target =
+                if last { z80_end } else { crate::frame::at(z80_start, part(z80_frame)) };
+            let mcu_target = mcu_start + part(mcu_frame);
 
-            if line == 224 && !self.board.has_mcu {
+            if i == 0 && m68k_start >= 0 && !self.board.has_mcu {
                 self.board.main_irq_level = 4;
             }
 
@@ -4231,7 +4258,7 @@ impl ArcadeDriver for SegaS18Driver {
                 }
             }
 
-            self.step_m68k_cycles(m68k_next - m68k_prev);
+            self.step_m68k_cycles(m68k_target.saturating_sub(self.maincpu.cycles()));
 
             let mut zbus = S18Z80Bus(&mut self.board);
             self.soundcpu.run(&mut zbus, z80_target);
@@ -4245,8 +4272,8 @@ impl ArcadeDriver for SegaS18Driver {
                 );
             }
 
-            let ym_prev = (ym_total * line) / TOTAL_LINES;
-            let ym_next = (ym_total * (line + 1)) / TOTAL_LINES;
+            let ym_prev = ym_first + (ym_last - ym_first) * i / TOTAL_LINES;
+            let ym_next = ym_first + (ym_last - ym_first) * (i + 1) / TOTAL_LINES;
             for _ in ym_prev..ym_next {
                 let (l1, r1) = self.board.ym1.step_sample_stereo();
                 let (l2, r2) = self.board.ym2.step_sample_stereo();
@@ -4258,8 +4285,8 @@ impl ArcadeDriver for SegaS18Driver {
                 }
             }
 
-            let pcm_prev = (pcm_total * line) / TOTAL_LINES;
-            let pcm_next = (pcm_total * (line + 1)) / TOTAL_LINES;
+            let pcm_prev = pcm_first + (pcm_last - pcm_first) * i / TOTAL_LINES;
+            let pcm_next = pcm_first + (pcm_last - pcm_first) * (i + 1) / TOTAL_LINES;
             for _ in pcm_prev..pcm_next {
                 let (pl, pr) = self.board.rf5c68.step_sample();
                 if render_audio {
