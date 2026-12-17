@@ -957,48 +957,130 @@ impl ArcadeDriver for MappyDriver {
                 self.shared.run_custom_io();
             }
 
-            // Step main 6809
-            {
-                let mut bus = MainBus {
-                    shared: &mut self.shared,
-                    sub_cpu: &mut self.sub_cpu,
-                    sub2_cpu: &mut self.sub2_cpu,
-                    clear_main_irq: false,
-                };
-                let mut ran = 0u32;
-                while ran < slice_cycles {
-                    ran += self.main_cpu.step(&mut bus);
-                    if bus.clear_main_irq {
-                        self.main_cpu.set_irq(false);
-                        bus.clear_main_irq = false;
+            if slice == 56 || slice == 57 {
+                // Fine-grained lockstep around VBlank so main CPU latch writes
+                // (e.g. Phozon clearing sub/sub2 IRQ masks in its VBlank ISR)
+                // happen at the right cycle relative to sub/sub2 IRQ entry.
+                let is_phozon = self.shared.variant == MappyVariant::Phozon;
+                let mut ran_main = 0u32;
+                let mut ran_sub = 0u32;
+                let mut ran_sub2 = 0u32;
+                loop {
+                    let sub_active = !self.shared.sub_reset && ran_sub < slice_cycles;
+                    let sub2_active =
+                        is_phozon && !self.shared.sub2_reset && ran_sub2 < slice_cycles;
+                    let main_active = ran_main < slice_cycles;
+                    if !main_active && !sub_active && !sub2_active {
+                        break;
+                    }
+                    let c_main = if main_active { ran_main } else { u32::MAX };
+                    let c_sub = if sub_active { ran_sub } else { u32::MAX };
+                    let c_sub2 = if sub2_active { ran_sub2 } else { u32::MAX };
+                    if c_main <= c_sub && c_main <= c_sub2 {
+                        let mut bus = MainBus {
+                            shared: &mut self.shared,
+                            sub_cpu: &mut self.sub_cpu,
+                            sub2_cpu: &mut self.sub2_cpu,
+                            clear_main_irq: false,
+                        };
+                        ran_main += self.main_cpu.step(&mut bus);
+                        if bus.clear_main_irq {
+                            self.main_cpu.set_irq(false);
+                        }
+                    } else if c_sub <= c_sub2 {
+                        if self.shared.sub_reset_edge {
+                            self.shared.sub_reset_edge = false;
+                            let mut bus = SubBus {
+                                shared: &mut self.shared,
+                                main_cpu: &mut self.main_cpu,
+                                sub2_cpu: &mut self.sub2_cpu,
+                                clear_sub_irq: false,
+                            };
+                            self.sub_cpu.reset(&mut bus);
+                        }
+                        let mut bus = SubBus {
+                            shared: &mut self.shared,
+                            main_cpu: &mut self.main_cpu,
+                            sub2_cpu: &mut self.sub2_cpu,
+                            clear_sub_irq: false,
+                        };
+                        ran_sub += self.sub_cpu.step(&mut bus);
+                        if bus.clear_sub_irq {
+                            self.sub_cpu.set_irq(false);
+                        }
+                    } else {
+                        if self.shared.sub2_reset_edge {
+                            self.shared.sub2_reset_edge = false;
+                            let mut bus = Sub2Bus { shared: &mut self.shared };
+                            self.sub2_cpu.reset(&mut bus);
+                        }
+                        let mut bus = Sub2Bus { shared: &mut self.shared };
+                        ran_sub2 += self.sub2_cpu.step(&mut bus);
                     }
                 }
-            }
-
-            // Step sub/sound 6809 if not held in reset
-            if !self.shared.sub_reset {
-                let mut bus = SubBus {
-                    shared: &mut self.shared,
-                    main_cpu: &mut self.main_cpu,
-                    sub2_cpu: &mut self.sub2_cpu,
-                    clear_sub_irq: false,
-                };
-                let mut ran = 0u32;
-                while ran < slice_cycles {
-                    ran += self.sub_cpu.step(&mut bus);
-                    if bus.clear_sub_irq {
-                        self.sub_cpu.set_irq(false);
-                        bus.clear_sub_irq = false;
+            } else {
+                // Step main 6809
+                {
+                    let mut bus = MainBus {
+                        shared: &mut self.shared,
+                        sub_cpu: &mut self.sub_cpu,
+                        sub2_cpu: &mut self.sub2_cpu,
+                        clear_main_irq: false,
+                    };
+                    let mut ran = 0u32;
+                    while ran < slice_cycles {
+                        ran += self.main_cpu.step(&mut bus);
+                        if bus.clear_main_irq {
+                            self.main_cpu.set_irq(false);
+                            bus.clear_main_irq = false;
+                        }
                     }
                 }
-            }
 
-            // Step sub2 6809 on Phozon
-            if self.shared.variant == MappyVariant::Phozon && !self.shared.sub2_reset {
-                let mut bus = Sub2Bus { shared: &mut self.shared };
-                let mut ran = 0u32;
-                while ran < slice_cycles {
-                    ran += self.sub2_cpu.step(&mut bus);
+                // Handle pending sub CPU reset edge before stepping it
+                if self.shared.sub_reset_edge {
+                    self.shared.sub_reset_edge = false;
+                    let mut bus = SubBus {
+                        shared: &mut self.shared,
+                        main_cpu: &mut self.main_cpu,
+                        sub2_cpu: &mut self.sub2_cpu,
+                        clear_sub_irq: false,
+                    };
+                    self.sub_cpu.reset(&mut bus);
+                }
+
+                // Step sub/sound 6809 if not held in reset
+                if !self.shared.sub_reset {
+                    let mut bus = SubBus {
+                        shared: &mut self.shared,
+                        main_cpu: &mut self.main_cpu,
+                        sub2_cpu: &mut self.sub2_cpu,
+                        clear_sub_irq: false,
+                    };
+                    let mut ran = 0u32;
+                    while ran < slice_cycles {
+                        ran += self.sub_cpu.step(&mut bus);
+                        if bus.clear_sub_irq {
+                            self.sub_cpu.set_irq(false);
+                            bus.clear_sub_irq = false;
+                        }
+                    }
+                }
+
+                // Handle pending sub2 CPU reset edge before stepping it
+                if self.shared.sub2_reset_edge {
+                    self.shared.sub2_reset_edge = false;
+                    let mut bus = Sub2Bus { shared: &mut self.shared };
+                    self.sub2_cpu.reset(&mut bus);
+                }
+
+                // Step sub2 6809 on Phozon
+                if self.shared.variant == MappyVariant::Phozon && !self.shared.sub2_reset {
+                    let mut bus = Sub2Bus { shared: &mut self.shared };
+                    let mut ran = 0u32;
+                    while ran < slice_cycles {
+                        ran += self.sub2_cpu.step(&mut bus);
+                    }
                 }
             }
 
