@@ -1511,7 +1511,7 @@ impl ArcadeDriver for QixDriver {
                 }
                 self.mixer.mix_stereo(&self.dac_buf, 256);
             }
-            self.mixer.finish_frame(true);
+            self.mixer.finish_frame(false);
         } else if self.hw.variant.is_slither() {
             self.hw.sn[0].run_to(self.hw.sn_clock);
             self.hw.sn[1].run_to(self.hw.sn_clock);
