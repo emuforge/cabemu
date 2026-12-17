@@ -2640,7 +2640,14 @@ impl TaitoZBoard {
                     0xFF,
                 );
                 if let Some(ref rod) = self.state.rod {
-                    rod.draw(&mut self.indexed, SCREEN_WIDTH, SCREEN_HEIGHT, vis_y - 1, 0xC0, false);
+                    rod.draw(
+                        &mut self.indexed,
+                        SCREEN_WIDTH,
+                        SCREEN_HEIGHT,
+                        vis_y - 1,
+                        0xC0,
+                        false,
+                    );
                 }
                 self.state.draw_sprites(&mut self.indexed, &mut self.pri_buf);
             } else {
@@ -2657,7 +2664,14 @@ impl TaitoZBoard {
                     0xFF,
                 );
                 if let Some(ref rod) = self.state.rod {
-                    rod.draw(&mut self.indexed, SCREEN_WIDTH, SCREEN_HEIGHT, vis_y - 1, 0xC0, false);
+                    rod.draw(
+                        &mut self.indexed,
+                        SCREEN_WIDTH,
+                        SCREEN_HEIGHT,
+                        vis_y - 1,
+                        0xC0,
+                        false,
+                    );
                 }
                 self.state.draw_sprites(&mut self.indexed, &mut self.pri_buf);
                 scp.draw_layer(

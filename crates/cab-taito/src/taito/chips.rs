@@ -946,7 +946,8 @@ impl Tc0480Scp {
                 .wrapping_sub((self.y_offset - vis_y).wrapping_mul(zoomy));
 
             let is_bg23 = layer >= 2;
-            let rowzoom_base = (if dbl { 0x5000 } else { 0x3000 }) + layer.saturating_sub(2) * 0x200;
+            let rowzoom_base =
+                (if dbl { 0x5000 } else { 0x3000 }) + layer.saturating_sub(2) * 0x200;
             let colscroll_base =
                 (if dbl { 0x5400 } else { 0x3400 }) + layer.saturating_sub(2) * 0x200;
             let rowzoom_en = is_bg23 && (usize::from(self.pri_reg) & (layer - 1)) != 0;
@@ -967,7 +968,8 @@ impl Tc0480Scp {
                 let row_idx = if flip { (0x1FF - ty_px) & 0x1FF } else { ty_px & 0x1FF } as usize;
                 let row_dx = (self.ram[rowscroll_base + row_idx] as i16) as i32;
                 let row_lo = (i32::from(self.ram[rowscroll_base + 0x0800 + row_idx]) << 8) & 0xFFFF;
-                let row_zoom = if rowzoom_en { i32::from(self.ram[rowzoom_base + row_idx]) } else { 0 };
+                let row_zoom =
+                    if rowzoom_en { i32::from(self.ram[rowzoom_base + row_idx]) } else { 0 };
                 let x_step = if row_zoom != 0 {
                     zoomx.wrapping_sub(((row_zoom & 0xFF) * 256) & 0xFFFF)
                 } else {
@@ -3248,8 +3250,8 @@ impl TaitoZ80Sound {
                     u64::from(self.ym2203.prescaler.clocks_per_sample()) * 32 / 12
                 }
             };
-            let busy_z80 =
-                (busy_synth_clocks * self.z80_clock_hz + self.synth_clock_hz / 2) / self.synth_clock_hz;
+            let busy_z80 = (busy_synth_clocks * self.z80_clock_hz + self.synth_clock_hz / 2)
+                / self.synth_clock_hz;
             self.ym_busy_until = z80_at + busy_z80;
         }
     }
@@ -3344,9 +3346,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
 
     fn input(&mut self, port: u16, at: u64) -> u8 {
         match port & 0xFF {
-            0x00..=0x03 => {
-                self.snd.read_synth_at((port & 3) as u8, at + self.snd.z80_skew)
-            }
+            0x00..=0x03 => self.snd.read_synth_at((port & 3) as u8, at + self.snd.z80_skew),
             _ => 0xFF,
         }
     }

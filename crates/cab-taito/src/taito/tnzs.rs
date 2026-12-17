@@ -2107,11 +2107,7 @@ impl Z80Bus for SubBus<'_> {
             }
             0xC000..=0xC002 => match self.st.variant {
                 TnzsVariant::PlumpPop | TnzsVariant::Extrmatn | TnzsVariant::TnzsMcu => {
-                    if address <= 0xC001 {
-                        self.st.mcu.master_r((address & 1) as u8)
-                    } else {
-                        0xFF
-                    }
+                    if address <= 0xC001 { self.st.mcu.master_r((address & 1) as u8) } else { 0xFF }
                 }
                 TnzsVariant::Arknoid2 => {
                     if address <= 0xC001 {

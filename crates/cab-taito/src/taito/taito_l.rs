@@ -2320,10 +2320,8 @@ impl TaitoLDriver {
             self.ym_sample_rem -= count as f64;
             if render_audio {
                 for _ in 0..count {
-                    let (l, r) = self
-                        .state
-                        .ym2610
-                        .step_sample(&self.state.adpcm_rom, &self.state.adpcm_rom);
+                    let (l, r) =
+                        self.state.ym2610.step_sample(&self.state.adpcm_rom, &self.state.adpcm_rom);
                     self.ym2610_buf_stereo.push(l);
                     self.ym2610_buf_stereo.push(r);
                 }
