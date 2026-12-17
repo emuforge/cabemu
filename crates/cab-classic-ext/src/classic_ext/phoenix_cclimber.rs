@@ -2423,6 +2423,51 @@ pub fn create_cclimber(
     Ok(Box::new(CClimberBoard::new(rom_set, config)?))
 }
 
+/// Yamato's sound Z80: it polls the two latches the main CPU writes and drives two
+/// AY-3-8910s (`cclimber.cpp` yamato_audio_map, yamato_audio_portmap).
+struct YamatoAudioBus<'a> {
+    board: &'a mut CClimberBoard,
+}
+
+impl Z80Bus for YamatoAudioBus<'_> {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        match address {
+            0x0000..=0x07FF => self.board.audio_rom.get(usize::from(address)).copied().unwrap_or(0),
+            0x5000..=0x53FF => self.board.audio_ram[usize::from(address & 0x3FF)],
+            _ => 0,
+        }
+    }
+
+    fn write(&mut self, address: u16, value: u8, _at: u64) {
+        if let 0x5000..=0x53FF = address {
+            self.board.audio_ram[usize::from(address & 0x3FF)] = value;
+        }
+    }
+
+    fn input(&mut self, port: u16, _at: u64) -> u8 {
+        match port & 0xFF {
+            0x04 => self.board.sound_latch,
+            0x08 => self.board.sound_latch2,
+            _ => 0xFF,
+        }
+    }
+
+    fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
+        match port & 0xFF {
+            0x00 => self.board.ay_addr = value & 0x0F,
+            0x01 => self.board.ay.write(self.board.ay_addr, value),
+            0x02 => self.board.ay2_addr = value & 0x0F,
+            0x03 => self.board.ay2.write(self.board.ay2_addr, value),
+            _ => {}
+        }
+        0
+    }
+
+    fn int(&mut self, _at: u64) -> bool {
+        false
+    }
+}
+
 #[cfg(test)]
 mod cclimber_tests {
     use super::*;
@@ -2501,6 +2546,10 @@ mod cclimber_tests {
             gfx2,
             palette,
             ckong_ram: vec![0u8; 0xC00],
+            gradient: Vec::new(),
+            mainlatch: 0,
+            sound_latch2: 0,
+            ports: None,
             ram: vec![0u8; 0x800],
             guzzler_ram: vec![0u8; 0x800],
             audio_ram: vec![0u8; 0x400],
@@ -2575,50 +2624,5 @@ mod cclimber_tests {
         board.render_frame();
         assert_eq!(pixel_at(&board, 20, 8), [255, 0, 0]);
         assert_eq!(pixel_at(&board, 50, 24), [255, 0, 0]);
-    }
-}
-
-/// Yamato's sound Z80: it polls the two latches the main CPU writes and drives two
-/// AY-3-8910s (`cclimber.cpp` yamato_audio_map, yamato_audio_portmap).
-struct YamatoAudioBus<'a> {
-    board: &'a mut CClimberBoard,
-}
-
-impl Z80Bus for YamatoAudioBus<'_> {
-    fn read(&mut self, address: u16, _at: u64) -> u8 {
-        match address {
-            0x0000..=0x07FF => self.board.audio_rom.get(usize::from(address)).copied().unwrap_or(0),
-            0x5000..=0x53FF => self.board.audio_ram[usize::from(address & 0x3FF)],
-            _ => 0,
-        }
-    }
-
-    fn write(&mut self, address: u16, value: u8, _at: u64) {
-        if let 0x5000..=0x53FF = address {
-            self.board.audio_ram[usize::from(address & 0x3FF)] = value;
-        }
-    }
-
-    fn input(&mut self, port: u16, _at: u64) -> u8 {
-        match port & 0xFF {
-            0x04 => self.board.sound_latch,
-            0x08 => self.board.sound_latch2,
-            _ => 0xFF,
-        }
-    }
-
-    fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
-        match port & 0xFF {
-            0x00 => self.board.ay_addr = value & 0x0F,
-            0x01 => self.board.ay.write(self.board.ay_addr, value),
-            0x02 => self.board.ay2_addr = value & 0x0F,
-            0x03 => self.board.ay2.write(self.board.ay2_addr, value),
-            _ => {}
-        }
-        0
-    }
-
-    fn int(&mut self, _at: u64) -> bool {
-        false
     }
 }

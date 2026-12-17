@@ -196,6 +196,19 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   `tazmania`, `anteater`, `rescue`, `minefld`, `losttomb`, `jumpbug`, `flyboy`,
   `boggy84`, and Signetics 2650 sub-boards via `forge-s2650`), with AY-3-8910
   (`forge-ym2149`) and discrete Galaxian/Konami audio.
+  - Checkman's sound command pulses the sound Z80's `/NMI`, and VBLANK holds its
+    `/INT`; Checkman (alternate) and Dingo take the same `/NMI`, read the latch
+    through the AY's port A, and get `/INT` every 8 scanlines.
+  - Scorpion's protection sits on port C of the second 8255: bit 5 low clears a
+    shift register, bit 4 low shifts in the inverse of the parity of the register
+    under `0xCE29`, and a read returns that bit count.
+  - Anteater is a Super Cobra board.
+  - King & Balloon adds a speech board to Moon Cresta's hardware: a Z80 at
+    `2.5 MHz` with 8 KB of ROM reads the command latch (`sound | 0xF0`, bits set
+    at `0xB000` and `0xB002`) on every port and writes a 4-bit DAC on the same
+    ports. `0xB001` enables the main `/NMI`, `0xB003` picks which switch
+    (service or speech) `IN0` bit 6 reads, `IN1` bit 5 is the noise line, and
+    there are no stars.
 - **Pac-Man / Pengo / Jr. Pac-Man (`pacman_ext`, `pengo`, `jrpacman`)**:
   Remaining `pacman.cpp` conversions (`crush`, `eyes`, `mrtnt`, `eggor`,
   `jumpshot`, `alibaba`, `ponpoko`, `lizwiz`, `theglobp`, `vanvan`, `pacplus`),
