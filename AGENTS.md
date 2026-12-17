@@ -80,6 +80,45 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 - `//!` on every module and `///` on every public item. Comments say what is true
   now, not how it came to be.
 
+## Performance by Default (New Drivers and Chips)
+
+Every new board driver and shared video/audio ASIC (including Wave 4 and Wave 5
+boards) MUST be written with these fast-by-default patterns from the start so
+post-hoc optimization passes are unnecessary:
+
+- **Tilemaps in horizontal spans, never per pixel:** Decode the VRAM entry,
+  attributes, flip flags, palette row (`&[[u8; 4]; 16]`), and tile row slice
+  ONCE per 8/16/32-pixel horizontal tile span
+  (`while x < w { let run = (tile_w - fine_x).min(w - x); ... }`), not inside
+  the per-pixel loop. Hoist flip, opaque/transparent, and priority branches out
+  of the inner pixel loop, and early-out on all-transparent rows (e.g. 64-bit
+  zero check or precomputed per-tile/per-row empty bitmask).
+- **Power-of-two bitmasks, never `%` or `.rem_euclid(...)` in hot loops:**
+  Store or check `is_power_of_two()` on tile sheets, map dimensions, sprite
+  sheets, and palettes so hot loops use `& (n - 1)` with `% n` only as the
+  non-power-of-two fallback.
+- **Bounds-free slices and block ops:** Use `as_chunks_mut::<4>().0` for RGBA
+  framebuffers, fixed-size palette row slices (`&[[u8; 4]; 16]`), `.fill(...)`
+  for solid backdrops/clears, and `.copy_within(...)` for doubled scanlines.
+  Never allocate per-frame scratch buffers inside `render_frame`.
+- **Sprites, ROZ, and compositing:** Cull off-screen sprites, rows, and tiles
+  BEFORE tile decoding or modulo (while keeping sequential VRAM/code counters
+  exact). Hoist X/Y clipping bounds outside inner loops. For zoomed sprites,
+  precompute a small stack `tx_lut` per tile instead of dividing `(dx * w) / zw`
+  per pixel. For ROZ layers, special-case axis-aligned 1:1 spans and cache the
+  active tile across pixels. Fuse multi-pass tilemap/priority/palette passes
+  when hardware order allows, and track active sprite priority layers with a
+  bitmask so empty layers are skipped.
+- **CPU buses and decryption caches:** Implement word/long `Bus` overrides
+  (`read_u16`, `write_u16`, `fetch_u16`, `read_long`, `write_long`) with
+  ROM/RAM fast-first address checks before peripheral matches. Cache expensive
+  stateful opcode decryptors (such as FD1094 or custom block ciphers) in small
+  direct-mapped tables keyed on `(state, aligned_addr, raw_word)` (never
+  serialized in savestates).
+- **Audio:** Always route board audio through `cab-sched`'s `AudioMixer`
+  (planar FIR buffers, mono path, silence skip) and check `docs/performance.md`
+  for measured reference patterns.
+
 ## Modern Gamepad and Input Adaptation
 
 Every board driver MUST work out of the box on a **standard modern gamepad**
