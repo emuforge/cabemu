@@ -137,6 +137,8 @@ struct BoardProfile {
     dingoe_prot: bool,
     /// King & Balloon: sound bits and the speech DIP at `0xB000..0xB003`, a speech CPU.
     kingball: bool,
+    /// Time Fighter: 4x sprite RAM pages at `0x9800..=0x9BFF` and flip latches at `0xB004..=0xB005`.
+    timefgtr: bool,
     /// The work RAM address bits the board decodes.
     ram_mask: usize,
 }
@@ -157,7 +159,7 @@ impl BoardProfile {
             "ckongg" | "bigkonggx" => MemMapKind::Ckongg,
             "ckongmc" => MemMapKind::Ckongmc,
             "bagmanmc" => MemMapKind::Bagmanmc,
-            "fantastc" => MemMapKind::Fantastc,
+            "fantastc" | "timefgtr" => MemMapKind::Fantastc,
             "zigzag" => MemMapKind::Zigzag,
             "gmgalax" => MemMapKind::Gmgalax,
             "ozon1" => MemMapKind::Ozon1,
@@ -461,6 +463,7 @@ impl BoardProfile {
             dingo_prot: init == "init_dingo",
             dingoe_prot: init == "init_dingoe",
             kingball: m == "kingball",
+            timefgtr: m == "timefgtr",
             // galaxian_map_base and mooncrst_map_base give 1 KiB mirrored once; the machines
             // that map RAM over the mirror have 2 KiB (`galaxian.cpp`).
             ram_mask: match mem_map {
@@ -797,6 +800,7 @@ impl MainState {
                 0x8807 => self.main_ay[0].read(self.main_ay_addr[0]),
                 0x880D => self.main_ay[1].read(self.main_ay_addr[1]),
                 0x9000..=0x97FF => self.vram[a & 0x03FF],
+                0x9900..=0x9BFF if self.profile.timefgtr => self.extra_ram[a - 0x9900],
                 0x9800..=0x9FFF => self.objram[a & 0x00FF],
                 0xA000..=0xA7FF => self.read_in_port(0),
                 0xA800..=0xAFFF => self.read_in_port(1),
@@ -1381,6 +1385,9 @@ impl MainState {
                 0x880C => self.main_ay_addr[1] = value & 0x0F,
                 0x880E => self.main_ay[1].write(self.main_ay_addr[1], value),
                 0x9000..=0x97FF => self.vram[a & 0x03FF] = value,
+                0x9900..=0x9BFF if self.profile.timefgtr => {
+                    self.extra_ram[a - 0x9900] = value;
+                }
                 0x9800..=0x9FFF => self.objram[a & 0x00FF] = value,
                 0xB000..=0xB7FF if (addr & 7) == 0 => self.irq_enable = (value & 1) != 0,
                 _ => {}
@@ -2631,6 +2638,11 @@ impl GalaxianExtDriver {
             sfx_adjust: self.main.profile.sfx_adjust,
             pens8: self.pens8,
             mariner_prom: &self.mariner_prom,
+            extra_objram: if self.main.profile.timefgtr {
+                &self.main.extra_ram[..0x300]
+            } else {
+                &[]
+            },
         };
         render_extended_galaxian_frame(&mut self.fb, &params);
         if let Some(crop) = &mut self.crop_fb {
