@@ -121,3 +121,34 @@ facts come from, and what is simplified or missing.
   Tehkan World Cup, Star Force), and Nichibutsu 16-bit/8-bit (Armed Formation,
   Terra Cresta, Mag Max, Galivan, Seicross, Tube Panic, Wiping) with `NB1412M2`
   and `NB1414M4`.
+
+## Wave 4 board families
+
+- **[Wave 4 SH-2 Arcade Family (CPS-3, Kaneko SuperNova, Psikyo SH-2/PS4)](wave4-sh2.md)**:
+  Hitachi SH-2 (`SH7604`) boards: Capcom CPS-3 (Feistel XOR cipher, 16-ch PCM
+  ASIC, CPS-3 PPU), Kaneko SuperNova (clean-room SKNS BIOS HLE requiring no
+  `skns.zip`, RLE sprites, dual ROZ tilemaps, YMZ280B), and Psikyo SH-2 / PS4
+  (PS6406B/PS5/PS6807 video, YMF278B OPL4 audio, 93C56 EEPROM).
+- **[Wave 4 MC68020 Arcade Family (Taito F3, ITech32, Psikyo, CPS1-BL-PIC, Dream World, Rabbit, Macross Plus)](wave4-m68020.md)**:
+  Motorola MC68EC020 / MC68020 boards: Taito F3 (`taito_en` ES5505/ES5510 sound,
+  TC0630FDP video), Incredible Technologies ITech32 (ES5506, 6522 VIA, 32-bit
+  blitter, trackball controls), Psikyo 68020, CPS-1 PIC16C57 bootlegs, SemiCom
+  Dream World, Metro Rabbit (Imagetek I5000), and Banpresto Macross Plus.
+- **[Wave 4 Midway TMS34010/34020, Exidy 440, and ArtMagic](wave4-midway.md)**:
+  Midway Y-Unit, T-Unit, Wolf-Unit, and X-Unit (`forge-tms34010` GSP, Y/DMA2
+  blitters, Williams ADPCM/CVSD and Midway DCS `forge-adsp21xx` sound, PIC16C57
+  security, twin-stick and light-gun controls), Exidy 440 (dual MC6809 + 4-ch
+  HC55516 CVSD light-gun boards), and Art & Magic (MC68000 + TMS34010 host
+  interface).
+- **[Wave 4 Namco System 2, NA-1, NB-1, and 20PacGal](wave4-namco32.md)**:
+  Namco System 2 (dual M68000 + M6809 + YM2151 + C140 + C116/C123/C148/C169/C45
+  + zero-BIOS C65/C68 HLE), Namco NA-1/NA-2 (M68000 + M37710 / C69-C70 HLE +
+  C219), Namco NB-1/NB-2 (MC68EC020 + M37702 / C75 HLE + C352 + C355/C169 +
+  Point Blank light-gun controls), and Ms. Pac-Man/Galaga 20 Year Reunion
+  (Z180 + Namco WSG).
+- **[Wave 4 V60/V70 and OPNA Arcade Family (Sega System 32, Seta SSV, Jaleco MS32/BnStars, OPNA Boards)](wave4-v60.md)**:
+  Sega System 32 / Multi 32 (NEC V60 + Z80 + YM3438 + single/dual MultiPCM +
+  System 32 VDP), Seta SSV (NEC V60 + ES5506 + optional ST-010 uPD96050 DSP),
+  Jaleco MegaSystem 32 and Battle Stars (NEC V70 + Z80 + YMF271 OPX), and
+  Yamaha YM2608 OPNA boards (`pipedrm`, `tail2nos`, `mechatt` with clean-room
+  synthesized rhythm drums requiring no `ym2608.zip`).

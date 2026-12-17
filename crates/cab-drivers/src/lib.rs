@@ -15,11 +15,16 @@ pub use cab_golden::golden;
 pub use cab_igs::igs;
 pub use cab_irem_seibu::irem_seibu;
 pub use cab_konami::konami;
+pub use cab_m68020::m68020_arcade;
 pub use cab_mid90s::mid90s;
+pub use cab_midway::midway;
 pub use cab_namco_snk::namco_snk;
+pub use cab_namco32::namco32;
 pub use cab_neogeo::neogeo;
 pub use cab_sega16::sega16;
+pub use cab_sh2::sh2_arcade;
 pub use cab_shmup16::shmup16;
 pub use cab_taito::taito;
+pub use cab_v60::v60_arcade;
 
 pub mod registry;

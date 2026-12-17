@@ -9,7 +9,8 @@ use cab_rom::{LoadedRomSet, RomSetDesc};
 
 use crate::{
     ArcadeDriver, DriverConfig, capcom, classic, classic_ext, cps1, dataeast, golden, igs,
-    irem_seibu, konami, mid90s, namco_snk, neogeo, sega16, shmup16, taito, test_board,
+    irem_seibu, konami, m68020_arcade, mid90s, midway, namco_snk, namco32, neogeo, sega16,
+    sh2_arcade, shmup16, taito, test_board, v60_arcade,
 };
 
 pub use cab_board::registry::{BUILTIN_DRIVERS, DriverConstructor, DriverFactory};
@@ -34,6 +35,11 @@ pub fn all_drivers() -> Vec<DriverFactory> {
     out.extend_from_slice(irem_seibu::drivers());
     out.extend_from_slice(dataeast::drivers());
     out.extend_from_slice(mid90s::drivers());
+    out.extend_from_slice(sh2_arcade::drivers());
+    out.extend_from_slice(m68020_arcade::drivers());
+    out.extend_from_slice(midway::drivers());
+    out.extend_from_slice(namco32::drivers());
+    out.extend_from_slice(v60_arcade::drivers());
     out
 }
 
@@ -57,6 +63,11 @@ pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend(irem_seibu::rom_sets());
     out.extend(dataeast::rom_sets());
     out.extend(mid90s::rom_sets());
+    out.extend(sh2_arcade::rom_sets());
+    out.extend(m68020_arcade::rom_sets());
+    out.extend(midway::rom_sets());
+    out.extend(namco32::rom_sets());
+    out.extend(v60_arcade::rom_sets());
     out
 }
 

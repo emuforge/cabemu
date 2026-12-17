@@ -27,13 +27,17 @@ problems here, and not to them.
    `forge-s2650`, `forge-mcs48`, `forge-mcs51`, `forge-m6800`, `forge-m6805`,
    `forge-m6809`, `forge-hd6309` including Konami 052001 mode, `forge-huc6280`,
    `forge-v30` V20/V25/V30/V33/V35, `forge-tlcs90`, `forge-deco16`,
-   `forge-m68000`, `forge-arm7tdmi`) and off-the-shelf sound/support chips
+   `forge-m68000`, `forge-arm7tdmi`, `forge-pic16c5x`, `forge-sh2`,
+   `forge-m68020`, `forge-tms34010`, `forge-adsp21xx`, `forge-v60`,
+   `forge-upd7725`, `forge-m37710`) and off-the-shelf sound/support chips
    (`forge-ym2149`, `forge-sn76489`, `forge-ym2413`, `forge-pokey`,
    `forge-ym2151`, `forge-oki6295`, `forge-ym2203`, `forge-ym2610`,
    `forge-ym2612`, `forge-opl`, `forge-qsound`, `forge-msm5205`,
    `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-ymz280b`,
    `forge-namco-wsg`, `forge-hc55516`, `forge-vlm5030`, `forge-ics2115`,
-   `forge-irem-ga20`, `forge-konami-snd`, `forge-x1-010`, `forge-eeprom`,
+   `forge-irem-ga20`, `forge-konami-snd`, `forge-x1-010`, `forge-es5505`,
+   `forge-multipcm`, `forge-namco-c140`, `forge-namco-c352`, `forge-ymf278b`,
+   `forge-ymf271`, `forge-ym2608`, `forge-eeprom`,
    `forge-ng-video`, `forge-ng-bios`, `forge-pgm-bios`) are written clean-room
    from public datasheets under `MPL-2.0` inside `emuforge/forge`.
 
@@ -49,7 +53,7 @@ problems here, and not to them.
 - **Pinned release:** `mame0289` (MAME 0.289, annotated tag
   `d0b7160e54874fa58f553614db373d73100d5ecb`, commit
   `f34f02505e32c1993c6a782b6814232cbfc74e36`, 2026-07-30).
-- **What is ported (Wave 1, Wave 2, and Wave 3):**
+- **What is ported (Wave 1, Wave 2, Wave 3, and Wave 4):**
 
 ### Golden Age Z80 and 8080 boards (`crates/cab-drivers/src/golden/`)
 
@@ -474,19 +478,68 @@ problems here, and not to them.
     `wiping_a.h`, `clshroad.cpp`, `dacholer.cpp`, `src/emu/video/generic.cpp`,
     `resnet.cpp`, `src/devices/machine/74157.h` (`BSD-3-Clause`)
 
+### Wave 4 32-Bit and Specialty Arcade Families (`crates/cab-{sh2,m68020,midway,namco32,v60}/`)
+
+- Wave 4 SH-2 (`crates/cab-sh2/`):
+  - `src/mame/capcom/cps3.cpp`, `cps3.h`, `cps3_a.cpp`, `cps3_a.h`
+    (`BSD-3-Clause`)
+  - `src/mame/kaneko/suprnova.cpp`, `suprnova.h`, `suprnova_v.cpp`,
+    `kaneko_rlespr.cpp`, `kaneko_rlespr.h` (`BSD-3-Clause`)
+  - `src/mame/psikyo/psikyosh.cpp`, `psikyosh.h`, `psikyosh_v.cpp`,
+    `psikyo4.cpp` (`BSD-3-Clause`)
+- Wave 4 MC68020 (`crates/cab-m68020/`):
+  - `src/mame/taito/taito_f3.cpp`, `taito_f3.h`, `taito_f3_v.cpp`,
+    `taito_en.cpp`, `taito_en.h` (`BSD-3-Clause`)
+  - `src/mame/itech/itech32.cpp`, `itech32.h`, `itech32_v.cpp` (`BSD-3-Clause`)
+  - `src/mame/psikyo/psikyo.cpp`, `psikyo.h`, `psikyo_v.cpp`,
+    `src/mame/capcom/cps1bl_pic.cpp`, `src/mame/misc/dreamwld.cpp`,
+    `src/mame/metro/rabbit.cpp`, `src/mame/nmk/macrossp.cpp`,
+    `macrossp_v.cpp` (`BSD-3-Clause`)
+- Wave 4 Midway, Exidy 440, and ArtMagic (`crates/cab-midway/`):
+  - `src/mame/williams/midyunit.cpp`, `midyunit.h`, `midyunit_m.cpp`,
+    `midyunit_v.cpp`, `midtunit.cpp`, `midtunit.h`, `midtunit_m.cpp`,
+    `midtunit_v.cpp`, `midwunit.cpp`, `midwunit.h`, `midwunit_m.cpp`,
+    `midxunit.cpp`, `midxunit_m.cpp`, `src/mame/shared/dcs.cpp`,
+    `dcs.h`, `midwayic.cpp`, `midwayic.h` (`BSD-3-Clause`)
+  - `src/mame/exidy/exidy440.cpp`, `exidy440.h`, `exidy440_v.cpp`,
+    `exidy440_a.cpp`, `src/mame/misc/artmagic.cpp`, `artmagic.h`,
+    `artmagic_v.cpp` (`BSD-3-Clause`)
+- Wave 4 Namco 32-Bit and Reunion (`crates/cab-namco32/`):
+  - `src/mame/namco/namcos2.cpp`, `namcos2.h`, `namcos2_v.cpp`,
+    `namcos2_m.cpp`, `namcos2_sprite.cpp`, `namcos2_roz.cpp`,
+    `namco_c116.cpp`, `namco_c123tmap.cpp`, `namco_c139.cpp`,
+    `namco_c148.cpp`, `namco_c169roz.cpp`, `namco_c355spr.cpp`,
+    `namco_c45road.cpp`, `namco65.cpp`, `namco68.cpp`, `namcomcu.cpp`,
+    `namcona1.cpp`, `namcona1.h`, `namcona1_v.cpp`, `namconb1.cpp`,
+    `namconb1_v.cpp`, `20pacgal.cpp`, `20pacgal.h`, `20pacgal_v.cpp`
+    (`BSD-3-Clause`)
+- Wave 4 V60/V70 and OPNA (`crates/cab-v60/`):
+  - `src/mame/sega/segas32.cpp`, `segas32.h`, `segas32_v.cpp`,
+    `segas32_m.cpp` (`BSD-3-Clause`)
+  - `src/mame/seta/ssv.cpp`, `ssv.h`, `ssv_v.cpp`, `st0020.cpp`
+    (`BSD-3-Clause`)
+  - `src/mame/jaleco/ms32.cpp`, `ms32.h`, `ms32_v.cpp`, `ms32_sprite.cpp`,
+    `jaleco_ms32_sysctrl.cpp`, `bnstars.cpp` (`BSD-3-Clause`)
+  - `src/mame/vsystem/pipedrm.cpp`, `tail2nos.cpp`, `src/mame/snk/mechatt.cpp`
+    (`BSD-3-Clause`)
+
 ## Others
 
 - **emuforge/forge** (<https://github.com/emuforge/forge>): `MPL-2.0` shared
   CPUs (`forge-i8080`, `forge-z80`, `forge-6502`, `forge-s2650`, `forge-mcs48`,
   `forge-mcs51`, `forge-m6800`, `forge-m6805`, `forge-m6809`, `forge-hd6309`,
   `forge-huc6280`, `forge-v30`, `forge-tlcs90`, `forge-deco16`, `forge-m68000`,
-  `forge-arm7tdmi`), sound and support chips (`forge-ym2149`, `forge-sn76489`,
+  `forge-arm7tdmi`, `forge-pic16c5x`, `forge-sh2`, `forge-m68020`,
+  `forge-tms34010`, `forge-adsp21xx`, `forge-v60`, `forge-upd7725`,
+  `forge-m37710`), sound and support chips (`forge-ym2149`, `forge-sn76489`,
   `forge-ym2151`, `forge-ym2203`, `forge-ym2413`, `forge-ym2610`,
   `forge-ym2612`, `forge-opl`, `forge-oki6295`, `forge-msm5205`,
   `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-qsound`,
   `forge-pokey`, `forge-ymz280b`, `forge-namco-wsg`, `forge-hc55516`,
   `forge-vlm5030`, `forge-ics2115`, `forge-irem-ga20`, `forge-konami-snd`,
-  `forge-x1-010`, `forge-eeprom`), `forge-ng-video`, `forge-ng-bios`,
+  `forge-x1-010`, `forge-es5505`, `forge-multipcm`, `forge-namco-c140`,
+  `forge-namco-c352`, `forge-ymf278b`, `forge-ymf271`, `forge-ym2608`,
+  `forge-eeprom`), `forge-ng-video`, `forge-ng-bios`,
   `forge-pgm-bios`, `forge-zip`, `forge-state`, `forge-app`, `forge-c`,
   `forge-libretro`, `forge-wasm`, `forge-sweep`, `forge-extra-speed`, and
   `forge-extra-autofire`.

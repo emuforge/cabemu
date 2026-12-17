@@ -23,15 +23,20 @@ cab-golden.workspace = true
 cab-igs.workspace = true
 cab-irem-seibu.workspace = true
 cab-konami.workspace = true
+cab-m68020.workspace = true
 cab-mid90s.workspace = true
+cab-midway.workspace = true
 cab-namco-snk.workspace = true
+cab-namco32.workspace = true
 cab-neogeo.workspace = true
 cab-sega16.workspace = true
+cab-sh2.workspace = true
 cab-shmup16.workspace = true
 cab-taito.workspace = true
+cab-v60.workspace = true
 cab-rom.workspace = true
 
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = ["cab-board/dyn-bus", "cab-capcom/dyn-bus", "cab-classic-ext/dyn-bus", "cab-classic/dyn-bus", "cab-cps1/dyn-bus", "cab-dataeast/dyn-bus", "cab-golden/dyn-bus", "cab-igs/dyn-bus", "cab-irem-seibu/dyn-bus", "cab-konami/dyn-bus", "cab-mid90s/dyn-bus", "cab-namco-snk/dyn-bus", "cab-neogeo/dyn-bus", "cab-sega16/dyn-bus", "cab-shmup16/dyn-bus", "cab-taito/dyn-bus"]
+dyn-bus = ["cab-board/dyn-bus", "cab-capcom/dyn-bus", "cab-classic-ext/dyn-bus", "cab-classic/dyn-bus", "cab-cps1/dyn-bus", "cab-dataeast/dyn-bus", "cab-golden/dyn-bus", "cab-igs/dyn-bus", "cab-irem-seibu/dyn-bus", "cab-konami/dyn-bus", "cab-m68020/dyn-bus", "cab-mid90s/dyn-bus", "cab-midway/dyn-bus", "cab-namco-snk/dyn-bus", "cab-namco32/dyn-bus", "cab-neogeo/dyn-bus", "cab-sega16/dyn-bus", "cab-sh2/dyn-bus", "cab-shmup16/dyn-bus", "cab-taito/dyn-bus", "cab-v60/dyn-bus"]

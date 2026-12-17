@@ -96,17 +96,34 @@ polygon arcade boards are out of scope.
    parents and 658 ROM sets across NMK (real TLCS-90 `NMK004`), Jaleco, Seta
    1/2/Kiwame/ST0016, Technos Japan, Tecmo, and Nichibutsu.
 
-## Wave 4: Late-1990s 2D 32-bit and specialty CPUs
+## Wave 4: Late-1990s 2D 32-bit and specialty CPUs (implemented, real-ROM verification pending)
 
-- Capcom CPS-3 (clean-room `MPL-2.0` `forge-sh2`), Psikyo 68020/SH-2, Taito F3,
-  Midway/Williams TMS34010, Sega System 32, Namco System 2, and remaining Atari
-  classics.
+1. **Wave 4 shared chips (`emuforge/forge`, done):** Added 14 clean-room `MPL-2.0`
+   crates: `forge-sh2` (SH7604), `forge-m68020` (MC68020/MC68EC020),
+   `forge-tms34010` (TMS34010/TMS34020), `forge-adsp21xx` (ADSP-2105/2115),
+   `forge-v60` (NEC V60/V70), `forge-upd7725` (uPD7725/uPD96050),
+   `forge-m37710` (M37710/M37702), `forge-es5505` (ES5505/ES5506/ES5510),
+   `forge-multipcm`, `forge-namco-c140` (C140/C219), `forge-namco-c352`,
+   `forge-ymf278b` (OPL4), `forge-ymf271` (OPX), and `forge-ym2608` (OPNA with
+   clean-room synthesized rhythm drums), plus wired `forge-pic16c5x`.
+2. **Track 4A (`cab-sh2`, done):** 4 drivers (126 ROM sets): Capcom CPS-3,
+   Kaneko SuperNova (clean-room SKNS BIOS HLE), Psikyo SH-2, and Psikyo PS4.
+3. **Track 4B (`cab-m68020`, done):** 7 drivers (231 ROM sets): Taito F3,
+   ITech32, Psikyo 68020, CPS-1 PIC16C57 bootlegs, Dream World, Rabbit, and
+   Macross Plus.
+4. **Track 4C (`cab-midway`, done):** 6 drivers (132 ROM sets): Midway Y-Unit,
+   T-Unit, Wolf-Unit, X-Unit, Exidy 440, and Art & Magic.
+5. **Track 4D (`cab-namco32`, done):** 4 drivers (116 ROM sets): Namco System 2,
+   NA-1/NA-2, NB-1/NB-2 (zero-BIOS C65/C68/C69/C70/C75 HLE), and 20PacGal.
+6. **Track 4E (`cab-v60`, done):** 7 drivers (133 ROM sets): Sega System 32 /
+   Multi 32, Seta SSV, Jaleco MegaSystem 32, Battle Stars, Pipe Dream, Tail to
+   Nose, and Mechanized Attack.
 
-## Wave 5: Long tail and optimization
+## Wave 5: Long tail, specialized 32-bit, and Atari classics
 
-- Remaining 2D board families prioritized by library coverage, plus core speed
-  optimization passes measured with `cabemu-dev` and documented in
-  `docs/performance.md`.
+- Cave CV1K (SH-3 + YMZ770), Seibu SPI (i386), Data East ARM2/3 (DECO32/156/MLC),
+  Gaelco, Metro H8, Hyperstone E1, Atari Vector/6502/68000 classics, and
+  remaining 2D long-tail board families prioritized by library coverage.
 
 It is complete when it keeps all of
 [the commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md).
