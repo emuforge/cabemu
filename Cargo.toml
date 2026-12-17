@@ -30,7 +30,6 @@ forge-hc55516 = { git = "https://github.com/emuforge/forge", rev = "52b517522cfd
 forge-hd6309 = { git = "https://github.com/emuforge/forge", rev = "52b517522cfd326fee6312bd9bc0e10dfe5045c5" }
 forge-huc6280 = { git = "https://github.com/emuforge/forge", rev = "52b517522cfd326fee6312bd9bc0e10dfe5045c5" }
 forge-i8080 = { git = "https://github.com/emuforge/forge", rev = "52b517522cfd326fee6312bd9bc0e10dfe5045c5" }
-forge-ics2115 = { git = "https://github.com/emuforge/forge", rev = "52b517522cfd326fee6312bd9bc0e10dfe5045c5" }
 forge-irem-ga20 = { git = "https://github.com/emuforge/forge", rev = "52b517522cfd326fee6312bd9bc0e10dfe5045c5" }
 forge-konami-snd = { git = "https://github.com/emuforge/forge", rev = "52b517522cfd326fee6312bd9bc0e10dfe5045c5" }
 forge-libretro = { git = "https://github.com/emuforge/forge", rev = "52b517522cfd326fee6312bd9bc0e10dfe5045c5" }
