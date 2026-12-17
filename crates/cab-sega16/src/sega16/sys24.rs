@@ -1788,19 +1788,66 @@ impl S24Board {
         }
     }
 
-    #[inline]
-    fn sample_tile_pixel(&self, layer_idx: usize, map_x: usize, map_y: usize) -> (u16, u8, u8) {
-        let tx = (map_x >> 3) & 63;
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tile_span(
+        tile_ram: &[u16],
+        char_ram: &[u16],
+        fb_row: &mut [u16],
+        pri_row: &mut [u8],
+        layer_idx: usize,
+        map_y: usize,
+        sx: usize,
+        x_start: usize,
+        x_end: usize,
+        tpri: u8,
+        lpri: u8,
+        opaque: bool,
+    ) {
         let ty = (map_y >> 3) & 63;
-        let val = self.tile_ram[(layer_idx << 12) | (ty << 6) | tx];
-        let code = usize::from(val & 0x0FFF);
-        let pal_base = ((val >> 7) & 0xFF) << 4;
-        let cat = ((val >> 15) & 1) as u8;
-        let fx = map_x & 7;
         let fy = map_y & 7;
-        let word = self.char_ram[(code << 4) | (fy << 1) | (fx >> 2)];
-        let pen = ((word >> ((3 - (fx & 3)) << 2)) & 0xF) as u8;
-        (pal_base | u16::from(pen), pen, cat)
+        let tile_row_base = (layer_idx << 12) | (ty << 6);
+
+        let mut x = x_start;
+        while x < x_end {
+            let map_x = (sx + x) & 0x1FF;
+            let fx0 = map_x & 7;
+            let span = (8 - fx0).min(x_end - x);
+            let val = tile_ram[tile_row_base | ((map_x >> 3) & 63)];
+            let cat = ((val >> 15) & 1) as u8;
+            if !opaque && cat != tpri {
+                x += span;
+                continue;
+            }
+            let code = usize::from(val & 0x0FFF);
+            let pal_base = ((val >> 7) & 0xFF) << 4;
+            let c_off = (code << 4) | (fy << 1);
+            let w0 = char_ram[c_off];
+            let w1 = char_ram[c_off | 1];
+            if !opaque && (w0 | w1) == 0 {
+                x += span;
+                continue;
+            }
+            if opaque {
+                for k in 0..span {
+                    let fx = fx0 + k;
+                    let word = if fx < 4 { w0 } else { w1 };
+                    let pen = (word >> ((3 - (fx & 3)) << 2)) & 0xF;
+                    fb_row[x + k] = pal_base | pen;
+                    pri_row[x + k] |= lpri;
+                }
+            } else {
+                for k in 0..span {
+                    let fx = fx0 + k;
+                    let word = if fx < 4 { w0 } else { w1 };
+                    let pen = (word >> ((3 - (fx & 3)) << 2)) & 0xF;
+                    if pen != 0 {
+                        fb_row[x + k] = pal_base | pen;
+                        pri_row[x + k] |= lpri;
+                    }
+                }
+            }
+            x += span;
+        }
     }
 
     fn draw_tile_layer(
@@ -1840,29 +1887,60 @@ impl S24Board {
                 let row_off = y * SCREEN_W;
                 let line_hscr = if hscr_line { self.tile_ram[hscrtb_base + y] } else { hscr };
                 let sx = usize::from(0u16.wrapping_sub(line_hscr) & 0x1FF);
+                let fb_row = &mut self.fb_idx[row_off..row_off + SCREEN_W];
+                let pri_row = &mut self.pri_buf[row_off..row_off + SCREEN_W];
 
                 if special_mode == 1 {
                     let cur_l = if y >= split_y { base_v_layer ^ 1 } else { base_v_layer };
-                    for x in 0..SCREEN_W {
-                        let map_x = (sx + x) & 0x1FF;
-                        let (color_idx, pen, cat) = self.sample_tile_pixel(cur_l, map_x, map_y);
-                        if opaque || (pen != 0 && cat == tpri) {
-                            self.fb_idx[row_off + x] = color_idx;
-                            self.pri_buf[row_off + x] |= lpri;
-                        }
-                    }
+                    Self::draw_tile_span(
+                        &self.tile_ram,
+                        &self.char_ram,
+                        fb_row,
+                        pri_row,
+                        cur_l,
+                        map_y,
+                        sx,
+                        0,
+                        SCREEN_W,
+                        tpri,
+                        lpri,
+                        opaque,
+                    );
                 } else {
-                    let split_x = usize::from(line_hscr & 0x1FF);
+                    let split_x = usize::from(line_hscr & 0x1FF).min(SCREEN_W);
                     let left_l = if (line_hscr & 0x200) == 0 { layer_idx ^ 1 } else { layer_idx };
                     let right_l = left_l ^ 1;
-                    for x in 0..SCREEN_W {
-                        let cur_l = if x < split_x { left_l } else { right_l };
-                        let map_x = (sx + x) & 0x1FF;
-                        let (color_idx, pen, cat) = self.sample_tile_pixel(cur_l, map_x, map_y);
-                        if opaque || (pen != 0 && cat == tpri) {
-                            self.fb_idx[row_off + x] = color_idx;
-                            self.pri_buf[row_off + x] |= lpri;
-                        }
+                    if split_x > 0 {
+                        Self::draw_tile_span(
+                            &self.tile_ram,
+                            &self.char_ram,
+                            fb_row,
+                            pri_row,
+                            left_l,
+                            map_y,
+                            sx,
+                            0,
+                            split_x,
+                            tpri,
+                            lpri,
+                            opaque,
+                        );
+                    }
+                    if split_x < SCREEN_W {
+                        Self::draw_tile_span(
+                            &self.tile_ram,
+                            &self.char_ram,
+                            fb_row,
+                            pri_row,
+                            right_l,
+                            map_y,
+                            sx,
+                            split_x,
+                            SCREEN_W,
+                            tpri,
+                            lpri,
+                            opaque,
+                        );
                     }
                 }
             }
@@ -1875,6 +1953,7 @@ impl S24Board {
         let hscr_line = (hscr & 0x8000) != 0;
         let hscrtb_base = 0x4000 + 0x200 * layer_idx;
         let fixed_sx = usize::from(0u16.wrapping_sub(hscr) & 0x1FF);
+        let num_blocks = SCREEN_W / 8;
 
         for y in y0..y1 {
             let map_y = (usize::from(vscr) + y) & 0x1FF;
@@ -1885,25 +1964,45 @@ impl S24Board {
             };
             let row_off = y * SCREEN_W;
             let mask_row = mask_base + y * 4;
+            let fb_row = &mut self.fb_idx[row_off..row_off + SCREEN_W];
+            let pri_row = &mut self.pri_buf[row_off..row_off + SCREEN_W];
 
-            for block in 0..(SCREEN_W / 8) {
+            let mut block = 0usize;
+            while block < num_blocks {
                 let mut m = self.tile_ram[mask_row + (block >> 4)];
                 if win {
                     m = !m;
                 }
                 if (m & (0x8000u16 >> (block & 15))) != 0 {
+                    block += 1;
                     continue;
                 }
-                let x_base = block * 8;
-                for dx in 0..8 {
-                    let x = x_base + dx;
-                    let map_x = (sx + x) & 0x1FF;
-                    let (color_idx, pen, cat) = self.sample_tile_pixel(layer_idx, map_x, map_y);
-                    if opaque || (pen != 0 && cat == tpri) {
-                        self.fb_idx[row_off + x] = color_idx;
-                        self.pri_buf[row_off + x] |= lpri;
+                let start_block = block;
+                block += 1;
+                while block < num_blocks {
+                    let mut m2 = self.tile_ram[mask_row + (block >> 4)];
+                    if win {
+                        m2 = !m2;
                     }
+                    if (m2 & (0x8000u16 >> (block & 15))) != 0 {
+                        break;
+                    }
+                    block += 1;
                 }
+                Self::draw_tile_span(
+                    &self.tile_ram,
+                    &self.char_ram,
+                    fb_row,
+                    pri_row,
+                    layer_idx,
+                    map_y,
+                    sx,
+                    start_block * 8,
+                    block * 8,
+                    tpri,
+                    lpri,
+                    opaque,
+                );
             }
         }
     }

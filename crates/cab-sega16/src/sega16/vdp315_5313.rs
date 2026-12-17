@@ -446,32 +446,80 @@ impl Vdp315_5313 {
         let mut sp_pen = [0u8; 320];
         let mut sp_pri = [0u8; 320];
 
-        // 1. Sample Plane B and Plane A / Window
-        for x in 0..width {
-            let col2 = (x >> 4).min(19);
-            let vs_b =
-                usize::from(if vscroll_2cell { self.vsram[col2 * 2 + 1] } else { self.vsram[1] });
-            let vs_a =
-                usize::from(if vscroll_2cell { self.vsram[col2 * 2] } else { self.vsram[0] });
+        // 1. Sample Plane B and Plane A / Window in 8-pixel tile spans
+        self.render_scroll_plane(
+            plane_b_base,
+            plane_w,
+            plane_h,
+            usize::from(hscroll_b),
+            1,
+            vscroll_2cell,
+            y,
+            0,
+            width,
+            &mut pb_pen,
+            &mut pb_pri,
+        );
 
-            // Plane B
-            let bx = x.wrapping_sub(usize::from(hscroll_b)) & (plane_w * 8 - 1);
-            let by = y.wrapping_add(vs_b) & (plane_h * 8 - 1);
-            let (pen_b, pri_b) = self.sample_plane(plane_b_base, plane_w, bx, by);
-            pb_pen[x] = pen_b;
-            pb_pri[x] = pri_b;
-
-            // Window or Plane A
-            let in_win = win_full_line || if win_h_right { x >= win_h_pos } else { x < win_h_pos };
-            let (pen_a, pri_a) = if in_win {
-                self.sample_plane(window_base, win_cols, x, y)
+        if win_full_line {
+            self.render_window_span(window_base, win_cols, y, 0, width, &mut pa_pen, &mut pa_pri);
+        } else {
+            let split = win_h_pos.min(width);
+            if win_h_right {
+                if split > 0 {
+                    self.render_scroll_plane(
+                        plane_a_base,
+                        plane_w,
+                        plane_h,
+                        usize::from(hscroll_a),
+                        0,
+                        vscroll_2cell,
+                        y,
+                        0,
+                        split,
+                        &mut pa_pen,
+                        &mut pa_pri,
+                    );
+                }
+                if split < width {
+                    self.render_window_span(
+                        window_base,
+                        win_cols,
+                        y,
+                        split,
+                        width,
+                        &mut pa_pen,
+                        &mut pa_pri,
+                    );
+                }
             } else {
-                let ax = x.wrapping_sub(usize::from(hscroll_a)) & (plane_w * 8 - 1);
-                let ay = y.wrapping_add(vs_a) & (plane_h * 8 - 1);
-                self.sample_plane(plane_a_base, plane_w, ax, ay)
-            };
-            pa_pen[x] = pen_a;
-            pa_pri[x] = pri_a;
+                if split > 0 {
+                    self.render_window_span(
+                        window_base,
+                        win_cols,
+                        y,
+                        0,
+                        split,
+                        &mut pa_pen,
+                        &mut pa_pri,
+                    );
+                }
+                if split < width {
+                    self.render_scroll_plane(
+                        plane_a_base,
+                        plane_w,
+                        plane_h,
+                        usize::from(hscroll_a),
+                        0,
+                        vscroll_2cell,
+                        y,
+                        split,
+                        width,
+                        &mut pa_pen,
+                        &mut pa_pri,
+                    );
+                }
+            }
         }
 
         // 2. Sample Sprites on scanline y
@@ -550,21 +598,126 @@ impl Vdp315_5313 {
         u16::from_be_bytes([self.vram[a], self.vram[a + 1]])
     }
 
-    #[inline]
-    fn sample_plane(&self, base: usize, width_tiles: usize, x: usize, y: usize) -> (u8, u8) {
-        let tx = x >> 3;
-        let ty = y >> 3;
-        let entry = self.read_vram_u16(base + (ty * width_tiles + tx) * 2);
+    #[allow(clippy::too_many_arguments)]
+    fn render_tile_pixels(
+        &self,
+        entry: u16,
+        fine_y: usize,
+        fine_x0: usize,
+        span: usize,
+        dst_x: usize,
+        out_pen: &mut [u8; 320],
+        out_pri: &mut [u8; 320],
+    ) {
         let pri = ((entry >> 15) & 1) as u8;
-        let pal = ((entry >> 13) & 3) as u8;
+        let pal_hi = (((entry >> 13) & 3) as u8) << 4;
         let vflip = (entry & 0x1000) != 0;
         let hflip = (entry & 0x0800) != 0;
         let tile = usize::from(entry & 0x07FF);
-        let px = if hflip { 7 - (x & 7) } else { x & 7 };
-        let py = if vflip { 7 - (y & 7) } else { y & 7 };
-        let byte = self.vram[(tile * 32 + py * 4 + (px >> 1)) & 0xFFFF];
-        let pix = if (px & 1) == 0 { byte >> 4 } else { byte & 0x0F };
-        ((pal << 4) | pix, pri)
+        let py = if vflip { 7 - fine_y } else { fine_y };
+        let row_addr = (tile * 32 + py * 4) & 0xFFFC;
+        let b0 = self.vram[row_addr];
+        let b1 = self.vram[row_addr + 1];
+        let b2 = self.vram[row_addr + 2];
+        let b3 = self.vram[row_addr + 3];
+
+        if (b0 | b1 | b2 | b3) == 0 {
+            out_pen[dst_x..dst_x + span].fill(pal_hi);
+            out_pri[dst_x..dst_x + span].fill(pri);
+            return;
+        }
+        if span == 8 {
+            out_pri[dst_x..dst_x + 8].fill(pri);
+            if !hflip {
+                out_pen[dst_x] = pal_hi | (b0 >> 4);
+                out_pen[dst_x + 1] = pal_hi | (b0 & 0x0F);
+                out_pen[dst_x + 2] = pal_hi | (b1 >> 4);
+                out_pen[dst_x + 3] = pal_hi | (b1 & 0x0F);
+                out_pen[dst_x + 4] = pal_hi | (b2 >> 4);
+                out_pen[dst_x + 5] = pal_hi | (b2 & 0x0F);
+                out_pen[dst_x + 6] = pal_hi | (b3 >> 4);
+                out_pen[dst_x + 7] = pal_hi | (b3 & 0x0F);
+            } else {
+                out_pen[dst_x] = pal_hi | (b3 & 0x0F);
+                out_pen[dst_x + 1] = pal_hi | (b3 >> 4);
+                out_pen[dst_x + 2] = pal_hi | (b2 & 0x0F);
+                out_pen[dst_x + 3] = pal_hi | (b2 >> 4);
+                out_pen[dst_x + 4] = pal_hi | (b1 & 0x0F);
+                out_pen[dst_x + 5] = pal_hi | (b1 >> 4);
+                out_pen[dst_x + 6] = pal_hi | (b0 & 0x0F);
+                out_pen[dst_x + 7] = pal_hi | (b0 >> 4);
+            }
+            return;
+        }
+        let row = [b0, b1, b2, b3];
+        for k in 0..span {
+            let px = if hflip { 7 - (fine_x0 + k) } else { fine_x0 + k };
+            let byte = row[px >> 1];
+            let pix = if (px & 1) == 0 { byte >> 4 } else { byte & 0x0F };
+            out_pen[dst_x + k] = pal_hi | pix;
+            out_pri[dst_x + k] = pri;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_scroll_plane(
+        &self,
+        base: usize,
+        plane_w: usize,
+        plane_h: usize,
+        hscroll: usize,
+        vsram_off: usize,
+        vscroll_2cell: bool,
+        y: usize,
+        x_start: usize,
+        x_end: usize,
+        out_pen: &mut [u8; 320],
+        out_pri: &mut [u8; 320],
+    ) {
+        let w_mask = plane_w * 8 - 1;
+        let h_mask = plane_h * 8 - 1;
+        let fixed_vs = usize::from(self.vsram[vsram_off]);
+        let mut x = x_start;
+        while x < x_end {
+            let sx = x.wrapping_sub(hscroll) & w_mask;
+            let fine_x0 = sx & 7;
+            let mut span = (8 - fine_x0).min(x_end - x);
+            let vs = if vscroll_2cell {
+                span = span.min(16 - (x & 15));
+                let col2 = (x >> 4).min(19);
+                usize::from(self.vsram[col2 * 2 + vsram_off])
+            } else {
+                fixed_vs
+            };
+            let sy = y.wrapping_add(vs) & h_mask;
+            let entry = self.read_vram_u16(base + ((sy >> 3) * plane_w + (sx >> 3)) * 2);
+            self.render_tile_pixels(entry, sy & 7, fine_x0, span, x, out_pen, out_pri);
+            x += span;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_window_span(
+        &self,
+        base: usize,
+        win_cols: usize,
+        y: usize,
+        x_start: usize,
+        x_end: usize,
+        out_pen: &mut [u8; 320],
+        out_pri: &mut [u8; 320],
+    ) {
+        let ty = y >> 3;
+        let fine_y = y & 7;
+        let row_base = base + ty * win_cols * 2;
+        let mut x = x_start;
+        while x < x_end {
+            let fine_x0 = x & 7;
+            let span = (8 - fine_x0).min(x_end - x);
+            let entry = self.read_vram_u16(row_base + (x >> 3) * 2);
+            self.render_tile_pixels(entry, fine_y, fine_x0, span, x, out_pen, out_pri);
+            x += span;
+        }
     }
 
     fn render_sprites_line(
