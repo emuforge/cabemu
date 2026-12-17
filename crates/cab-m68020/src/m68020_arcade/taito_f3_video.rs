@@ -217,10 +217,6 @@ pub struct TaitoF3Video {
     sprite_trails: bool,
     /// Persistent full-frame sprite buffer (`320 * 256`).
     sprite_buf: Vec<SpritePix>,
-    /// Persistent per-scanline layer scratch buffers (priority, color, blend mode, blend select).
-    scan_rgba: Vec<[u8; 4]>,
-    scan_prio: Vec<u8>,
-    scan_blend: Vec<u8>,
     /// Final visible RGBA framebuffer (`320 * vis_height * 4`).
     pub fb: Vec<u8>,
 }
@@ -235,11 +231,11 @@ impl TaitoF3Video {
         spr_lo: &[u8],
         spr_hi: &[u8],
     ) -> Self {
-        let (tile_gfx, tile_count) = decode_packed_6bpp(tile_lo, tile_hi);
+        let (tile_gfx, tile_count) = decode_tile_6bpp(tile_lo, tile_hi, cfg.bootleg_sprites);
         let (sprite_gfx, sprite_count) = if cfg.bootleg_sprites {
             decode_bubsympb_sprites(spr_lo)
         } else {
-            decode_packed_6bpp(spr_lo, spr_hi)
+            decode_sprite_6bpp(spr_lo, spr_hi)
         };
 
         Self {
@@ -267,9 +263,6 @@ impl TaitoF3Video {
                 SpritePix { pal: 0xFFFF, group: 0 };
                 SPRITE_BUF_WIDTH * SPRITE_BUF_HEIGHT
             ],
-            scan_rgba: vec![[0, 0, 0, 0xFF]; F3_VISIBLE_W],
-            scan_prio: vec![0; F3_VISIBLE_W],
-            scan_blend: vec![0; F3_VISIBLE_W],
             fb: vec![0u8; F3_VISIBLE_W * cfg.vis_height * 4],
         }
     }
@@ -499,7 +492,7 @@ impl TaitoF3Video {
         // 0x9000: Playfield palette add
         for (i, pf) in line.pf.iter_mut().enumerate() {
             if let Some(w_idx) = self.latched_addr(y, 5, i) {
-                pf.pal_add = self.line_ram[w_idx];
+                pf.pal_add = self.line_ram[w_idx].wrapping_mul(16);
             }
         }
 
@@ -533,15 +526,25 @@ impl TaitoF3Video {
         if enable == 0 {
             return false;
         }
-        let scr_x = x + 48;
+        // Audited from MAME taito_f3_v.cpp calc_clip:
+        // Screen X starts at H_START (46), clip bounds are [l - 1, r - 2).
+        // Normal planes keep pixels INSIDE [clip_l, clip_r); inverted planes keep OUTSIDE.
+        let scr_x = x + 46;
         for (c, cp) in clip.iter().enumerate() {
             if (enable & (1 << c)) == 0 {
                 continue;
             }
-            let inside = scr_x >= cp.left && scr_x <= cp.right;
-            let inverted = ((inv & (1 << c)) != 0) == inv_mode;
-            let blocked = if inverted { !inside } else { inside };
-            if blocked {
+            let clip_l = cp.left - 1;
+            let clip_r = cp.right - 2;
+            let is_inv_bit = (inv & (1 << c)) != 0;
+            let is_inverted = if inv_mode { is_inv_bit } else { !is_inv_bit };
+            if !is_inverted {
+                // Normal plane: visible only if clip_l <= clip_r and scr_x in [clip_l, clip_r).
+                if clip_l > clip_r || scr_x < clip_l || scr_x >= clip_r {
+                    return true;
+                }
+            } else if clip_l <= clip_r && scr_x >= clip_l && scr_x < clip_r {
+                // Inverted plane: blocks pixels inside [clip_l, clip_r).
                 return true;
             }
         }
@@ -569,41 +572,113 @@ impl TaitoF3Video {
             return;
         }
 
-        let sprite_lag = self.cfg.sprite_lag;
-        let ram_len = match sprite_lag {
-            2 => self.spriteram_lag[1].len(),
-            1 => self.spriteram_lag[0].len(),
-            _ => self.spriteram.len(),
-        };
-
-        if !self.sprite_trails {
-            self.sprite_buf.fill(SpritePix { pal: 0xFFFF, group: 0 });
+        // Audited from MAME taito_f3_v.cpp get_sprite_info + draw_sprites + f3_drawgfx.
+        #[derive(Clone, Copy)]
+        struct SpriteAxis {
+            block_scale: i32,
+            pos: i32,
+            block_pos: i32,
+            global: i32,
+            subglobal: i32,
         }
 
-        let mut global_x = 0i32;
-        let mut global_y = 0i32;
-        let mut subglobal_x = 0i32;
-        let mut subglobal_y = 0i32;
-        let mut block_x = 0i32;
-        let mut block_y = 0i32;
-        let mut block_zoom_x = 0x100i32;
-        let mut block_zoom_y = 0x100i32;
-        let mut locked_color = 0u16;
-        let mut bank_base = self.sprite_bank * 0x4000;
-        let mut idx = 0usize;
-        let mut steps = 0usize;
-
-        while idx < 1024 && steps < 1024 {
-            steps += 1;
-            let base = bank_base + idx * 8;
-            if base + 7 >= ram_len {
-                break;
+        impl SpriteAxis {
+            const fn new() -> Self {
+                Self { block_scale: 1 << 8, pos: 0, block_pos: 0, global: 0, subglobal: 0 }
             }
+
+            #[inline]
+            fn update(
+                &mut self,
+                scroll_mode: u8,
+                posw: u16,
+                multi: bool,
+                block_ctrl: u8,
+                new_zoom: u8,
+            ) {
+                let mut new_pos = sign_extend_12(posw);
+                if (scroll_mode & 0x01) != 0 {
+                    self.subglobal = new_pos;
+                }
+                if (scroll_mode & 0x02) != 0 {
+                    self.global = new_pos;
+                }
+                if (scroll_mode & 0x08) == 0 {
+                    new_pos += self.global;
+                    if (scroll_mode & 0x04) == 0 {
+                        new_pos += self.subglobal;
+                    }
+                }
+                match block_ctrl {
+                    0b00 => {
+                        if !multi {
+                            self.block_pos = new_pos << 8;
+                            self.block_scale = 0x100 - i32::from(new_zoom);
+                        }
+                        self.pos = self.block_pos;
+                    }
+                    0b10 => {
+                        self.pos = self.block_pos;
+                    }
+                    0b11 => {
+                        self.pos += self.block_scale * 16;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        struct TempSprite {
+            code: usize,
+            color: u16,
+            flip_x: bool,
+            flip_y: bool,
+            x: i32,
+            y: i32,
+            scale_x: i32,
+            scale_y: i32,
+            group: u8,
+        }
+
+        let sprite_lag = self.cfg.sprite_lag;
+        let vis_min_x = 46i32;
+        let vis_max_x = 46i32 + F3_VISIBLE_W as i32 - 1;
+        let vis_min_y = self.cfg.vis_top as i32;
+        let vis_max_y = vis_min_y + self.cfg.vis_height as i32 - 1;
+
+        let mut list = [TempSprite {
+            code: 0,
+            color: 0,
+            flip_x: false,
+            flip_y: false,
+            x: 0,
+            y: 0,
+            scale_x: 0,
+            scale_y: 0,
+            group: 0,
+        }; 1024];
+        let mut count = 0usize;
+
+        let mut ax_x = SpriteAxis::new();
+        let mut ax_y = SpriteAxis::new();
+        let mut color = 0u16;
+        let mut multi = false;
+        let mut offs = 0usize;
+        let mut total_sprites = 0usize;
+
+        while offs < 0x400 && total_sprites < 0x400 {
+            total_sprites += 1;
+            let bank = if self.sprite_bank != 0 { 0x4000 } else { 0 };
+            let base = bank + offs * 8;
             let src_ram: &[u16] = match sprite_lag {
                 2 => &self.spriteram_lag[1],
                 1 => &self.spriteram_lag[0],
                 _ => &self.spriteram,
             };
+            if base + 7 >= src_ram.len() {
+                break;
+            }
             let w0 = src_ram[base];
             let w1 = src_ram[base + 1];
             let w2 = src_ram[base + 2];
@@ -612,183 +687,130 @@ impl TaitoF3Video {
             let w5 = src_ram[base + 5];
             let w6 = src_ram[base + 6];
 
-            // Jump command in word 6
-            if (w6 & 0x8000) != 0 {
-                let target = usize::from(w6 & 0x03FF);
-                if target == idx {
-                    break;
-                }
-                idx = target;
-                continue;
-            }
-
-            // Special command in word 3 bit 15
+            // Special command in word 3 bit 15 (falls through to jump & sprite decode).
             if (w3 & 0x8000) != 0 {
                 self.flipscreen = (w5 & 0x2000) != 0;
                 self.sprite_extra_planes = ((w5 >> 8) & 0x03) as u8;
                 self.sprite_trails = (w5 & 0x0002) != 0;
                 self.sprite_bank = usize::from(w5 & 0x0001);
-                bank_base = self.sprite_bank * 0x4000;
-                idx += 1;
-                continue;
             }
 
-            let raw_x = sign_extend_12(w2 & 0x0FFF);
-            let raw_y = sign_extend_12(w3 & 0x0FFF);
+            // Jump command in word 6 bit 15 (checked AFTER special command).
+            let next_offs = if (w6 & 0x8000) != 0 {
+                let target = usize::from(w6 & 0x03FF);
+                if target == offs {
+                    break;
+                }
+                target
+            } else {
+                offs + 1
+            };
 
-            // Global / subglobal scroll set
-            let set_scroll = (w2 >> 12) & 0x03;
-            if set_scroll == 1 {
-                global_x = raw_x;
-                global_y = raw_y;
-            } else if set_scroll == 2 {
-                subglobal_x = raw_x;
-                subglobal_y = raw_y;
+            let spritecont = (w4 >> 8) as u8;
+            if (spritecont & 0x04) == 0 {
+                color = w4 & 0x00FF;
             }
+            let scroll_mode = ((w2 >> 12) & 0x0F) as u8;
+            ax_x.update(scroll_mode, w2 & 0x0FFF, multi, (spritecont >> 6) & 0x03, (w1 & 0xFF) as u8);
+            ax_y.update(
+                scroll_mode,
+                w3 & 0x0FFF,
+                multi,
+                (spritecont >> 4) & 0x03,
+                (w1 >> 8) as u8,
+            );
+            multi = (spritecont & 0x08) != 0;
 
-            let zoom_x = (256 - i32::from(w1 & 0x00FF)).max(1);
-            let zoom_y = (256 - i32::from((w1 >> 8) & 0x00FF)).max(1);
-
-            let multi = (w4 & 0x0800) != 0;
-            let block_ctrl = (w4 >> 12) & 0x0F;
-            let ignore_scroll = (w2 >> 14) & 0x03;
-
-            let (sx, sy, eff_zx, eff_zy) = if !multi {
-                let mut x = raw_x;
-                let mut y = raw_y;
-                if (ignore_scroll & 1) == 0 {
-                    x += global_x;
-                    y += global_y;
-                }
-                if (ignore_scroll & 2) == 0 {
-                    x += subglobal_x;
-                    y += subglobal_y;
-                }
-                block_x = x;
-                block_y = y;
-                block_zoom_x = zoom_x;
-                block_zoom_y = zoom_y;
-                (x, y, zoom_x, zoom_y)
-            } else {
-                let step_x = ((16 * block_zoom_x) >> 8).max(1);
-                let step_y = ((16 * block_zoom_y) >> 8).max(1);
-                match block_ctrl & 0x03 {
-                    1 => block_x += step_x,
-                    2 => block_y += step_y,
-                    3 => {
-                        block_x += step_x;
-                        block_y += step_y;
-                    }
-                    _ => {
-                        block_x += raw_x;
-                        block_y += raw_y;
-                    }
-                }
-                (block_x, block_y, block_zoom_x, block_zoom_y)
-            };
-
-            let color = if (w4 & 0x0400) != 0 {
-                locked_color
-            } else {
-                locked_color = w4 & 0x00FF;
-                locked_color
-            };
-
-            let tile_code = (usize::from(w5 & 0x0001) << 16) | usize::from(w0);
-            if tile_code != 0 && self.sprite_count > 0 {
-                let flipx = (w4 & 0x0100) != 0;
-                let flipy = (w4 & 0x0200) != 0;
-                let group = ((color >> 6) & 0x03) as u8;
-                let pal_base = (0x1000u16 + (color << 4)) & 0x1FFF;
-                let pen_mask: u8 = match self.sprite_extra_planes {
-                    0 => 0x0F,
-                    1 => 0x1F,
-                    _ => 0x3F,
+            let tile = (usize::from(w5 & 0x0001) << 16) | usize::from(w0);
+            if tile != 0 {
+                let tx = if self.flipscreen {
+                    (512 << 8) - ax_x.block_scale * 16 - ax_x.pos
+                } else {
+                    ax_x.pos
                 };
-                self.draw_sprite_tile(
-                    tile_code % self.sprite_count,
-                    sx - 46,
-                    sy,
-                    eff_zx,
-                    eff_zy,
-                    flipx,
-                    flipy,
-                    pal_base,
-                    group,
-                    pen_mask,
-                );
+                let ty = if self.flipscreen {
+                    (256 << 8) - ax_y.block_scale * 16 - ax_y.pos
+                } else {
+                    ax_y.pos
+                };
+                if tx + ax_x.block_scale * 16 > (vis_min_x << 8)
+                    && tx <= (vis_max_x << 8)
+                    && ty + ax_y.block_scale * 16 > (vis_min_y << 8)
+                    && ty <= (vis_max_y << 8)
+                {
+                    let flip_x = (spritecont & 0x01) != 0;
+                    let flip_y = (spritecont & 0x02) != 0;
+                    list[count] = TempSprite {
+                        code: tile % self.sprite_count,
+                        color,
+                        flip_x: if self.flipscreen { !flip_x } else { flip_x },
+                        flip_y: if self.flipscreen { !flip_y } else { flip_y },
+                        x: tx,
+                        y: ty,
+                        scale_x: ax_x.block_scale,
+                        scale_y: ax_y.block_scale,
+                        group: ((color >> 6) & 0x03) as u8,
+                    };
+                    count += 1;
+                }
             }
 
-            idx += 1;
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_sprite_tile(
-        &mut self,
-        tile: usize,
-        sx: i32,
-        sy: i32,
-        zoom_x: i32,
-        zoom_y: i32,
-        flipx: bool,
-        flipy: bool,
-        pal_base: u16,
-        group: u8,
-        pen_mask: u8,
-    ) {
-        let dst_w = ((16 * zoom_x) >> 8).clamp(1, 256);
-        let dst_h = ((16 * zoom_y) >> 8).clamp(1, 256);
-
-        // Offscreen culling
-        if sx + dst_w <= 0
-            || sx >= SPRITE_BUF_WIDTH as i32
-            || sy + dst_h <= 0
-            || sy >= SPRITE_BUF_HEIGHT as i32
-        {
-            return;
+            offs = next_offs;
         }
 
-        let x_start = (-sx).max(0);
-        let x_end = (SPRITE_BUF_WIDTH as i32 - sx).min(dst_w);
-        let y_start = (-sy).max(0);
-        let y_end = (SPRITE_BUF_HEIGHT as i32 - sy).min(dst_h);
-
-        // Stack-allocated horizontal texture LUT (zero heap allocation)
-        let mut tx_lut = [0u8; 256];
-        let step_x = (16 << 16) / dst_w;
-        for dx in x_start..x_end {
-            let mut tx = ((dx * step_x) >> 16).min(15) as u8;
-            if flipx {
-                tx = 15 - tx;
-            }
-            tx_lut[dx as usize] = tx;
+        if !self.sprite_trails {
+            self.sprite_buf.fill(SpritePix { pal: 0xFFFF, group: 0 });
         }
 
-        let tile_off = tile * 256;
-        let step_y = (16 << 16) / dst_h;
-        for dy in y_start..y_end {
-            let mut ty = ((dy * step_y) >> 16).min(15) as usize;
-            if flipy {
-                ty = 15 - ty;
-            }
-            let src_row = &self.sprite_gfx[tile_off + ty * 16..tile_off + ty * 16 + 16];
-            let dst_y = (sy + dy) as usize;
-            let dst_row =
-                &mut self.sprite_buf[dst_y * SPRITE_BUF_WIDTH..(dst_y + 1) * SPRITE_BUF_WIDTH];
-            for dx in x_start..x_end {
-                let raw_pix = src_row[usize::from(tx_lut[dx as usize])];
-                let pix = raw_pix & pen_mask;
-                if pix != 0 {
-                    let px = (sx + dx) as usize;
-                    dst_row[px] = SpritePix { pal: (pal_base | u16::from(pix)) & 0x1FFF, group };
+        let pen_mask = (self.sprite_extra_planes << 4) | 0x0F;
+        let flipscreen = self.flipscreen;
+
+        // Draw in reverse order with first-write-wins, matching MAME draw_sprites / f3_drawgfx.
+        for spr in list[..count].iter().rev() {
+            let flipx_mask = if spr.flip_x { 15usize } else { 0usize };
+            let flipy_mask = if spr.flip_y { 15usize } else { 0usize };
+            let pal_base = (0x1000u16 + (spr.color << 4)) & 0x1FFF;
+            let tile_off = spr.code * 256;
+
+            let mut dy8 = spr.y + if !flipscreen { 255 } else { 0 };
+            for y in 0..16usize {
+                let dy = dy8 >> 8;
+                dy8 += spr.scale_y;
+                if dy < 0 || dy >= SPRITE_BUF_HEIGHT as i32 {
+                    continue;
+                }
+                let src_row =
+                    &self.sprite_gfx[tile_off + (y ^ flipy_mask) * 16..tile_off + (y ^ flipy_mask) * 16 + 16];
+                let dst_row = &mut self.sprite_buf
+                    [(dy as usize) * SPRITE_BUF_WIDTH..(dy as usize + 1) * SPRITE_BUF_WIDTH];
+
+                let mut dx8 = spr.x + 128;
+                for x in 0..16usize {
+                    let dx = dx8 >> 8;
+                    dx8 += spr.scale_x;
+                    if dx < vis_min_x || dx > vis_max_x {
+                        continue;
+                    }
+                    if dx == (dx8 >> 8) {
+                        continue;
+                    }
+                    let c = src_row[x ^ flipx_mask] & pen_mask;
+                    if c != 0 {
+                        let dst_x = (dx - vis_min_x) as usize;
+                        if dst_row[dst_x].pal == 0xFFFF {
+                            dst_row[dst_x] = SpritePix {
+                                pal: (pal_base | u16::from(c)) & 0x1FFF,
+                                group: spr.group,
+                            };
+                        }
+                    }
                 }
             }
         }
     }
 
     // -----------------------------------------------------------------------
-    // Full-frame span compositor
+    // Full-frame span compositor (audited against MAME scanline_draw / mix_line)
     // -----------------------------------------------------------------------
 
     /// Renders a complete visible frame into `self.fb`.
@@ -801,236 +823,389 @@ impl TaitoF3Video {
         let pf_h_px_mask: usize = 32 * 16 - 1;
         let pf_words_per_map: usize = pf_w_tiles * 32 * 2;
 
+        // Precompute playfield base scroll offsets (fixed 24.8, MAME get_pf_scroll).
+        let mut pf_reg_sx = [0i32; 4];
+        let mut pf_reg_fx_y = [0i32; 4];
+        for pf in 0..4 {
+            let mut sx_raw = i32::from(self.control_0[pf] as i16);
+            let mut sy_raw = i32::from(self.control_0[4 + pf] as i16) + (1 << 7);
+            if self.flipscreen {
+                sx_raw += (320 + 512 + 192) << 6;
+                sy_raw = -sy_raw;
+            }
+            sx_raw += (40 - 4 * (pf as i32)) << 6;
+            pf_reg_sx[pf] = ((sx_raw << 2) ^ 0xFC) - (46 << 8);
+            pf_reg_fx_y[pf] = if self.flipscreen { -(sy_raw << 1) } else { sy_raw << 1 };
+        }
+
+        let (piv_reg_sx, piv_reg_sy) = if self.flipscreen {
+            (i32::from(self.control_1[4] as i16) - 12, i32::from(self.control_1[5] as i16))
+        } else {
+            (-i32::from(self.control_1[4] as i16) - 5, -i32::from(self.control_1[5] as i16))
+        };
+
         let mut line = LineState::default();
         let vis_top = self.cfg.vis_top;
         let vis_h = self.cfg.vis_height;
+
+        // Per-scanline two-layer mixer buffers (MAME mix_pix + pri_mode).
+        let mut src_pal = [0u16; F3_VISIBLE_W];
+        let mut dst_pal = [0u16; F3_VISIBLE_W];
+        let mut src_blend = [0u8; F3_VISIBLE_W];
+        let mut dst_blend = [0u8; F3_VISIBLE_W];
+        let mut src_prio = [0u8; F3_VISIBLE_W];
+        let mut dst_prio = [0u8; F3_VISIBLE_W];
+        let mut src_bm = [0xFFu8; F3_VISIBLE_W];
+
+        #[derive(Clone, Copy)]
+        enum LayerId {
+            Pivot,
+            Sp(usize),
+            Pf(usize),
+        }
+
+        let layer_prio = |id: LayerId, l: &LineState| -> u8 {
+            match id {
+                LayerId::Pivot => l.pivot_prio,
+                LayerId::Sp(g) => l.sp_groups[g].prio,
+                LayerId::Pf(p) => l.pf[p].prio,
+            }
+        };
+
+        #[inline(always)]
+        #[allow(clippy::too_many_arguments)]
+        fn mix_pixel(
+            x: usize,
+            color: u16,
+            prio: u8,
+            blend_mode: u8,
+            blend_sel: usize,
+            blend_vals: &[u8; 4],
+            src_pal: &mut [u16; F3_VISIBLE_W],
+            dst_pal: &mut [u16; F3_VISIBLE_W],
+            src_blend: &mut [u8; F3_VISIBLE_W],
+            dst_blend: &mut [u8; F3_VISIBLE_W],
+            src_prio: &mut [u8; F3_VISIBLE_W],
+            dst_prio: &mut [u8; F3_VISIBLE_W],
+            src_bm: &mut [u8; F3_VISIBLE_W],
+        ) {
+            if blend_mode == src_bm[x] {
+                return;
+            }
+            if prio > src_prio[x] {
+                match blend_mode {
+                    1 => {
+                        let w = blend_vals[2 + blend_sel];
+                        if w == 0 {
+                            return;
+                        }
+                        src_blend[x] = w;
+                    }
+                    2 => {
+                        let w = blend_vals[blend_sel];
+                        if w == 0 {
+                            return;
+                        }
+                        src_blend[x] = w;
+                    }
+                    _ => {
+                        let sw = blend_vals[2 + blend_sel];
+                        let dw = blend_vals[blend_sel];
+                        if sw + dw == 0 {
+                            return;
+                        }
+                        src_blend[x] = sw;
+                        dst_blend[x] = dw;
+                        dst_prio[x] = prio;
+                        dst_pal[x] = color;
+                    }
+                }
+                src_pal[x] = color;
+                src_bm[x] = blend_mode;
+                src_prio[x] = prio;
+            } else if prio >= dst_prio[x] {
+                if prio != dst_prio[x] {
+                    dst_pal[x] = color;
+                } else {
+                    dst_pal[x] = 0;
+                }
+                dst_prio[x] = prio;
+                dst_blend[x] = if src_bm[x] == 1 {
+                    blend_vals[blend_sel]
+                } else {
+                    blend_vals[2 + blend_sel]
+                };
+            }
+        }
 
         for y_scan in 0..F3_TOTAL_LINES {
             let y_line = if self.flipscreen { F3_TOTAL_LINES - 1 - y_scan } else { y_scan };
             self.update_line_state(&mut line, y_line);
 
-            if y_scan < vis_top || y_scan >= vis_top + vis_h {
-                continue;
-            }
-            let out_y = y_scan - vis_top;
+            if y_scan >= vis_top && y_scan < vis_top + vis_h {
+                let out_y = y_scan - vis_top;
 
-            // Fill scanline with background color
-            let bg_rgba = self.palette_rgba[usize::from(line.bg_palette) & 0x1FFF];
-            self.scan_rgba.fill(bg_rgba);
-            self.scan_prio.fill(0);
-            self.scan_blend.fill(0);
+                src_pal.fill(0);
+                dst_pal.fill(line.bg_palette & 0x1FFF);
+                src_blend.fill(0);
+                dst_blend.fill(8);
+                src_prio.fill(0);
+                dst_prio.fill(0);
+                src_bm.fill(0xFF);
 
-            // Composite the 4 playfields
-            for pf in 0..4 {
-                let pfs = line.pf[pf];
-                if !pfs.enable || self.tile_count == 0 {
-                    continue;
-                }
-                let tmap_idx = if !extend && pfs.alt_tilemap && pf >= 2 { pf + 4 } else { pf };
-                let map_base = tmap_idx * pf_words_per_map;
-                if map_base + pf_words_per_map > self.pf_ram.len() {
-                    continue;
-                }
+                // Fixed base order matching MAME scanline_draw, stable-sorted top-to-bottom by prio.
+                let mut order = [
+                    LayerId::Pivot,
+                    LayerId::Sp(0),
+                    LayerId::Pf(0),
+                    LayerId::Sp(3),
+                    LayerId::Pf(3),
+                    LayerId::Sp(2),
+                    LayerId::Pf(2),
+                    LayerId::Sp(1),
+                    LayerId::Pf(1),
+                ];
+                order.sort_by_key(|&a| std::cmp::Reverse(layer_prio(a, &line)));
 
-                let scroll_x =
-                    i32::from(self.control_0[pf] as i16) + i32::from(pfs.rowscroll as i16) + 46;
-                let scroll_y = i32::from(self.control_0[4 + pf] as i16) + i32::from(pfs.colscroll);
-                let y_scale = if pfs.yscale == 0 { 0x80 } else { i32::from(pfs.yscale) };
-                let x_step = (256 - i32::from(pfs.xscale)).max(1);
-                let src_y = ((scroll_y + ((y_line as i32 * y_scale) >> 7)) as usize) & pf_h_px_mask;
-                let tile_row_base = map_base + (src_y >> 4) * pf_w_tiles * 2;
-                let ty_in_tile = src_y & 15;
-                let mosaic = if pfs.x_sample_enable { line.x_sample } else { 1 };
+                for id in order {
+                    match id {
+                        LayerId::Pf(pf) => {
+                            let pfs = line.pf[pf];
+                            if !pfs.enable || pfs.blend_mode == 3 || self.tile_count == 0 {
+                                continue;
+                            }
+                            let tmap_idx =
+                                if !extend && pfs.alt_tilemap && pf >= 2 { pf + 2 } else { pf };
+                            let map_base = tmap_idx * pf_words_per_map;
+                            if map_base + pf_words_per_map > self.pf_ram.len() {
+                                continue;
+                            }
 
-                let mut src_x_fp = scroll_x << 8;
-                for x in 0..F3_VISIBLE_W {
-                    if Self::is_clipped(
-                        x as i32,
-                        &line.clip,
-                        pfs.clip_enable,
-                        pfs.clip_inv,
-                        pfs.clip_inv_mode,
-                    ) {
-                        src_x_fp += x_step;
-                        continue;
-                    }
-                    let sx = if mosaic > 1 {
-                        let q = x - (x % mosaic);
-                        ((scroll_x << 8) + (q as i32) * x_step) >> 8
-                    } else {
-                        src_x_fp >> 8
-                    };
-                    src_x_fp += x_step;
+                            let rs_raw = i32::from(pfs.rowscroll as i16) << 2;
+                            let rowscroll_fp = (rs_raw & !0xFF) - (rs_raw & 0xFF);
+                            let x_step = 256 - i32::from(pfs.xscale);
+                            let base_x_fp =
+                                pf_reg_sx[pf] + rowscroll_fp + 10 * (x_step - 256);
 
-                    let ux = (sx as usize) & pf_w_px_mask;
-                    let tx_tile = ux >> 4;
-                    let entry = tile_row_base + tx_tile * 2;
-                    let attr = self.pf_ram[entry];
-                    let code = usize::from(self.pf_ram[entry + 1]) % self.tile_count;
-                    if code == 0 {
-                        continue;
-                    }
-                    let flipx = (attr & 0x4000) != 0;
-                    let flipy = (attr & 0x8000) != 0;
-                    let px_in_tile = if flipx { 15 - (ux & 15) } else { ux & 15 };
-                    let py_in_tile = if flipy { 15 - ty_in_tile } else { ty_in_tile };
-                    let extra_planes = ((attr >> 10) & 0x03) as u8;
-                    let pen_mask = match extra_planes {
-                        0 => 0x0F,
-                        1 => 0x1F,
-                        _ => 0x3F,
-                    };
-                    let pix = self.tile_gfx[code * 256 + py_in_tile * 16 + px_in_tile] & pen_mask;
-                    if pix == 0 {
-                        continue;
-                    }
+                            let mut src_y = (((pf_reg_fx_y[pf] >> 8) + i32::from(pfs.colscroll))
+                                as usize)
+                                & pf_h_px_mask;
+                            if self.flipscreen {
+                                src_y = pf_h_px_mask - src_y;
+                            }
+                            let tile_row_base = map_base + (src_y >> 4) * pf_w_tiles * 2;
+                            let ty_in_tile = src_y & 15;
+                            let mosaic = if pfs.x_sample_enable { line.x_sample } else { 1 };
 
-                    let pal_code = (attr & 0x01FF).wrapping_add(pfs.pal_add >> 4);
-                    let pal_idx = ((pal_code << 4) | u16::from(pix)) & 0x1FFF;
-                    let blend_sel = ((attr >> 9) & 1) as u8;
-                    self.composite_pixel(
-                        x,
-                        pfs.prio,
-                        pfs.blend_mode,
-                        blend_sel,
-                        self.palette_rgba[usize::from(pal_idx)],
-                        &line.blend,
-                    );
-                }
-            }
+                            for x in 0..F3_VISIBLE_W {
+                                if Self::is_clipped(
+                                    x as i32,
+                                    &line.clip,
+                                    pfs.clip_enable,
+                                    pfs.clip_inv,
+                                    pfs.clip_inv_mode,
+                                ) {
+                                    continue;
+                                }
+                                let real_x = if mosaic > 1 {
+                                    let mut xc = x + 114;
+                                    if xc >= 432 {
+                                        xc -= 432;
+                                    }
+                                    x.saturating_sub(xc % mosaic)
+                                } else {
+                                    x
+                                };
+                                let mut ux = ((((base_x_fp + (real_x as i32) * x_step) >> 8) + 46)
+                                    as usize)
+                                    & pf_w_px_mask;
+                                if self.flipscreen {
+                                    ux = pf_w_px_mask - ux;
+                                }
+                                let tx_tile = ux >> 4;
+                                let entry = tile_row_base + tx_tile * 2;
+                                let attr = self.pf_ram[entry];
+                                let code = usize::from(self.pf_ram[entry + 1]) % self.tile_count;
+                                if code == 0 {
+                                    continue;
+                                }
+                                let flipx = (attr & 0x4000) != 0;
+                                let flipy = (attr & 0x8000) != 0;
+                                let px_in_tile = if flipx { 15 - (ux & 15) } else { ux & 15 };
+                                let py_in_tile =
+                                    if flipy { 15 - ty_in_tile } else { ty_in_tile };
+                                let extra_planes = ((attr >> 10) & 0x03) as u8;
+                                let pen_mask = (extra_planes << 4) | 0x0F;
+                                let pix = self.tile_gfx[code * 256 + py_in_tile * 16 + px_in_tile]
+                                    & pen_mask;
+                                if pix == 0 {
+                                    continue;
+                                }
 
-            // Composite VRAM text / Pivot pixel layer
-            if line.pivot_enable {
-                let vx_scroll = usize::from(self.control_1[4].wrapping_add(46));
-                let vy_scroll = usize::from(self.control_1[5]);
-                let use_pixel = (line.pivot_ctrl & 0x20) != 0;
-                let src_y = (vy_scroll + y_line) & 0x1FF;
-
-                for x in 0..F3_VISIBLE_W {
-                    if Self::is_clipped(
-                        x as i32,
-                        &line.clip,
-                        line.pivot_clip_en,
-                        line.pivot_clip_inv,
-                        line.pivot_clip_inv_mode,
-                    ) {
-                        continue;
-                    }
-                    let ux = (vx_scroll + x) & 0x1FF;
-                    let t_entry = ((src_y >> 3) << 6) | (ux >> 3);
-                    let vram_tile = self.textram[t_entry & 0x0FFF];
-                    let pal_code = (vram_tile >> 9) & 0x3F;
-                    let flipx = (vram_tile & 0x0100) != 0;
-                    let flipy = (vram_tile & 0x8000) != 0;
-
-                    let pix = if use_pixel {
-                        let py = src_y & 0xFF;
-                        let px_in = if flipx { 7 - (ux & 7) } else { ux & 7 };
-                        let py_in = if flipy { 7 - (py & 7) } else { py & 7 };
-                        let col_tile = ((ux >> 3) << 5) | (py >> 3);
-                        let word_off = col_tile * 16 + py_in * 2 + (px_in >> 2);
-                        let w = self.pivot_ram[word_off & 0x7FFF];
-                        let shift = (px_in & 3) * 4;
-                        ((w >> shift) & 0x0F) as u8
-                    } else {
-                        let ch = usize::from(vram_tile & 0xFF);
-                        if ch == 0 {
-                            0
-                        } else {
-                            let px_in = if flipx { 7 - (ux & 7) } else { ux & 7 };
-                            let py_in = if flipy { 7 - (src_y & 7) } else { src_y & 7 };
-                            let word_off = ch * 16 + py_in * 2 + (px_in >> 2);
-                            let w = self.charram[word_off & 0x0FFF];
-                            let shift = (px_in & 3) * 4;
-                            ((w >> shift) & 0x0F) as u8
+                                let pal_base = (attr & 0x01FF) << 4;
+                                let pal_idx =
+                                    (pal_base | u16::from(pix)).wrapping_add(pfs.pal_add) & 0x1FFF;
+                                let blend_sel = usize::from((attr >> 9) & 1);
+                                mix_pixel(
+                                    x,
+                                    pal_idx,
+                                    pfs.prio,
+                                    pfs.blend_mode,
+                                    blend_sel,
+                                    &line.blend,
+                                    &mut src_pal,
+                                    &mut dst_pal,
+                                    &mut src_blend,
+                                    &mut dst_blend,
+                                    &mut src_prio,
+                                    &mut dst_prio,
+                                    &mut src_bm,
+                                );
+                            }
                         }
-                    };
+                        LayerId::Pivot => {
+                            if !line.pivot_enable || line.pivot_blend_mode == 3 {
+                                continue;
+                            }
+                            let use_pixel = (line.pivot_ctrl & 0xA0) != 0;
+                            let mut src_y =
+                                ((piv_reg_sy + y_scan as i32) as usize) & 0x1FF;
+                            if self.flipscreen {
+                                src_y = 0x1FF - src_y;
+                            }
+                            let blend_sel = usize::from(line.pivot_blend_sel & 1);
 
-                    if pix != 0 {
-                        let pal_idx = ((pal_code << 4) | u16::from(pix)) & 0x1FFF;
-                        self.composite_pixel(
-                            x,
-                            line.pivot_prio,
-                            line.pivot_blend_mode,
-                            line.pivot_blend_sel,
-                            self.palette_rgba[usize::from(pal_idx)],
-                            &line.blend,
-                        );
+                            // MAME charlayout / pivotlayout on u16 big-endian RAM:
+                            // px 0..3 -> w1 nibbles [0, 4, 8, 12]; px 4..7 -> w0 nibbles [0, 4, 8, 12].
+                            for x in 0..F3_VISIBLE_W {
+                                if Self::is_clipped(
+                                    x as i32,
+                                    &line.clip,
+                                    line.pivot_clip_en,
+                                    line.pivot_clip_inv,
+                                    line.pivot_clip_inv_mode,
+                                ) {
+                                    continue;
+                                }
+                                let mut ux =
+                                    ((piv_reg_sx + 46 + x as i32) as usize) & 0x1FF;
+                                if self.flipscreen {
+                                    ux = 0x1FF - ux;
+                                }
+                                let t_entry = ((src_y >> 3) << 6) | (ux >> 3);
+                                let vram_tile = self.textram[t_entry & 0x0FFF];
+                                let pal_code = (vram_tile >> 9) & 0x3F;
+                                let flipx = (vram_tile & 0x0100) != 0;
+                                let flipy = (vram_tile & 0x8000) != 0;
+
+                                let pix = if use_pixel {
+                                    let py = src_y & 0xFF;
+                                    let px_in = if flipx { 7 - (ux & 7) } else { ux & 7 };
+                                    let py_in = if flipy { 7 - (py & 7) } else { py & 7 };
+                                    let col_tile = ((ux >> 3) << 5) | (py >> 3);
+                                    let word_off =
+                                        col_tile * 16 + py_in * 2 + usize::from(px_in < 4);
+                                    let w = self.pivot_ram[word_off & 0x7FFF];
+                                    ((w >> ((px_in & 3) * 4)) & 0x0F) as u8
+                                } else {
+                                    let ch = usize::from(vram_tile & 0xFF);
+                                    if ch == 0 {
+                                        0
+                                    } else {
+                                        let px_in = if flipx { 7 - (ux & 7) } else { ux & 7 };
+                                        let py_in = if flipy { 7 - (src_y & 7) } else { src_y & 7 };
+                                        let word_off =
+                                            ch * 16 + py_in * 2 + usize::from(px_in < 4);
+                                        let w = self.charram[word_off & 0x0FFF];
+                                        ((w >> ((px_in & 3) * 4)) & 0x0F) as u8
+                                    }
+                                };
+
+                                if pix != 0 {
+                                    let pal_idx = ((pal_code << 4) | u16::from(pix)) & 0x1FFF;
+                                    mix_pixel(
+                                        x,
+                                        pal_idx,
+                                        line.pivot_prio,
+                                        line.pivot_blend_mode,
+                                        blend_sel,
+                                        &line.blend,
+                                        &mut src_pal,
+                                        &mut dst_pal,
+                                        &mut src_blend,
+                                        &mut dst_blend,
+                                        &mut src_prio,
+                                        &mut dst_prio,
+                                        &mut src_bm,
+                                    );
+                                }
+                            }
+                        }
+                        LayerId::Sp(g) => {
+                            let grp = line.sp_groups[g];
+                            if !line.sp_enable || grp.blend_mode == 0 {
+                                continue;
+                            }
+                            let sp_base = y_scan * SPRITE_BUF_WIDTH;
+                            let blend_sel = usize::from(grp.blend_select & 1);
+                            for x in 0..SPRITE_BUF_WIDTH {
+                                let sp = self.sprite_buf[sp_base + x];
+                                if sp.pal == 0xFFFF || usize::from(sp.group & 3) != g {
+                                    continue;
+                                }
+                                if Self::is_clipped(
+                                    x as i32,
+                                    &line.clip,
+                                    line.sp_clip_en,
+                                    line.sp_clip_inv,
+                                    line.sp_clip_inv_mode,
+                                ) {
+                                    continue;
+                                }
+                                mix_pixel(
+                                    x,
+                                    sp.pal & 0x1FFF,
+                                    grp.prio,
+                                    grp.blend_mode,
+                                    blend_sel,
+                                    &line.blend,
+                                    &mut src_pal,
+                                    &mut dst_pal,
+                                    &mut src_blend,
+                                    &mut dst_blend,
+                                    &mut src_prio,
+                                    &mut dst_prio,
+                                    &mut src_bm,
+                                );
+                            }
+                        }
                     }
+                }
+
+                // Finalize blended scanline (MAME render_line).
+                let dst_row =
+                    &mut self.fb[out_y * F3_VISIBLE_W * 4..(out_y + 1) * F3_VISIBLE_W * 4];
+                for x in 0..F3_VISIBLE_W {
+                    let s = self.palette_rgba[usize::from(src_pal[x] & 0x1FFF)];
+                    let d = self.palette_rgba[usize::from(dst_pal[x] & 0x1FFF)];
+                    let sb = u16::from(src_blend[x]);
+                    let db = u16::from(dst_blend[x]);
+                    let r = ((u16::from(s[0]) * sb + u16::from(d[0]) * db) >> 3).min(255) as u8;
+                    let g = ((u16::from(s[1]) * sb + u16::from(d[1]) * db) >> 3).min(255) as u8;
+                    let b = ((u16::from(s[2]) * sb + u16::from(d[2]) * db) >> 3).min(255) as u8;
+                    let o = x * 4;
+                    dst_row[o] = r;
+                    dst_row[o + 1] = g;
+                    dst_row[o + 2] = b;
+                    dst_row[o + 3] = 0xFF;
                 }
             }
 
-            // Composite sprite scanline
-            if line.sp_enable {
-                let sp_base = y_line * SPRITE_BUF_WIDTH;
-                for x in 0..SPRITE_BUF_WIDTH {
-                    let sp = self.sprite_buf[sp_base + x];
-                    if sp.pal == 0xFFFF {
-                        continue;
-                    }
-                    if Self::is_clipped(
-                        x as i32,
-                        &line.clip,
-                        line.sp_clip_en,
-                        line.sp_clip_inv,
-                        line.sp_clip_inv_mode,
-                    ) {
-                        continue;
-                    }
-                    let grp = line.sp_groups[usize::from(sp.group & 3)];
-                    let rgba = self.palette_rgba[usize::from(sp.pal & 0x1FFF)];
-                    self.composite_pixel(
-                        x,
-                        grp.prio,
-                        grp.blend_mode,
-                        grp.blend_select,
-                        rgba,
-                        &line.blend,
-                    );
+            if y_scan != 0 {
+                for pf in 0..4 {
+                    pf_reg_fx_y[pf] += i32::from(line.pf[pf].yscale) << 1;
                 }
             }
-
-            // Emit final RGBA scanline using chunked slice copy
-            let dst_row = &mut self.fb[out_y * F3_VISIBLE_W * 4..(out_y + 1) * F3_VISIBLE_W * 4];
-            let dst_px = dst_row.as_chunks_mut::<4>().0;
-            dst_px.copy_from_slice(&self.scan_rgba);
-        }
-    }
-
-    #[inline(always)]
-    fn composite_pixel(
-        &mut self,
-        x: usize,
-        prio: u8,
-        blend_mode: u8,
-        blend_sel: u8,
-        src: [u8; 4],
-        blend_vals: &[u8; 4],
-    ) {
-        let cur_prio = self.scan_prio[x];
-        if prio < cur_prio {
-            return;
-        }
-        if blend_mode == 1 || blend_mode == 2 {
-            // Alpha blend using the selected 0..=8 F3 blend weights.
-            let dst = self.scan_rgba[x];
-            let (s_idx, d_idx) = if blend_mode == 1 {
-                (2 + usize::from(blend_sel & 1), usize::from(blend_sel & 1))
-            } else {
-                (usize::from(blend_sel & 1), 2 + usize::from(blend_sel & 1))
-            };
-            let sw = u16::from(blend_vals[s_idx]);
-            let dw = u16::from(blend_vals[d_idx]);
-            let r = ((u16::from(src[0]) * sw + u16::from(dst[0]) * dw) >> 3).min(255) as u8;
-            let g = ((u16::from(src[1]) * sw + u16::from(dst[1]) * dw) >> 3).min(255) as u8;
-            let b = ((u16::from(src[2]) * sw + u16::from(dst[2]) * dw) >> 3).min(255) as u8;
-            self.scan_rgba[x] = [r, g, b, 0xFF];
-            self.scan_prio[x] = prio;
-            self.scan_blend[x] = blend_mode;
-        } else {
-            self.scan_rgba[x] = src;
-            self.scan_prio[x] = prio;
-            self.scan_blend[x] = 0;
         }
     }
 }
@@ -1078,8 +1253,8 @@ const fn sign_extend_12(v: u16) -> i32 {
     if (v & 0x0800) != 0 { (v | 0xF000) as i16 as i32 } else { v as i32 }
 }
 
-/// Decodes standard F3 16x16 6bpp graphics from packed 4bpp low + packed 2bpp high ROMs.
-fn decode_packed_6bpp(lo: &[u8], hi: &[u8]) -> (Vec<u8>, usize) {
+/// Decodes standard F3 16x16 6bpp sprite ROMs (`gfx_16x16x4_packed_lsb` + `layout_6bpp_sprite_hi`).
+fn decode_sprite_6bpp(lo: &[u8], hi: &[u8]) -> (Vec<u8>, usize) {
     let tiles = lo.len() / 128;
     if tiles == 0 {
         return (Vec::new(), 0);
@@ -1109,6 +1284,66 @@ fn decode_packed_6bpp(lo: &[u8], hi: &[u8]) -> (Vec<u8>, usize) {
                     out[r_out + b * 4 + 1] |= ((byte >> 2) & 0x03) << 4;
                     out[r_out + b * 4 + 2] |= ((byte >> 4) & 0x03) << 4;
                     out[r_out + b * 4 + 3] |= ((byte >> 6) & 0x03) << 4;
+                }
+            }
+        }
+    }
+    (out, tiles)
+}
+
+/// Decodes F3 16x16 6bpp playfield tile ROMs (`gfx_16x16x4_packed_lsb` + `layout_6bpp_tile_hi`),
+/// or 5bpp bootleg tile ROMs (`bubsympb_layout_5bpp_tile_hi`).
+fn decode_tile_6bpp(lo: &[u8], hi: &[u8], bootleg_5bpp: bool) -> (Vec<u8>, usize) {
+    let tiles = lo.len() / 128;
+    if tiles == 0 {
+        return (Vec::new(), 0);
+    }
+    let mut out = vec![0u8; tiles * 256];
+    for t in 0..tiles {
+        let lo_base = t * 128;
+        let out_base = t * 256;
+        for row in 0..16 {
+            let r_lo = lo_base + row * 8;
+            let r_out = out_base + row * 16;
+            for b in 0..8 {
+                let byte = lo[r_lo + b];
+                out[r_out + b * 2] = byte & 0x0F;
+                out[r_out + b * 2 + 1] = byte >> 4;
+            }
+        }
+    }
+    if bootleg_5bpp {
+        let hi_tiles = (hi.len() / 32).min(tiles);
+        for t in 0..hi_tiles {
+            let hi_base = t * 32;
+            let out_base = t * 256;
+            for row in 0..16 {
+                let b0 = hi[hi_base + row * 2];
+                let b1 = hi[hi_base + row * 2 + 1];
+                let r_out = out_base + row * 16;
+                for x in 0..8 {
+                    out[r_out + x] |= ((b0 >> x) & 1) << 4;
+                    out[r_out + 8 + x] |= ((b1 >> x) & 1) << 4;
+                }
+            }
+        }
+    } else {
+        // MAME layout_6bpp_tile_hi: plane 0 (bit 5, 0x20) at +8 (odd byte),
+        // plane 1 (bit 4, 0x10) at +0 (even byte), LSB-first per 8-pixel half-row.
+        let hi_tiles = (hi.len() / 64).min(tiles);
+        for t in 0..hi_tiles {
+            let hi_base = t * 64;
+            let out_base = t * 256;
+            for row in 0..16 {
+                let r_hi = hi_base + row * 4;
+                let r_out = out_base + row * 16;
+                let b0 = hi[r_hi];
+                let b1 = hi[r_hi + 1];
+                let b2 = hi[r_hi + 2];
+                let b3 = hi[r_hi + 3];
+                for x in 0..8 {
+                    out[r_out + x] |= (((b0 >> x) & 1) << 4) | (((b1 >> x) & 1) << 5);
+                    out[r_out + 8 + x] |= (((b2 >> x) & 1) << 4) | (((b3 >> x) & 1) << 5);
                 }
             }
         }

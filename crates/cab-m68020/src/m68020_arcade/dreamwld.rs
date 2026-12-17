@@ -404,7 +404,10 @@ struct MiniMcs51 {
     dptr: u16,
     p0: u8,
     p1: u8,
-    p2: u8,
+    /// Internal 8051 P2 output latch (used by read-modify-write ops such as SETB/CLR).
+    p2_latch: u8,
+    /// External P2 pin state (`m_port2_data` in MAME; cleared by 68020 handshake, read by JB/JNB).
+    p2_ext: u8,
     p3: u8,
     iram: [u8; 256],
     prot_latch: u8,
@@ -421,7 +424,8 @@ impl MiniMcs51 {
             dptr: 0,
             p0: 0xFF,
             p1: 0xFF,
-            p2: 0xFF,
+            p2_latch: 0xFF,
+            p2_ext: 0,
             p3: 0xFF,
             iram: [0; 256],
             prot_latch: 0,
@@ -439,7 +443,8 @@ impl MiniMcs51 {
         self.dptr = 0;
         self.p0 = 0xFF;
         self.p1 = 0xFF;
-        self.p2 = 0xFF;
+        self.p2_latch = 0xFF;
+        self.p2_ext = 0;
         self.p3 = 0xFF;
         self.iram.fill(0);
         self.prot_latch = 0;
@@ -457,13 +462,18 @@ impl MiniMcs51 {
             0x82 => self.dptr as u8,
             0x83 => (self.dptr >> 8) as u8,
             0x90 => self.p1,
-            0xA0 => self.p2,
+            0xA0 => self.p2_ext,
             0xB0 => self.p3,
             0xD0 => self.psw,
             0xE0 => self.a,
             0xF0 => self.b,
             _ => 0xFF,
         }
+    }
+
+    /// Reads an SFR for read-modify-write instructions (returns internal port latch for P2).
+    fn read_sfr_rmw(&self, addr: u8) -> u8 {
+        if addr == 0xA0 { self.p2_latch } else { self.read_sfr(addr) }
     }
 
     fn write_sfr(&mut self, addr: u8, val: u8) {
@@ -474,11 +484,12 @@ impl MiniMcs51 {
             0x83 => self.dptr = (self.dptr & 0x00FF) | (u16::from(val) << 8),
             0x90 => self.p1 = val,
             0xA0 => {
+                self.p2_latch = val;
                 // Rising edge on P2.1 latches P1 into prot_latch (per MAME prot_p2_w).
-                if (self.p2 & 0x02) == 0 && (val & 0x02) != 0 {
+                if (self.p2_ext & 0x02) == 0 && (val & 0x02) != 0 {
                     self.prot_latch = self.p1;
                 }
-                self.p2 = val;
+                self.p2_ext = val;
             }
             0xB0 => self.p3 = val,
             0xD0 => self.psw = val,
@@ -491,6 +502,11 @@ impl MiniMcs51 {
     #[inline]
     fn read_direct(&self, addr: u8) -> u8 {
         if addr < 0x80 { self.iram[usize::from(addr)] } else { self.read_sfr(addr) }
+    }
+
+    #[inline]
+    fn read_direct_rmw(&self, addr: u8) -> u8 {
+        if addr < 0x80 { self.iram[usize::from(addr)] } else { self.read_sfr_rmw(addr) }
     }
 
     #[inline]
@@ -508,10 +524,16 @@ impl MiniMcs51 {
         ((self.read_direct(byte_addr) >> bit) & 1) != 0
     }
 
+    fn read_bit_rmw(&self, bit_addr: u8) -> bool {
+        let byte_addr = if bit_addr < 0x80 { 0x20 + (bit_addr >> 3) } else { bit_addr & 0xF8 };
+        let bit = bit_addr & 7;
+        ((self.read_direct_rmw(byte_addr) >> bit) & 1) != 0
+    }
+
     fn write_bit(&mut self, bit_addr: u8, val: bool) {
         let byte_addr = if bit_addr < 0x80 { 0x20 + (bit_addr >> 3) } else { bit_addr & 0xF8 };
         let bit = bit_addr & 7;
-        let mut cur = self.read_direct(byte_addr);
+        let mut cur = self.read_direct_rmw(byte_addr);
         if val {
             cur |= 1 << bit;
         } else {
@@ -527,6 +549,16 @@ impl MiniMcs51 {
         b
     }
 
+    #[inline]
+    fn set_carry(&mut self, c: bool) {
+        self.psw = (self.psw & !0x80) | if c { 0x80 } else { 0 };
+    }
+
+    #[inline]
+    fn carry(&self) -> u8 {
+        (self.psw >> 7) & 1
+    }
+
     /// Runs up to `steps` instructions on the 8051 MCU.
     fn run_steps(&mut self, rom: &[u8], steps: u32) {
         if rom.is_empty() {
@@ -537,32 +569,34 @@ impl MiniMcs51 {
             match op {
                 0x00 => {} // NOP
                 0x02 => {
-                    // LJMP addr16
                     let hi = self.fetch(rom);
                     let lo = self.fetch(rom);
                     self.pc = u16::from_be_bytes([hi, lo]);
                 }
+                0x03 => self.a = self.a.rotate_right(1),
                 0x04 => self.a = self.a.wrapping_add(1),
                 0x05 => {
                     let a = self.fetch(rom);
-                    let v = self.read_direct(a).wrapping_add(1);
+                    let v = self.read_direct_rmw(a).wrapping_add(1);
                     self.write_direct(a, v);
+                }
+                0x06..=0x07 => {
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    self.iram[p] = self.iram[p].wrapping_add(1);
                 }
                 0x08..=0x0F => {
                     let r = self.reg_bank() + usize::from(op & 7);
                     self.iram[r] = self.iram[r].wrapping_add(1);
                 }
                 0x10 => {
-                    // JBC bit, rel
                     let bit = self.fetch(rom);
                     let rel = self.fetch(rom) as i8;
-                    if self.read_bit(bit) {
+                    if self.read_bit_rmw(bit) {
                         self.write_bit(bit, false);
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
                     }
                 }
                 0x12 => {
-                    // LCALL addr16
                     let hi = self.fetch(rom);
                     let lo = self.fetch(rom);
                     self.sp = self.sp.wrapping_add(1);
@@ -571,79 +605,169 @@ impl MiniMcs51 {
                     self.iram[usize::from(self.sp)] = (self.pc >> 8) as u8;
                     self.pc = u16::from_be_bytes([hi, lo]);
                 }
+                0x13 => {
+                    let c = self.carry();
+                    self.set_carry((self.a & 1) != 0);
+                    self.a = (self.a >> 1) | (c << 7);
+                }
                 0x14 => self.a = self.a.wrapping_sub(1),
                 0x15 => {
                     let a = self.fetch(rom);
-                    let v = self.read_direct(a).wrapping_sub(1);
+                    let v = self.read_direct_rmw(a).wrapping_sub(1);
                     self.write_direct(a, v);
+                }
+                0x16..=0x17 => {
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    self.iram[p] = self.iram[p].wrapping_sub(1);
                 }
                 0x18..=0x1F => {
                     let r = self.reg_bank() + usize::from(op & 7);
                     self.iram[r] = self.iram[r].wrapping_sub(1);
                 }
                 0x20 => {
-                    // JB bit, rel
                     let bit = self.fetch(rom);
                     let rel = self.fetch(rom) as i8;
                     if self.read_bit(bit) {
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
                     }
                 }
-                0x22 => {
-                    // RET
+                0x22 | 0x32 => {
                     let hi = self.iram[usize::from(self.sp)];
                     self.sp = self.sp.wrapping_sub(1);
                     let lo = self.iram[usize::from(self.sp)];
                     self.sp = self.sp.wrapping_sub(1);
                     self.pc = u16::from_be_bytes([hi, lo]);
                 }
-                0x24 => {
-                    let imm = self.fetch(rom);
-                    let (r, c) = self.a.overflowing_add(imm);
+                0x23 => self.a = self.a.rotate_left(1),
+                0x24..=0x2F => {
+                    let v = match op {
+                        0x24 => self.fetch(rom),
+                        0x25 => { let a = self.fetch(rom); self.read_direct(a) }
+                        0x26..=0x27 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        _ => self.iram[self.reg_bank() + usize::from(op & 7)],
+                    };
+                    let (r, c) = self.a.overflowing_add(v);
                     self.a = r;
-                    self.psw = (self.psw & !0x80) | if c { 0x80 } else { 0 };
+                    self.set_carry(c);
                 }
                 0x30 => {
-                    // JNB bit, rel
                     let bit = self.fetch(rom);
                     let rel = self.fetch(rom) as i8;
                     if !self.read_bit(bit) {
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
                     }
                 }
+                0x33 => {
+                    let c = self.carry();
+                    self.set_carry((self.a & 0x80) != 0);
+                    self.a = (self.a << 1) | c;
+                }
+                0x34..=0x3F => {
+                    let v = match op {
+                        0x34 => self.fetch(rom),
+                        0x35 => { let a = self.fetch(rom); self.read_direct(a) }
+                        0x36..=0x37 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        _ => self.iram[self.reg_bank() + usize::from(op & 7)],
+                    };
+                    let sum = u16::from(self.a) + u16::from(v) + u16::from(self.carry());
+                    self.a = sum as u8;
+                    self.set_carry(sum > 0xFF);
+                }
                 0x40 => {
-                    // JC rel
                     let rel = self.fetch(rom) as i8;
                     if (self.psw & 0x80) != 0 {
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
                     }
                 }
+                0x42 => {
+                    let a = self.fetch(rom);
+                    let v = self.read_direct_rmw(a) | self.a;
+                    self.write_direct(a, v);
+                }
+                0x43 => {
+                    let a = self.fetch(rom);
+                    let imm = self.fetch(rom);
+                    let v = self.read_direct_rmw(a) | imm;
+                    self.write_direct(a, v);
+                }
+                0x44..=0x4F => {
+                    let v = match op {
+                        0x44 => self.fetch(rom),
+                        0x45 => { let a = self.fetch(rom); self.read_direct(a) }
+                        0x46..=0x47 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        _ => self.iram[self.reg_bank() + usize::from(op & 7)],
+                    };
+                    self.a |= v;
+                }
                 0x50 => {
-                    // JNC rel
                     let rel = self.fetch(rom) as i8;
                     if (self.psw & 0x80) == 0 {
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
                     }
                 }
+                0x52 => {
+                    let a = self.fetch(rom);
+                    let v = self.read_direct_rmw(a) & self.a;
+                    self.write_direct(a, v);
+                }
+                0x53 => {
+                    let a = self.fetch(rom);
+                    let imm = self.fetch(rom);
+                    let v = self.read_direct_rmw(a) & imm;
+                    self.write_direct(a, v);
+                }
+                0x54..=0x5F => {
+                    let v = match op {
+                        0x54 => self.fetch(rom),
+                        0x55 => { let a = self.fetch(rom); self.read_direct(a) }
+                        0x56..=0x57 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        _ => self.iram[self.reg_bank() + usize::from(op & 7)],
+                    };
+                    self.a &= v;
+                }
                 0x60 => {
-                    // JZ rel
                     let rel = self.fetch(rom) as i8;
                     if self.a == 0 {
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
                     }
                 }
+                0x62 => {
+                    let a = self.fetch(rom);
+                    let v = self.read_direct_rmw(a) ^ self.a;
+                    self.write_direct(a, v);
+                }
+                0x63 => {
+                    let a = self.fetch(rom);
+                    let imm = self.fetch(rom);
+                    let v = self.read_direct_rmw(a) ^ imm;
+                    self.write_direct(a, v);
+                }
+                0x64..=0x6F => {
+                    let v = match op {
+                        0x64 => self.fetch(rom),
+                        0x65 => { let a = self.fetch(rom); self.read_direct(a) }
+                        0x66..=0x67 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        _ => self.iram[self.reg_bank() + usize::from(op & 7)],
+                    };
+                    self.a ^= v;
+                }
                 0x70 => {
-                    // JNZ rel
                     let rel = self.fetch(rom) as i8;
                     if self.a != 0 {
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
                     }
                 }
+                0x73 => self.pc = self.dptr.wrapping_add(u16::from(self.a)),
                 0x74 => self.a = self.fetch(rom),
                 0x75 => {
                     let a = self.fetch(rom);
                     let imm = self.fetch(rom);
                     self.write_direct(a, imm);
+                }
+                0x76..=0x77 => {
+                    let imm = self.fetch(rom);
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    self.iram[p] = imm;
                 }
                 0x78..=0x7F => {
                     let imm = self.fetch(rom);
@@ -651,9 +775,12 @@ impl MiniMcs51 {
                     self.iram[r] = imm;
                 }
                 0x80 => {
-                    // SJMP rel
                     let rel = self.fetch(rom) as i8;
                     self.pc = self.pc.wrapping_add_signed(i16::from(rel));
+                }
+                0x83 => {
+                    let idx = usize::from(self.pc.wrapping_add(u16::from(self.a)));
+                    self.a = rom.get(idx).copied().unwrap_or(0);
                 }
                 0x85 => {
                     let src = self.fetch(rom);
@@ -661,31 +788,132 @@ impl MiniMcs51 {
                     let v = self.read_direct(src);
                     self.write_direct(dst, v);
                 }
+                0x86..=0x87 => {
+                    let dst = self.fetch(rom);
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    self.write_direct(dst, self.iram[p]);
+                }
+                0x88..=0x8F => {
+                    let dst = self.fetch(rom);
+                    let r = self.reg_bank() + usize::from(op & 7);
+                    self.write_direct(dst, self.iram[r]);
+                }
                 0x90 => {
-                    // MOV DPTR, #data16
                     let hi = self.fetch(rom);
                     let lo = self.fetch(rom);
                     self.dptr = u16::from_be_bytes([hi, lo]);
                 }
+                0x92 => {
+                    let bit = self.fetch(rom);
+                    let c = self.carry() != 0;
+                    self.write_bit(bit, c);
+                }
                 0x93 => {
-                    // MOVC A, @A+DPTR
                     let idx = usize::from(self.dptr.wrapping_add(u16::from(self.a)));
                     self.a = rom.get(idx).copied().unwrap_or(0);
                 }
+                0x94..=0x9F => {
+                    let v = match op {
+                        0x94 => self.fetch(rom),
+                        0x95 => { let a = self.fetch(rom); self.read_direct(a) }
+                        0x96..=0x97 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        _ => self.iram[self.reg_bank() + usize::from(op & 7)],
+                    };
+                    let sub = u16::from(v) + u16::from(self.carry());
+                    let c = u16::from(self.a) < sub;
+                    self.a = self.a.wrapping_sub(sub as u8);
+                    self.set_carry(c);
+                }
+                0xA2 => {
+                    let bit = self.fetch(rom);
+                    let v = self.read_bit(bit);
+                    self.set_carry(v);
+                }
                 0xA3 => self.dptr = self.dptr.wrapping_add(1),
+                0xA6..=0xA7 => {
+                    let src = self.fetch(rom);
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    self.iram[p] = self.read_direct(src);
+                }
+                0xA8..=0xAF => {
+                    let src = self.fetch(rom);
+                    let r = self.reg_bank() + usize::from(op & 7);
+                    self.iram[r] = self.read_direct(src);
+                }
+                0xB2 => {
+                    let bit = self.fetch(rom);
+                    let v = !self.read_bit_rmw(bit);
+                    self.write_bit(bit, v);
+                }
+                0xB3 => self.psw ^= 0x80,
                 0xB4 => {
                     let imm = self.fetch(rom);
                     let rel = self.fetch(rom) as i8;
-                    self.psw = (self.psw & !0x80) | if self.a < imm { 0x80 } else { 0 };
+                    self.set_carry(self.a < imm);
                     if self.a != imm {
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
                     }
+                }
+                0xB5 => {
+                    let a = self.fetch(rom);
+                    let rel = self.fetch(rom) as i8;
+                    let v = self.read_direct(a);
+                    self.set_carry(self.a < v);
+                    if self.a != v {
+                        self.pc = self.pc.wrapping_add_signed(i16::from(rel));
+                    }
+                }
+                0xB6..=0xB7 => {
+                    let imm = self.fetch(rom);
+                    let rel = self.fetch(rom) as i8;
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    let v = self.iram[p];
+                    self.set_carry(v < imm);
+                    if v != imm {
+                        self.pc = self.pc.wrapping_add_signed(i16::from(rel));
+                    }
+                }
+                0xB8..=0xBF => {
+                    let imm = self.fetch(rom);
+                    let rel = self.fetch(rom) as i8;
+                    let v = self.iram[self.reg_bank() + usize::from(op & 7)];
+                    self.set_carry(v < imm);
+                    if v != imm {
+                        self.pc = self.pc.wrapping_add_signed(i16::from(rel));
+                    }
+                }
+                0xC0 => {
+                    let a = self.fetch(rom);
+                    let v = self.read_direct(a);
+                    self.sp = self.sp.wrapping_add(1);
+                    self.iram[usize::from(self.sp)] = v;
                 }
                 0xC2 => {
                     let bit = self.fetch(rom);
                     self.write_bit(bit, false);
                 }
                 0xC3 => self.psw &= !0x80,
+                0xC4 => self.a = self.a.rotate_left(4),
+                0xC5 => {
+                    let a = self.fetch(rom);
+                    let v = self.read_direct_rmw(a);
+                    self.write_direct(a, self.a);
+                    self.a = v;
+                }
+                0xC6..=0xC7 => {
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    std::mem::swap(&mut self.a, &mut self.iram[p]);
+                }
+                0xC8..=0xCF => {
+                    let r = self.reg_bank() + usize::from(op & 7);
+                    std::mem::swap(&mut self.a, &mut self.iram[r]);
+                }
+                0xD0 => {
+                    let a = self.fetch(rom);
+                    let v = self.iram[usize::from(self.sp)];
+                    self.sp = self.sp.wrapping_sub(1);
+                    self.write_direct(a, v);
+                }
                 0xD2 => {
                     let bit = self.fetch(rom);
                     self.write_bit(bit, true);
@@ -694,7 +922,7 @@ impl MiniMcs51 {
                 0xD5 => {
                     let a = self.fetch(rom);
                     let rel = self.fetch(rom) as i8;
-                    let v = self.read_direct(a).wrapping_sub(1);
+                    let v = self.read_direct_rmw(a).wrapping_sub(1);
                     self.write_direct(a, v);
                     if v != 0 {
                         self.pc = self.pc.wrapping_add_signed(i16::from(rel));
@@ -713,26 +941,33 @@ impl MiniMcs51 {
                     let a = self.fetch(rom);
                     self.a = self.read_direct(a);
                 }
+                0xE6..=0xE7 => {
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    self.a = self.iram[p];
+                }
                 0xE8..=0xEF => {
                     let r = self.reg_bank() + usize::from(op & 7);
                     self.a = self.iram[r];
                 }
+                0xF4 => self.a = !self.a,
                 0xF5 => {
                     let a = self.fetch(rom);
                     self.write_direct(a, self.a);
+                }
+                0xF6..=0xF7 => {
+                    let p = usize::from(self.iram[self.reg_bank() + usize::from(op & 1)]);
+                    self.iram[p] = self.a;
                 }
                 0xF8..=0xFF => {
                     let r = self.reg_bank() + usize::from(op & 7);
                     self.iram[r] = self.a;
                 }
                 _ if (op & 0x1F) == 0x01 => {
-                    // AJMP addr11
                     let lo = self.fetch(rom);
                     let page = self.pc & 0xF800;
                     self.pc = page | (u16::from(op & 0xE0) << 3) | u16::from(lo);
                 }
                 _ if (op & 0x1F) == 0x11 => {
-                    // ACALL addr11
                     let lo = self.fetch(rom);
                     self.sp = self.sp.wrapping_add(1);
                     self.iram[usize::from(self.sp)] = self.pc as u8;
@@ -749,7 +984,7 @@ impl MiniMcs51 {
 
 impl Stateful for MiniMcs51 {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"M851", 1, |io, _| {
+        io.section(*b"M851", 2, |io, _| {
             self.pc.state(io);
             self.sp.state(io);
             self.a.state(io);
@@ -758,7 +993,8 @@ impl Stateful for MiniMcs51 {
             self.dptr.state(io);
             self.p0.state(io);
             self.p1.state(io);
-            self.p2.state(io);
+            self.p2_latch.state(io);
+            self.p2_ext.state(io);
             self.p3.state(io);
             io.bytes(&mut self.iram);
             self.prot_latch.state(io);
@@ -872,7 +1108,6 @@ impl DreamBus {
         self.oki[0].reset();
         self.oki[1].reset();
         self.mcu.reset();
-        self.mcu.run_steps(&self.mcu_rom, 256);
         self.vblank_irq = false;
     }
 
@@ -892,15 +1127,16 @@ impl DreamBus {
     }
 
     fn prot_trigger(&mut self) {
-        self.mcu.p2 &= 0xFB;
-        self.mcu.run_steps(&self.mcu_rom, 256);
+        self.mcu.p2_ext &= 0xFB;
+        // MAME spins main CPU for 50 us (~66 8051 machine cycles at 16 MHz / 12).
+        self.mcu.run_steps(&self.mcu_rom, 128);
     }
 
     fn prot_read(&mut self) -> u32 {
-        self.mcu.run_steps(&self.mcu_rom, 128);
         let out = u32::from(self.mcu.prot_latch) << 24;
-        self.mcu.p2 &= 0xF7;
-        self.mcu.run_steps(&self.mcu_rom, 256);
+        self.mcu.p2_ext &= 0xF7;
+        // MAME spins main CPU for 50 us so MCU can advance to the next byte.
+        self.mcu.run_steps(&self.mcu_rom, 128);
         out
     }
 }
@@ -948,6 +1184,8 @@ impl m020::Bus for DreamBus {
             0x80_2000..=0x80_3FFE => read_u16_from_u16(&self.vram[1], a - 0x80_2000),
             0x80_4000..=0x80_43FE => read_u16_from_u16(&self.lineram, a - 0x80_4000),
             0xC0_0004 | 0xC0_0006 => self.dsw_word,
+            0xC0_0030 => (self.prot_read() >> 16) as u16,
+            0xC0_0032 => self.prot_read() as u16,
             _ => {
                 u16::from_be_bytes([self.read_u8(addr, at), self.read_u8(addr.wrapping_add(1), at)])
             }
@@ -1036,7 +1274,7 @@ impl m020::Bus for DreamBus {
             0x80_0000..=0x80_1FFE => write_u16_to_u16(&mut self.vram[0], a - 0x80_0000, val),
             0x80_2000..=0x80_3FFE => write_u16_to_u16(&mut self.vram[1], a - 0x80_2000, val),
             0x80_4000..=0x80_43FE => write_u16_to_u16(&mut self.lineram, a - 0x80_4000, val),
-            0xC0_0020 => self.prot_trigger(),
+            0xC0_0020 | 0xC0_0022 => self.prot_trigger(),
             _ => {
                 self.write_u8(addr, (val >> 8) as u8, at);
                 self.write_u8(addr.wrapping_add(1), val as u8, at);
@@ -1051,7 +1289,7 @@ impl m020::Bus for DreamBus {
             0xFE_0000..=0xFF_FFFC => write_u32_to_u32(&mut self.workram, a - 0xFE_0000, val),
             0x40_0000..=0x40_1FFC => write_u32_to_u32(&mut self.spriteram, a - 0x40_0000, val),
             0x80_4400..=0x80_5FFC => write_u32_to_u32(&mut self.vregs, a - 0x80_4400, val),
-            0xC0_0020 => self.prot_trigger(),
+            0xC0_0020 | 0xC0_0022 => self.prot_trigger(),
             _ => {
                 self.write_u16(addr, (val >> 16) as u16, at);
                 self.write_u16(addr.wrapping_add(2), val as u16, at);
@@ -1111,8 +1349,9 @@ impl DreamwldDriver {
         let gfx1_rom = rom_set.region("gfx1").unwrap_or(&[]).to_vec();
         let gfx2_rom = rom_set.region("gfx2").unwrap_or(&[]).to_vec();
         let lut_bytes = rom_set.region("spritelut").unwrap_or(&[]);
+        // MAME `spritelut` is a default little-endian ROM_REGION read via `as_u16()`.
         let spritelut: Vec<u16> =
-            lut_bytes.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect();
+            lut_bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
 
         let mut drv = Self {
             desc: rom_set.desc,
@@ -1409,6 +1648,8 @@ impl ArcadeDriver for DreamwldDriver {
             buf0.copy_from_slice(&self.bus.spriteram);
         }
         let start_cyc = self.cpu.cycles();
+        // Run the AT89C52 protection MCU alongside the 68EC020 (~12,000 instructions/frame at 16 MHz / 12).
+        self.bus.mcu.run_steps(&self.bus.mcu_rom, 12_000);
         self.cpu.run(&mut self.bus, end);
         let ran = self.cpu.cycles().saturating_sub(start_cyc);
         self.step_audio(ran.max(1), render_audio);

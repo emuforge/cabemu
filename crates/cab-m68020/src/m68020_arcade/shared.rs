@@ -665,7 +665,15 @@ impl Mc68681 {
         if !is_timer && !self.ct_running {
             return;
         }
+        // On Taito F3 (taito_en), X1 is 4.0 MHz and IP2 is 1.0 MHz (X1 / 4).
+        // ACR bits 6..4:
+        //   000 / 100 = external IP2 (X1 / 4)
+        //   101       = external IP2 / 16 (X1 / 64)
+        //   011 / 111 = X1 / 16
+        //   110       = X1 / 1
         let divider: u32 = match mode {
+            0x00 | 0x04 => 4,
+            0x05 => 64,
             0x03 | 0x07 => 16,
             0x06 => 1,
             _ => 16,

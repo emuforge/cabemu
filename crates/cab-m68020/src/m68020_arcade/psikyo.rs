@@ -678,8 +678,8 @@ impl Ymf278b {
             // Approximate exponential attenuation: ~3 dB per 32 steps.
             let gain_l = 1024i32 >> (att_l >> 6).min(10);
             let gain_r = 1024i32 >> (att_r >> 6).min(10);
-            pcm_l += (sample * gain_l) >> 13;
-            pcm_r += (sample * gain_r) >> 13;
+            pcm_l += (sample * gain_l) >> 12;
+            pcm_r += (sample * gain_r) >> 12;
         }
 
         let fm_l_sc = YMF278B_MIX_SCALE[usize::from(self.pcm_regs[0xF8] & 7)];
@@ -2208,8 +2208,9 @@ impl ArcadeDriver for PsikyoDriver {
         let main_cycles_frame = ((eff_main_clock as f64) / refresh).round() as u64;
         let z80_cycles_frame = ((self.state.cfg.z80_clock as f64) / refresh).round() as u64;
 
-        // Slice frame into 8 chunks so Z80 NMI / audio timers stay tightly synchronized.
-        const SLICES: usize = 8;
+        // Slice frame into 64 chunks (~260 us) so Z80 NMI soundlatch handshakes and
+        // audio timers synchronize promptly without stalling the 68EC020 across VBlank.
+        const SLICES: usize = 64;
         let vblank_slice = (VBLANK_START_LINE * SLICES) / TOTAL_LINES;
         let mut samples_done = 0usize;
 

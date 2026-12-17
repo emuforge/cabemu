@@ -45,26 +45,25 @@ use super::shared::{
 // ---------------------------------------------------------------------------
 
 const VIDEO_CLOCK_HZ: f64 = 8_000_000.0;
-const TOTAL_HTOTAL: usize = 508;
-const TOTAL_VTOTAL: usize = 262;
-const VISIBLE_W: usize = 384;
-const VISIBLE_H: usize = 240;
-const REFRESH_HZ: f64 = VIDEO_CLOCK_HZ / (TOTAL_HTOTAL as f64 * TOTAL_VTOTAL as f64);
+const DEFAULT_HTOTAL: usize = 508;
+const DEFAULT_VTOTAL: usize = 262;
+const DEFAULT_VISIBLE_W: usize = 384;
+const DEFAULT_VISIBLE_H: usize = 240;
+const MAX_VISIBLE_W: usize = 512;
+const MAX_VISIBLE_H: usize = 512;
+const REFRESH_HZ: f64 = VIDEO_CLOCK_HZ / (DEFAULT_HTOTAL as f64 * DEFAULT_VTOTAL as f64);
 
 const M68000_HZ: u64 = 12_000_000;
-const M68020_HZ: u64 = 16_666_667;
+const M68020_HZ: u64 = 25_000_000;
 const DRIVEDGE_HZ: u64 = 25_000_000;
 const M6809_HZ: u64 = 2_000_000;
 const ES5506_HZ: u64 = 16_000_000;
-const ES5506_SAMPLE_HZ: u64 = ES5506_HZ / (16 * 32); // 31,250 Hz
-const FRAME_HZ_NUM: u64 = 8_000_000;
-const FRAME_HZ_DEN: u64 = (TOTAL_HTOTAL * TOTAL_VTOTAL) as u64;
-const AUDIO_FRAMES_PER_VIDEO_FRAME: usize =
-    ((DEFAULT_SAMPLE_RATE as u64) * FRAME_HZ_DEN / FRAME_HZ_NUM) as usize;
+const VIDEO_CLOCK_U64: u64 = 8_000_000;
 
 // Video register word indices (MAME itech32_v.cpp)
-const VIDEO_INTSTATE: usize = 0;
-const VIDEO_INTACK: usize = 1;
+const VIDEO_STATUS: usize = 0x00;
+const VIDEO_INTSTATE: usize = 0x01;
+const VIDEO_INTACK: usize = 0x01;
 const VIDEO_TRANSFER: usize = 0x04 / 2;
 const VIDEO_TRANSFER_FLAGS: usize = 0x06 / 2;
 const VIDEO_COMMAND: usize = 0x08 / 2;
@@ -76,23 +75,28 @@ const VIDEO_TRANSFER_X: usize = 0x12 / 2;
 const VIDEO_TRANSFER_Y: usize = 0x14 / 2;
 const VIDEO_SRC_YSTEP: usize = 0x16 / 2;
 const VIDEO_SRC_XSTEP: usize = 0x18 / 2;
-const VIDEO_DST_XSCALE: usize = 0x1a / 2;
-const VIDEO_DST_YSCALE: usize = 0x1c / 2;
-const VIDEO_LEFTCLIP: usize = 0x1e / 2;
-const VIDEO_RIGHTCLIP: usize = 0x20 / 2;
-const VIDEO_TOPCLIP: usize = 0x22 / 2;
-const VIDEO_BOTTOMCLIP: usize = 0x24 / 2;
-const VIDEO_INTSCANLINE: usize = 0x26 / 2;
-const VIDEO_TRANSFER_ADDRHI: usize = 0x28 / 2;
-const VIDEO_UNKNOWN1: usize = 0x2a / 2;
-const VIDEO_DISPLAY_YORIGIN1: usize = 0x2c / 2;
-const VIDEO_DISPLAY_YSCROLL2: usize = 0x2e / 2;
-const VIDEO_DISPLAY_YORIGIN2: usize = 0x32 / 2;
-const VIDEO_DISPLAY_YSCROLL1: usize = 0x34 / 2;
-const VIDEO_DISPLAY_XSCROLL1: usize = 0x36 / 2;
-const VIDEO_DISPLAY_XSCROLL2: usize = 0x38 / 2;
-const VIDEO_COLOR: usize = 0x3a / 2;
-const VIDEO_DISPLAY_FLAGS: usize = 0x3c / 2;
+const VIDEO_DST_XSTEP: usize = 0x1a / 2;
+const VIDEO_DST_YSTEP: usize = 0x1c / 2;
+const VIDEO_YSTEP_PER_X: usize = 0x1e / 2;
+const VIDEO_XSTEP_PER_Y: usize = 0x20 / 2;
+const VIDEO_LEFTCLIP: usize = 0x24 / 2;
+const VIDEO_RIGHTCLIP: usize = 0x26 / 2;
+const VIDEO_TOPCLIP: usize = 0x28 / 2;
+const VIDEO_BOTTOMCLIP: usize = 0x2a / 2;
+const VIDEO_INTSCANLINE: usize = 0x2c / 2;
+const VIDEO_TRANSFER_ADDRHI: usize = 0x2e / 2;
+const VIDEO_VTOTAL: usize = 0x32 / 2;
+const VIDEO_VBLANK_START: usize = 0x36 / 2;
+const VIDEO_VBLANK_END: usize = 0x38 / 2;
+const VIDEO_HTOTAL: usize = 0x3a / 2;
+const VIDEO_HBLANK_START: usize = 0x3e / 2;
+const VIDEO_HBLANK_END: usize = 0x40 / 2;
+const VIDEO_DISPLAY_YORIGIN1: usize = 0x44 / 2;
+const VIDEO_DISPLAY_YORIGIN2: usize = 0x46 / 2;
+const VIDEO_DISPLAY_YSCROLL2: usize = 0x48 / 2;
+const VIDEO_DISPLAY_XORIGIN1: usize = 0x4c / 2;
+const VIDEO_DISPLAY_XORIGIN2: usize = 0x4e / 2;
+const VIDEO_DISPLAY_XSCROLL2: usize = 0x50 / 2;
 
 const VIDEOINT_SCANLINE: u16 = 0x0004;
 const VIDEOINT_BLITTER: u16 = 0x0040;
@@ -103,10 +107,15 @@ const XFERFLAG_YFLIP: u16 = 0x0004;
 const XFERFLAG_DSTXSCALE: u16 = 0x0008;
 const XFERFLAG_DYDXSIGN: u16 = 0x0010;
 const XFERFLAG_DXDYSIGN: u16 = 0x0020;
-const XFERFLAG_CLIP: u16 = 0x0080;
-const XFERFLAG_WIDTHPIX: u16 = 0x0100;
+const XFERFLAG_CLIP: u16 = 0x0400;
+const XFERFLAG_WIDTHPIX: u16 = 0x8000;
 
 const VRAM_WIDTH: usize = 512;
+
+#[inline(always)]
+const fn adjusted_height(x: u16) -> i32 {
+    (((x >> 1) & 0x100) | (x & 0xFF)) as i32
+}
 
 /// Main memory map generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,19 +414,29 @@ struct Itech32Board {
     palette_ram: Vec<u32>,
     /// Pre-decoded RGBA8888 palette cache (32768 entries).
     palette_rgba: Vec<[u8; 4]>,
-    /// Video registers (0x40 bytes = 32 words).
-    video_regs: [u16; 0x20],
+    /// Video registers (`0x90` bytes = 72 words, covering `0x00..=0x8E`).
+    video_regs: [u16; 0x48],
     /// VRAM pixel storage: `planes * VRAM_WIDTH * vram_height` entries of `u16` (`color_latch | pixel`).
     vram: Vec<u16>,
-    /// Current GROM byte offset for CPU-driven transfers (`VIDEO_TRANSFER` command 3).
-    xfer_addr: u32,
-    xfer_x: i32,
-    xfer_y: i32,
-    xfer_w: i32,
-    xfer_h: i32,
-    xfer_active: bool,
-    /// Latched color upper bits for plane 0 and plane 1 (`color_w<0>` / `color_w<1>`).
+    /// Dynamic screen geometry configured via CRTC registers (`VIDEO_HTOTAL`, `VIDEO_VTOTAL`, etc.).
+    htotal: usize,
+    vtotal: usize,
+    vis_w: usize,
+    vis_h: usize,
+    /// Blitter clip rectangle (`[min_x, max_x, min_y, max_y]`, max exclusive as in MAME `itech32_v.cpp`).
+    clip_rect: [i32; 4],
+    /// CPU-driven transfer counters (`VIDEO_COMMAND == 3`).
+    xfer_xcount: i32,
+    xfer_ycount: i32,
+    xfer_xcur: i32,
+    xfer_ycur: i32,
+    /// Latched color upper bits for plane 0 (foreground) and plane 1 (background).
     color_latch: [u16; 2],
+    /// Plane write-enable latches (`enable_latch[0]` = fg, `enable_latch[1]` = bg).
+    enable_latch: [bool; 2],
+    /// GROM upper bank offset (`((plane_w >> 6) & grom_bank_mask) << 24`).
+    grom_bank: usize,
+    grom_bank_mask: usize,
     /// Blitter / scanline / VBlank interrupt lines.
     int1_pending: bool,
     video_int_state: u16,
@@ -425,7 +444,8 @@ struct Itech32Board {
 
     // Sound subsystem
     sound_latch: [u8; 2],
-    sound_irq: bool,
+    sound_latch_pending: [bool; 2],
+    sound_return: u8,
     sound_firq: bool,
     sound_bank: u8,
     via: Via6522,
@@ -441,13 +461,15 @@ struct Itech32Board {
     tb_pos: [i16; 4],
     /// Trackball last-read snapshots for 4-bit/8-bit delta readback.
     tb_last: [i16; 4],
+    /// Trackball effective 8-bit counters for 4-bit readback (`m_effx`/`m_effy`).
+    tb_eff: [u8; 4],
     /// Fractional pointer delta accumulators for smooth trackball response.
     tb_frac: [f32; 4],
     /// Lightgun normalized coordinates `(x, y)` in `0..=255` for `shoottv`.
     gun_xy: [u8; 2],
     /// `shoottv` lightgun scanline latch.
     gun_latch: u16,
-    /// Output RGBA framebuffer (`384 * 240 * 4`).
+    /// Output RGBA framebuffer (`vis_w * vis_h * 4`).
     fb: Vec<u8>,
 }
 
@@ -492,6 +514,10 @@ impl Itech32Board {
             }
         };
         let vram_entries = usize::from(profile.planes) * VRAM_WIDTH * profile.vram_height;
+        let mut grom_bank_mask = grom.len() >> 24;
+        if grom_bank_mask == 2 {
+            grom_bank_mask = 3;
+        }
 
         let mut es5506 = Es5505::new_es5506();
         es5506.set_sample_endian(SampleEndian::Big);
@@ -508,20 +534,27 @@ impl Itech32Board {
             sound_ram: [0u8; 0x2000],
             palette_ram: vec![0u32; 32768],
             palette_rgba: vec![[0, 0, 0, 0xFF]; 32768],
-            video_regs: [0u16; 0x20],
+            video_regs: [0u16; 0x48],
             vram: vec![0x00FFu16; vram_entries],
-            xfer_addr: 0,
-            xfer_x: 0,
-            xfer_y: 0,
-            xfer_w: 0,
-            xfer_h: 0,
-            xfer_active: false,
+            htotal: DEFAULT_HTOTAL,
+            vtotal: DEFAULT_VTOTAL,
+            vis_w: DEFAULT_VISIBLE_W,
+            vis_h: DEFAULT_VISIBLE_H,
+            clip_rect: [0, 0x0FFF, 0, 0x0FFF],
+            xfer_xcount: 0,
+            xfer_ycount: 0,
+            xfer_xcur: 0,
+            xfer_ycur: 0,
             color_latch: [0; 2],
+            enable_latch: [true, profile.planes > 1],
+            grom_bank: 0,
+            grom_bank_mask,
             int1_pending: false,
             video_int_state: 0,
             current_scanline: 0,
             sound_latch: [0; 2],
-            sound_irq: false,
+            sound_latch_pending: [false; 2],
+            sound_return: 0,
             sound_firq: false,
             sound_bank: 0,
             via: Via6522::new(),
@@ -533,10 +566,11 @@ impl Itech32Board {
             config,
             tb_pos: [0; 4],
             tb_last: [0; 4],
+            tb_eff: [0; 4],
             tb_frac: [0.0; 4],
             gun_xy: [128, 128],
             gun_latch: 0,
-            fb: vec![0u8; VISIBLE_W * VISIBLE_H * 4],
+            fb: vec![0u8; DEFAULT_VISIBLE_W * DEFAULT_VISIBLE_H * 4],
         };
         board.copy_boot_vectors();
         board
@@ -550,10 +584,7 @@ impl Itech32Board {
             return;
         }
         match self.profile.map {
-            BoardMap::Timekill => {
-                // On timekill_map, 0x000000..=0x03FFFF is ROM directly (no RAM at 0).
-            }
-            BoardMap::Bloodstm => {
+            BoardMap::Timekill | BoardMap::Bloodstm => {
                 self.nvram[..len].copy_from_slice(&self.main_rom[..len]);
             }
             BoardMap::Itech020 | BoardMap::Shoottv | BoardMap::Pubball | BoardMap::Drivedge => {
@@ -567,13 +598,25 @@ impl Itech32Board {
         self.sound_ram.fill(0);
         self.video_regs.fill(0);
         self.vram.fill(0x00FF);
-        self.xfer_active = false;
+        self.htotal = DEFAULT_HTOTAL;
+        self.vtotal = DEFAULT_VTOTAL;
+        self.vis_w = DEFAULT_VISIBLE_W;
+        self.vis_h = DEFAULT_VISIBLE_H;
+        self.fb.resize(DEFAULT_VISIBLE_W * DEFAULT_VISIBLE_H * 4, 0);
+        self.clip_rect = [0, 0x0FFF, 0, 0x0FFF];
+        self.xfer_xcount = 0;
+        self.xfer_ycount = 0;
+        self.xfer_xcur = 0;
+        self.xfer_ycur = 0;
         self.color_latch = [0; 2];
+        self.enable_latch = [true, self.profile.planes > 1];
+        self.grom_bank = 0;
         self.int1_pending = false;
         self.video_int_state = 0;
         self.current_scanline = 0;
         self.sound_latch = [0; 2];
-        self.sound_irq = false;
+        self.sound_latch_pending = [false; 2];
+        self.sound_return = 0;
         self.sound_firq = false;
         self.sound_bank = 0;
         self.via.reset();
@@ -582,18 +625,24 @@ impl Itech32Board {
         self.special_result = 0;
         self.tb_pos = [0; 4];
         self.tb_last = [0; 4];
+        self.tb_eff = [0; 4];
         self.tb_frac = [0.0; 4];
         self.copy_boot_vectors();
     }
 
-    /// Computes effective 68000 / 68EC020 IPL level from VBlank INT1 and video IRQ.
+    /// Computes effective 68000 / 68EC020 IPL level from VINT (1), blitter XINT (2), and scanline QINT (3).
     #[inline]
     fn effective_ipl(&self) -> u8 {
-        let video_irq = (self.video_int_state & self.video_regs[VIDEO_INTENABLE]) != 0;
-        if video_irq {
-            if self.profile.is_68000() { 2 } else { 4 }
-        } else if self.int1_pending {
-            1
+        let irq_base: u8 = if self.profile.map == BoardMap::Drivedge { 2 } else { 0 };
+        let enabled = self.video_int_state & self.video_regs[VIDEO_INTENABLE];
+        let qint = (enabled & VIDEOINT_SCANLINE) != 0;
+        let xint = (enabled & VIDEOINT_BLITTER) != 0;
+        if qint {
+            3 + irq_base
+        } else if xint {
+            2 + irq_base
+        } else if self.int1_pending && self.profile.map != BoardMap::Shoottv {
+            1 + irq_base
         } else {
             0
         }
@@ -681,123 +730,124 @@ impl Itech32Board {
     }
 
     // -----------------------------------------------------------------------
-    // Input port helpers (active low)
+    // Input port helpers (active low, matching MAME itech32_base_32bit / 16bit)
     // -----------------------------------------------------------------------
 
     fn read_p1_byte(&self) -> u8 {
         let p = self.input.pads[0];
         let mut v = 0xFFu8;
-        if p.has(ArcadePad::UP) {
-            v &= !0x01;
+        if self.profile.map == BoardMap::Timekill {
+            if p.has(ArcadePad::BTN1) { v &= !0x01; }
+            if p.has(ArcadePad::BTN2) { v &= !0x02; }
+            if p.has(ArcadePad::BTN3) { v &= !0x04; }
+            if p.has(ArcadePad::BTN4) { v &= !0x08; }
+            if p.has(ArcadePad::RIGHT) { v &= !0x10; }
+            if p.has(ArcadePad::LEFT) { v &= !0x20; }
+            if p.has(ArcadePad::DOWN) { v &= !0x40; }
+            if p.has(ArcadePad::UP) { v &= !0x80; }
+            return v;
         }
-        if p.has(ArcadePad::DOWN) {
-            v &= !0x02;
-        }
-        if p.has(ArcadePad::LEFT) {
-            v &= !0x04;
-        }
-        if p.has(ArcadePad::RIGHT) {
-            v &= !0x08;
-        }
-        if p.has(ArcadePad::BTN1) || self.input.pointer.left {
-            v &= !0x10;
-        }
-        if p.has(ArcadePad::BTN2) || self.input.pointer.right {
-            v &= !0x20;
-        }
-        if p.has(ArcadePad::BTN3) {
-            v &= !0x40;
-        }
-        if p.has(ArcadePad::BTN4) {
-            v &= !0x80;
-        }
+        if p.has(ArcadePad::COIN) { v &= !0x01; }
+        if p.has(ArcadePad::START) { v &= !0x02; }
+        if p.has(ArcadePad::BTN1) || self.input.pointer.left { v &= !0x04; }
+        if p.has(ArcadePad::BTN2) || self.input.pointer.right { v &= !0x08; }
+        if p.has(ArcadePad::RIGHT) { v &= !0x10; }
+        if p.has(ArcadePad::LEFT) { v &= !0x20; }
+        if p.has(ArcadePad::DOWN) { v &= !0x40; }
+        if p.has(ArcadePad::UP) { v &= !0x80; }
         v
     }
 
     fn read_p2_byte(&self) -> u8 {
         let p = self.input.pads[1];
         let mut v = 0xFFu8;
-        if p.has(ArcadePad::UP) {
-            v &= !0x01;
+        if self.profile.map == BoardMap::Timekill {
+            if p.has(ArcadePad::BTN1) { v &= !0x01; }
+            if p.has(ArcadePad::BTN2) { v &= !0x02; }
+            if p.has(ArcadePad::BTN3) { v &= !0x04; }
+            if p.has(ArcadePad::BTN4) { v &= !0x08; }
+            if p.has(ArcadePad::RIGHT) { v &= !0x10; }
+            if p.has(ArcadePad::LEFT) { v &= !0x20; }
+            if p.has(ArcadePad::DOWN) { v &= !0x40; }
+            if p.has(ArcadePad::UP) { v &= !0x80; }
+            return v;
         }
-        if p.has(ArcadePad::DOWN) {
-            v &= !0x02;
+        if p.has(ArcadePad::COIN) { v &= !0x01; }
+        if p.has(ArcadePad::START) { v &= !0x02; }
+        if p.has(ArcadePad::BTN1) { v &= !0x04; }
+        if p.has(ArcadePad::BTN2) { v &= !0x08; }
+        if p.has(ArcadePad::RIGHT) { v &= !0x10; }
+        if p.has(ArcadePad::LEFT) { v &= !0x20; }
+        if p.has(ArcadePad::DOWN) { v &= !0x40; }
+        if p.has(ArcadePad::UP) { v &= !0x80; }
+        v
+    }
+
+    fn read_p3_byte(&self) -> u8 {
+        let p1 = self.input.pads[0];
+        let p2 = self.input.pads[1];
+        let mut v = 0xFFu8;
+        if self.profile.map == BoardMap::Timekill {
+            if p1.has(ArcadePad::BTN5) { v &= !0x01; }
+            if p1.has(ArcadePad::COIN) { v &= !0x02; }
+            if p1.has(ArcadePad::START) { v &= !0x04; }
+            if p2.has(ArcadePad::BTN5) { v &= !0x10; }
+            if p2.has(ArcadePad::COIN) { v &= !0x20; }
+            if p2.has(ArcadePad::START) { v &= !0x40; }
+            return v;
         }
-        if p.has(ArcadePad::LEFT) {
-            v &= !0x04;
-        }
-        if p.has(ArcadePad::RIGHT) {
-            v &= !0x08;
-        }
-        if p.has(ArcadePad::BTN1) {
-            v &= !0x10;
-        }
-        if p.has(ArcadePad::BTN2) {
-            v &= !0x20;
-        }
-        if p.has(ArcadePad::BTN3) {
-            v &= !0x40;
-        }
-        if p.has(ArcadePad::BTN4) {
-            v &= !0x80;
+        if self.profile.trackball == TrackballMode::None {
+            // Fighting games (sftm): P3 carries buttons 3..6 for P1/P2.
+            if p1.has(ArcadePad::BTN3) { v &= !0x01; }
+            if p2.has(ArcadePad::BTN3) { v &= !0x02; }
+            if p1.has(ArcadePad::BTN4) { v &= !0x04; }
+            if p2.has(ArcadePad::BTN4) { v &= !0x08; }
+            if p1.has(ArcadePad::BTN5) { v &= !0x10; }
+            if p2.has(ArcadePad::BTN5) { v &= !0x20; }
+            if p1.has(ArcadePad::BTN6) { v &= !0x40; }
+            if p2.has(ArcadePad::BTN6) { v &= !0x80; }
         }
         v
     }
 
-    fn read_extra_buttons(&self) -> u8 {
+    fn read_dips_byte(&mut self) -> u8 {
+        if self.sound_latch_pending[0] {
+            self.special_result ^= 1;
+        }
         let p1 = self.input.pads[0];
-        let p2 = self.input.pads[1];
-        let mut v = 0xFFu8;
-        if p1.has(ArcadePad::BTN5) {
+        let mut v = 0x07u8; // SERVICE (b0), SERVICE1 (b1), VBLANK (b2) active low
+        if p1.has(ArcadePad::TEST) || self.input.service_active {
             v &= !0x01;
-        }
-        if p1.has(ArcadePad::BTN6) {
-            v &= !0x02;
-        }
-        if p2.has(ArcadePad::BTN5) {
-            v &= !0x04;
-        }
-        if p2.has(ArcadePad::BTN6) {
-            v &= !0x08;
-        }
-        if p1.has(ArcadePad::START) {
-            v &= !0x10;
-        }
-        if p2.has(ArcadePad::START) {
-            v &= !0x20;
-        }
-        if p1.has(ArcadePad::COIN) {
-            v &= !0x40;
-        }
-        if p2.has(ArcadePad::COIN) {
-            v &= !0x80;
-        }
-        v
-    }
-
-    fn read_system_byte(&self) -> u8 {
-        let p1 = self.input.pads[0];
-        let p2 = self.input.pads[1];
-        let mut v = 0xFFu8;
-        if p1.has(ArcadePad::COIN) {
-            v &= !0x01;
-        }
-        if p2.has(ArcadePad::COIN) {
-            v &= !0x02;
-        }
-        if p1.has(ArcadePad::START) {
-            v &= !0x04;
-        }
-        if p2.has(ArcadePad::START) {
-            v &= !0x08;
         }
         if p1.has(ArcadePad::SERVICE) {
-            v &= !0x10;
+            v &= !0x02;
         }
-        if p1.has(ArcadePad::TEST) || self.input.service_active {
-            v &= !0x20;
+        // VBLANK is active low (0 while in vertical blank, 1 during active display).
+        if usize::from(self.current_scanline) >= self.vis_h {
+            v &= !0x04;
         }
+        // special_port_r is active low on 32-bit boards, active high on 16-bit boards.
+        let special_bit = if self.profile.is_68000() {
+            self.special_result & 1
+        } else {
+            (self.special_result ^ 1) & 1
+        };
+        if special_bit != 0 {
+            v |= 0x08;
+        }
+        // DIP SW1 bits 4..7 (default 0: Upright, Flip Off, Service DIP Off).
+        v |= self.input.dip_a & 0xF0;
         v
+    }
+
+    fn sound_data_w(&mut self, val: u8) {
+        if !self.profile.is_68000() && self.sound_latch_pending[0] {
+            self.sound_latch[1] = val;
+            self.sound_latch_pending[1] = true;
+        } else {
+            self.sound_latch[0] = val;
+            self.sound_latch_pending[0] = true;
+        }
     }
 
     fn read_trackball_4bit(&mut self, player: usize) -> u32 {
@@ -807,10 +857,12 @@ impl Itech32Board {
         let dy = self.tb_pos[idx_y].wrapping_sub(self.tb_last[idx_y]).clamp(-7, 7);
         self.tb_last[idx_x] = self.tb_last[idx_x].wrapping_add(dx);
         self.tb_last[idx_y] = self.tb_last[idx_y].wrapping_add(dy);
-        let x4 = (dx as u8) & 0x0F;
-        let y4 = (dy as u8) & 0x0F;
-        let byte = (y4 << 4) | x4;
-        u32::from(byte)
+        // MAME trackball32_4bit_r: TRACKX has PORT_REVERSE, cumulative 4-bit counters in low/high nibbles.
+        self.tb_eff[idx_x] = self.tb_eff[idx_x].wrapping_sub(dx as u8);
+        self.tb_eff[idx_y] = self.tb_eff[idx_y].wrapping_add(dy as u8);
+        let byte = ((self.tb_eff[idx_y] & 0x0F) << 4) | (self.tb_eff[idx_x] & 0x0F);
+        let b32 = u32::from(byte);
+        b32 | (b32 << 16)
     }
 
     fn read_trackball_8bit(&mut self) -> u16 {
@@ -818,13 +870,19 @@ impl Itech32Board {
         let dy = self.tb_pos[1].wrapping_sub(self.tb_last[1]).clamp(-127, 127);
         self.tb_last[0] = self.tb_last[0].wrapping_add(dx);
         self.tb_last[1] = self.tb_last[1].wrapping_add(dy);
-        ((dy as u16 & 0xFF) << 8) | (dx as u16 & 0xFF)
+        self.tb_eff[0] = self.tb_eff[0].wrapping_sub(dx as u8);
+        self.tb_eff[1] = self.tb_eff[1].wrapping_add(dy as u8);
+        (u16::from(self.tb_eff[1]) << 8) | u16::from(self.tb_eff[0])
     }
 
     fn read_trackball_wcbowl(&mut self, axis: usize) -> u8 {
-        let d = self.tb_pos[axis].wrapping_sub(self.tb_last[axis]).clamp(-127, 127);
-        self.tb_last[axis] = self.tb_last[axis].wrapping_add(d);
-        (d as u8) ^ 0x80
+        let dx = self.tb_pos[axis * 2].wrapping_sub(self.tb_last[axis * 2]).clamp(-7, 7);
+        let dy = self.tb_pos[axis * 2 + 1].wrapping_sub(self.tb_last[axis * 2 + 1]).clamp(-7, 7);
+        self.tb_last[axis * 2] = self.tb_last[axis * 2].wrapping_add(dx);
+        self.tb_last[axis * 2 + 1] = self.tb_last[axis * 2 + 1].wrapping_add(dy);
+        self.tb_eff[axis * 2] = self.tb_eff[axis * 2].wrapping_sub(dx as u8);
+        self.tb_eff[axis * 2 + 1] = self.tb_eff[axis * 2 + 1].wrapping_add(dy as u8);
+        ((self.tb_eff[axis * 2 + 1] & 0x0F) << 4) | (self.tb_eff[axis * 2] & 0x0F)
     }
 
     // -----------------------------------------------------------------------
@@ -839,17 +897,57 @@ impl Itech32Board {
     // Video register & IT42 blitter (audited against MAME itech32_v.cpp)
     // -----------------------------------------------------------------------
 
+    #[inline(always)]
+    fn safe_vram_offset(&self, x: i32, y: i32) -> usize {
+        let h_mask = self.profile.vram_height - 1;
+        (((y as usize) & h_mask) * VRAM_WIDTH) + ((x as usize) & (VRAM_WIDTH - 1))
+    }
+
     fn read_video_reg(&mut self, reg: usize) -> u16 {
         match reg {
+            VIDEO_STATUS => (self.video_regs[0] & !0x08) | 0x04 | 0x01,
             VIDEO_INTSTATE => self.video_int_state,
-            VIDEO_TRANSFER => {
-                // Return next byte from GROM if in CPU read mode.
-                let b = self.grom.get(self.xfer_addr as usize).copied().unwrap_or(0);
-                self.xfer_addr = self.xfer_addr.wrapping_add(1);
-                u16::from(b)
-            }
+            VIDEO_TRANSFER_FLAGS => 0x00EF,
             _ if reg < self.video_regs.len() => self.video_regs[reg],
             _ => 0,
+        }
+    }
+
+    fn reconfigure_screen(&mut self) {
+        let htotal = usize::from(self.video_regs[VIDEO_HTOTAL]);
+        let vtotal = usize::from(self.video_regs[VIDEO_VTOTAL]);
+        let hb_start = usize::from(self.video_regs[VIDEO_HBLANK_START]);
+        let hb_end = usize::from(self.video_regs[VIDEO_HBLANK_END]);
+        let vb_start = usize::from(self.video_regs[VIDEO_VBLANK_START]);
+        let vb_end = usize::from(self.video_regs[VIDEO_VBLANK_END]);
+        if htotal > 0
+            && vtotal > 0
+            && vb_start != vb_end
+            && hb_start != hb_end
+            && hb_start < htotal
+            && hb_end < htotal
+            && vb_start < vtotal
+            && vb_end < vtotal
+        {
+            let w = if hb_start > hb_end {
+                hb_start - hb_end
+            } else {
+                htotal - hb_end + hb_start
+            };
+            let h = if vb_start > vb_end {
+                vb_start - vb_end
+            } else {
+                vtotal - vb_end + vb_start
+            };
+            let w = w.clamp(64, MAX_VISIBLE_W);
+            let h = h.clamp(64, MAX_VISIBLE_H);
+            self.htotal = htotal.max(w);
+            self.vtotal = vtotal.max(h);
+            if w != self.vis_w || h != self.vis_h {
+                self.vis_w = w;
+                self.vis_h = h;
+                self.fb.resize(w * h * 4, 0);
+            }
         }
     }
 
@@ -861,353 +959,417 @@ impl Itech32Board {
         match reg {
             VIDEO_INTACK => {
                 self.video_int_state &= !val;
+                self.video_regs[VIDEO_INTSTATE] = self.video_int_state;
             }
             VIDEO_TRANSFER => {
-                if self.xfer_active {
-                    self.write_cpu_transfer_byte((val & 0xFF) as u8);
+                if self.video_regs[VIDEO_COMMAND] == 3 && self.xfer_ycount > 0 {
+                    let off = self.safe_vram_offset(self.xfer_xcur, self.xfer_ycur);
+                    let plane_stride = VRAM_WIDTH * self.profile.vram_height;
+                    if self.enable_latch[0] {
+                        self.video_regs[VIDEO_TRANSFER] = self.vram[off];
+                        self.vram[off] = (val & 0x00FF) | self.color_latch[0];
+                    }
+                    if self.profile.planes > 1 && self.enable_latch[1] {
+                        let off1 = plane_stride + off;
+                        self.video_regs[VIDEO_TRANSFER] = self.vram[off1];
+                        self.vram[off1] = (val & 0x00FF) | self.color_latch[1];
+                    }
+                    self.xfer_xcount -= 1;
+                    if self.xfer_xcount > 0 {
+                        self.xfer_xcur += 1;
+                    } else {
+                        self.xfer_ycount -= 1;
+                        if self.xfer_ycount > 0 {
+                            self.xfer_xcur = i32::from(self.video_regs[VIDEO_TRANSFER_X] & 0x0FFF);
+                            self.xfer_xcount = i32::from(self.video_regs[VIDEO_TRANSFER_WIDTH]);
+                            self.xfer_ycur += 1;
+                        }
+                    }
                 }
             }
             VIDEO_COMMAND => {
                 self.execute_blitter_command(val);
             }
-            VIDEO_COLOR if !self.profile.install_color_w => {
-                let plane = usize::from((self.video_regs[VIDEO_DISPLAY_FLAGS] >> 12) & 1)
-                    .min(usize::from(self.profile.planes.saturating_sub(1)));
-                self.color_latch[plane] = (val & 0x7F) << 8;
+            VIDEO_LEFTCLIP => {
+                self.clip_rect[0] = i32::from(val);
+            }
+            VIDEO_RIGHTCLIP => {
+                self.clip_rect[1] = i32::from(val);
+            }
+            VIDEO_TOPCLIP => {
+                self.clip_rect[2] = i32::from(val);
+            }
+            VIDEO_BOTTOMCLIP => {
+                self.clip_rect[3] = i32::from(val);
+            }
+            VIDEO_VTOTAL
+            | VIDEO_VBLANK_START
+            | VIDEO_VBLANK_END
+            | VIDEO_HTOTAL
+            | VIDEO_HBLANK_START
+            | VIDEO_HBLANK_END => {
+                self.reconfigure_screen();
             }
             _ => {}
         }
     }
 
-    #[inline]
-    fn active_blitter_plane(&self) -> usize {
-        if self.profile.planes <= 1 {
-            0
-        } else {
-            usize::from((self.video_regs[VIDEO_TRANSFER_FLAGS] >> 12) & 1)
-        }
-    }
-
-    #[inline]
-    fn plot_vram_pixel(&mut self, plane: usize, x: i32, y: i32, pix: u8, transparent: bool) {
-        if transparent && pix == 0xFF {
-            return;
-        }
-        let flags = self.video_regs[VIDEO_TRANSFER_FLAGS];
-        if (flags & XFERFLAG_CLIP) != 0 {
-            let left = i32::from(self.video_regs[VIDEO_LEFTCLIP] as i16);
-            let right = i32::from(self.video_regs[VIDEO_RIGHTCLIP] as i16);
-            let top = i32::from(self.video_regs[VIDEO_TOPCLIP] as i16);
-            let bottom = i32::from(self.video_regs[VIDEO_BOTTOMCLIP] as i16);
-            if x < left || x > right || y < top || y > bottom {
-                return;
-            }
-        }
-        let h_mask = self.profile.vram_height - 1;
-        let vx = (x as usize) & (VRAM_WIDTH - 1);
-        let vy = (y as usize) & h_mask;
-        let plane_base = plane * VRAM_WIDTH * self.profile.vram_height;
-        let color = self.color_latch[plane];
-        self.vram[plane_base + vy * VRAM_WIDTH + vx] = color | u16::from(pix);
-    }
-
-    fn write_cpu_transfer_byte(&mut self, pix: u8) {
-        let plane = self.active_blitter_plane();
-        let transparent = (self.video_regs[VIDEO_TRANSFER_FLAGS] & XFERFLAG_TRANSPARENT) != 0;
-        self.plot_vram_pixel(plane, self.xfer_x, self.xfer_y, pix, transparent);
-        self.xfer_x += 1;
-        self.xfer_w -= 1;
-        if self.xfer_w <= 0 {
-            self.xfer_x = i32::from(self.video_regs[VIDEO_TRANSFER_X] as i16);
-            self.xfer_y += 1;
-            self.xfer_w = i32::from(self.video_regs[VIDEO_TRANSFER_WIDTH]).max(1);
-            self.xfer_h -= 1;
-            if self.xfer_h <= 0 {
-                self.xfer_active = false;
-                self.video_int_state |= VIDEOINT_BLITTER;
-            }
-        }
-    }
-
     fn execute_blitter_command(&mut self, cmd: u16) {
         let flags = self.video_regs[VIDEO_TRANSFER_FLAGS];
-        let src_addr = ((u32::from(self.video_regs[VIDEO_TRANSFER_ADDRHI]) & 0x00FF) << 16)
-            | u32::from(self.video_regs[VIDEO_TRANSFER_ADDRLO]);
-        let dst_x0 = i32::from(self.video_regs[VIDEO_TRANSFER_X] as i16);
-        let dst_y0 = i32::from(self.video_regs[VIDEO_TRANSFER_Y] as i16);
-        let width = i32::from(self.video_regs[VIDEO_TRANSFER_WIDTH]);
-        let height = i32::from(self.video_regs[VIDEO_TRANSFER_HEIGHT]);
-        let plane = self.active_blitter_plane();
-        let transparent = (flags & XFERFLAG_TRANSPARENT) != 0;
-        let xflip = (flags & XFERFLAG_XFLIP) != 0;
-        let yflip = (flags & XFERFLAG_YFLIP) != 0;
-        let scaled = (flags & XFERFLAG_DSTXSCALE) != 0;
-
-        match cmd & 0x07 {
-            // Command 1: Raw GROM -> VRAM blit (supports flipping, clipping, widthpix, scaling)
+        match cmd {
+            // Command 1: Raw GROM -> VRAM blit (normal or widthpix)
             1 => {
-                self.blit_raw(
-                    plane,
-                    src_addr as usize,
-                    dst_x0,
-                    dst_y0,
-                    width,
-                    height,
-                    flags,
-                    transparent,
-                    xflip,
-                    yflip,
-                    scaled,
-                );
-                self.video_int_state |= VIDEOINT_BLITTER;
+                let widthpix = (flags & XFERFLAG_WIDTHPIX) != 0;
+                if self.enable_latch[0] {
+                    self.draw_raw_plane(0, self.color_latch[0], widthpix);
+                }
+                if self.profile.planes > 1 && self.enable_latch[1] {
+                    self.draw_raw_plane(1, self.color_latch[1], widthpix);
+                }
             }
             // Command 2: RLE-compressed GROM -> VRAM blit
             2 => {
-                self.blit_rle(
-                    plane,
-                    src_addr as usize,
-                    dst_x0,
-                    dst_y0,
-                    width,
-                    height,
-                    transparent,
-                    xflip,
-                    yflip,
-                );
-                self.video_int_state |= VIDEOINT_BLITTER;
+                if self.enable_latch[0] {
+                    self.draw_rle_plane(0, self.color_latch[0]);
+                }
+                if self.profile.planes > 1 && self.enable_latch[1] {
+                    self.draw_rle_plane(1, self.color_latch[1]);
+                }
             }
             // Command 3: CPU-driven pixel transfer via VIDEO_TRANSFER writes
             3 => {
-                self.xfer_addr = src_addr;
-                self.xfer_x = dst_x0;
-                self.xfer_y = dst_y0;
-                self.xfer_w = width.max(1);
-                self.xfer_h = height.max(1);
-                self.xfer_active = true;
+                self.xfer_xcount = i32::from(self.video_regs[VIDEO_TRANSFER_WIDTH]);
+                self.xfer_ycount = adjusted_height(self.video_regs[VIDEO_TRANSFER_HEIGHT]);
+                self.xfer_xcur = i32::from(self.video_regs[VIDEO_TRANSFER_X] & 0x0FFF);
+                self.xfer_ycur = i32::from(self.video_regs[VIDEO_TRANSFER_Y] & 0x0FFF);
             }
-            // Command 4/5: Blitter flush / NOP
-            4 | 5 => {
-                self.xfer_active = false;
-                self.video_int_state |= VIDEOINT_BLITTER;
-            }
-            // Command 6: Shift-register fast VRAM row clear/copy
+            // Command 4/5: Flush / reset
+            4 | 5 => {}
+            // Command 6: Shift-register VRAM row copy
             6 => {
-                self.blit_shiftreg(plane, dst_y0, height.max(1));
-                self.video_int_state |= VIDEOINT_BLITTER;
-            }
-            _ => {
-                self.video_int_state |= VIDEOINT_BLITTER;
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn blit_raw(
-        &mut self,
-        plane: usize,
-        src_base: usize,
-        dst_x0: i32,
-        dst_y0: i32,
-        width: i32,
-        height: i32,
-        flags: u16,
-        transparent: bool,
-        xflip: bool,
-        yflip: bool,
-        scaled: bool,
-    ) {
-        if width <= 0 || height <= 0 || self.grom.is_empty() {
-            return;
-        }
-        let grom_len = self.grom.len();
-        let xstep_fp = if scaled {
-            let s = i32::from(self.video_regs[VIDEO_DST_XSCALE]);
-            if s > 0 { s } else { 0x100 }
-        } else {
-            0x100
-        };
-        let ystep_fp = if scaled {
-            let s = i32::from(self.video_regs[VIDEO_DST_YSCALE]);
-            if s > 0 { s } else { 0x100 }
-        } else {
-            0x100
-        };
-        let dx_dir = if xflip { -1 } else { 1 };
-        let dy_dir = if yflip { -1 } else { 1 };
-        let skew_dx = i32::from(self.video_regs[VIDEO_SRC_XSTEP] as i8)
-            * if (flags & XFERFLAG_DXDYSIGN) != 0 { -1 } else { 1 };
-        let skew_dy = i32::from(self.video_regs[VIDEO_SRC_YSTEP] as i8)
-            * if (flags & XFERFLAG_DYDXSIGN) != 0 { -1 } else { 1 };
-        let widthpix = (flags & XFERFLAG_WIDTHPIX) != 0;
-        let row_stride = if widthpix { width as usize } else { ((width + 3) & !3) as usize };
-
-        let dst_w = ((width * xstep_fp) >> 8).clamp(1, 512);
-        let dst_h = ((height * ystep_fp) >> 8).clamp(1, 1024);
-
-        let inv_x = ((width << 8) / dst_w.max(1)).max(1);
-        let inv_y = ((height << 8) / dst_h.max(1)).max(1);
-
-        for sy_out in 0..dst_h {
-            let src_y = ((sy_out * inv_y) >> 8).min(height - 1) as usize;
-            let row_off = src_base.wrapping_add(src_y * row_stride);
-            let dy_base = dst_y0 + sy_out * dy_dir;
-            for sx_out in 0..dst_w {
-                let src_x = ((sx_out * inv_x) >> 8).min(width - 1) as usize;
-                let idx = row_off.wrapping_add(src_x);
-                let pix = if idx < grom_len { self.grom[idx] } else { 0xFF };
-                let px = dst_x0 + sx_out * dx_dir + ((sy_out * skew_dx) >> 8);
-                let py = dy_base + ((sx_out * skew_dy) >> 8);
-                self.plot_vram_pixel(plane, px, py, pix, transparent);
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn blit_rle(
-        &mut self,
-        plane: usize,
-        src_base: usize,
-        dst_x0: i32,
-        dst_y0: i32,
-        width: i32,
-        height: i32,
-        transparent: bool,
-        xflip: bool,
-        yflip: bool,
-    ) {
-        if width <= 0 || height <= 0 || self.grom.is_empty() {
-            return;
-        }
-        let grom_len = self.grom.len();
-        let dx_dir = if xflip { -1 } else { 1 };
-        let dy_dir = if yflip { -1 } else { 1 };
-        let mut src = src_base;
-        let mut x = 0i32;
-        let mut y = 0i32;
-        let max_pixels = (width * height).min(512 * 1024);
-        let mut emitted = 0i32;
-
-        while y < height && emitted < max_pixels && src < grom_len {
-            let ctrl = self.grom[src];
-            src += 1;
-            if ctrl == 0 {
-                // End-of-row / end-of-stream marker.
-                if x > 0 {
-                    x = 0;
-                    y += 1;
-                } else {
-                    break;
+                if self.enable_latch[0] {
+                    self.shiftreg_clear_plane(0);
                 }
-                continue;
+                if self.profile.planes > 1 && self.enable_latch[1] {
+                    self.shiftreg_clear_plane(1);
+                }
             }
-            if (ctrl & 0x80) != 0 {
-                // Literal run of (ctrl & 0x7F) bytes.
-                let count = i32::from(ctrl & 0x7F);
-                for _ in 0..count {
-                    if src >= grom_len || y >= height {
-                        break;
-                    }
-                    let pix = self.grom[src];
-                    src += 1;
-                    self.plot_vram_pixel(
-                        plane,
-                        dst_x0 + x * dx_dir,
-                        dst_y0 + y * dy_dir,
-                        pix,
-                        transparent,
-                    );
-                    x += 1;
-                    emitted += 1;
-                    if x >= width {
-                        x = 0;
-                        y += 1;
+            _ => {}
+        }
+        // All commands signal blitter completion interrupt (itech32_v.cpp:1282).
+        self.video_int_state |= VIDEOINT_BLITTER;
+        self.video_regs[VIDEO_INTSTATE] = self.video_int_state;
+    }
+
+    fn draw_raw_plane(&mut self, plane: usize, color: u16, widthpix: bool) {
+        if self.grom.is_empty() {
+            return;
+        }
+        let grom_len = self.grom.len();
+        let grom_base = self.grom_bank
+            | ((usize::from(self.video_regs[VIDEO_TRANSFER_ADDRHI]) & 0xFF) << 16)
+            | usize::from(self.video_regs[VIDEO_TRANSFER_ADDRLO]);
+        let flags = self.video_regs[VIDEO_TRANSFER_FLAGS];
+        let transparent = (flags & XFERFLAG_TRANSPARENT) != 0;
+        let width_px = i32::from(self.video_regs[VIDEO_TRANSFER_WIDTH]);
+        let width = width_px << 8;
+        let height = adjusted_height(self.video_regs[VIDEO_TRANSFER_HEIGHT]) << 8;
+        let xsrcstep = i32::from(self.video_regs[VIDEO_SRC_XSTEP]);
+        let ysrcstep = i32::from(self.video_regs[VIDEO_SRC_YSTEP]);
+        if width <= 0 || height <= 0 || xsrcstep == 0 || ysrcstep == 0 {
+            return;
+        }
+        let mut sy = i32::from(self.video_regs[VIDEO_TRANSFER_Y] & 0x0FFF) << 8;
+        let mut startx = i32::from(self.video_regs[VIDEO_TRANSFER_X] & 0x0FFF) << 8;
+        let mut xdststep = if (flags & XFERFLAG_DSTXSCALE) != 0 {
+            i32::from(self.video_regs[VIDEO_DST_XSTEP])
+        } else {
+            0x100
+        };
+        let mut ydststep = i32::from(self.video_regs[VIDEO_DST_YSTEP]);
+        if (flags & XFERFLAG_XFLIP) != 0 {
+            xdststep = -xdststep;
+        }
+        if (flags & XFERFLAG_YFLIP) != 0 {
+            ydststep = -ydststep;
+        }
+        let ystep_per_x = i32::from(self.video_regs[VIDEO_YSTEP_PER_X]);
+        let xstep_per_y = i32::from(self.video_regs[VIDEO_XSTEP_PER_Y]);
+        let (min_x, max_x, min_y, max_y) = if (flags & XFERFLAG_CLIP) != 0 {
+            (
+                self.clip_rect[0] << 8,
+                self.clip_rect[1] << 8,
+                self.clip_rect[2] << 8,
+                self.clip_rect[3] << 8,
+            )
+        } else {
+            (0, 0x0FFF << 8, 0, 0x0FFF << 8)
+        };
+
+        let plane_stride = VRAM_WIDTH * self.profile.vram_height;
+        let plane_base = plane * plane_stride;
+        let vram_mask = plane_stride - 1;
+        let h_mask = self.profile.vram_height - 1;
+        let vram = &mut self.vram[plane_base..plane_base + plane_stride];
+
+        let mut y = 0i32;
+        while y < height {
+            let row_base = ((y >> 8) as usize) * (width_px as usize);
+            if ystep_per_x == 0 {
+                if sy >= min_y && sy < max_y {
+                    let row_y = ((sy >> 8) as usize) & h_mask;
+                    let row_dst = row_y * VRAM_WIDTH;
+                    let mut sx = startx;
+                    let mut x = 0i32;
+                    let mut px = 0i32;
+                    if xdststep > 0 {
+                        while (if widthpix { px } else { x }) < width && sx < max_x {
+                            if sx >= min_x {
+                                let pixel = self.grom[(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
+                                if !transparent || pixel != 0xFF {
+                                    let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
+                                    vram[(row_dst + dst_x) & vram_mask] = u16::from(pixel) | color;
+                                }
+                            }
+                            x += xsrcstep;
+                            px += 0x100;
+                            sx += xdststep;
+                        }
+                    } else if xdststep < 0 {
+                        while (if widthpix { px } else { x }) < width && sx >= min_x {
+                            if sx < max_x {
+                                let pixel = self.grom[(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
+                                if !transparent || pixel != 0xFF {
+                                    let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
+                                    vram[(row_dst + dst_x) & vram_mask] = u16::from(pixel) | color;
+                                }
+                            }
+                            x += xsrcstep;
+                            px += 0x100;
+                            sx += xdststep;
+                        }
                     }
                 }
             } else {
-                // Repeated run of `ctrl` copies of next byte.
-                if src >= grom_len {
-                    break;
-                }
-                let pix = self.grom[src];
-                src += 1;
-                let count = i32::from(ctrl);
-                for _ in 0..count {
-                    if y >= height {
-                        break;
+                let ystep = if (flags & XFERFLAG_DYDXSIGN) != 0 { -ystep_per_x } else { ystep_per_x };
+                let mut ty = sy;
+                let mut sx = startx;
+                let mut x = 0i32;
+                let mut px = 0i32;
+                while (if widthpix { px } else { x }) < width && sx < max_x {
+                    if sx >= min_x && sx < max_x && ty >= min_y && ty < max_y {
+                        let pixel = self.grom[(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
+                        if !transparent || pixel != 0xFF {
+                            let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
+                            let dst_y = ((ty >> 8) as usize) & h_mask;
+                            vram[dst_y * VRAM_WIDTH + dst_x] = u16::from(pixel) | color;
+                        }
                     }
-                    self.plot_vram_pixel(
-                        plane,
-                        dst_x0 + x * dx_dir,
-                        dst_y0 + y * dy_dir,
-                        pix,
-                        transparent,
-                    );
-                    x += 1;
-                    emitted += 1;
-                    if x >= width {
-                        x = 0;
-                        y += 1;
-                    }
+                    x += xsrcstep;
+                    px += 0x100;
+                    sx += xdststep;
+                    ty += ystep;
                 }
             }
+            if (flags & XFERFLAG_DXDYSIGN) != 0 {
+                startx += xstep_per_y;
+            } else {
+                startx -= xstep_per_y;
+            }
+            y += ysrcstep;
+            sy += ydststep;
         }
     }
 
-    fn blit_shiftreg(&mut self, plane: usize, dst_y0: i32, height: i32) {
+    fn draw_rle_plane(&mut self, plane: usize, color: u16) {
+        if self.grom.is_empty() {
+            return;
+        }
+        let grom_len = self.grom.len();
+        let mut src = (self.grom_bank
+            | ((usize::from(self.video_regs[VIDEO_TRANSFER_ADDRHI]) & 0xFF) << 16)
+            | usize::from(self.video_regs[VIDEO_TRANSFER_ADDRLO]))
+            % grom_len;
+        let flags = self.video_regs[VIDEO_TRANSFER_FLAGS];
+        let transparent = (flags & XFERFLAG_TRANSPARENT) != 0;
+        let width = i32::from(self.video_regs[VIDEO_TRANSFER_WIDTH]);
+        let height = adjusted_height(self.video_regs[VIDEO_TRANSFER_HEIGHT]);
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let mut startx = i32::from(self.video_regs[VIDEO_TRANSFER_X] & 0x0FFF) << 8;
+        let mut sy = i32::from(self.video_regs[VIDEO_TRANSFER_Y] & 0x0FFF) << 8;
+        let mut xdststep = if (flags & XFERFLAG_DSTXSCALE) != 0 {
+            i32::from(self.video_regs[VIDEO_DST_XSTEP])
+        } else {
+            0x100
+        };
+        let mut ydststep = i32::from(self.video_regs[VIDEO_DST_YSTEP]);
+        if (flags & XFERFLAG_XFLIP) != 0 {
+            xdststep = -xdststep;
+        }
+        if (flags & XFERFLAG_YFLIP) != 0 {
+            ydststep = -ydststep;
+        }
+        let xstep_per_y = i32::from(self.video_regs[VIDEO_XSTEP_PER_Y]);
+        let (min_x, max_x, min_y, max_y) = if (flags & XFERFLAG_CLIP) != 0 {
+            (
+                self.clip_rect[0] << 8,
+                self.clip_rect[1] << 8,
+                self.clip_rect[2] << 8,
+                self.clip_rect[3] << 8,
+            )
+        } else {
+            (0, 0x0FFF << 8, 0, 0x0FFF << 8)
+        };
+
+        let plane_stride = VRAM_WIDTH * self.profile.vram_height;
+        let plane_base = plane * plane_stride;
         let h_mask = self.profile.vram_height - 1;
-        let src_y = usize::from(self.video_regs[VIDEO_UNKNOWN1]) & h_mask;
-        let plane_base = plane * VRAM_WIDTH * self.profile.vram_height;
-        let src_row_start = plane_base + src_y * VRAM_WIDTH;
-        let mut src_line = [0x00FFu16; VRAM_WIDTH];
-        src_line.copy_from_slice(&self.vram[src_row_start..src_row_start + VRAM_WIDTH]);
-        for dy in 0..height.min(self.profile.vram_height as i32) {
-            let vy = ((dst_y0 + dy) as usize) & h_mask;
-            let dst_start = plane_base + vy * VRAM_WIDTH;
-            self.vram[dst_start..dst_start + VRAM_WIDTH].copy_from_slice(&src_line);
+        let vram = &mut self.vram[plane_base..plane_base + plane_stride];
+
+        let mut count = 0i32;
+        let mut rle_val = 0i32;
+
+        for _ in 0..height {
+            let y_vis = sy >= min_y && sy < max_y;
+            let row_dst = (((sy >> 8) as usize) & h_mask) * VRAM_WIDTH;
+            let mut sx = startx;
+            let mut xleft = width;
+            while xleft > 0 {
+                if count == 0 {
+                    let c = self.grom[src];
+                    src += 1;
+                    if src >= grom_len { src = 0; }
+                    if (c & 0x80) != 0 {
+                        rle_val = -1;
+                    } else {
+                        rle_val = i32::from(self.grom[src]);
+                        src += 1;
+                        if src >= grom_len { src = 0; }
+                    }
+                    count = i32::from(c & 0x7F);
+                    if count == 0 {
+                        // Guard against malformed zero-length run causing infinite loop.
+                        break;
+                    }
+                }
+                let inner = xleft.min(count);
+                count -= inner;
+                xleft -= inner;
+
+                if !y_vis {
+                    if rle_val == -1 {
+                        src = (src + inner as usize) % grom_len;
+                    }
+                    continue;
+                }
+
+                if rle_val == -1 {
+                    for _ in 0..inner {
+                        let pixel = self.grom[src];
+                        src += 1;
+                        if src >= grom_len { src = 0; }
+                        if (!transparent || pixel != 0xFF) && sx >= min_x && sx < max_x {
+                            let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
+                            vram[row_dst + dst_x] = color | u16::from(pixel);
+                        }
+                        sx += xdststep;
+                    }
+                } else if !transparent || rle_val != 0xFF {
+                    let word = color | (rle_val as u16);
+                    for _ in 0..inner {
+                        if sx >= min_x && sx < max_x {
+                            let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
+                            vram[row_dst + dst_x] = word;
+                        }
+                        sx += xdststep;
+                    }
+                } else {
+                    sx += xdststep * inner;
+                }
+            }
+            if (flags & XFERFLAG_DXDYSIGN) != 0 {
+                startx += xstep_per_y;
+            } else {
+                startx -= xstep_per_y;
+            }
+            sy += ydststep;
+        }
+    }
+
+    fn shiftreg_clear_plane(&mut self, plane: usize) {
+        let ydir = if (self.video_regs[VIDEO_TRANSFER_FLAGS] & XFERFLAG_YFLIP) != 0 { -1 } else { 1 };
+        let height = adjusted_height(self.video_regs[VIDEO_TRANSFER_HEIGHT]);
+        if height <= 1 {
+            return;
+        }
+        let sx = i32::from(self.video_regs[VIDEO_TRANSFER_X] & 0x0FFF);
+        let mut sy = i32::from(self.video_regs[VIDEO_TRANSFER_Y] & 0x0FFF);
+        let h_mask = self.profile.vram_height - 1;
+        let plane_stride = VRAM_WIDTH * self.profile.vram_height;
+        let plane_base = plane * plane_stride;
+        let vram_mask = plane_stride - 1;
+
+        let src_start = (((sy as usize) & h_mask) * VRAM_WIDTH) + ((sx as usize) & (VRAM_WIDTH - 1));
+        let mut src_line = [0u16; VRAM_WIDTH];
+        for (i, slot) in src_line.iter_mut().enumerate() {
+            *slot = self.vram[plane_base + ((src_start + i) & vram_mask)];
+        }
+        sy += ydir;
+        for _ in 1..height.min(self.profile.vram_height as i32) {
+            let dst_start =
+                (((sy as usize) & h_mask) * VRAM_WIDTH) + ((sx as usize) & (VRAM_WIDTH - 1));
+            for (i, &w) in src_line.iter().enumerate() {
+                self.vram[plane_base + ((dst_start + i) & vram_mask)] = w;
+            }
+            sy += ydir;
         }
     }
 
     // -----------------------------------------------------------------------
-    // Scanline compositor (fast chunked RGBA writes)
+    // Scanline compositor (plane 0 = foreground over plane 1 = background)
     // -----------------------------------------------------------------------
 
     fn render_scanline(&mut self, y: usize) {
-        if y >= VISIBLE_H {
+        let vis_w = self.vis_w;
+        let vis_h = self.vis_h;
+        if y >= vis_h {
             return;
         }
         let h_mask = self.profile.vram_height - 1;
         let pal_mask = self.palette_rgba.len() - 1;
 
-        let xscroll1 = usize::from(self.video_regs[VIDEO_DISPLAY_XSCROLL1]);
-        let yscroll1 = usize::from(self.video_regs[VIDEO_DISPLAY_YORIGIN1])
-            .wrapping_add(usize::from(self.video_regs[VIDEO_DISPLAY_YSCROLL1]));
-        let row1 = (yscroll1.wrapping_add(y)) & h_mask;
+        let xorig1 = usize::from(self.video_regs[VIDEO_DISPLAY_XORIGIN1]);
+        let yorig1 = usize::from(self.video_regs[VIDEO_DISPLAY_YORIGIN1]);
+        let row1 = (yorig1.wrapping_add(y)) & h_mask;
         let row1_base = row1 * VRAM_WIDTH;
 
-        let dst_row = &mut self.fb[y * VISIBLE_W * 4..(y + 1) * VISIBLE_W * 4];
+        let dst_row = &mut self.fb[y * vis_w * 4..(y + 1) * vis_w * 4];
         let dst_px = dst_row.as_chunks_mut::<4>().0;
 
         if self.profile.planes == 1 {
             let vram_row = &self.vram[row1_base..row1_base + VRAM_WIDTH];
             for (x, out) in dst_px.iter_mut().enumerate() {
-                let raw = vram_row[(xscroll1 + x) & (VRAM_WIDTH - 1)];
+                let raw = vram_row[(xorig1 + x) & (VRAM_WIDTH - 1)];
                 *out = self.palette_rgba[usize::from(raw) & pal_mask];
             }
         } else {
-            let xscroll2 = usize::from(self.video_regs[VIDEO_DISPLAY_XSCROLL2]);
-            let yscroll2 = usize::from(self.video_regs[VIDEO_DISPLAY_YORIGIN2])
+            let xorig2 = usize::from(self.video_regs[VIDEO_DISPLAY_XORIGIN2])
+                .wrapping_add(usize::from(self.video_regs[VIDEO_DISPLAY_XSCROLL2]));
+            let yorig2 = usize::from(self.video_regs[VIDEO_DISPLAY_YORIGIN2])
                 .wrapping_add(usize::from(self.video_regs[VIDEO_DISPLAY_YSCROLL2]));
-            let row2 = (yscroll2.wrapping_add(y)) & h_mask;
+            let row2 = (yorig2.wrapping_add(y)) & h_mask;
             let plane_stride = VRAM_WIDTH * self.profile.vram_height;
             let vram_row1 = &self.vram[row1_base..row1_base + VRAM_WIDTH];
             let vram_row2 = &self.vram
                 [plane_stride + row2 * VRAM_WIDTH..plane_stride + (row2 + 1) * VRAM_WIDTH];
             for (x, out) in dst_px.iter_mut().enumerate() {
-                let top = vram_row2[(xscroll2 + x) & (VRAM_WIDTH - 1)];
-                let pix = if (top & 0x00FF) != 0x00FF {
-                    top
+                let fg = vram_row1[(xorig1 + x) & (VRAM_WIDTH - 1)];
+                let pix = if (fg & 0x00FF) != 0x00FF {
+                    fg
                 } else {
-                    vram_row1[(xscroll1 + x) & (VRAM_WIDTH - 1)]
+                    vram_row2[(xorig2 + x) & (VRAM_WIDTH - 1)]
                 };
                 *out = self.palette_rgba[usize::from(pix) & pal_mask];
             }
@@ -1240,40 +1402,43 @@ impl Itech32Board {
         }
     }
 
-    // --- Rev 1: timekill_map (68000) ---
+    // --- Rev 1: timekill_map (68000, MAME itech32.cpp:871) ---
 
     fn timekill_read_u8(&mut self, a: usize) -> u8 {
         match a {
-            0x000000..=0x03FFFF | 0x800000..=0x87FFFF => {
-                let off = a & 0x7FFFF;
-                self.main_rom.get(off).copied().unwrap_or(0xFF)
-            }
-            0x040000..=0x04FFFF => self.main_ram[a - 0x040000],
-            0x060000..=0x067FFF => self.nvram[a - 0x060000],
+            0x000000..=0x003FFF => self.nvram[a],
+            0x040000..=0x040001 => if (a & 1) == 1 { self.read_p1_byte() } else { 0xFF },
+            0x048000..=0x048001 => if (a & 1) == 1 { self.read_p2_byte() } else { 0xFF },
+            0x050000..=0x050001 => if (a & 1) == 1 { self.read_p3_byte() } else { 0xFF },
+            0x058000..=0x058001 => if (a & 1) == 1 { self.read_dips_byte() } else { 0xFF },
             0x080000..=0x08007F => {
                 let reg = (a - 0x080000) >> 1;
                 let w = self.read_video_reg(reg);
                 if (a & 1) == 0 { (w >> 8) as u8 } else { w as u8 }
             }
             0x0C0000..=0x0C7FFF => read_u8_from_u32(&self.palette_ram, a - 0x0C0000),
-            0x100000..=0x10007F => match a & 0x0F {
-                0x01 => self.read_p1_byte(),
-                0x03 => self.read_p2_byte(),
-                0x05 => self.read_system_byte(),
-                0x07 => self.read_extra_buttons(),
-                0x09 => !self.input.dip_a,
-                0x0B => !self.input.dip_b,
-                _ => 0xFF,
-            },
-            0x240000..=0x240003 => self.special_result,
+            0x100000..=0x17FFFF => {
+                let off = a - 0x100000;
+                self.main_rom.get(off).copied().unwrap_or(0xFF)
+            }
             _ => 0xFF,
         }
     }
 
     fn timekill_write_u8(&mut self, a: usize, val: u8) {
         match a {
-            0x040000..=0x04FFFF => self.main_ram[a - 0x040000] = val,
-            0x060000..=0x067FFF => self.nvram[a - 0x060000] = val,
+            0x000000..=0x003FFF => self.nvram[a] = val,
+            0x060000..=0x060003 => {
+                self.enable_latch[0] = (val & 0x20) == 0;
+                self.enable_latch[1] = (val & 0x80) == 0;
+                self.color_latch[0] = u16::from(val & 0x0F) << 8;
+            }
+            0x068000..=0x068003 => {
+                self.color_latch[1] = (u16::from(val & 0xF0) << 4) | 0x1000;
+            }
+            0x078001 => {
+                self.sound_data_w(val);
+            }
             0x080000..=0x08007F => {
                 let reg = (a - 0x080000) >> 1;
                 if reg < self.video_regs.len() {
@@ -1286,57 +1451,44 @@ impl Itech32Board {
                     self.write_video_reg(reg, next);
                 }
             }
+            0x0A0000..=0x0A0001 => {
+                self.int1_pending = false;
+            }
             0x0C0000..=0x0C7FFF => {
                 let off = a - 0x0C0000;
                 write_u8_to_u32(&mut self.palette_ram, off, val);
                 self.update_palette_entry(off >> 2);
             }
-            0x100000..=0x10007F => {
-                if (a & 0x0F) == 0x01 {
-                    self.sound_latch[0] = val;
-                    self.sound_irq = true;
-                }
-            }
-            0x200000..=0x200003 => {
-                self.int1_pending = false;
-            }
-            0x240000..=0x240003 => {
-                self.special_result = val;
-            }
             _ => {}
         }
     }
 
-    // --- Rev 1.5: bloodstm_map (68000) ---
+    // --- Rev 1.5: bloodstm_map (68000, MAME itech32.cpp:891) ---
 
     fn bloodstm_read_u8(&mut self, a: usize) -> u8 {
         match a {
             0x000000..=0x00FFFF => self.nvram[a],
-            0x040000..=0x04FFFF => self.main_ram[a - 0x040000],
+            0x080000..=0x080001 => if (a & 1) == 1 { self.read_p1_byte() } else { 0xFF },
+            0x100000..=0x100001 => if (a & 1) == 1 { self.read_p2_byte() } else { 0xFF },
+            0x180000..=0x180001 => if (a & 1) == 1 { 0x00 } else { 0xFF },
+            0x200000..=0x200001 => 0xFF,
+            0x280000..=0x280001 => if (a & 1) == 1 { self.read_dips_byte() } else { 0xFF },
             0x500000..=0x5000FF => {
                 let reg = (a - 0x500000) >> 2;
                 let w = self.read_video_reg(reg);
                 if (a & 1) == 0 { (w >> 8) as u8 } else { w as u8 }
             }
+            0x578000..=0x57FFFF => 0,
             0x580000..=0x59FFFF => read_u8_from_u32(&self.palette_ram, a - 0x580000),
-            0x600000..=0x60007F => match a & 0x0F {
-                0x01 => self.read_p1_byte(),
-                0x03 => self.read_p2_byte(),
-                0x05 => self.read_system_byte(),
-                0x07 => self.read_extra_buttons(),
-                0x09 => !self.input.dip_a,
-                0x0B => !self.input.dip_b,
-                _ => 0xFF,
-            },
             0x680000..=0x680001 => {
-                if matches!(self.profile.trackball, TrackballMode::Wcbowl68k { .. }) {
+                if matches!(self.profile.trackball, TrackballMode::Wcbowl68k { .. }) && (a & 1) == 1 {
                     self.read_trackball_wcbowl(0)
                 } else {
                     0xFF
                 }
             }
             0x680040..=0x680041 => {
-                if matches!(self.profile.trackball, TrackballMode::Wcbowl68k { dual: true }) {
+                if matches!(self.profile.trackball, TrackballMode::Wcbowl68k { dual: true }) && (a & 1) == 1 {
                     self.read_trackball_wcbowl(1)
                 } else {
                     0xFF
@@ -1344,13 +1496,15 @@ impl Itech32Board {
             }
             0x680080..=0x680081 => {
                 if matches!(self.profile.prot, ProtMode::Wcbowl68k) {
-                    // MAME wcbowl_prot_result_r returns 0x0000 (bit 0 clear = pass).
-                    0x00
+                    // MAME wcbowl_prot_result_r returns nvram16[0x111d / 2].
+                    let off = (0x111d & !1) + (a & 1);
+                    self.nvram.get(off).copied().unwrap_or(0)
                 } else {
                     0xFF
                 }
             }
-            0x800000..=0xBFFFFF => {
+            0x780000..=0x780001 => if (a & 1) == 1 { self.read_p3_byte() } else { 0xFF },
+            0x800000..=0xFFFFFF => {
                 let off = a - 0x800000;
                 if self.main_rom.is_empty() {
                     0xFF
@@ -1365,7 +1519,18 @@ impl Itech32Board {
     fn bloodstm_write_u8(&mut self, a: usize, val: u8) {
         match a {
             0x000000..=0x00FFFF => self.nvram[a] = val,
-            0x040000..=0x04FFFF => self.main_ram[a - 0x040000] = val,
+            0x080000..=0x080001 => {
+                self.int1_pending = false;
+            }
+            0x300001 => {
+                self.color_latch[0] = u16::from(val & 0x7F) << 8;
+            }
+            0x380001 => {
+                self.color_latch[1] = u16::from(val & 0x7F) << 8;
+            }
+            0x480001 => {
+                self.sound_data_w(val);
+            }
             0x500000..=0x5000FF => {
                 let reg = (a - 0x500000) >> 2;
                 if reg < self.video_regs.len() {
@@ -1383,30 +1548,22 @@ impl Itech32Board {
                 write_u8_to_u32(&mut self.palette_ram, off, val);
                 self.update_palette_entry(off >> 2);
             }
-            0x600000..=0x60007F => {
-                if (a & 0x0F) == 0x01 {
-                    self.sound_latch[0] = val;
-                    self.sound_irq = true;
-                }
-            }
-            0x700000..=0x700003 => {
-                self.int1_pending = false;
+            0x700001 => {
+                self.enable_latch[0] = (val & 0x02) == 0;
+                self.enable_latch[1] = (val & 0x04) == 0;
             }
             _ => {}
         }
     }
 
-    // --- Rev 2: itech020_map / shoottv / pubball / drivedge (68EC020) ---
+    // --- Rev 2: itech020_map / shoottv / pubball / drivedge (68EC020, MAME itech32.cpp:1003) ---
 
     fn itech020_read_u8(&mut self, a: usize) -> u8 {
         match a {
             0x000000..=0x007FFF => self.main_ram[a],
-            0x180000..=0x180003 => self.read_p1_byte(),
-            0x180004..=0x180007 => self.read_p2_byte(),
-            0x180008..=0x18000B => self.read_system_byte(),
-            0x18000C..=0x18000F => self.read_extra_buttons(),
-            0x180010..=0x180013 => !self.input.dip_a,
-            0x180014..=0x180017 => !self.input.dip_b,
+            0x080000..=0x080003 => if (a & 3) == 1 { self.read_p1_byte() } else { 0x00 },
+            0x100000..=0x100003 => if (a & 3) == 1 { self.read_p2_byte() } else { 0x00 },
+            0x180000..=0x180003 => if (a & 3) == 1 { self.read_p3_byte() } else { 0x00 },
             0x180800..=0x180803 if self.profile.trackball == TrackballMode::AamaDual => {
                 let w = self.read_trackball_4bit(0);
                 (w >> ((3 - (a & 3)) * 8)) as u8
@@ -1418,65 +1575,57 @@ impl Itech32Board {
             0x200000..=0x200003 => match self.profile.trackball {
                 TrackballMode::Gt3d8Bit => {
                     let w = self.read_trackball_8bit();
-                    if (a & 1) == 0 { (w >> 8) as u8 } else { w as u8 }
-                }
-                TrackballMode::Gt3dlCombined => {
-                    let p1 = self.read_trackball_4bit(0) & 0xFF;
-                    let p2 = self.read_trackball_4bit(1) & 0xFF;
-                    let w = (p2 << 8) | p1;
-                    (w >> ((3 - (a & 3)) * 8)) as u8
-                }
-                TrackballMode::Lightgun => {
-                    if (a & 3) == 3 {
-                        self.gun_xy[0]
-                    } else if (a & 3) == 2 {
-                        self.gun_xy[1]
-                    } else {
-                        0xFF
+                    match a & 3 {
+                        2 => (w >> 8) as u8,
+                        3 => w as u8,
+                        _ => 0x00,
                     }
                 }
-                _ => 0xFF,
+                TrackballMode::Gt3dlCombined => {
+                    let p1 = self.read_trackball_4bit(0);
+                    let p2 = self.read_trackball_4bit(1);
+                    let w = p1 | (p2 << 8);
+                    (w >> ((3 - (a & 3)) * 8)) as u8
+                }
+                TrackballMode::Lightgun => 0xFF,
+                _ => if (a & 3) == 1 { 0xFF } else { 0x00 },
             },
             0x200200..=0x200203 if self.profile.trackball == TrackballMode::SVer200200 => {
                 let w = self.read_trackball_4bit(0);
                 (w >> ((3 - (a & 3)) * 8)) as u8
             }
-            0x280000..=0x280003 => match self.profile.prot {
-                ProtMode::Itech020(paddr) | ProtMode::Gt2kp(paddr) | ProtMode::Gtclasscp(paddr)
-                    if (a & 3) == 3 =>
-                {
-                    self.read_itech020_prot(paddr)
-                }
-                _ => 0,
-            },
+            0x280000..=0x280003 => if (a & 3) == 1 { self.read_dips_byte() } else { 0x00 },
             0x500000..=0x5000FF => {
                 let reg = (a - 0x500000) >> 2;
                 let w = self.read_video_reg(reg);
-                match a & 3 {
-                    2 => (w >> 8) as u8,
-                    3 => w as u8,
-                    _ => 0,
-                }
+                if (a & 1) == 0 { (w >> 8) as u8 } else { w as u8 }
             }
+            0x578000..=0x57FFFF => 0,
             0x580000..=0x59FFFF => read_u8_from_u32(&self.palette_ram, a - 0x580000),
             0x600000..=0x61FFFF => self.nvram[a - 0x600000],
             0x680000..=0x680003 => match self.profile.prot {
-                ProtMode::Gt2kp(_) => {
+                ProtMode::Itech020(paddr) => {
                     if (a & 3) == 2 {
-                        0x01
+                        self.read_itech020_prot(paddr)
                     } else {
                         0x00
                     }
+                }
+                ProtMode::Gt2kp(_) => {
+                    if (a & 3) == 1 { 0x01 } else { 0x00 }
                 }
                 ProtMode::Gtclasscp(_) => {
-                    if (a & 3) == 2 {
-                        0x80
+                    if (a & 3) == 2 { 0x80 } else { 0x00 }
+                }
+                _ => {
+                    if self.profile.map == BoardMap::Shoottv {
+                        if (a & 3) == 2 { 0x20 } else { 0x00 }
                     } else {
                         0x00
                     }
                 }
-                _ => 0xFF,
             },
+            0x680800..=0x68083F => 0x00,
             0x681000..=0x6817FF if self.profile.has_timekeeper => {
                 self.timekeeper.read(a - 0x681000)
             }
@@ -1495,46 +1644,34 @@ impl Itech32Board {
     fn itech020_write_u8(&mut self, a: usize, val: u8) {
         match a {
             0x000000..=0x007FFF => self.main_ram[a] = val,
-            0x100000..=0x100003 => {
-                // Sound latch 0 write
-                if (a & 3) == 3 {
-                    self.sound_latch[0] = val;
-                    self.sound_irq = true;
-                }
-            }
-            0x100004..=0x100007 => {
-                // Sound latch 1 write
-                if (a & 3) == 3 {
-                    self.sound_latch[1] = val;
-                    self.sound_irq = true;
-                }
-            }
-            0x140000..=0x140003 => {
+            0x080000..=0x080003 => {
                 self.int1_pending = false;
             }
-            0x300000..=0x300003 if self.profile.install_color_w => {
-                if (a & 3) == 3 {
-                    self.color_latch[0] = u16::from(val & 0x7F) << 8;
+            0x300000..=0x300003 => {
+                if (a & 3) == 3 || (self.profile.map == BoardMap::Pubball && (a & 1) == 1) {
+                    let layer = usize::from(!self.profile.install_color_w);
+                    self.color_latch[layer] = u16::from(val & 0x7F) << 8;
                 }
             }
-            0x380000..=0x380003 if self.profile.install_color_w => {
-                if (a & 3) == 3 {
-                    let idx = usize::from(self.profile.planes > 1);
-                    self.color_latch[idx] = u16::from(val & 0x7F) << 8;
+            0x380000..=0x380003 => {
+                if (a & 3) == 3 || (self.profile.map == BoardMap::Pubball && (a & 1) == 1) {
+                    let layer = usize::from(self.profile.install_color_w);
+                    self.color_latch[layer] = u16::from(val & 0x7F) << 8;
                 }
+            }
+            0x480001 => {
+                self.sound_data_w(val);
             }
             0x500000..=0x5000FF => {
                 let reg = (a - 0x500000) >> 2;
                 if reg < self.video_regs.len() {
                     let cur = self.video_regs[reg];
-                    let next = match a & 3 {
-                        2 => (cur & 0x00FF) | (u16::from(val) << 8),
-                        3 => (cur & 0xFF00) | u16::from(val),
-                        _ => cur,
+                    let next = if (a & 1) == 0 {
+                        (cur & 0x00FF) | (u16::from(val) << 8)
+                    } else {
+                        (cur & 0xFF00) | u16::from(val)
                     };
-                    if (a & 3) >= 2 {
-                        self.write_video_reg(reg, next);
-                    }
+                    self.write_video_reg(reg, next);
                 }
             }
             0x580000..=0x59FFFF => {
@@ -1545,6 +1682,11 @@ impl Itech32Board {
             0x600000..=0x61FFFF => self.nvram[a - 0x600000] = val,
             0x681000..=0x6817FF if self.profile.has_timekeeper => {
                 self.timekeeper.write(a - 0x681000, val);
+            }
+            0x700002 => {
+                self.enable_latch[0] = (val & 0x02) == 0;
+                self.enable_latch[1] = (val & 0x04) == 0;
+                self.grom_bank = (((val as usize) >> 6) & self.grom_bank_mask) << 24;
             }
             _ => {}
         }
@@ -1558,19 +1700,15 @@ impl Itech32Board {
         if (a & 1) == 0 {
             match self.profile.map {
                 BoardMap::Timekill => match a {
-                    0x000000..=0x03FFFE | 0x800000..=0x87FFFE => {
-                        return read_be16(&self.main_rom, a & 0x7FFFF);
-                    }
-                    0x040000..=0x04FFFE => return read_be16(&self.main_ram, a - 0x040000),
-                    0x060000..=0x067FFE => return read_be16(&self.nvram, a - 0x060000),
+                    0x000000..=0x003FFE => return read_be16(&self.nvram, a),
                     0x080000..=0x08007E => return self.read_video_reg((a - 0x080000) >> 1),
+                    0x100000..=0x17FFFE => return read_be16(&self.main_rom, a - 0x100000),
                     _ => {}
                 },
                 BoardMap::Bloodstm => match a {
                     0x000000..=0x00FFFE => return read_be16(&self.nvram, a),
-                    0x040000..=0x04FFFE => return read_be16(&self.main_ram, a - 0x040000),
                     0x500000..=0x5000FE => return self.read_video_reg((a - 0x500000) >> 2),
-                    0x800000..=0xBFFFFE if !self.main_rom.is_empty() => {
+                    0x800000..=0xFFFFFE if !self.main_rom.is_empty() => {
                         let off = (a - 0x800000) % self.main_rom.len();
                         return read_be16(&self.main_rom, off);
                     }
@@ -1580,7 +1718,7 @@ impl Itech32Board {
                     match a {
                         0x000000..=0x007FFE => return read_be16(&self.main_ram, a),
                         0x600000..=0x61FFFE => return read_be16(&self.nvram, a - 0x600000),
-                        0x500000..=0x5000FE if (a & 2) != 0 => {
+                        0x500000..=0x5000FE => {
                             return self.read_video_reg((a - 0x500000) >> 2);
                         }
                         0x800000..=0xBFFFFE if !self.main_rom.is_empty() => {
@@ -1603,16 +1741,16 @@ impl Itech32Board {
         if (a & 1) == 0 {
             match self.profile.map {
                 BoardMap::Timekill => match a {
-                    0x040000..=0x04FFFE => {
-                        write_be16(&mut self.main_ram, a - 0x040000, val);
-                        return;
-                    }
-                    0x060000..=0x067FFE => {
-                        write_be16(&mut self.nvram, a - 0x060000, val);
+                    0x000000..=0x003FFE => {
+                        write_be16(&mut self.nvram, a, val);
                         return;
                     }
                     0x080000..=0x08007E => {
                         self.write_video_reg((a - 0x080000) >> 1, val);
+                        return;
+                    }
+                    0x0A0000 => {
+                        self.int1_pending = false;
                         return;
                     }
                     0x0C0000..=0x0C7FFE => {
@@ -1628,8 +1766,8 @@ impl Itech32Board {
                         write_be16(&mut self.nvram, a, val);
                         return;
                     }
-                    0x040000..=0x04FFFE => {
-                        write_be16(&mut self.main_ram, a - 0x040000, val);
+                    0x080000 => {
+                        self.int1_pending = false;
                         return;
                     }
                     0x500000..=0x5000FE => {
@@ -1650,11 +1788,15 @@ impl Itech32Board {
                             write_be16(&mut self.main_ram, a, val);
                             return;
                         }
+                        0x080000 | 0x080002 => {
+                            self.int1_pending = false;
+                            return;
+                        }
                         0x600000..=0x61FFFE => {
                             write_be16(&mut self.nvram, a - 0x600000, val);
                             return;
                         }
-                        0x500000..=0x5000FE if (a & 2) != 0 => {
+                        0x500000..=0x5000FE => {
                             self.write_video_reg((a - 0x500000) >> 2, val);
                             return;
                         }
@@ -1703,6 +1845,10 @@ impl Itech32Board {
                     write_be32(&mut self.main_ram, a, val);
                     return;
                 }
+                0x080000 => {
+                    self.int1_pending = false;
+                    return;
+                }
                 0x600000..=0x61FFFC => {
                     write_be32(&mut self.nvram, a - 0x600000, val);
                     return;
@@ -1711,10 +1857,6 @@ impl Itech32Board {
                     let off = a - 0x580000;
                     write_u32_to_u32(&mut self.palette_ram, off, val);
                     self.update_palette_entry(off >> 2);
-                    return;
-                }
-                0x500000..=0x5000FC => {
-                    self.write_video_reg((a - 0x500000) >> 2, val as u16);
                     return;
                 }
                 _ => {}
@@ -1730,61 +1872,117 @@ impl Itech32Board {
 
     fn sound_read(&mut self, addr: u16) -> u8 {
         let a = usize::from(addr);
-        match addr {
-            0x0000..=0x03FF => {
-                self.sound_irq = false;
-                self.sound_latch[0]
+        if self.profile.is_68000() {
+            match addr {
+                0x0400 => {
+                    self.sound_latch_pending[0] = false;
+                    self.sound_latch[0]
+                }
+                0x0800..=0x08FF => self.es5506.read_u8((addr & 0x3F) as u8),
+                0x1400..=0x140F => self.via.read((addr & 0x0F) as u8),
+                0x2000..=0x3FFF => self.sound_ram[a - 0x2000],
+                0x4000..=0x7FFF => {
+                    if self.sound_rom_banked.is_empty() {
+                        0xFF
+                    } else {
+                        let bank_base = usize::from(self.sound_bank) * 0x4000;
+                        let off = (bank_base + (a - 0x4000)) % self.sound_rom_banked.len();
+                        self.sound_rom_banked[off]
+                    }
+                }
+                0x8000..=0xFFFF => self.sound_rom_fixed[a - 0x8000],
+                _ => 0xFF,
             }
-            0x0400..=0x07FF => {
-                if !self.profile.is_68000() {
-                    self.sound_irq = false;
+        } else {
+            // Rev 2 sound_020_map (MAME itech32.cpp:1079)
+            match addr {
+                0x0000 => {
+                    self.sound_latch_pending[0] = false;
+                    self.sound_latch[0]
+                }
+                0x0400 => {
+                    self.sound_latch_pending[1] = false;
                     self.sound_latch[1]
-                } else {
-                    0xFF
                 }
-            }
-            0x0800..=0x08FF => self.es5506.read_u8((addr & 0x3F) as u8),
-            0x1400..=0x140F => {
-                if self.profile.is_68000() {
-                    self.via.read((addr & 0x0F) as u8)
-                } else {
-                    0xFF
+                0x0800..=0x08FF => self.es5506.read_u8((addr & 0x3F) as u8),
+                0x1800 => if self.sound_latch_pending[0] { 0x80 } else { 0x00 },
+                0x2000..=0x3FFF => self.sound_ram[a - 0x2000],
+                0x4000..=0x7FFF => {
+                    if self.sound_rom_banked.is_empty() {
+                        0xFF
+                    } else {
+                        let bank_base = usize::from(self.sound_bank) * 0x4000;
+                        let off = (bank_base + (a - 0x4000)) % self.sound_rom_banked.len();
+                        self.sound_rom_banked[off]
+                    }
                 }
+                0x8000..=0xFFFF => self.sound_rom_fixed[a - 0x8000],
+                _ => 0xFF,
             }
-            0x2000..=0x3FFF => self.sound_ram[a - 0x2000],
-            0x4000..=0x7FFF => {
-                if self.sound_rom_banked.is_empty() {
-                    0xFF
-                } else {
-                    let bank_base = usize::from(self.sound_bank) * 0x4000;
-                    let off = (bank_base + (a - 0x4000)) % self.sound_rom_banked.len();
-                    self.sound_rom_banked[off]
-                }
-            }
-            0x8000..=0xFFFF => self.sound_rom_fixed[a - 0x8000],
-            _ => 0xFF,
         }
     }
 
     fn sound_write(&mut self, addr: u16, val: u8) {
         let a = usize::from(addr);
-        match addr {
-            0x0800..=0x08FF => self.es5506.write_u8((addr & 0x3F) as u8, val),
-            0x1000..=0x10FF => {
-                self.sound_bank = val & 0x07;
-            }
-            0x1400..=0x140F => {
-                if self.profile.is_68000() {
-                    if self.via.write((addr & 0x0F) as u8, val) {
-                        self.sound_bank = self.via.port_b_out() & 0x07;
+        if self.profile.is_68000() {
+            match addr {
+                0x0000 => self.sound_return = val,
+                0x0800..=0x08FF => {
+                    let off = (addr & 0x3F) as u8;
+                    let saved_act = self.es5506.active_voices;
+                    let saved_mode = self.es5506.mode;
+                    let page = self.es5506.page;
+                    self.es5506.write_u8(off, val);
+                    if (off & 3) == 3 {
+                        let reg = (off >> 2) & 0x0F;
+                        // Work around forge-es5505 treating page 0x20..0x3F regs 0x0B/0x0C
+                        // (W_END/LR_END) as ACTV/MODE, and not clearing write_latch on lane 3.
+                        if (0x20..0x40).contains(&page) {
+                            if reg == 0x0B {
+                                self.es5506.active_voices = saved_act;
+                            } else if reg == 0x0C {
+                                self.es5506.mode = saved_mode;
+                            }
+                        }
+                        self.es5506.write_latch = 0;
                     }
-                } else {
-                    // Rev 2 sound_020_map: write to 0x1400 clears periodic 240 Hz FIRQ.
-                    self.sound_firq = false;
                 }
+                0x0C00 => self.sound_bank = val,
+                0x1400..=0x140F => {
+                    let _ = self.via.write((addr & 0x0F) as u8, val);
+                }
+                0x2000..=0x3FFF => self.sound_ram[a - 0x2000] = val,
+                _ => {}
             }
-            0x2000..=0x3FFF => self.sound_ram[a - 0x2000] = val,
-            _ => {}
+        } else {
+            // Rev 2 sound_020_map (MAME itech32.cpp:1079)
+            match addr {
+                0x0800..=0x08FF => {
+                    let off = (addr & 0x3F) as u8;
+                    let saved_act = self.es5506.active_voices;
+                    let saved_mode = self.es5506.mode;
+                    let page = self.es5506.page;
+                    self.es5506.write_u8(off, val);
+                    if (off & 3) == 3 {
+                        let reg = (off >> 2) & 0x0F;
+                        // Work around forge-es5505 treating page 0x20..0x3F regs 0x0B/0x0C
+                        // (W_END/LR_END) as ACTV/MODE, and not clearing write_latch on lane 3.
+                        if (0x20..0x40).contains(&page) {
+                            if reg == 0x0B {
+                                self.es5506.active_voices = saved_act;
+                            } else if reg == 0x0C {
+                                self.es5506.mode = saved_mode;
+                            }
+                        }
+                        self.es5506.write_latch = 0;
+                    }
+                }
+                0x0C00 => self.sound_bank = val,
+                0x1400 => self.sound_firq = false,
+                0x1800 | 0x1C00 => {}
+                0x2000..=0x3FFF => self.sound_ram[a - 0x2000] = val,
+                _ => {}
+            }
         }
     }
 }
@@ -1826,10 +2024,7 @@ impl M68000Bus for ItechM68kBus<'_> {
         let a = addr & 0x00FF_FFFF;
         matches!(
             a,
-            0x080000..=0x08007F
-                | 0x200000..=0x200003
-                | 0x500000..=0x5000FF
-                | 0x700000..=0x700003
+            0x080000..=0x08007F | 0x0A0000..=0x0A0001 | 0x500000..=0x5000FF
         )
     }
 }
@@ -1881,7 +2076,7 @@ impl M68020Bus for ItechM68020Bus<'_> {
     #[inline]
     fn write_may_affect_ipl(&self, addr: u32) -> bool {
         let a = addr & 0x00FF_FFFF;
-        matches!(a, 0x140000..=0x140003 | 0x500000..=0x5000FF)
+        matches!(a, 0x080000..=0x080003 | 0x500000..=0x5000FF)
     }
 }
 
@@ -1964,12 +2159,13 @@ impl Itech32Driver {
         let is_rev1 = self.board.profile.is_68000();
         let mut ran = 0u32;
         while ran < budget {
+            let irq = self.board.sound_latch_pending[0] || self.board.sound_latch_pending[1];
             let firq = if is_rev1 {
                 self.board.via.irq()
             } else {
-                self.board.sound_firq || self.board.es5506.irq_pending()
+                self.board.sound_firq
             };
-            self.sound_cpu.set_irq(self.board.sound_irq);
+            self.sound_cpu.set_irq(irq);
             self.sound_cpu.set_firq(firq);
             let mut bus = ItechSoundBus(&mut self.board);
             let cyc = self.sound_cpu.step(&mut bus).max(1);
@@ -1987,24 +2183,77 @@ impl Itech32Driver {
         }
     }
 
+    /// Decodes an ES5506 8-bit compressed sample byte (`[exp:3][sign:1][mant:4]`,
+    /// audited against MAME `src/devices/sound/es5506.cpp` `compute_tables`).
+    #[inline(always)]
+    fn decode_es5506_ulaw(byte: u8) -> i32 {
+        let rawval = (u16::from(byte) << 8) | 0x0080;
+        let exp = (rawval >> 13) as u32;
+        let mut mant = rawval.wrapping_shl(3);
+        if exp == 0 {
+            i32::from((mant as i16) >> 7)
+        } else {
+            mant = (mant >> 1) | (!mant & 0x8000);
+            i32::from((mant as i16) >> (7 - exp))
+        }
+    }
+
     fn step_audio_samples(&mut self, count: usize, render_audio: bool) {
-        let regions: [&[u8]; 4] = [
-            &self.board.ensoniq_roms[0],
-            &self.board.ensoniq_roms[1],
-            &self.board.ensoniq_roms[2],
-            &self.board.ensoniq_roms[3],
-        ];
-        if render_audio {
-            for _ in 0..count {
-                let (r, l) = self.board.es5506.step_sample(&regions);
+        let roms = &self.board.ensoniq_roms;
+        let es = &mut self.board.es5506;
+        let limit = es.active_voice_count();
+        let mut cmpd_mask = 0u32;
+        let mut saved_ctrl = [0u16; 32];
+        let mut saved_k1 = [0u16; 32];
+        let mut saved_k2 = [0u16; 32];
+        // Work around forge-es5505 inverted LP3/LP4 filter polarity and K1/K2 stage order:
+        // Hardware LP=3/2 is 4-pole LP (forge LP=0), LP=1 is LP3+HP4 (forge LP=2), LP=0 is HP3+HP4 (forge LP=3).
+        for i in 0..limit {
+            let v = &mut es.voices[i];
+            saved_ctrl[i] = v.control;
+            saved_k1[i] = v.k1;
+            saved_k2[i] = v.k2;
+            if (v.control & forge_es5505::cr::ES5506_CMPD) != 0 {
+                cmpd_mask |= 1u32 << i;
+            }
+            let hw_lp = (v.control & forge_es5505::cr::LP_MASK) >> 8;
+            let forge_lp = match hw_lp {
+                0 => 3u16,
+                1 => 2u16,
+                _ => 0u16,
+            };
+            v.control = (v.control & !forge_es5505::cr::LP_MASK) | (forge_lp << 8);
+            std::mem::swap(&mut v.k1, &mut v.k2);
+        }
+        for _ in 0..count {
+            let (r, l) = es.step_sample_with(|vidx, bank, idx| {
+                let rom = &roms[usize::from(bank & 3)];
+                let word_count = rom.len() >> 1;
+                if word_count == 0 {
+                    return 0;
+                }
+                let byte_off = ((idx as usize) % word_count) << 1;
+                if ((cmpd_mask >> vidx) & 1) != 0 {
+                    // MAME loads 8-bit compressed ES5506 ROMs with ROM_LOAD16_BYTE (high byte of BE word).
+                    Self::decode_es5506_ulaw(rom[byte_off])
+                } else {
+                    i32::from(i16::from_be_bytes([rom[byte_off], rom[byte_off + 1]]))
+                }
+            });
+            if render_audio {
                 // MAME routes ES5506 stereo swapped on itech32 (channel 0 -> right, 1 -> left).
                 self.raw_audio.push(l);
                 self.raw_audio.push(r);
             }
-        } else {
-            for _ in 0..count {
-                let _ = self.board.es5506.step_sample(&regions);
-            }
+        }
+        for i in 0..limit {
+            let v = &mut es.voices[i];
+            // Preserve STOP0/IRQ/DIR mutations made by step_sample_with while restoring LP bits and K1/K2.
+            v.control = (v.control & !forge_es5505::cr::LP_MASK)
+                | (saved_ctrl[i] & forge_es5505::cr::LP_MASK);
+            // Note: ramps modify k1/k2 in place; swap them back so hardware registers remain accurate.
+            std::mem::swap(&mut v.k1, &mut v.k2);
+            let _ = (saved_k1[i], saved_k2[i]);
         }
     }
 }
@@ -2019,9 +2268,9 @@ impl ArcadeDriver for Itech32Driver {
             "MC68000 @ 12 MHz, MC6809E @ 2 MHz + MOS 6522 VIA, ES5506 @ 16 MHz, IT42 Blitter, 384x240 @ 60.1 Hz"
                 .to_string()
         } else {
-            let mhz = if self.board.profile.map == BoardMap::Drivedge { "25" } else { "16.67" };
             format!(
-                "MC68EC020 @ {mhz} MHz, MC6809E @ 2 MHz, ES5506 @ 16 MHz, IT42 Blitter, 384x240 @ 60.1 Hz"
+                "MC68EC020 @ 25 MHz, MC6809E @ 2 MHz, ES5506 @ 16 MHz, IT42 Blitter, {}x{}",
+                self.board.vis_w, self.board.vis_h
             )
         }
     }
@@ -2058,21 +2307,25 @@ impl ArcadeDriver for Itech32Driver {
         let base_hz = self.board.profile.main_clock_hz();
         let speed_pct = self.board.config.cpu_speed_percent.clamp(25, 400);
         let eff_hz = (base_hz * u64::from(speed_pct)) / 100;
+        let htotal = self.board.htotal.max(64);
+        let vtotal = self.board.vtotal.max(64);
+        let frame_den = (htotal * vtotal) as u64;
         let (_start, frame_end) =
-            frame::bounds_rate(self.main_cpu.cycles(), eff_hz, FRAME_HZ_NUM, FRAME_HZ_DEN);
+            frame::bounds_rate(self.main_cpu.cycles(), eff_hz, VIDEO_CLOCK_U64, frame_den);
         let frame_start = self.main_cpu.cycles();
         let frame_span = frame_end.saturating_sub(frame_start);
 
-        for line in 0..TOTAL_VTOTAL {
+        for line in 0..vtotal {
             self.board.current_scanline = line as u16;
             if self.board.video_regs[VIDEO_INTSCANLINE] == line as u16 {
                 self.board.video_int_state |= VIDEOINT_SCANLINE;
+                self.board.video_regs[VIDEO_INTSTATE] = self.board.video_int_state;
             }
-            if line == VISIBLE_H {
+            if line == self.board.vis_h {
                 self.board.int1_pending = true;
             }
 
-            let line_end = frame_start + (frame_span * ((line + 1) as u64)) / (TOTAL_VTOTAL as u64);
+            let line_end = frame_start + (frame_span * ((line + 1) as u64)) / (vtotal as u64);
             let before = self.main_cpu.cycles();
             self.run_main_to(line_end);
             let ran = self.main_cpu.cycles().saturating_sub(before).max(1);
@@ -2084,27 +2337,35 @@ impl ArcadeDriver for Itech32Driver {
                 self.step_sound_cycles(snd_cyc);
             }
 
-            let aud_num = ran * ES5506_SAMPLE_HZ + self.audio_sample_frac;
+            let active_voices = (u64::from(self.board.es5506.active_voices) + 1).clamp(5, 32);
+            let es_sample_hz = ES5506_HZ / (16 * active_voices);
+            let aud_num = ran * es_sample_hz + self.audio_sample_frac;
             let aud_cnt = (aud_num / eff_hz.max(1)) as usize;
             self.audio_sample_frac = aud_num % eff_hz.max(1);
             if aud_cnt > 0 {
                 self.step_audio_samples(aud_cnt, render_audio);
             }
 
-            if render_video && line < VISIBLE_H {
+            if render_video && line < self.board.vis_h {
                 self.board.render_scanline(line);
             }
         }
 
         if render_audio {
-            self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
-            self.mixer.mix_resampled_stereo(&self.raw_audio, 320);
+            let out_frames =
+                ((u64::from(DEFAULT_SAMPLE_RATE) * frame_den) / VIDEO_CLOCK_U64) as usize;
+            self.mixer.begin_frame(out_frames.max(1));
+            self.mixer.mix_resampled_stereo(&self.raw_audio, 1280);
             self.mixer.finish_frame(false);
         }
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
-        VideoFrame { width: VISIBLE_W as u32, height: VISIBLE_H as u32, rgba: &self.board.fb }
+        VideoFrame {
+            width: self.board.vis_w as u32,
+            height: self.board.vis_h as u32,
+            rgba: &self.board.fb,
+        }
     }
 
     fn audio_samples(&self) -> &[i16] {
@@ -2122,13 +2383,13 @@ impl ArcadeDriver for Itech32Driver {
     fn load_nvram(&mut self, data: &[u8]) {
         let len = data.len().min(self.board.nvram.len());
         self.board.nvram[..len].copy_from_slice(&data[..len]);
-        if self.board.profile.map == BoardMap::Bloodstm {
+        if self.board.profile.is_68000() {
             self.board.copy_boot_vectors();
         }
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"IT32", 1, |io, _| {
+        io.section(*b"IT32", 2, |io, _| {
             self.main_cpu.state(io);
             self.sound_cpu.state(io);
             io.bytes(&mut self.board.main_ram);
@@ -2139,20 +2400,35 @@ impl ArcadeDriver for Itech32Driver {
                 r.state(io);
             }
             self.board.vram.state(io);
-            self.board.xfer_addr.state(io);
-            self.board.xfer_x.state(io);
-            self.board.xfer_y.state(io);
-            self.board.xfer_w.state(io);
-            self.board.xfer_h.state(io);
-            self.board.xfer_active.state(io);
+            let mut htotal = self.board.htotal as u32;
+            let mut vtotal = self.board.vtotal as u32;
+            let mut vis_w = self.board.vis_w as u32;
+            let mut vis_h = self.board.vis_h as u32;
+            htotal.state(io);
+            vtotal.state(io);
+            vis_w.state(io);
+            vis_h.state(io);
+            for c in &mut self.board.clip_rect {
+                c.state(io);
+            }
+            self.board.xfer_xcount.state(io);
+            self.board.xfer_ycount.state(io);
+            self.board.xfer_xcur.state(io);
+            self.board.xfer_ycur.state(io);
             self.board.color_latch[0].state(io);
             self.board.color_latch[1].state(io);
+            self.board.enable_latch[0].state(io);
+            self.board.enable_latch[1].state(io);
+            let mut grom_bank = self.board.grom_bank as u32;
+            grom_bank.state(io);
             self.board.int1_pending.state(io);
             self.board.video_int_state.state(io);
             self.board.current_scanline.state(io);
             self.board.sound_latch[0].state(io);
             self.board.sound_latch[1].state(io);
-            self.board.sound_irq.state(io);
+            self.board.sound_latch_pending[0].state(io);
+            self.board.sound_latch_pending[1].state(io);
+            self.board.sound_return.state(io);
             self.board.sound_firq.state(io);
             self.board.sound_bank.state(io);
             self.board.via.state(io);
@@ -2166,6 +2442,9 @@ impl ArcadeDriver for Itech32Driver {
             for l in &mut self.board.tb_last {
                 l.state(io);
             }
+            for e in &mut self.board.tb_eff {
+                e.state(io);
+            }
             self.board.gun_xy[0].state(io);
             self.board.gun_xy[1].state(io);
             self.board.gun_latch.state(io);
@@ -2173,6 +2452,12 @@ impl ArcadeDriver for Itech32Driver {
             self.audio_sample_frac.state(io);
 
             if io.loading() {
+                self.board.htotal = (htotal as usize).clamp(64, 1024);
+                self.board.vtotal = (vtotal as usize).clamp(64, 1024);
+                self.board.vis_w = (vis_w as usize).clamp(64, MAX_VISIBLE_W);
+                self.board.vis_h = (vis_h as usize).clamp(64, MAX_VISIBLE_H);
+                self.board.grom_bank = grom_bank as usize;
+                self.board.fb.resize(self.board.vis_w * self.board.vis_h * 4, 0);
                 for i in 0..self.board.palette_ram.len() {
                     self.board.update_palette_entry(i);
                 }

@@ -32,7 +32,7 @@ use forge_state::{StateIo, Stateful};
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 use super::shared::{read_be16, read_be32, write_be16, write_be32};
-use super::taito_en::{TAITO_EN_CLOCK_HZ, TAITO_EN_SAMPLE_HZ, TaitoEn};
+use super::taito_en::{TAITO_EN_CLOCK_HZ, TaitoEn};
 use super::taito_f3_manifests::ROM_SETS;
 use super::taito_f3_video::{F3_HEIGHT_224, F3_HEIGHT_232, F3VideoConfig, TaitoF3Video};
 
@@ -193,7 +193,10 @@ struct F3Bus {
     eeprom: Eeprom93c46,
     coin_word: [u16; 2],
     timer_ctrl: u16,
+    watchdog_armed: bool,
+    watchdog_frames: u16,
     vblank_irq: bool,
+    irq3_pending: bool,
     input: FrameInput,
     config: DriverConfig,
     /// 12-bit dial counters for P1 and P2 (`arkretrn*`, `puchicar*`).
@@ -275,7 +278,10 @@ impl F3Bus {
             eeprom,
             coin_word: [0; 2],
             timer_ctrl: 0,
+            watchdog_armed: false,
+            watchdog_frames: 0,
             vblank_irq: false,
+            irq3_pending: false,
             input: FrameInput::default(),
             config,
             dial: [0; 2],
@@ -298,7 +304,10 @@ impl F3Bus {
         self.eeprom.reset_bus();
         self.coin_word = [0; 2];
         self.timer_ctrl = 0;
+        self.watchdog_armed = false;
+        self.watchdog_frames = 0;
         self.vblank_irq = false;
+        self.irq3_pending = false;
         self.dial = [0; 2];
         self.dial_frac = [0.0; 2];
     }
@@ -532,7 +541,11 @@ impl F3Bus {
 
     fn write_control_u32(&mut self, reg: usize, data: u32, byte_mask: u32) {
         match reg {
-            0 => {} // Watchdog reset
+            0 => {
+                // Hardware watchdog reset (taito_f3.cpp f3_control_w reg 0).
+                self.watchdog_armed = true;
+                self.watchdog_frames = 0;
+            }
             1 => {
                 if (byte_mask & 0xFF00_0000) != 0 {
                     self.coin_word[0] = (data >> 16) as u16;
@@ -839,12 +852,20 @@ impl M68020Bus for F3Bus {
 
     #[inline]
     fn ipl(&mut self, _at: u64) -> u8 {
-        if self.vblank_irq { 2 } else { 0 }
+        if self.irq3_pending {
+            3
+        } else if self.vblank_irq {
+            2
+        } else {
+            0
+        }
     }
 
     #[inline]
     fn acknowledge_irq(&mut self, level: u8, _at: u64) -> Option<u8> {
-        if level == 2 {
+        if level == 3 {
+            self.irq3_pending = false;
+        } else if level == 2 {
             self.vblank_irq = false;
         }
         None
@@ -894,18 +915,24 @@ impl TaitoF3Driver {
         ROM_SETS
     }
 
-    fn step_sound_and_audio(&mut self, main_cycles: u64, eff_main_hz: u64, render_audio: bool) {
+    fn step_sound_cpu(&mut self, main_cycles: u64, eff_main_hz: u64) {
+        let denom = eff_main_hz.max(1);
+        if let F3Sound::TaitoEn(en) = &mut self.bus.sound {
+            let snd_num = main_cycles * (TAITO_EN_CLOCK_HZ as u64) + self.sound_cycle_frac;
+            let snd_cyc = (snd_num / denom) as u32;
+            self.sound_cycle_frac = snd_num % denom;
+            if snd_cyc > 0 {
+                en.step_cycles(snd_cyc);
+            }
+        }
+    }
+
+    fn render_audio_frame(&mut self, main_cycles: u64, eff_main_hz: u64, render_audio: bool) {
         let denom = eff_main_hz.max(1);
         match &mut self.bus.sound {
             F3Sound::TaitoEn(en) => {
-                let snd_num = main_cycles * (TAITO_EN_CLOCK_HZ as u64) + self.sound_cycle_frac;
-                let snd_cyc = (snd_num / denom) as u32;
-                self.sound_cycle_frac = snd_num % denom;
-                if snd_cyc > 0 {
-                    en.step_cycles(snd_cyc);
-                }
-
-                let samp_num = main_cycles * (TAITO_EN_SAMPLE_HZ as u64) + self.audio_sample_frac;
+                let sample_hz = en.sample_rate_hz().round() as u64;
+                let samp_num = main_cycles * sample_hz + self.audio_sample_frac;
                 let samples = (samp_num / denom) as usize;
                 self.audio_sample_frac = samp_num % denom;
 
@@ -998,19 +1025,44 @@ impl ArcadeDriver for TaitoF3Driver {
         }
 
         let start_cyc = self.main_cpu.cycles();
-        // Run in 4 sub-slices for responsive dual-port RAM audio communication.
-        let slices = 4u64;
+        let irq3_at = start_cyc.saturating_add(10_000).min(end);
+        let mut irq3_fired = false;
+
+        // Interleave main 68EC020 and taito_en 68000 in 8 slices per frame, firing IRQ 3
+        // at +10,000 cycles after VBlank IRQ 2 (taito_f3.cpp interrupt2 / trigger_int3).
+        let slices = 8u64;
         let span = end.saturating_sub(start_cyc);
         for s in 1..=slices {
             let slice_end = if s == slices { end } else { start_cyc + (span * s) / slices };
+            if !irq3_fired && slice_end >= irq3_at {
+                let sub_start = self.main_cpu.cycles();
+                self.main_cpu.run(&mut self.bus, irq3_at);
+                let ran1 = self.main_cpu.cycles().saturating_sub(sub_start);
+                self.step_sound_cpu(ran1, eff_hz);
+                self.bus.irq3_pending = true;
+                self.main_cpu.invalidate_irq_cache();
+                irq3_fired = true;
+            }
+            let sub_start = self.main_cpu.cycles();
             self.main_cpu.run(&mut self.bus, slice_end);
+            let ran_sub = self.main_cpu.cycles().saturating_sub(sub_start);
+            self.step_sound_cpu(ran_sub, eff_hz);
         }
         let ran = self.main_cpu.cycles().saturating_sub(start_cyc).max(1);
 
-        self.step_sound_and_audio(ran, eff_hz, render_audio);
+        self.render_audio_frame(ran, eff_hz, render_audio);
 
         if render_video {
             self.bus.video.render_frame();
+        }
+
+        // Hardware watchdog timeout (MAME default WATCHDOG_TIMER = 3 seconds = ~177 frames).
+        // Preserves formatted EEPROM data across the reset (needed by dariusg cold boot).
+        if self.bus.watchdog_armed {
+            self.bus.watchdog_frames = self.bus.watchdog_frames.saturating_add(1);
+            if self.bus.watchdog_frames >= 177 {
+                self.reset();
+            }
         }
     }
 
@@ -1036,7 +1088,7 @@ impl ArcadeDriver for TaitoF3Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TF3S", 1, |io, _| {
+        io.section(*b"TF3S", 2, |io, _| {
             self.main_cpu.state(io);
             io.bytes(&mut self.bus.main_ram);
             self.bus.video.state(io);
@@ -1055,7 +1107,10 @@ impl ArcadeDriver for TaitoF3Driver {
             self.bus.coin_word[0].state(io);
             self.bus.coin_word[1].state(io);
             self.bus.timer_ctrl.state(io);
+            self.bus.watchdog_armed.state(io);
+            self.bus.watchdog_frames.state(io);
             self.bus.vblank_irq.state(io);
+            self.bus.irq3_pending.state(io);
             self.bus.dial[0].state(io);
             self.bus.dial[1].state(io);
             self.sound_cycle_frac.state(io);

@@ -28,7 +28,8 @@ use crate::m68020_arcade::shared::{
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 const MAIN_CLOCK_HZ: u64 = 24_000_000;
-const I5000_SND_RATE: usize = 40_000_000 / 2048; // 19531 Hz
+const I5000_SND_CLOCK_HZ: u64 = 40_000_000;
+const I5000_SND_DIV: u64 = 0x400; // 40 MHz / 1024 = 39062.5 Hz
 const BLIT_IRQ_DELAY_CYCLES: u64 = 12_000; // ~500 us @ 24 MHz
 const SCREEN_W: u32 = 320;
 const SCREEN_H: u32 = 224;
@@ -199,22 +200,71 @@ pub static ROM_SETS: [RomSetDesc; 4] = [
     },
 ];
 
+/// Standard OKI 4-bit ADPCM decoder (`src/devices/sound/okiadpcm.cpp`, BSD-3-Clause).
+#[derive(Clone, Copy, Debug, Default)]
+struct OkiAdpcm {
+    signal: i32,
+    step: i32,
+}
+
+impl OkiAdpcm {
+    const INDEX_SHIFT: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
+    const STEP_VAL: [i32; 49] = [
+        16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+        130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
+        724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552,
+    ];
+
+    fn reset(&mut self) {
+        self.signal = 0;
+        self.step = 0;
+    }
+
+    #[inline]
+    fn clock(&mut self, nibble: u8) -> i32 {
+        let nib = nibble & 0x0F;
+        let stepval = Self::STEP_VAL[self.step as usize];
+        let mut diff = stepval >> 3;
+        if (nib & 1) != 0 {
+            diff += stepval >> 2;
+        }
+        if (nib & 2) != 0 {
+            diff += stepval >> 1;
+        }
+        if (nib & 4) != 0 {
+            diff += stepval;
+        }
+        if (nib & 8) != 0 {
+            self.signal -= diff;
+        } else {
+            self.signal += diff;
+        }
+        self.signal = self.signal.clamp(-2048, 2047);
+        self.step = (self.step + Self::INDEX_SHIFT[(nib & 7) as usize]).clamp(0, 48);
+        self.signal
+    }
+}
+
 /// Imagetek I5000 16-channel ADPCM sound synthesizer (`src/devices/sound/i5000.cpp`, BSD-3-Clause).
 #[derive(Clone, Debug)]
 struct I5000Snd {
     regs: [u16; 0x80],
     channels: [I5000Channel; 16],
+    lut_volume: [i32; 0x100],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 struct I5000Channel {
     is_playing: bool,
+    adpcm: OkiAdpcm,
     address: u32,
-    freq_timer: u32,
-    freq_base: u32,
-    freq_min: u32,
-    sample: i32,
-    shift: u8,
+    freq_timer: i32,
+    freq_base: i32,
+    freq_min: i32,
+    sample: u16,
+    shift_pos: u8,
+    shift_amount: u8,
+    shift_mask: u8,
     vol_r: i32,
     vol_l: i32,
     output_r: i32,
@@ -223,130 +273,178 @@ struct I5000Channel {
 
 impl I5000Snd {
     fn new() -> Self {
-        Self { regs: [0; 0x80], channels: [I5000Channel::default(); 16] }
+        let mut lut_volume = [0i32; 0x100];
+        let mut vol = 2047.0f64;
+        for elem in &mut lut_volume {
+            *elem = (vol + 0.5) as i32;
+            vol /= 1.032;
+        }
+        lut_volume[0xFF] = 0;
+        Self { regs: [0; 0x80], channels: [I5000Channel::default(); 16], lut_volume }
     }
 
     fn reset(&mut self) {
         self.regs.fill(0);
         self.channels = [I5000Channel::default(); 16];
+        for i in 0..0x40 {
+            self.write_u16(i, 0, &[]);
+        }
     }
 
     fn read_u16(&self, offset: usize) -> u16 {
         let idx = offset & 0x7F;
-        match idx {
-            0x42 => {
-                let mut active = 0u16;
-                for (i, ch) in self.channels.iter().enumerate() {
-                    if ch.is_playing {
-                        active |= 1 << i;
-                    }
-                }
-                active
-            }
-            0x43 => 0x0000,
-            _ => self.regs[idx],
-        }
-    }
-
-    fn write_u16(&mut self, offset: usize, data: u16, rom: &[u8]) {
-        let idx = offset & 0x7F;
-        self.regs[idx] = data;
         if idx == 0x42 {
-            // Key-on / key-off mask for all 16 channels.
-            for (c, ch) in self.channels.iter_mut().enumerate() {
-                if (data & (1 << c)) != 0 {
-                    // Start channel from sample index in regs[c * 4 + 0].
-                    let base_reg = c * 4;
-                    let sample_id = usize::from(self.regs[base_reg] & 0x0FFF);
-                    let freq = u32::from(self.regs[base_reg + 1] & 0xFF);
-                    let vol = self.regs[base_reg + 2];
-                    let hdr_off = sample_id * 4;
-                    if hdr_off + 3 < rom.len() {
-                        let start_addr = u32::from_le_bytes([
-                            rom[hdr_off],
-                            rom[hdr_off + 1],
-                            rom[hdr_off + 2],
-                            0,
-                        ]);
-                        ch.is_playing = true;
-                        ch.address = start_addr;
-                        ch.freq_base = freq.max(1);
-                        ch.freq_min = 0x100;
-                        ch.freq_timer = 0;
-                        ch.sample = 0;
-                        ch.shift = 0;
-                        ch.vol_l = i32::from((vol >> 8) & 0xFF);
-                        ch.vol_r = i32::from(vol & 0xFF);
-                        ch.output_l = 0;
-                        ch.output_r = 0;
-                    }
-                } else {
-                    ch.is_playing = false;
+            let mut active = 0u16;
+            for (i, ch) in self.channels.iter().enumerate() {
+                if ch.is_playing {
+                    active |= 1 << i;
                 }
             }
-        } else if idx < 0x40 {
-            let c = idx >> 2;
-            let reg = idx & 3;
-            let ch = &mut self.channels[c];
-            if reg == 1 {
-                ch.freq_base = u32::from(data & 0xFF).max(1);
-            } else if reg == 2 {
-                ch.vol_l = i32::from((data >> 8) & 0xFF);
-                ch.vol_r = i32::from(data & 0xFF);
-            }
+            active
+        } else {
+            0
         }
     }
 
-    fn step_sample(&mut self, rom: &[u8]) -> (i16, i16) {
-        if rom.is_empty() {
+    fn read_sample(ch: &mut I5000Channel, rom_words: &[u16], rom_mask: u32) -> bool {
+        if rom_words.is_empty() {
+            return false;
+        }
+        ch.shift_pos &= 0x0F;
+        ch.sample = rom_words[(ch.address & rom_mask) as usize];
+        ch.address = (ch.address.wrapping_add(1)) & rom_mask;
+        if ch.sample == 0x7F7F {
+            // End-of-sample or 0x0007 command marker: consume command word and stop.
+            ch.address = (ch.address.wrapping_add(1)) & rom_mask;
+            return false;
+        }
+        true
+    }
+
+    fn write_u16(&mut self, offset: usize, data: u16, rom_words: &[u16]) {
+        let idx = offset & 0x7F;
+        if idx < 0x40 {
+            let c = idx >> 2;
+            match idx & 3 {
+                2 => {
+                    let shift = (!data >> 8) & 3;
+                    self.channels[c].freq_base = (0x1FF - i32::from(data & 0xFF)) << shift;
+                }
+                3 => {
+                    self.channels[c].vol_r = self.lut_volume[usize::from(data & 0xFF)];
+                    self.channels[c].vol_l = self.lut_volume[usize::from((data >> 8) & 0xFF)];
+                }
+                _ => {}
+            }
+        } else {
+            match idx {
+                // Channel key-on (0 bits have no effect; already-playing channels unaffected).
+                0x42 if !rom_words.is_empty() => {
+                    let rom_mask = (rom_words.len() - 1) as u32;
+                    for c in 0..16 {
+                        if (data & (1 << c)) != 0 && !self.channels[c].is_playing {
+                            let address = (u32::from(self.regs[(c << 2) | 1]) << 16)
+                                | u32::from(self.regs[c << 2]);
+                            let start = rom_words[(address & rom_mask) as usize];
+                            if start != 0x7F7F {
+                                continue;
+                            }
+                            let param = rom_words[(address.wrapping_add(1) & rom_mask) as usize];
+                            let ch = &mut self.channels[c];
+                            match param {
+                                0x0104 | 0x0304 => {
+                                    // 3-bit ADPCM
+                                    ch.freq_min = 0x140;
+                                    ch.shift_amount = 3;
+                                    ch.shift_mask = 0x0E;
+                                }
+                                _ => {
+                                    // 4-bit ADPCM (0x0184)
+                                    ch.freq_min = 0x100;
+                                    ch.shift_amount = 4;
+                                    ch.shift_mask = 0x0F;
+                                }
+                            }
+                            ch.address = address.wrapping_add(4) & rom_mask;
+                            ch.freq_timer = 0;
+                            ch.shift_pos = 0;
+                            ch.adpcm.reset();
+                            ch.is_playing = Self::read_sample(ch, rom_words, rom_mask);
+                        }
+                    }
+                }
+                // Channel key-off (0 bits have no effect).
+                0x43 => {
+                    for (c, ch) in self.channels.iter_mut().enumerate() {
+                        if (data & (1 << c)) != 0 {
+                            ch.is_playing = false;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.regs[idx] = data;
+    }
+
+    fn step_sample(&mut self, rom_words: &[u16]) -> (i16, i16) {
+        if rom_words.is_empty() {
             return (0, 0);
         }
+        let rom_mask = (rom_words.len() - 1) as u32;
         let mut mix_l = 0i32;
         let mut mix_r = 0i32;
-        let rom_len = rom.len();
         for ch in &mut self.channels {
             if !ch.is_playing {
                 continue;
             }
-            ch.freq_timer += ch.freq_base;
-            while ch.freq_timer >= ch.freq_min {
-                ch.freq_timer -= ch.freq_min;
-                let addr = ch.address as usize;
-                if addr >= rom_len {
-                    ch.is_playing = false;
-                    break;
-                }
-                let byte = rom[addr];
-                if byte == 0x80 {
-                    ch.is_playing = false;
-                    break;
-                }
-                // Decode signed 4-bit / 8-bit delta PCM byte.
-                let s = i32::from(byte as i8) << 8;
-                ch.sample = s;
-                ch.address = ch.address.wrapping_add(1);
+            ch.freq_timer -= ch.freq_min;
+            if ch.freq_timer > 0 {
+                mix_r += ch.output_r;
+                mix_l += ch.output_l;
+                continue;
             }
-            ch.output_l = (ch.sample * ch.vol_l) >> 10;
-            ch.output_r = (ch.sample * ch.vol_r) >> 10;
-            mix_l += ch.output_l;
+            ch.freq_timer += ch.freq_base;
+
+            let mut adpcm_data = u32::from(ch.sample >> ch.shift_pos);
+            ch.shift_pos += ch.shift_amount;
+            if (ch.shift_pos & 0x10) != 0 {
+                if !Self::read_sample(ch, rom_words, rom_mask) {
+                    ch.is_playing = false;
+                    continue;
+                }
+                adpcm_data |= u32::from(ch.sample) << (ch.shift_amount - ch.shift_pos);
+            }
+
+            let decoded = ch.adpcm.clock((adpcm_data as u8) & ch.shift_mask);
+            ch.output_r = (decoded * ch.vol_r) / 128;
+            ch.output_l = (decoded * ch.vol_l) / 128;
             mix_r += ch.output_r;
+            mix_l += ch.output_l;
         }
-        (mix_l.clamp(-32768, 32767) as i16, mix_r.clamp(-32768, 32767) as i16)
+        // MAME scales by 1 / (32768 * 16) -> >> 4 into signed 16-bit PCM.
+        let left = (mix_l >> 4).clamp(-32768, 32767) as i16;
+        let right = (mix_r >> 4).clamp(-32768, 32767) as i16;
+        (left, right)
     }
 }
 
 impl Stateful for I5000Snd {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"I5KS", 1, |io, _| {
+        io.section(*b"I5KS", 2, |io, _| {
             self.regs.state(io);
             for ch in &mut self.channels {
                 ch.is_playing.state(io);
+                ch.adpcm.signal.state(io);
+                ch.adpcm.step.state(io);
                 ch.address.state(io);
                 ch.freq_timer.state(io);
                 ch.freq_base.state(io);
                 ch.freq_min.state(io);
                 ch.sample.state(io);
-                ch.shift.state(io);
+                ch.shift_pos.state(io);
+                ch.shift_amount.state(io);
+                ch.shift_mask.state(io);
                 ch.vol_r.state(io);
                 ch.vol_l.state(io);
                 ch.output_r.state(io);
@@ -359,7 +457,7 @@ impl Stateful for I5000Snd {
 struct RabbitBus {
     main_rom: Vec<u8>,
     gfx1_rom: Vec<u8>,
-    snd_rom: Vec<u8>,
+    snd_rom: Vec<u16>,
     main_ram: Vec<u32>,
     tilemap_ram: [Vec<u32>; 4],
     tilemap_regs: [[u32; 6]; 4],
@@ -384,7 +482,7 @@ struct RabbitBus {
 }
 
 impl RabbitBus {
-    fn new(main_rom: Vec<u8>, gfx1_rom: Vec<u8>, snd_rom: Vec<u8>, eeprom_init: &[u8]) -> Self {
+    fn new(main_rom: Vec<u8>, gfx1_rom: Vec<u8>, snd_rom: Vec<u16>, eeprom_init: &[u8]) -> Self {
         let mut eeprom = Eeprom93c46::new(true);
         if !eeprom_init.is_empty() {
             eeprom.load(eeprom_init);
@@ -536,7 +634,7 @@ impl RabbitBus {
                     blt_column = ((self.blitterregs[1] >> 16) & 0xFF) as usize;
                     row_base += 128;
                 }
-                _ => break,
+                _ => {}
             }
         }
         self.blt_irq_at = at.saturating_add(BLIT_IRQ_DELAY_CYCLES);
@@ -669,14 +767,7 @@ impl m020::Bus for RabbitBus {
             }
             0x40_0800..=0x40_080F => write_u8_to_u32(&mut self.viewregs9, a - 0x40_0800, val),
             0x40_0900..=0x40_09FF => {
-                let idx = (a - 0x40_0900) >> 1;
-                let mut w = self.i5000snd.read_u16(idx);
-                if (a & 1) == 0 {
-                    w = (w & 0x00FF) | (u16::from(val) << 8);
-                } else {
-                    w = (w & 0xFF00) | u16::from(val);
-                }
-                self.i5000snd.write_u16(idx, w, &self.snd_rom);
+                // MAME i5000snd ignores non-16-bit writes (mem_mask != 0xFFFF).
             }
             0x47_9700..=0x47_9713 => write_u8_to_u32(&mut self.viewregs10, a - 0x47_9700, val),
             0x48_0000..=0x48_3FFF => write_u8_to_u32(&mut self.tilemap_ram[0], a - 0x48_0000, val),
@@ -698,6 +789,9 @@ impl m020::Bus for RabbitBus {
     fn write_u16(&mut self, addr: u32, val: u16, at: u64) {
         let a = addr as usize;
         match addr {
+            0x20_0000..=0x20_0002 => {
+                // Only byte write at 0x200000 (mem_mask == 0xFF00_0000) drives EEPROM.
+            }
             0xFF_0000..=0xFF_FFFE => write_u16_to_u32(&mut self.main_ram, a - 0xFF_0000, val),
             0x40_0900..=0x40_09FE if (addr & 1) == 0 => {
                 self.i5000snd.write_u16((a - 0x40_0900) >> 1, val, &self.snd_rom);
@@ -719,6 +813,10 @@ impl m020::Bus for RabbitBus {
     fn write_u32(&mut self, addr: u32, val: u32, at: u64) {
         let a = addr as usize;
         match addr {
+            0x20_0000 => {
+                // Only byte write at 0x200000 (mem_mask == 0xFF00_0000) drives EEPROM;
+                // wider writes here include watchdog pokes.
+            }
             0xFF_0000..=0xFF_FFFC => write_u32_to_u32(&mut self.main_ram, a - 0xFF_0000, val),
             0x40_0100..=0x40_0114 => {
                 write_u32_to_u32(&mut self.tilemap_regs[0], a - 0x40_0100, val)
@@ -816,9 +914,17 @@ impl RabbitDriver {
         let gfx1_rom = rom_set.region("gfx1").unwrap_or(&[]).to_vec();
         let gfx2_rom = rom_set.region("gfx2").unwrap_or(&[]).to_vec();
         let raw_snd = rom_set.region("i5000snd").unwrap_or(&[]);
-        // Skip the 0x18-byte "VCDT i5000" header as in MAME ROM_CONTINUE(0, 0x3fffe8).
-        let snd_rom =
-            if raw_snd.len() > 0x18 { raw_snd[0x18..].to_vec() } else { raw_snd.to_vec() };
+        // Skip the 0x18-byte "VCDT i5000" header as in MAME ROM_CONTINUE(0, 0x3fffe8),
+        // zero-padded to a power-of-two 0x400000-byte (0x200000-word) LE 16-bit table.
+        let snd_rom = if raw_snd.len() > 0x18 {
+            let mut bytes = vec![0u8; 0x400000];
+            let payload = &raw_snd[0x18..];
+            let copy_len = payload.len().min(bytes.len());
+            bytes[..copy_len].copy_from_slice(&payload[..copy_len]);
+            bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()
+        } else {
+            Vec::new()
+        };
         let eeprom_init = rom_set.region("eeprom").unwrap_or(&[]);
 
         let mut drv = Self {
@@ -828,7 +934,7 @@ impl RabbitDriver {
             gfx2_rom,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
-            raw_audio: Vec::with_capacity(I5000_SND_RATE / 30 * 2),
+            raw_audio: Vec::with_capacity((I5000_SND_CLOCK_HZ / I5000_SND_DIV / 30 * 2) as usize),
             cpu_speed_pct: config.cpu_speed_percent.clamp(25, 400),
             audio_frac: 0,
         };
@@ -1035,8 +1141,6 @@ impl RabbitDriver {
         let xstep = ((320u64 * 128) << 16) / u64::from(xsize.max(1));
         let ystep = ((224u64 * 128) << 16) / u64::from(ysize.max(1));
 
-        let dst_w = ((16 * xstep) >> 16).max(1) as i32;
-        let dst_h = ((16 * ystep) >> 16).max(1) as i32;
         let w = SCREEN_W as i32;
         let h = SCREEN_H as i32;
         let rgba = self.fb.rgba_mut();
@@ -1062,9 +1166,16 @@ impl RabbitDriver {
 
             let plane_x = xpos + 0x20 - 8;
             let plane_y = ypos - 24;
-            let sx0 = ((((plane_x - view_x) as i64) * (xstep as i64)) >> 16) as i32;
-            let sy0 = ((((plane_y - view_y) as i64) * (ystep as i64)) >> 16) as i32;
-            if sx0 >= w || sx0 + dst_w <= 0 || sy0 >= h || sy0 + dst_h <= 0 {
+            // Signed 12-bit modular offset matching MAME 4096x4096 sprite bitmap wraparound.
+            let rel_plane_x = ((plane_x - view_x + 0x800) & 0xFFF) - 0x800;
+            let rel_plane_y = ((plane_y - view_y + 0x800) & 0xFFF) - 0x800;
+            let sx0 = (((rel_plane_x as i64) * (xstep as i64)) >> 16) as i32;
+            let sy0 = (((rel_plane_y as i64) * (ystep as i64)) >> 16) as i32;
+            let sx1 = ((((rel_plane_x + 16) as i64) * (xstep as i64)) >> 16) as i32;
+            let sy1 = ((((rel_plane_y + 16) as i64) * (ystep as i64)) >> 16) as i32;
+            let tile_w = (sx1 - sx0).max(1);
+            let tile_h = (sy1 - sy0).max(1);
+            if sx0 >= w || sx0 + tile_w <= 0 || sy0 >= h || sy0 + tile_h <= 0 {
                 continue;
             }
 
@@ -1074,13 +1185,13 @@ impl RabbitDriver {
             }
 
             let x0 = sx0.max(0);
-            let x1 = (sx0 + dst_w).min(w);
+            let x1 = (sx0 + tile_w).min(w);
             let y0 = sy0.max(0);
-            let y1 = (sy0 + dst_h).min(h);
+            let y1 = (sy0 + tile_h).min(h);
             let span = (x1 - x0) as usize;
             for (dx, slot) in tx_lut.iter_mut().enumerate().take(span) {
                 let rel = x0 + dx as i32 - sx0;
-                let mut tx = ((rel * 16) / dst_w).clamp(0, 15) as u8;
+                let mut tx = ((rel * 16) / tile_w).clamp(0, 15) as u8;
                 if flipx {
                     tx = 15 - tx;
                 }
@@ -1089,7 +1200,7 @@ impl RabbitDriver {
             let pal_base = colr * 16;
             for py_s in y0..y1 {
                 let rel_y = py_s - sy0;
-                let mut ty = ((rel_y * 16) / dst_h).clamp(0, 15) as usize;
+                let mut ty = ((rel_y * 16) / tile_h).clamp(0, 15) as usize;
                 if flipy {
                     ty = 15 - ty;
                 }
@@ -1129,17 +1240,17 @@ impl RabbitDriver {
     }
 
     fn step_audio(&mut self, main_cycles: u64, render_audio: bool) {
-        let num = main_cycles * (I5000_SND_RATE as u64) + self.audio_frac;
-        let samples = (num / MAIN_CLOCK_HZ) as usize;
-        self.audio_frac = num % MAIN_CLOCK_HZ;
+        let denom = MAIN_CLOCK_HZ * I5000_SND_DIV;
+        let num = main_cycles * I5000_SND_CLOCK_HZ + self.audio_frac;
+        let samples = (num / denom) as usize;
+        self.audio_frac = num % denom;
 
         if render_audio {
             self.raw_audio.clear();
             for _ in 0..samples {
                 let (l, r) = self.bus.i5000snd.step_sample(&self.bus.snd_rom);
-                // MAME swaps speaker routes (0 -> right, 1 -> left).
-                self.raw_audio.push(r);
                 self.raw_audio.push(l);
+                self.raw_audio.push(r);
             }
             self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
             self.mixer.mix_resampled_stereo(&self.raw_audio, 256);

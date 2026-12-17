@@ -895,7 +895,8 @@ impl MainBus {
             2 => self.dsw[1],
             _ => self.dsw[2],
         };
-        0xFF00 | u16::from(byte)
+        // CPS-1 IN0/DSW ports occupy the high byte of the 16-bit bus (even address).
+        (u16::from(byte) << 8) | 0x00FF
     }
 
     fn bus_read_word(&self, addr: u32) -> u16 {
@@ -918,7 +919,15 @@ impl MainBus {
                     self.cps_a_regs[idx]
                 }
             }
-            0x80_0140..=0x80_017E => self.cps_b_regs[(a - 0x80_0140) >> 1],
+            0x80_0140..=0x80_017E => {
+                let off = a - 0x80_0140;
+                match (self.kind, off) {
+                    (BoardKind::Punipic, 0x0E) => 0x0C00,
+                    (BoardKind::Slampic, 0x2E) => 0x0C01,
+                    (BoardKind::Wofpic, 0x36) => self.in2,
+                    _ => self.cps_b_regs[off >> 1],
+                }
+            }
             0x90_0000..=0x92_FFFE => self.gfxram[(a - 0x90_0000) >> 1],
             0x93_0000..=0x93_3FFE if self.kind == BoardKind::Slampic2 => {
                 self.bootleg_spriteram[(a - 0x93_0000) >> 1]
@@ -1355,6 +1364,8 @@ impl Cps1blPicDriver {
     }
 
     fn build_palette(&mut self) {
+        // Audited against MAME fcrash.cpp:1681/1708 (`fcrash_build_palette`):
+        // bootleg boards copy all 0xC00 entries linearly from `(PALETTE_BASE << 8) & 0x1FFFF`.
         let base_word =
             (((usize::from(self.bus.cps_a_regs[cps_a::PALETTE_BASE])) << 8) & 0x1FFFF) / 2;
         for offset in 0..PALETTE_ENTRIES {
@@ -1419,7 +1430,10 @@ impl Cps1blPicDriver {
                 }
                 let p_idx = dst_row + (vx0 + tx as i32) as usize;
                 if self.prio_buf[p_idx] == 0 {
-                    let c = self.palette[(pal_base + usize::from(pen)) & 0xBFF];
+                    // Mark pixel claimed so later-drawn sprites do not overwrite higher-priority sprites
+                    // (matches MAME prio_transpen(..., pmask=2) sprite occlusion).
+                    self.prio_buf[p_idx] = 2;
+                    let c = self.palette[(pal_base + usize::from(pen)).min(PALETTE_ENTRIES - 1)];
                     let o = p_idx * 4;
                     rgba[o..o + 4].copy_from_slice(&c);
                 }
@@ -1615,8 +1629,13 @@ impl Cps1blPicDriver {
         let map_mask = (64 * tile_px) - 1;
         let tile_shift = tile_px.trailing_zeros();
         let pix_mask = tile_px - 1;
-        let tile_bytes = (tile_px * tile_px) / 2;
-        let row_bytes = tile_px / 2;
+        // CPS-1 planar GFX strides: 8x8 tiles occupy 64 bytes (8 bytes/row, gfxset selects low/high 4 bytes),
+        // 16x16 tiles occupy 128 bytes (8 bytes/row), and 32x32 tiles occupy 512 bytes (16 bytes/row).
+        let (tile_bytes, row_bytes) = match layer {
+            1 => (64usize, 8usize),
+            2 => (128usize, 8usize),
+            _ => (512usize, 16usize),
+        };
         let w = SCREEN_WIDTH as usize;
         let h = SCREEN_HEIGHT as usize;
         let rgba = self.fb.rgba_mut();
@@ -1630,7 +1649,7 @@ impl Cps1blPicDriver {
                         .copied()
                         .unwrap_or(0) as i16,
                 );
-                scrollx + xoff + row_delta
+                scrollx.wrapping_add(row_delta)
             } else {
                 scrollx
             };
@@ -1645,14 +1664,15 @@ impl Cps1blPicDriver {
                 let px0 = sx & pix_mask;
                 let span = (tile_px - px0).min(w - vx);
 
-                // CPS-1 tilemap scan order: column-major in 32-row halves (tx * 64 + ty for 8x8/16x16/32x32).
+                // CPS-1 tilemap scan order (audited against MAME cps1_v.cpp tilemap0/1/2_scan).
                 let tile_idx = match layer {
-                    1 => ((tx & 0x1F) + ((tx & 0x20) << 5) + (ty << 5)) & 0xFFF,
-                    2 => ((tx << 6) | ty) & 0xFFF,
-                    _ => ((tx << 6) | ty) & 0xFFF,
+                    1 => ((ty & 0x1F) + ((tx & 0x3F) << 5) + ((ty & 0x20) << 6)) & 0xFFF,
+                    2 => ((ty & 0x0F) + ((tx & 0x3F) << 4) + ((ty & 0x30) << 6)) & 0xFFF,
+                    _ => ((ty & 0x07) + ((tx & 0x3F) << 3) + ((ty & 0x38) << 6)) & 0xFFF,
                 };
                 let entry_word = base_word + tile_idx * 2;
-                let code = usize::from(self.bus.gfxram.get(entry_word).copied().unwrap_or(0));
+                let raw_code = self.bus.gfxram.get(entry_word).copied().unwrap_or(0);
+                let code = usize::from(if layer == 3 { raw_code & 0x3FFF } else { raw_code });
                 let attr = self.bus.gfxram.get(entry_word + 1).copied().unwrap_or(0);
                 let col = usize::from(attr & 0x1F);
                 let flipx = (attr & 0x20) != 0;
@@ -1663,7 +1683,8 @@ impl Cps1blPicDriver {
                 let tile_base = code.saturating_mul(tile_bytes);
                 if tile_base + tile_bytes <= self.gfx_chunky.len() {
                     let py = if flipy { pix_mask - py_base } else { py_base };
-                    let src_row = tile_base + py * row_bytes;
+                    let gfxset_off = if layer == 1 { ((tile_idx >> 5) & 1) * 4 } else { 0 };
+                    let src_row = tile_base + py * row_bytes + gfxset_off;
                     let pal_base = pal_page + (col << 4);
                     for dx in 0..span {
                         let px = if flipx { pix_mask - (px0 + dx) } else { px0 + dx };
@@ -1678,7 +1699,7 @@ impl Cps1blPicDriver {
                                 self.prio_buf[p_idx] = 1;
                             }
                         } else {
-                            let c = self.palette[(pal_base + usize::from(pen)) & 0xBFF];
+                            let c = self.palette[(pal_base + usize::from(pen)).min(PALETTE_ENTRIES - 1)];
                             let o = p_idx * 4;
                             rgba[o..o + 4].copy_from_slice(&c);
                         }

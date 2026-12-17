@@ -360,6 +360,10 @@ impl m020::Bus for MainBus {
             0xF0_0000..=0xF1_FFFE => read_u16_from_u32(&self.main_ram, a - 0xF0_0000),
             0x80_0000..=0x80_2FFE => read_u16_from_u32(&self.spriteram, a - 0x80_0000),
             0xA0_0000..=0xA0_3FFE => read_u16_from_u32(&self.pal_raw, a - 0xA0_0000),
+            0xB0_0000..=0xB0_000E if (addr & 1) == 0 => {
+                let w = self.read_io_u32(addr);
+                if (addr & 2) == 0 { (w >> 16) as u16 } else { w as u16 }
+            }
             _ => {
                 let hi = self.read_u8(addr, at);
                 let lo = self.read_u8(addr.wrapping_add(1), at);
@@ -525,6 +529,39 @@ struct SoundBus<'a> {
     snd_irq_pending: &'a mut bool,
 }
 
+/// Exact ES5506 8-bit compressed u-law decoder (`[exp:3][sign:1][mant:4]` two's-complement).
+#[inline]
+fn es5506_ulaw_decode(byte: u8) -> i32 {
+    let rawval = (u16::from(byte) << 8) | 0x0080;
+    let exp = (rawval >> 13) as u32;
+    let mut mant = u32::from(rawval.wrapping_shl(3));
+    if exp == 0 {
+        i32::from((mant as u16 as i16) >> 7)
+    } else {
+        mant = (mant >> 1) | (!mant & 0x8000);
+        i32::from((mant as u16 as i16) >> (7 - exp))
+    }
+}
+
+/// ES5506 8-bit host write wrapper working around `forge-es5505` latch-clear and
+/// page `0x20..=0x3F` `W_END`/`LR_END` clobbering bugs.
+#[inline]
+fn es5506_write_u8(chip: &mut Es5505, offset: u8, val: u8) {
+    let reg = (offset >> 2) & 0x0F;
+    let lane = offset & 3;
+    let page = chip.page();
+    let saved_act = chip.active_voices;
+    let saved_mode = chip.mode;
+    chip.write_u8(offset, val);
+    if lane == 3 {
+        chip.write_latch = 0;
+        if (0x20..0x40).contains(&page) && (reg == 0x0B || reg == 0x0C) {
+            chip.active_voices = saved_act;
+            chip.mode = saved_mode;
+        }
+    }
+}
+
 impl m68k::Bus for SoundBus<'_> {
     #[inline]
     fn read_byte(&mut self, addr: u32, _at: u64) -> u8 {
@@ -572,7 +609,7 @@ impl m68k::Bus for SoundBus<'_> {
         match a {
             0x20_0000..=0x20_7FFF => self.audio_ram[a - 0x20_0000] = val,
             0x40_0000..=0x40_007F if (a & 1) == 1 => {
-                self.ensoniq.write_u8(((a - 0x40_0000) >> 1) as u8, val);
+                es5506_write_u8(self.ensoniq, ((a - 0x40_0000) >> 1) as u8, val);
             }
             _ => {}
         }
@@ -589,7 +626,7 @@ impl m68k::Bus for SoundBus<'_> {
                 self.audio_ram[off + 1] = lo;
             }
             0x40_0000..=0x40_007E => {
-                self.ensoniq.write_u8(((a - 0x40_0000) >> 1) as u8, val as u8);
+                es5506_write_u8(self.ensoniq, ((a - 0x40_0000) >> 1) as u8, val as u8);
             }
             _ => {}
         }
@@ -767,7 +804,9 @@ impl MacrosspDriver {
         if self.free_play {
             dsw1 &= !0x0F;
         }
-        let mut dsw2 = if self.dip_b != 0 { !self.dip_b } else { 0xFF };
+        // MAME macrossp DSW2 default has SW2:7 (bit 6, Language) = 0 (English).
+        let default_dsw2 = if self.desc.shortname == "macrossp" { 0xBF } else { 0xFF };
+        let mut dsw2 = if self.dip_b != 0 { !self.dip_b } else { default_dsw2 };
         if p1.has(ArcadePad::TEST) {
             dsw2 &= !0x80;
         }
@@ -1097,13 +1136,15 @@ impl MacrosspDriver {
         self.render_sprites();
     }
 
-    fn run_sound_and_audio(&mut self, main_cycles: u64, render_audio: bool) {
+    fn step_sound_cpu(&mut self, main_cycles: u64, eff_main_hz: u64) {
+        let denom = eff_main_hz.max(1);
         let snd_num = main_cycles * SOUND_CLOCK_HZ + self.sound_cycle_frac;
-        let snd_cycles = snd_num / MAIN_CLOCK_HZ;
-        self.sound_cycle_frac = snd_num % MAIN_CLOCK_HZ;
+        let snd_cycles = snd_num / denom;
+        self.sound_cycle_frac = snd_num % denom;
 
-        let target = self.sound_cpu.cycles().saturating_add(snd_cycles);
-        if !self.audio_rom.is_empty() {
+        if snd_cycles > 0 && !self.audio_rom.is_empty() {
+            self.sound_cpu.invalidate_irq_cache();
+            let target = self.sound_cpu.cycles().saturating_add(snd_cycles);
             let mut sbus = SoundBus {
                 audio_rom: &self.audio_rom,
                 audio_ram: &mut self.audio_ram,
@@ -1114,11 +1155,9 @@ impl MacrosspDriver {
             };
             self.sound_cpu.run(&mut sbus, target);
         }
+    }
 
-        let samp_num = main_cycles * (ES5506_NATIVE_RATE as u64) + self.audio_sample_frac;
-        let samples = (samp_num / MAIN_CLOCK_HZ) as usize;
-        self.audio_sample_frac = samp_num % MAIN_CLOCK_HZ;
-
+    fn step_es5506_sample(&mut self) -> (i16, i16) {
         let b0 = if self.es_rom0.len() >= 0x400000 {
             &self.es_rom0[..0x400000]
         } else {
@@ -1133,10 +1172,62 @@ impl MacrosspDriver {
         let b3 = if self.es_rom2.len() > 0x400000 { &self.es_rom2[0x400000..] } else { &[] };
         let regions = [b0, b1, b2, b3];
 
+        // Work around forge-es5505 ES5506 filter polarity (inverted LP3/LP4), K1/K2 swap,
+        // and compressed u-law format + 2-byte word stride.
+        let limit = self.ensoniq.active_voice_count();
+        let mut saved_cr = [0u16; 32];
+        let mut is_cmpd = [false; 32];
+        for (i, v) in self.ensoniq.voices[..limit].iter_mut().enumerate() {
+            let cr = v.control;
+            saved_cr[i] = cr;
+            is_cmpd[i] = (cr & 0x2000) != 0;
+            let lp_hw = (cr >> 8) & 3;
+            let lp_forge = match lp_hw {
+                2 | 3 => 0b00u16, // 4-pole LP
+                1 => 0b10u16,     // 3-pole LP + 1-pole HP
+                _ => 0b11u16,     // 2-pole LP + 2-pole HP
+            };
+            v.control = (cr & !0x0300) | (lp_forge << 8);
+            core::mem::swap(&mut v.k1, &mut v.k2);
+        }
+
+        let (l, r) = self.ensoniq.step_sample_with(|vidx, bank, idx| {
+            let rom = regions[usize::from(bank & 3)];
+            let word_count = rom.len() >> 1;
+            if word_count == 0 {
+                return 0;
+            }
+            let byte_off = ((idx as usize) % word_count) << 1;
+            if is_cmpd[vidx & 31] {
+                es5506_ulaw_decode(rom[byte_off])
+            } else {
+                i32::from(i16::from_be_bytes([rom[byte_off], rom[byte_off + 1]]))
+            }
+        });
+
+        for (i, v) in self.ensoniq.voices[..limit].iter_mut().enumerate() {
+            core::mem::swap(&mut v.k1, &mut v.k2);
+            v.control = (saved_cr[i] & !0x00C3) | (v.control & 0x00C3);
+        }
+
+        // Match MAME macrossp.cpp add_route(..., 1.6) compensating forge-es5505 >> 2 headroom.
+        let out_l = (i32::from(l) * 5).clamp(-32768, 32767) as i16;
+        let out_r = (i32::from(r) * 5).clamp(-32768, 32767) as i16;
+        (out_l, out_r)
+    }
+
+    fn render_audio_frame(&mut self, main_cycles: u64, eff_main_hz: u64, render_audio: bool) {
+        let denom = eff_main_hz.max(1);
+        let active = self.ensoniq.active_voice_count().max(1) as u64;
+        let sample_hz = ES5506_CLOCK_HZ / (16 * active);
+        let samp_num = main_cycles * sample_hz + self.audio_sample_frac;
+        let samples = (samp_num / denom) as usize;
+        self.audio_sample_frac = samp_num % denom;
+
         if render_audio {
             self.raw_audio.clear();
             for _ in 0..samples {
-                let (l, r) = self.ensoniq.step_sample(&regions);
+                let (l, r) = self.step_es5506_sample();
                 self.raw_audio.push(l);
                 self.raw_audio.push(r);
             }
@@ -1145,7 +1236,7 @@ impl MacrosspDriver {
             self.mixer.finish_frame(false);
         } else {
             for _ in 0..samples {
-                let _ = self.ensoniq.step_sample(&regions);
+                let _ = self.step_es5506_sample();
             }
         }
     }
@@ -1177,15 +1268,20 @@ impl ArcadeDriver for MacrosspDriver {
         }
 
         let start_cyc = self.main_cpu.cycles();
-        // Run in 4 sub-slices so sound commands reach the sound 68000 promptly.
-        let slices = 4u64;
+        // Interleave main 68EC020 and sound 68000 in ~50 us slices (matching MAME
+        // soundcmd_w spin_until_time(50us)) so back-to-back sound commands and
+        // snd_pending handshakes never collide or stall the main CPU.
+        let slices = 333u64;
         let span = end.saturating_sub(start_cyc);
         for s in 1..=slices {
             let slice_end = if s == slices { end } else { start_cyc + (span * s) / slices };
+            let sub_start = self.main_cpu.cycles();
             self.main_cpu.run(&mut self.main_bus, slice_end);
+            let sub_ran = self.main_cpu.cycles().saturating_sub(sub_start);
+            self.step_sound_cpu(sub_ran, eff_clock);
         }
         let ran = self.main_cpu.cycles().saturating_sub(start_cyc);
-        self.run_sound_and_audio(ran.max(1), render_audio);
+        self.render_audio_frame(ran.max(1), eff_clock, render_audio);
 
         if render_video {
             self.render_frame();
