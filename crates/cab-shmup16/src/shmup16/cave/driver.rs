@@ -1358,14 +1358,7 @@ impl CaveBoard {
             main_rom,
             user1_rom,
             work_ram: vec![0u16; 0x8000],
-            extra_ram: vec![
-                0u16;
-                if machine == CaveMachine::Metmqstr {
-                    0xC000
-                } else {
-                    0x8000
-                }
-            ],
+            extra_ram: vec![0u16; if machine == CaveMachine::Metmqstr { 0xC000 } else { 0x8000 }],
             pal_ram: vec![0u16; pal_pow2],
             pal_rgba: vec![[0, 0, 0, 0xFF]; pal_pow2],
             tilemaps,
