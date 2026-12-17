@@ -398,7 +398,7 @@ impl SegaTilemap {
         self.textram[idx] = (self.textram[idx] & !mask) | (data & mask);
     }
 
-    #[inline]
+    #[inline(always)]
     fn decode_bg_tile(&self, data: u16) -> (usize, u16, u8) {
         match self.kind {
             TilemapType::HangOn | TilemapType::Sys16A => {
@@ -409,18 +409,28 @@ impl SegaTilemap {
             }
             TilemapType::Sys16B => {
                 let raw_code = usize::from(data & 0x1FFF);
-                let bank_idx = (raw_code / self.bank_size).min(self.num_banks - 1);
-                let code = usize::from(self.banks[bank_idx]) * self.bank_size
-                    + (raw_code % self.bank_size);
+                let code = if self.bank_size.is_power_of_two() {
+                    let shift = self.bank_size.trailing_zeros();
+                    let bank_idx = (raw_code >> shift).min(self.num_banks - 1);
+                    (usize::from(self.banks[bank_idx]) << shift) | (raw_code & (self.bank_size - 1))
+                } else {
+                    let bank_idx = (raw_code / self.bank_size).min(self.num_banks - 1);
+                    usize::from(self.banks[bank_idx]) * self.bank_size + (raw_code % self.bank_size)
+                };
                 let color = (data >> 6) & 0x7F;
                 let pri = ((data >> 15) & 1) as u8;
                 (code, color, pri)
             }
             TilemapType::Sys16BAlt => {
                 let raw_code = usize::from(data & 0x1FFF);
-                let bank_idx = (raw_code / self.bank_size).min(self.num_banks - 1);
-                let code = usize::from(self.banks[bank_idx]) * self.bank_size
-                    + (raw_code % self.bank_size);
+                let code = if self.bank_size.is_power_of_two() {
+                    let shift = self.bank_size.trailing_zeros();
+                    let bank_idx = (raw_code >> shift).min(self.num_banks - 1);
+                    (usize::from(self.banks[bank_idx]) << shift) | (raw_code & (self.bank_size - 1))
+                } else {
+                    let bank_idx = (raw_code / self.bank_size).min(self.num_banks - 1);
+                    usize::from(self.banks[bank_idx]) * self.bank_size + (raw_code % self.bank_size)
+                };
                 let color = (data >> 5) & 0x7F;
                 let pri = ((data >> 15) & 1) as u8;
                 (code, color, pri)
@@ -537,29 +547,61 @@ impl SegaTilemap {
     ) {
         // Text layer is 64x28 tiles with scrolldx = -192 + xoffs (i.e. screen x=0 is tile x=192-xoffs).
         let xscroll = (192 - self.xoffs).rem_euclid(512) as usize;
+        let num_tiles_pow2 = num_tiles.is_power_of_two();
+        let tile_mask = num_tiles.wrapping_sub(1);
+        let colorbase = self.colorbase;
+        let color_shift = self.color_shift;
+        let flip = self.flip;
+
         for sy in 0..height {
-            let map_y = if self.flip { (height - 1 - sy) % 224 } else { sy % 224 };
+            let map_y = if flip { (height - 1 - sy) % 224 } else { sy % 224 };
             let tile_y = map_y >> 3;
             let py = map_y & 7;
             let row_base = sy * width;
-            for sx in 0..width {
-                let eff_x = if self.flip { width - 1 - sx } else { sx };
+            let dst_pen_row = &mut dst_pen[row_base..row_base + width];
+            let dst_pri_row = &mut dst_pri[row_base..row_base + width];
+            let text_row = &self.textram[tile_y * 64..tile_y * 64 + 64];
+
+            let mut sx = 0usize;
+            while sx < width {
+                let eff_x = if flip { width - 1 - sx } else { sx };
                 let map_x = (eff_x + xscroll) & 0x1FF;
                 let tile_x = map_x >> 3;
                 let px = map_x & 7;
-                let data = self.textram[tile_y * 64 + tile_x];
+                let span = if flip { (px + 1).min(width - sx) } else { (8 - px).min(width - sx) };
+
+                let data = text_row[tile_x];
                 let (code, color, pri) = self.decode_text_tile(data);
                 if let Some(want) = pri_filter
                     && pri != want
                 {
+                    sx += span;
                     continue;
                 }
-                let pix = tiles_chunky[(code % num_tiles) * 64 + py * 8 + px];
-                if pix != 0 {
-                    dst_pen[row_base + sx] =
-                        self.colorbase + (color << self.color_shift) + u16::from(pix);
-                    dst_pri[row_base + sx] = pri_mark;
+                let tile_idx = if num_tiles_pow2 { code & tile_mask } else { code % num_tiles };
+                let tile_off = tile_idx * 64 + py * 8;
+                let tile_row = &tiles_chunky[tile_off..tile_off + 8];
+                let pen_base = colorbase + (color << color_shift);
+
+                if !flip {
+                    let src = &tile_row[px..px + span];
+                    for k in 0..span {
+                        let pix = src[k];
+                        if pix != 0 {
+                            dst_pen_row[sx + k] = pen_base + u16::from(pix);
+                            dst_pri_row[sx + k] = pri_mark;
+                        }
+                    }
+                } else {
+                    for k in 0..span {
+                        let pix = tile_row[px - k];
+                        if pix != 0 {
+                            dst_pen_row[sx + k] = pen_base + u16::from(pix);
+                            dst_pri_row[sx + k] = pri_mark;
+                        }
+                    }
                 }
+                sx += span;
             }
         }
     }
@@ -579,7 +621,7 @@ impl SegaTilemap {
         dst_pri: &mut [u8],
     ) {
         let base_xscroll = self.textram[0xFF8 / 2 + which] & 0x1FF;
-        let base_yscroll = self.textram[0xF24 / 2 + which] & 0x0FF;
+        let base_yscroll = usize::from(self.textram[0xF24 / 2 + which] & 0x0FF);
         let raw_pages = self.textram[(if self.flip { 0xE8E / 2 } else { 0xE9E / 2 }) - which];
         let mut pages = ((raw_pages >> 4) & 0x0707) | ((raw_pages << 4) & 0x7070);
         if self.num_pages == 4 {
@@ -594,31 +636,56 @@ impl SegaTilemap {
                 base_xscroll
             };
             let eff_xscroll_raw = if self.flip { row_x.wrapping_add(17) } else { row_x };
-            let eff_xscroll = (0xC8i32 - i32::from(eff_xscroll_raw) + self.xoffs) & 0x3FF;
+            let eff_xscroll =
+                ((0xC8i32 - i32::from(eff_xscroll_raw) + self.xoffs) & 0x3FF) as usize;
             let row_base = sy * width;
+            let dst_pen_row = &mut dst_pen[row_base..row_base + width];
+            let dst_pri_row = &mut dst_pri[row_base..row_base + width];
 
-            for sx in 0..width {
-                let eff_yscroll = if self.colscroll {
-                    i32::from(self.textram[(0xF30 / 2 + (sx / 16) * 2 + which).min(0x7FF)] & 0xFF)
-                } else {
-                    i32::from(base_yscroll)
-                };
-                self.plot_virtual_pixel(
+            if !self.colscroll {
+                self.draw_virtual_span(
                     tiles_chunky,
                     num_tiles,
                     width,
                     height,
-                    sx,
+                    0,
+                    width,
                     sy,
                     pages,
-                    eff_xscroll as usize,
-                    (eff_yscroll & 0x1FF) as usize,
+                    eff_xscroll,
+                    base_yscroll,
                     pri_filter,
                     opaque,
                     pri_mark,
-                    &mut dst_pen[row_base + sx],
-                    &mut dst_pri[row_base + sx],
+                    dst_pen_row,
+                    dst_pri_row,
                 );
+            } else {
+                let mut col_x = 0usize;
+                while col_x < width {
+                    let seg_end = (col_x + 16).min(width);
+                    let eff_yscroll = usize::from(
+                        self.textram[(0xF30 / 2 + (col_x / 16) * 2 + which).min(0x7FF)] & 0xFF,
+                    );
+                    self.draw_virtual_span(
+                        tiles_chunky,
+                        num_tiles,
+                        width,
+                        height,
+                        col_x,
+                        seg_end,
+                        sy,
+                        pages,
+                        eff_xscroll,
+                        eff_yscroll,
+                        pri_filter,
+                        opaque,
+                        pri_mark,
+                        dst_pen_row,
+                        dst_pri_row,
+                    );
+                    col_x = seg_end;
+                }
             }
         }
     }
@@ -657,22 +724,18 @@ impl SegaTilemap {
             };
             let eff_xscroll = ((0xC0i32 - i32::from(eff_x_raw) + self.xoffs) & 0x3FF) as usize;
             let row_base = sy * width;
+            let dst_pen_row = &mut dst_pen[row_base..row_base + width];
+            let dst_pri_row = &mut dst_pri[row_base..row_base + width];
 
-            for sx in 0..width {
-                let eff_y_raw = if use_alt {
-                    self.latched_yscroll[which + 2]
-                } else if use_colscroll {
-                    let col_idx = (sx + 8) / 16;
-                    self.textram[(0xF16 / 2 + 0x20 * which + col_idx).min(0x7FF)]
-                } else {
-                    g_yscroll
-                };
-                self.plot_virtual_pixel(
+            if use_alt || !use_colscroll {
+                let eff_y_raw = if use_alt { self.latched_yscroll[which + 2] } else { g_yscroll };
+                self.draw_virtual_span(
                     tiles_chunky,
                     num_tiles,
                     width,
                     height,
-                    sx,
+                    0,
+                    width,
                     sy,
                     eff_pages,
                     eff_xscroll,
@@ -680,22 +743,48 @@ impl SegaTilemap {
                     pri_filter,
                     opaque,
                     pri_mark,
-                    &mut dst_pen[row_base + sx],
-                    &mut dst_pri[row_base + sx],
+                    dst_pen_row,
+                    dst_pri_row,
                 );
+            } else {
+                let mut sx_seg = 0usize;
+                while sx_seg < width {
+                    let col_idx = (sx_seg + 8) / 16;
+                    let seg_end = ((col_idx + 1) * 16 - 8).min(width);
+                    let eff_y_raw = self.textram[(0xF16 / 2 + 0x20 * which + col_idx).min(0x7FF)];
+                    self.draw_virtual_span(
+                        tiles_chunky,
+                        num_tiles,
+                        width,
+                        height,
+                        sx_seg,
+                        seg_end,
+                        sy,
+                        eff_pages,
+                        eff_xscroll,
+                        usize::from(eff_y_raw & 0x1FF),
+                        pri_filter,
+                        opaque,
+                        pri_mark,
+                        dst_pen_row,
+                        dst_pri_row,
+                    );
+                    sx_seg = seg_end;
+                }
             }
         }
     }
 
-    #[inline]
+    #[inline(always)]
     #[allow(clippy::too_many_arguments)]
-    fn plot_virtual_pixel(
+    fn draw_virtual_span(
         &self,
         tiles_chunky: &[u8],
         num_tiles: usize,
         width: usize,
         height: usize,
-        sx: usize,
+        sx_start: usize,
+        sx_end: usize,
         sy: usize,
         pages: u16,
         xscroll: usize,
@@ -703,33 +792,84 @@ impl SegaTilemap {
         pri_filter: Option<u8>,
         opaque: bool,
         pri_mark: u8,
-        out_pen: &mut u16,
-        out_pri: &mut u8,
+        dst_pen_row: &mut [u16],
+        dst_pri_row: &mut [u8],
     ) {
-        let vx =
-            if self.flip { (width - 1 - sx + xscroll) & 0x3FF } else { (sx + xscroll) & 0x3FF };
-        let vy =
-            if self.flip { (height - 1 - sy + yscroll) & 0x1FF } else { (sy + yscroll) & 0x1FF };
+        let flip = self.flip;
+        let vy = if flip { (height - 1 - sy + yscroll) & 0x1FF } else { (sy + yscroll) & 0x1FF };
+        let page_y = (vy >> 8) << 1;
+        let ty_row = ((vy & 0x0FF) >> 3) * 64;
+        let py_off = (vy & 7) * 8;
+        let num_pages_pow2 = self.num_pages.is_power_of_two();
+        let page_mask = self.num_pages.wrapping_sub(1);
+        let num_tiles_pow2 = num_tiles.is_power_of_two();
+        let tile_mask = num_tiles.wrapping_sub(1);
+        let colorbase = self.colorbase;
+        let color_shift = self.color_shift;
 
-        // 2x2 grid of 512x256 pages (1024x512 virtual space)
-        let page_slot = ((vy >> 8) << 1) | (vx >> 9);
-        let page = usize::from((pages >> (page_slot * 4)) & 0x0F) % self.num_pages;
-        let tx = (vx & 0x1FF) >> 3;
-        let ty = (vy & 0x0FF) >> 3;
-        let px = vx & 7;
-        let py = vy & 7;
+        // Precompute the two horizontal page bases for this scanline (`vx >> 9` is 0 or 1).
+        let raw_p0 = usize::from((pages >> (page_y * 4)) & 0x0F);
+        let raw_p1 = usize::from((pages >> ((page_y | 1) * 4)) & 0x0F);
+        let p0 = if num_pages_pow2 { raw_p0 & page_mask } else { raw_p0 % self.num_pages };
+        let p1 = if num_pages_pow2 { raw_p1 & page_mask } else { raw_p1 % self.num_pages };
+        let page_bases = [(p0 << 11) + ty_row, (p1 << 11) + ty_row];
 
-        let data = self.tileram[page * (64 * 32) + ty * 64 + tx];
-        let (code, color, pri) = self.decode_bg_tile(data);
-        if let Some(want) = pri_filter
-            && pri != want
-        {
-            return;
-        }
-        let pix = tiles_chunky[(code % num_tiles) * 64 + py * 8 + px];
-        if opaque || pix != 0 {
-            *out_pen = self.colorbase + (color << self.color_shift) + u16::from(pix);
-            *out_pri = pri_mark;
+        let mut sx = sx_start;
+        while sx < sx_end {
+            let vx = if flip { (width - 1 - sx + xscroll) & 0x3FF } else { (sx + xscroll) & 0x3FF };
+            let px = vx & 7;
+            let span = if flip { (px + 1).min(sx_end - sx) } else { (8 - px).min(sx_end - sx) };
+
+            let data = self.tileram[page_bases[vx >> 9] + ((vx & 0x1FF) >> 3)];
+            let (code, color, pri) = self.decode_bg_tile(data);
+            if let Some(want) = pri_filter
+                && pri != want
+            {
+                sx += span;
+                continue;
+            }
+            let tile_idx = if num_tiles_pow2 { code & tile_mask } else { code % num_tiles };
+            let tile_off = tile_idx * 64 + py_off;
+            let tile_row = &tiles_chunky[tile_off..tile_off + 8];
+            let pen_base = colorbase + (color << color_shift);
+
+            if !flip {
+                let src = &tile_row[px..px + span];
+                if opaque {
+                    let dst_p = &mut dst_pen_row[sx..sx + span];
+                    for k in 0..span {
+                        dst_p[k] = pen_base + u16::from(src[k]);
+                    }
+                    dst_pri_row[sx..sx + span].fill(pri_mark);
+                } else {
+                    let dst_p = &mut dst_pen_row[sx..sx + span];
+                    let dst_r = &mut dst_pri_row[sx..sx + span];
+                    for k in 0..span {
+                        let pix = src[k];
+                        if pix != 0 {
+                            dst_p[k] = pen_base + u16::from(pix);
+                            dst_r[k] = pri_mark;
+                        }
+                    }
+                }
+            } else if opaque {
+                let dst_p = &mut dst_pen_row[sx..sx + span];
+                for k in 0..span {
+                    dst_p[k] = pen_base + u16::from(tile_row[px - k]);
+                }
+                dst_pri_row[sx..sx + span].fill(pri_mark);
+            } else {
+                let dst_p = &mut dst_pen_row[sx..sx + span];
+                let dst_r = &mut dst_pri_row[sx..sx + span];
+                for k in 0..span {
+                    let pix = tile_row[px - k];
+                    if pix != 0 {
+                        dst_p[k] = pen_base + u16::from(pix);
+                        dst_r[k] = pri_mark;
+                    }
+                }
+            }
+            sx += span;
         }
     }
 }
