@@ -3519,15 +3519,18 @@ impl X1010Wrap {
     }
 
     /// 16-bit CPU write (`word_w`: high byte to `hi_word_buf`, low byte to X1-010).
+    ///
+    /// On 68000 boards, an 8-bit write to an even address duplicates the byte onto
+    /// both D8-D15 and D0-D7 and X1-010 latches D0-D7 without `/LDS` gating
+    /// (used by `metafox` and `arbalest` when writing channel frequency at `+4`).
     #[inline]
     pub fn word_w(&mut self, word_offset: usize, data: u16, mask: u16) {
         let idx = word_offset & 0x1FFF;
         if (mask & 0xFF00) != 0 {
             self.hi_word_buf[idx] = (data >> 8) as u8;
         }
-        if (mask & 0x00FF) != 0 {
-            self.chip.write_ram(idx as u16, (data & 0xFF) as u8);
-        }
+        let low_byte = if (mask & 0x00FF) != 0 { (data & 0xFF) as u8 } else { (data >> 8) as u8 };
+        self.chip.write_ram(idx as u16, low_byte);
     }
 
     /// Steps one native stereo sample (`clock / 512`).
