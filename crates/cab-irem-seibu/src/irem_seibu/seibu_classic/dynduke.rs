@@ -644,7 +644,14 @@ impl DynDukeDriver {
                             continue;
                         }
                         let idx = dst_row + dx as usize;
-                        if (self.prio_buf[idx] & block) != 0 {
+                        // The first sprite to cover a pixel keeps it, hidden or not (MAME
+                        // `prio_transpen` marks the pixel 31): bit 7 here.
+                        let pri = self.prio_buf[idx];
+                        if pri & 0x80 != 0 {
+                            continue;
+                        }
+                        self.prio_buf[idx] = pri | 0x80;
+                        if (pri & block) != 0 {
                             continue;
                         }
                         let pal_idx = 0x300 + color * 16 + usize::from(pen);
