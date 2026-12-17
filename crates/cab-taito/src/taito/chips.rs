@@ -2948,6 +2948,8 @@ pub struct TaitoZ80Sound {
     oki_cycle_rem: u64,
     /// Last Z80 cycle at which synth was caught up.
     last_z80_cycle: u64,
+    /// Board-time Z80 cycle until which the primary FM chip reports BUSY (bit 7) after a data write.
+    ym_busy_until: u64,
     /// Board time on the Z80 clock less the Z80's own cycle count: time passes while the Z80 is
     /// held in reset ([`Self::run_until`]).
     z80_skew: u64,
@@ -3000,6 +3002,7 @@ impl TaitoZ80Sound {
             synth_cycle_rem: 0,
             oki_cycle_rem: 0,
             last_z80_cycle: 0,
+            ym_busy_until: 0,
             z80_skew: 0,
             render_audio: false,
             stereo_buf: Vec::with_capacity(2048),
@@ -3032,6 +3035,7 @@ impl TaitoZ80Sound {
         self.synth_cycle_rem = 0;
         self.oki_cycle_rem = 0;
         self.last_z80_cycle = self.z80_time();
+        self.ym_busy_until = 0;
         self.stereo_buf.clear();
         self.oki_buf.clear();
     }
@@ -3175,6 +3179,49 @@ impl TaitoZ80Sound {
             TaitoSoundChip::Ym2203 => self.ym2203.irq(),
         }
     }
+
+    fn read_synth_at(&mut self, port: u8, z80_at: u64) -> u8 {
+        self.catch_up_synth(z80_at);
+        let busy = if z80_at < self.ym_busy_until { 0x80 } else { 0 };
+        match self.chip {
+            TaitoSoundChip::Ym2610 => {
+                let v = self.ym2610.read_port(port);
+                if port == 0 { (v & 0x7F) | busy } else { v }
+            }
+            TaitoSoundChip::Ym2151 => {
+                let p = port & 1;
+                let v = self.ym2151.read_port(p);
+                if p == 1 { (v & 0x7F) | busy } else { v }
+            }
+            TaitoSoundChip::Ym2203 => {
+                let p = port & 1;
+                let v = self.ym2203.read_port(p);
+                if p == 0 { (v & 0x7F) | busy } else { v }
+            }
+        }
+    }
+
+    fn write_synth_at(&mut self, port: u8, value: u8, z80_at: u64) {
+        self.catch_up_synth(z80_at);
+        match self.chip {
+            TaitoSoundChip::Ym2610 => self.ym2610.write_port(port, value),
+            TaitoSoundChip::Ym2151 => self.ym2151.write_port(port & 1, value),
+            TaitoSoundChip::Ym2203 => self.ym2203.write_port(port & 1, value),
+        }
+        // Data port writes hold BUSY for 32 prescaled FM clocks (MAME ymfm `ymfm_set_busy_end`).
+        if (port & 1) == 1 {
+            let busy_synth_clocks: u64 = match self.chip {
+                TaitoSoundChip::Ym2610 => 32 * 6,
+                TaitoSoundChip::Ym2151 => 32 * 2,
+                TaitoSoundChip::Ym2203 => {
+                    u64::from(self.ym2203.prescaler.clocks_per_sample()) * 32 / 12
+                }
+            };
+            let busy_z80 =
+                (busy_synth_clocks * self.z80_clock_hz + self.synth_clock_hz / 2) / self.synth_clock_hz;
+            self.ym_busy_until = z80_at + busy_z80;
+        }
+    }
 }
 
 struct TaitoSoundZ80Bus<'a> {
@@ -3195,16 +3242,11 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
             match address {
                 0x8000..=0x9FFF | 0xC000..=0xDFFF => self.snd.ram[usize::from(address & 0x1FFF)],
                 0xA000..=0xA003 | 0xE000..=0xE003 => {
-                    self.snd.catch_up_synth(at + self.snd.z80_skew);
-                    let port = (address & 3) as u8;
-                    match self.snd.chip {
-                        TaitoSoundChip::Ym2610 => self.snd.ym2610.read_port(port),
-                        TaitoSoundChip::Ym2151 => self.snd.ym2151.read_port(port & 1),
-                        TaitoSoundChip::Ym2203 => self.snd.ym2203.read_port(port & 1),
-                    }
+                    self.snd.read_synth_at((address & 3) as u8, at + self.snd.z80_skew)
                 }
                 0xE201 => self.snd.syt.slave_comm_r(),
                 0xE600 if self.snd.has_oki => self.snd.oki.read_status(),
+                0xEA00 => 0x00,
                 _ => 0xFF,
             }
         } else {
@@ -3216,13 +3258,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
             match address {
                 0x8000..=0x8FFF | 0xC000..=0xDFFF => self.snd.ram[usize::from(address & 0x1FFF)],
                 0x9000..=0x9003 => {
-                    self.snd.catch_up_synth(at + self.snd.z80_skew);
-                    let port = (address & 3) as u8;
-                    match self.snd.chip {
-                        TaitoSoundChip::Ym2610 => self.snd.ym2610.read_port(port),
-                        TaitoSoundChip::Ym2151 => self.snd.ym2151.read_port(port & 1),
-                        TaitoSoundChip::Ym2203 => self.snd.ym2203.read_port(port & 1),
-                    }
+                    self.snd.read_synth_at((address & 3) as u8, at + self.snd.z80_skew)
                 }
                 0xA001 => self.snd.syt.slave_comm_r(),
                 0xB000..=0xB001 if self.snd.has_oki => {
@@ -3241,13 +3277,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
                     self.snd.ram[usize::from(address & 0x1FFF)] = value;
                 }
                 0xA000..=0xA003 | 0xE000..=0xE003 => {
-                    self.snd.catch_up_synth(at + self.snd.z80_skew);
-                    let port = (address & 3) as u8;
-                    match self.snd.chip {
-                        TaitoSoundChip::Ym2610 => self.snd.ym2610.write_port(port, value),
-                        TaitoSoundChip::Ym2151 => self.snd.ym2151.write_port(port & 1, value),
-                        TaitoSoundChip::Ym2203 => self.snd.ym2203.write_port(port & 1, value),
-                    }
+                    self.snd.write_synth_at((address & 3) as u8, value, at + self.snd.z80_skew);
                 }
                 0xE200 => self.snd.syt.slave_port_w(value),
                 0xE201 => self.snd.syt.slave_comm_w(value),
@@ -3265,13 +3295,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
                     self.snd.ram[usize::from(address & 0x1FFF)] = value;
                 }
                 0x9000..=0x9003 => {
-                    self.snd.catch_up_synth(at + self.snd.z80_skew);
-                    let port = (address & 3) as u8;
-                    match self.snd.chip {
-                        TaitoSoundChip::Ym2610 => self.snd.ym2610.write_port(port, value),
-                        TaitoSoundChip::Ym2151 => self.snd.ym2151.write_port(port & 1, value),
-                        TaitoSoundChip::Ym2203 => self.snd.ym2203.write_port(port & 1, value),
-                    }
+                    self.snd.write_synth_at((address & 3) as u8, value, at + self.snd.z80_skew);
                 }
                 0xA000 => self.snd.syt.slave_port_w(value),
                 0xA001 => self.snd.syt.slave_comm_w(value),
@@ -3290,13 +3314,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
     fn input(&mut self, port: u16, at: u64) -> u8 {
         match port & 0xFF {
             0x00..=0x03 => {
-                self.snd.catch_up_synth(at + self.snd.z80_skew);
-                let p = (port & 3) as u8;
-                match self.snd.chip {
-                    TaitoSoundChip::Ym2610 => self.snd.ym2610.read_port(p),
-                    TaitoSoundChip::Ym2151 => self.snd.ym2151.read_port(p & 1),
-                    TaitoSoundChip::Ym2203 => self.snd.ym2203.read_port(p & 1),
-                }
+                self.snd.read_synth_at((port & 3) as u8, at + self.snd.z80_skew)
             }
             _ => 0xFF,
         }
@@ -3325,7 +3343,7 @@ impl Z80Bus for TaitoSoundZ80Bus<'_> {
 
 impl Stateful for TaitoZ80Sound {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TSND", 3, |io, v| {
+        io.section(*b"TSND", 4, |io, v| {
             self.z80.state(io);
             self.syt.state(io);
             io.bytes(&mut self.ram);
@@ -3346,6 +3364,11 @@ impl Stateful for TaitoZ80Sound {
                 self.z80_skew.state(io);
             } else {
                 self.z80_skew = self.last_z80_cycle.saturating_sub(self.z80.cycles());
+            }
+            if v >= 4 {
+                self.ym_busy_until.state(io);
+            } else {
+                self.ym_busy_until = 0;
             }
         });
     }
@@ -3445,5 +3468,32 @@ mod tests {
         drv.begin_frame(true);
         drv.run_cycles(66_667);
         assert_eq!(drv.oki_buf, expected_oki);
+    }
+
+    #[test]
+    fn taito_z80_sound_holds_ym_busy_window_and_maps_ea00_zero() {
+        let mut snd = TaitoZ80Sound::new(
+            TaitoSoundChip::Ym2610,
+            4_000_000,
+            8_000_000,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            false,
+            false,
+            true,
+        );
+        {
+            let mut bus = TaitoSoundZ80Bus { snd: &mut snd };
+            // 0xEA00 is an unmapped nopr slot that returns 0x00 on F2 boards.
+            assert_eq!(bus.read(0xEA00, 10), 0x00);
+            // Writing YM2610 data port holds status bit 7 busy for 32*6*4/8 = 96 Z80 cycles.
+            bus.write(0xE000, 0x24, 100);
+            assert_eq!(bus.read(0xE000, 105) & 0x80, 0x00);
+            bus.write(0xE001, 0x70, 110);
+            assert_eq!(bus.read(0xE000, 189) & 0x80, 0x80);
+            assert_eq!(bus.read(0xE000, 206) & 0x80, 0x00);
+        }
     }
 }
