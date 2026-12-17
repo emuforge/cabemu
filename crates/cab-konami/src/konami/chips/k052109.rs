@@ -252,8 +252,12 @@ impl K052109 {
             (r, c, 0x1800 | mask, 0x1A00 | mask)
         };
 
-        let w = surface.width as i32;
-        let h = surface.height as i32;
+        let w = surface.width as usize;
+        let h = surface.height as usize;
+        let w_i32 = w as i32;
+        let origin_x = surface.origin_x;
+        let origin_y = surface.origin_y;
+        let has_colscroll = layer != 0 && cols != 1;
 
         // Precompute base scroll values for fast non-rowscroll/non-colscroll path.
         let base_scrollx = if layer == 0 {
@@ -263,10 +267,13 @@ impl K052109 {
         };
         let base_scrolly = if layer == 0 { 0 } else { i32::from(self.ram[scroll_y_base + 12]) };
 
+        let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+        let prio_buf = &mut surface.prio;
+
         for sy in 0..h {
+            let sy_i32 = sy as i32;
             // Virtual screen Y coordinate (MAME visible coordinates)
-            let vy =
-                if flip_screen { 255 - (sy + surface.origin_y) } else { sy + surface.origin_y };
+            let vy = if flip_screen { 255 - (sy_i32 + origin_y) } else { sy_i32 + origin_y };
             let row_scrollx = if layer == 0 || rows == 1 {
                 base_scrollx
             } else {
@@ -276,23 +283,32 @@ impl K052109 {
                     + (i32::from(self.ram[scroll_x_base + 2 * line + 1]) << 8)
             };
 
-            for sx in 0..w {
-                let vx = if flip_screen {
-                    // Flip around 512-pixel tilemap coordinate frame offset
-                    surface.origin_x + w - 1 - sx
-                } else {
-                    sx + surface.origin_x
-                };
+            let row_start = sy * w;
+            let dst_rgba = &mut fb_pixels[row_start..row_start + w];
+            let dst_prio = &mut prio_buf[row_start..row_start + w];
+            let fixed_map_y = (vy.wrapping_add(scroll_dy).wrapping_add(base_scrolly)) & 0xFF;
 
-                let col_scrolly = if layer == 0 || cols == 1 {
-                    base_scrolly
-                } else {
-                    let c_idx = (((vx.wrapping_add(scroll_dx)) >> 3) & 0x3F) as usize;
-                    i32::from(self.ram[scroll_y_base + c_idx])
-                };
-
+            let mut sx = 0usize;
+            while sx < w {
+                let sx_i32 = sx as i32;
+                let vx =
+                    if flip_screen { origin_x + w_i32 - 1 - sx_i32 } else { sx_i32 + origin_x };
                 let map_x = (vx.wrapping_add(scroll_dx).wrapping_add(row_scrollx)) & 0x1FF;
-                let map_y = (vy.wrapping_add(scroll_dy).wrapping_add(col_scrolly)) & 0xFF;
+                let tx = (map_x & 7) as usize;
+
+                let (map_y, span) = if !has_colscroll {
+                    let s = if flip_screen { (tx + 1).min(w - sx) } else { (8 - tx).min(w - sx) };
+                    (fixed_map_y, s)
+                } else {
+                    let col_x = vx.wrapping_add(scroll_dx);
+                    let col_fine = (col_x & 7) as usize;
+                    let c_idx = ((col_x >> 3) & 0x3F) as usize;
+                    let col_scrolly = i32::from(self.ram[scroll_y_base + c_idx]);
+                    let my = (vy.wrapping_add(scroll_dy).wrapping_add(col_scrolly)) & 0xFF;
+                    let s_tile = if flip_screen { tx + 1 } else { 8 - tx };
+                    let s_col = if flip_screen { col_fine + 1 } else { 8 - col_fine };
+                    (my, s_tile.min(s_col).min(w - sx))
+                };
 
                 let tile_col = (map_x >> 3) as usize;
                 let tile_row = (map_y >> 3) as usize;
@@ -312,25 +328,75 @@ impl K052109 {
                 if let Some(want) = category_filter
                     && info.category != want
                 {
+                    sx += span;
+                    continue;
+                }
+
+                let tile = gfx.tile(info.code);
+                if tile.len() < 64 {
+                    sx += span;
                     continue;
                 }
 
                 let fx = allow_fx && info.flip_x;
                 let fy = allow_fy && attr_flipy;
-                let tile = gfx.tile(info.code);
-                if tile.len() < 64 {
-                    continue;
-                }
-                let tx = (map_x & 7) as usize;
                 let ty = (map_y & 7) as usize;
-                let px = if fx { 7 - tx } else { tx };
                 let py = if fy { 7 - ty } else { ty };
-                let pen = tile[py * 8 + px];
-                if pen == 0 && !opaque {
-                    continue;
+                let tile_line = &tile[py * 8..py * 8 + 8];
+                let pal_base = info.color * 16;
+                // Direction through tile_line as screen sx increments by +1:
+                // forward when (flip_screen == fx), backward when (flip_screen != fx).
+                let start_px = if fx { 7 - tx } else { tx };
+                let step_forward = flip_screen == fx;
+
+                let out_rgba = &mut dst_rgba[sx..sx + span];
+                let out_prio = &mut dst_prio[sx..sx + span];
+
+                if gfx.granularity <= 16
+                    && let Some(pal16) = palette.bank16(pal_base)
+                {
+                    if step_forward {
+                        let src = &tile_line[start_px..start_px + span];
+                        if opaque {
+                            for k in 0..span {
+                                out_rgba[k] = pal16[usize::from(src[k]) & 0x0F];
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
+                        } else {
+                            for k in 0..span {
+                                let pen = src[k];
+                                if pen != 0 {
+                                    out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                                    out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                                }
+                            }
+                        }
+                    } else if opaque {
+                        for k in 0..span {
+                            let pen = tile_line[start_px - k];
+                            out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                            out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                        }
+                    } else {
+                        for k in 0..span {
+                            let pen = tile_line[start_px - k];
+                            if pen != 0 {
+                                out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
+                        }
+                    }
+                } else {
+                    for k in 0..span {
+                        let px = if step_forward { start_px + k } else { start_px - k };
+                        let pen = tile_line[px];
+                        if pen != 0 || opaque {
+                            out_rgba[k] = palette.get(pal_base + usize::from(pen));
+                            out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                        }
+                    }
                 }
-                let rgba = palette.get(info.color * 16 + usize::from(pen));
-                surface.put_tile_pixel(sx as usize, sy as usize, rgba, prio_val, prio_mask);
+                sx += span;
             }
         }
     }

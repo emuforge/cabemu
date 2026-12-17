@@ -538,13 +538,20 @@ impl K056832 {
         let (flips, palm1, pals2, palm2) = SHIFTMASKS[fbits];
         let flip_override = (self.regs[1] >> (layer * 2)) & 3;
 
-        let w = surface.width as i32;
-        let h = surface.height as i32;
-        let yextent = 2 * surface.origin_y + h;
+        let w = surface.width as usize;
+        let h = surface.height as usize;
+        let w_i32 = w as i32;
+        let h_i32 = h as i32;
+        let origin_x = surface.origin_x;
+        let origin_y = surface.origin_y;
+        let yextent = 2 * origin_y + h_i32;
         let ay = dy_total.rem_euclid(map_h);
 
+        let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+        let prio_buf = &mut surface.prio;
+
         for sy in 0..h {
-            let screen_y = sy + surface.origin_y;
+            let screen_y = sy as i32 + origin_y;
             let (page_r, local_y, sdat_y) = if flipy {
                 let page_y = (map_h - 1 - screen_y + ay).rem_euclid(map_h);
                 let pr = (page_y >> 8) as usize;
@@ -578,22 +585,32 @@ impl K056832 {
 
             let tile_row = local_y >> 3;
             let ty = local_y & 7;
+            let row_start = sy * w;
+            let dst_rgba = &mut fb_pixels[row_start..row_start + w];
+            let dst_prio = &mut prio_buf[row_start..row_start + w];
 
-            for sx in 0..w {
-                let vx = if flipx { surface.origin_x + w - 1 - sx } else { sx + surface.origin_x };
+            let mut sx = 0usize;
+            while sx < w {
+                let sx_i32 = sx as i32;
+                let vx = if flipx { origin_x + w_i32 - 1 - sx_i32 } else { sx_i32 + origin_x };
                 let world_x = vx.wrapping_add(line_dx).rem_euclid(map_w);
+                let local_x = (world_x & 0x1FF) as usize;
+                let fine_x = local_x & 7;
+                let span = if flipx { (fine_x + 1).min(w - sx) } else { (8 - fine_x).min(w - sx) };
+
                 let page_c = (world_x >> 9) as usize;
                 let page_idx = (((rowstart + page_r) & 3) << 2) | ((colstart + page_c) & 3);
 
                 if self.layer_assoc {
                     if self.page_owner[page_idx] != layer as i8 {
+                        sx += span;
                         continue;
                     }
                 } else if self.page_owner[page_idx] == -1 {
+                    sx += span;
                     continue;
                 }
 
-                let local_x = (world_x & 0x1FF) as usize;
                 let tile_col = local_x >> 3;
                 let tile_index = (tile_row << 6) | tile_col;
                 let vram_off = (page_idx << 12) + (tile_index << 1);
@@ -609,21 +626,68 @@ impl K056832 {
                 if let Some(want) = category_filter
                     && info.category != want
                 {
+                    sx += span;
                     continue;
                 }
                 let tile = gfx.tile(info.code);
                 if tile.len() < 64 {
+                    sx += span;
                     continue;
                 }
-                let px = if info.flip_x { 7 - (local_x & 7) } else { local_x & 7 };
                 let py = if info.flip_y { 7 - ty } else { ty };
-                let pen = tile[py * 8 + px];
-                if pen == 0 && !opaque {
-                    continue;
+                let tile_line = &tile[py * 8..py * 8 + 8];
+                let pal_base = info.color * 16;
+                let start_px = if info.flip_x { 7 - fine_x } else { fine_x };
+                let step_forward = flipx == info.flip_x;
+
+                let out_rgba = &mut dst_rgba[sx..sx + span];
+                let out_prio = &mut dst_prio[sx..sx + span];
+
+                if gfx.granularity <= 16
+                    && let Some(pal16) = palette.bank16(pal_base)
+                {
+                    if step_forward {
+                        let src = &tile_line[start_px..start_px + span];
+                        if opaque {
+                            for k in 0..span {
+                                out_rgba[k] = pal16[usize::from(src[k]) & 0x0F];
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
+                        } else {
+                            for k in 0..span {
+                                let pen = src[k];
+                                if pen != 0 {
+                                    out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                                    out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                                }
+                            }
+                        }
+                    } else if opaque {
+                        for k in 0..span {
+                            let pen = tile_line[start_px - k];
+                            out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                            out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                        }
+                    } else {
+                        for k in 0..span {
+                            let pen = tile_line[start_px - k];
+                            if pen != 0 {
+                                out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
+                        }
+                    }
+                } else {
+                    for k in 0..span {
+                        let px = if step_forward { start_px + k } else { start_px - k };
+                        let pen = tile_line[px];
+                        if pen != 0 || opaque {
+                            out_rgba[k] = palette.get(pal_base + usize::from(pen));
+                            out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                        }
+                    }
                 }
-                // K056832 always sets granularity = 16 in MAME (color * 16 + pen).
-                let rgba = palette.get(info.color * 16 + usize::from(pen));
-                surface.put_tile_pixel(sx as usize, sy as usize, rgba, prio_val, prio_mask);
+                sx += span;
             }
         }
     }

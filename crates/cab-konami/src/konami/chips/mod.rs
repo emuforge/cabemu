@@ -257,13 +257,27 @@ impl KonamiPalette {
     }
 
     /// Returns RGBA8888 color at `index` (masked/clamped safely).
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub fn get(&self, index: usize) -> [u8; 4] {
-        if self.rgba.is_empty() {
+        let len = self.rgba.len();
+        if len == 0 {
             return [0, 0, 0, 0xFF];
         }
-        self.rgba[index % self.rgba.len()]
+        let idx = if len.is_power_of_two() { index & (len - 1) } else { index % len };
+        self.rgba[idx]
+    }
+
+    /// Returns a 16-entry RGBA palette bank starting at `base` when it fits without wrapping.
+    #[inline(always)]
+    #[must_use]
+    pub fn bank16(&self, base: usize) -> Option<&[[u8; 4]; 16]> {
+        let len = self.rgba.len();
+        if len == 0 {
+            return None;
+        }
+        let start = if len.is_power_of_two() { base & (len - 1) } else { base % len };
+        self.rgba.get(start..start + 16)?.try_into().ok()
     }
 
     /// Applies shadow/highlight preset `preset` (`0..=2`) to an RGBA pixel.
@@ -550,14 +564,16 @@ pub struct GfxBank {
 
 impl GfxBank {
     /// Returns the pixel slice for element `code` (wrapped safely by `count`).
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub fn tile(&self, code: usize) -> &[u8] {
         if self.count == 0 {
             return &[];
         }
         let stride = self.width * self.height;
-        let idx = (code % self.count) * stride;
+        let wrapped =
+            if self.count.is_power_of_two() { code & (self.count - 1) } else { code % self.count };
+        let idx = wrapped * stride;
         &self.pixels[idx..idx + stride]
     }
 
