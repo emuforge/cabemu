@@ -1370,7 +1370,7 @@ impl MegaSys1Board {
         // 1. Step main 68000.
         if self.main_cpu.cycles() < main_target {
             let mut bus = Main68kBus { state: &mut self.state };
-            self.main_cpu.run(&mut bus, main_target);
+            crate::trace::run_m68k(&mut self.main_cpu, &mut bus, main_target, |_| true);
         }
 
         // Handle sound CPU reset transitions written via screen_flag bit 4.
@@ -1595,7 +1595,7 @@ impl ArcadeDriver for MegaSys1Board {
 
         {
             let mut bus = Main68kBus { state: &mut self.state };
-            self.main_cpu.reset(&mut bus);
+            crate::m68k::reset(&mut self.main_cpu, &mut bus);
         }
         if let Some(ref mut scpu) = self.sound_68k {
             let mut sbus = Sound68kBus { state: &mut self.state };
