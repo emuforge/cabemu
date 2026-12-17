@@ -12,8 +12,9 @@ use forge_ym2149::Ym2149;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::audio::{
-    GalaxianDiscreteAudio, KONAMI_AY_NATIVE_RATE_HZ, KONAMI_SOUND_CYCLES_PER_FRAME,
-    KonamiSoundBoard, KonamiSoundKind, Ppi8255, state_f64,
+    GalaxianDiscreteAudio, KINGBALL_SPEECH_CYCLES_PER_FRAME, KONAMI_AY_NATIVE_RATE_HZ,
+    KONAMI_SOUND_CYCLES_PER_FRAME, KingballSpeech, KonamiSoundBoard, KonamiSoundKind, Ppi8255,
+    state_f64,
 };
 use super::decrypt;
 use super::meta::{GameMeta, load_patched_region};
@@ -134,6 +135,8 @@ struct BoardProfile {
     checkmaj_mmio_sound: bool,
     dingo_prot: bool,
     dingoe_prot: bool,
+    /// King & Balloon: sound bits and the speech DIP at `0xB000..0xB003`, a speech CPU.
+    kingball: bool,
     /// The work RAM address bits the board decodes.
     ram_mask: usize,
 }
@@ -147,7 +150,7 @@ impl BoardProfile {
         let mem_map = match m {
             "pisces" | "ladybugg2" => MemMapKind::Pisces,
             "mooncrst" | "eagle" | "moonqsr" | "porter" | "skybase" | "kong" | "thepitm"
-            | "checkman" | "dingo" | "dingoe" | "sbhoei" => MemMapKind::Mooncrst,
+            | "checkman" | "dingo" | "dingoe" | "sbhoei" | "kingball" => MemMapKind::Mooncrst,
             "froggermc" => MemMapKind::Froggermc,
             "scorpnmc" => MemMapKind::Scorpnmc,
             "bongo" | "bongog" => MemMapKind::Bongo,
@@ -440,12 +443,13 @@ impl BoardProfile {
             has_cavelon_bank: init == "init_cavelon",
             irq_at_b001: matches!(
                 m,
-                "thepitm" | "scorpnmc" | "bongo" | "bongog" | "ckongmc" | "bagmanmc"
+                "thepitm" | "scorpnmc" | "bongo" | "bongog" | "ckongmc" | "bagmanmc" | "kingball"
             ) || matches!(init, "init_checkman" | "init_dingoe"),
             checkman_io_sound: matches!(init, "init_checkman" | "init_dingoe"),
             checkmaj_mmio_sound: matches!(init, "init_checkmaj" | "init_dingo"),
             dingo_prot: init == "init_dingo",
             dingoe_prot: init == "init_dingoe",
+            kingball: m == "kingball",
             // galaxian_map_base and mooncrst_map_base give 1 KiB mirrored once; the machines
             // that map RAM over the mirror have 2 KiB (`galaxian.cpp`).
             ram_mask: match mem_map {
@@ -508,6 +512,10 @@ struct MainState {
     mshuttle_ay_cs: bool,
     sound_latch_out: u8,
     sound_ctrl_out: u8,
+    /// King & Balloon's two sound bits, the speech DIP select and its NOISE line generator.
+    kb_sound: u8,
+    kb_speech_dip: u8,
+    kb_noise: u16,
     sound_irq_pulse: bool,
     sound_ctrl_changed: bool,
     monsterz_shift_in: u32,
@@ -551,6 +559,40 @@ impl MainState {
             self.read_in_port(3)
         };
         self.ppi[1].read(reg, 0xFF, 0xFF, in_c)
+    }
+
+    /// King & Balloon's IN0: bit 6 is the service switch or the speech DIP, chosen by the
+    /// write to `0xB003` (`galaxian.cpp` kingball muxbit_r; speech on, service off).
+    fn kingball_in0(&self) -> u8 {
+        let fake = 0x02u8;
+        let bit = if self.kb_speech_dip < 8 { (fake >> self.kb_speech_dip) & 1 } else { 0 };
+        (self.read_in_port(0) & !0x40) | (bit << 6)
+    }
+
+    /// King & Balloon's IN1: bit 5 is the NOISE line of the sound board, which the program
+    /// only checks for changing; a 16-bit LFSR stands in for it.
+    fn kingball_in1(&mut self) -> u8 {
+        let n = self.kb_noise;
+        self.kb_noise = (n >> 1) ^ (0u16.wrapping_sub(n & 1) & 0xB400);
+        (self.read_in_port(1) & !0x20) | (((n & 1) as u8) << 5)
+    }
+
+    /// King & Balloon's writes at `0xB000..0xB7FF` (`galaxian.cpp` kingball_map): bit 0 and
+    /// bit 1 of the speech command (latched as `sound | 0xF0` on the second), the IRQ enable,
+    /// the speech DIP select, and no stars.
+    fn kingball_write(&mut self, reg: u16, value: u8) {
+        match reg {
+            0 => self.kb_sound = (self.kb_sound & !0x01) | value,
+            1 => self.irq_enable = (value & 1) != 0,
+            2 => {
+                self.kb_sound = (self.kb_sound & !0x02) | (value << 1);
+                self.sound_latch_out = self.kb_sound | 0xF0;
+            }
+            3 => self.kb_speech_dip = value,
+            6 => self.flip_x = (value & 1) != 0,
+            7 => self.flip_y = (value & 1) != 0,
+            _ => {}
+        }
     }
 
     fn write_konami_sound_control(&mut self, val: u8) {
@@ -711,6 +753,8 @@ impl MainState {
                 0x8000..=0x87FF => self.work_ram[a & self.profile.ram_mask],
                 0x9000..=0x97FF => self.vram[a & 0x03FF],
                 0x9800..=0x9FFF => self.objram[a & 0x00FF],
+                0xA000..=0xA7FF if self.profile.kingball => self.kingball_in0(),
+                0xA800..=0xAFFF if self.profile.kingball => self.kingball_in1(),
                 0xA000..=0xA7FF => self.read_in_port(0),
                 0xA800..=0xAFFF => self.read_in_port(1),
                 0xB000..=0xB7FF => self.read_in_port(2),
@@ -1252,6 +1296,7 @@ impl MainState {
                         self.discrete.write_sound_reg(usize::from(addr & 7), value);
                     }
                 }
+                0xB000..=0xB7FF if self.profile.kingball => self.kingball_write(addr & 7, value),
                 0xB000..=0xB7FF => match addr & 7 {
                     0 if !self.profile.irq_at_b001 => self.irq_enable = (value & 1) != 0,
                     1 if self.profile.irq_at_b001 => self.irq_enable = (value & 1) != 0,
@@ -1977,6 +2022,9 @@ pub struct GalaxianExtDriver {
     s2650: S2650Cpu,
     main: MainState,
     sound_board: Option<KonamiSoundBoard>,
+    /// King & Balloon's speech board, and its samples for the frame.
+    speech: Option<KingballSpeech>,
+    speech_audio: Vec<i16>,
     tiles: Vec<[u8; 64]>,
     sprites: Vec<[u8; 256]>,
     palette: [[u8; 4]; 64],
@@ -2092,6 +2140,7 @@ impl GalaxianExtDriver {
             if pens8 { decrypt::decode_newsin7_gfx(&gfx1) } else { decode_galaxian_gfx(&gfx1) };
         let palette = decode_extended_palette(&proms);
 
+        let speech = profile.kingball.then(|| KingballSpeech::new(sound_rom.clone()));
         let sound_board = match profile.sound_mode {
             SoundMode::Konami(kind) => Some(KonamiSoundBoard::new(kind, sound_rom)),
             _ => None,
@@ -2144,6 +2193,9 @@ impl GalaxianExtDriver {
                 mshuttle_ay_cs: false,
                 sound_latch_out: 0,
                 sound_ctrl_out: 0,
+                kb_sound: 0,
+                kb_speech_dip: 0,
+                kb_noise: 1,
                 sound_irq_pulse: false,
                 sound_ctrl_changed: false,
                 monsterz_shift_in: 0,
@@ -2153,6 +2205,8 @@ impl GalaxianExtDriver {
                 is_hncholms: meta.machine == "hncholms",
             },
             sound_board,
+            speech,
+            speech_audio: vec![0; GALAXIAN_SAMPLES_PER_FRAME],
             tiles,
             sprites,
             palette,
@@ -2582,6 +2636,11 @@ impl ArcadeDriver for GalaxianExtDriver {
         self.main.last_code_pc = 0;
         self.main.s2650_vblank = false;
         self.main.s2650_irq = false;
+        if let Some(sp) = &mut self.speech {
+            sp.reset();
+        }
+        self.main.kb_sound = 0;
+        self.main.kb_speech_dip = 0;
         if let Some(sb) = &mut self.sound_board {
             sb.reset();
         }
@@ -2605,6 +2664,7 @@ impl ArcadeDriver for GalaxianExtDriver {
         let snd_rem = KONAMI_SOUND_CYCLES_PER_FRAME % SLICES;
 
         self.native_audio.clear();
+        self.speech_audio.fill(0);
 
         if self.main.profile.is_s2650 {
             let start = self.s2650.cycles();
@@ -2705,6 +2765,15 @@ impl ArcadeDriver for GalaxianExtDriver {
                     }
                     SoundMode::GalaxianDiscrete => {}
                 }
+                if let Some(sp) = &mut self.speech {
+                    sp.bus.latch = self.main.sound_latch_out;
+                    let n = GALAXIAN_SAMPLES_PER_FRAME as u64;
+                    let (a, b) =
+                        ((n * slice / SLICES) as usize, (n * (slice + 1) / SLICES) as usize);
+                    let cyc = KINGBALL_SPEECH_CYCLES_PER_FRAME * (slice + 1) / SLICES
+                        - KINGBALL_SPEECH_CYCLES_PER_FRAME * slice / SLICES;
+                    sp.step_slice(cyc, &mut self.speech_audio[a..b]);
+                }
             }
         }
 
@@ -2730,6 +2799,11 @@ impl ArcadeDriver for GalaxianExtDriver {
                 SoundMode::GalaxianDiscrete => {
                     self.native_audio.resize(GALAXIAN_SAMPLES_PER_FRAME, 0);
                     self.main.discrete.render_mono(&mut self.native_audio);
+                    if self.speech.is_some() {
+                        for (d, s) in self.native_audio.iter_mut().zip(&self.speech_audio) {
+                            *d = d.saturating_add(*s);
+                        }
+                    }
                     self.mixer.mix_mono(&self.native_audio, 256);
                 }
                 SoundMode::Konami(_) | SoundMode::MainAy => {
@@ -2833,6 +2907,14 @@ impl Stateful for GalaxianExtDriver {
         // Added later: a state saved before ends here, and the IRQ stays clear.
         if io.has_more() {
             self.main.irq0_pending.state(io);
+        }
+        if let Some(sp) = &mut self.speech
+            && io.has_more()
+        {
+            sp.state(io);
+            self.main.kb_sound.state(io);
+            self.main.kb_speech_dip.state(io);
+            self.main.kb_noise.state(io);
         }
         if io.loading() {
             self.render_frame();

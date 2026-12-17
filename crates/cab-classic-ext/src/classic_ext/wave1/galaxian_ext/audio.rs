@@ -1113,3 +1113,83 @@ impl Stateful for KonamiSoundBoard {
         state_f64(&mut self.bus.dc_prev_out, io);
     }
 }
+
+/// King & Balloon's speech CPU clock (`galaxian.cpp` kingball: `5000000/2`).
+pub const KINGBALL_SPEECH_CLOCK_HZ: u64 = 2_500_000;
+/// Speech CPU cycles per Galaxian video frame (`2,500,000 / 60.606061 = 41,250`).
+pub const KINGBALL_SPEECH_CYCLES_PER_FRAME: u64 = 41_250;
+
+/// King & Balloon's speech bus: 8 KiB of ROM, the command latch on every port, and a 4-bit
+/// DAC written through the same ports (`galaxian.cpp` kingball_sound_map,
+/// kingball_sound_portmap, dac_w). Its RAM sits under the ROM and cannot be read back.
+pub struct KingballSpeechBus {
+    rom: Vec<u8>,
+    /// Command latch, written by the main CPU.
+    pub latch: u8,
+    dac: u8,
+}
+
+impl Bus for KingballSpeechBus {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        let a = usize::from(address & 0x3FFF);
+        if a < 0x2000 { self.rom.get(a).copied().unwrap_or(0xFF) } else { 0xFF }
+    }
+
+    fn write(&mut self, _address: u16, _value: u8, _at: u64) {}
+
+    fn input(&mut self, _port: u16, _at: u64) -> u8 {
+        self.latch
+    }
+
+    fn output(&mut self, _port: u16, value: u8, _at: u64) -> u32 {
+        self.dac = value >> 4;
+        0
+    }
+
+    fn int(&mut self, _at: u64) -> bool {
+        false
+    }
+}
+
+/// King & Balloon's speech board: a Z80 that plays samples through a 4-bit DAC.
+pub struct KingballSpeech {
+    cpu: Cpu,
+    /// The board's bus.
+    pub bus: KingballSpeechBus,
+}
+
+impl KingballSpeech {
+    /// A speech board running `rom`.
+    #[must_use]
+    pub fn new(rom: Vec<u8>) -> Self {
+        Self { cpu: crate::z80::power_on(), bus: KingballSpeechBus { rom, latch: 0, dac: 0 } }
+    }
+
+    /// Resets the CPU; the latch and the DAC keep their values.
+    pub fn reset(&mut self) {
+        self.cpu = crate::z80::power_on();
+    }
+
+    /// Runs `cycles` and adds `samples` evenly spaced DAC levels into `out`.
+    pub fn step_slice(&mut self, cycles: u64, out: &mut [i16]) {
+        let start = self.cpu.cycles();
+        let n = out.len() as u64;
+        for (i, s) in out.iter_mut().enumerate() {
+            let target = start + cycles * (i as u64 + 1) / n.max(1);
+            self.cpu.run(&mut self.bus, target);
+            let level = (2 * i32::from(self.bus.dac) - 15) * 580;
+            *s = (i32::from(*s) + level).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        }
+        if n == 0 {
+            self.cpu.run(&mut self.bus, start + cycles);
+        }
+    }
+}
+
+impl Stateful for KingballSpeech {
+    fn state(&mut self, io: &mut StateIo) {
+        self.cpu.state(io);
+        self.bus.latch.state(io);
+        self.bus.dac.state(io);
+    }
+}
