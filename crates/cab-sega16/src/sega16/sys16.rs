@@ -18,6 +18,28 @@ use forge_state::{StateIo, Stateful};
 use forge_upd7759::{Mode as UpdMode, Upd7759};
 use forge_ym2151::Ym2151;
 use forge_ym2413::{Opll, Patches as OpllPatches};
+
+/// Built-in YM2413 (OPLL) ROM instrument table (15 melodic + 3 rhythm patches).
+const YM2413_PATCHES: OpllPatches = [
+    [0x71, 0x61, 0x1E, 0x17, 0xEF, 0x7F, 0x00, 0x17],
+    [0x13, 0x41, 0x1A, 0x0D, 0xF8, 0xF7, 0x23, 0x13],
+    [0x13, 0x01, 0x99, 0x00, 0xF2, 0xC4, 0x11, 0x23],
+    [0x31, 0x61, 0x0E, 0x07, 0x98, 0x64, 0x70, 0x27],
+    [0x22, 0x21, 0x1E, 0x06, 0xBF, 0x76, 0x00, 0x28],
+    [0x31, 0x22, 0x16, 0x05, 0xE0, 0x71, 0x0F, 0x18],
+    [0x21, 0x61, 0x1D, 0x07, 0x82, 0x8F, 0x10, 0x07],
+    [0x23, 0x21, 0x2D, 0x14, 0xFF, 0x7F, 0x00, 0x07],
+    [0x41, 0x61, 0x1B, 0x06, 0x64, 0x65, 0x10, 0x17],
+    [0x61, 0x61, 0x0B, 0x18, 0x85, 0xFF, 0x81, 0x07],
+    [0x13, 0x01, 0x83, 0x11, 0xFA, 0xE4, 0x10, 0x04],
+    [0x17, 0x81, 0x23, 0x07, 0xF8, 0xF8, 0x22, 0x12],
+    [0x61, 0x50, 0x0C, 0x05, 0xF2, 0xF5, 0x29, 0x42],
+    [0x01, 0x01, 0x54, 0x03, 0xC3, 0x92, 0x03, 0x02],
+    [0x41, 0x41, 0x89, 0x03, 0xF1, 0xE5, 0x11, 0x13],
+    [0x01, 0x01, 0x18, 0x0F, 0xDF, 0xF8, 0x6A, 0x6D],
+    [0x01, 0x01, 0x00, 0x00, 0xC8, 0xD8, 0xA7, 0x48],
+    [0x05, 0x01, 0x00, 0x00, 0xF8, 0xAA, 0x59, 0x55],
+];
 use forge_ym2612::Ym2612;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
@@ -1857,6 +1879,7 @@ struct S16BBoard {
     disable_blanking: bool,
     sprite_pal_base: u16,
     is_korean_ym2413: bool,
+    is_atomicp: bool,
     korean_irq_divisor: u8,
     korean_irq_count: u8,
     is_lockonph: bool,
@@ -1972,7 +1995,7 @@ impl S16BBoard {
                 0 => u16::from(self.ports.service),
                 1 => u16::from(self.ports.p1),
                 2 => 0x00FF,
-                _ => u16::from(self.ports.p2),
+                _ => u16::from(if self.is_atomicp { 0x2F } else { self.ports.p2 }),
             },
             0x1000 => {
                 if (off & 1) != 0 {
@@ -2906,6 +2929,7 @@ impl SegaS16BDriver {
         let is_fpointbl = meta.machine == "fpointbl";
         let is_split = meta.machine == "system16b_split";
         let is_korean_ym2413 = meta.machine == "atomicp";
+        let is_atomicp = desc.shortname == "atomicp";
 
         let romboard = if is_isgsm {
             S16BRomBoard::Isgsm
@@ -3024,6 +3048,7 @@ impl SegaS16BDriver {
             disable_blanking,
             sprite_pal_base,
             is_korean_ym2413,
+            is_atomicp,
             korean_irq_divisor: if meta.init == "init_snapper" { 4 } else { 1 },
             korean_irq_count: 0,
             is_lockonph,
@@ -3048,7 +3073,7 @@ impl SegaS16BDriver {
             sound_irq_pending: false,
             sound_halted: false,
             ym2151: Ym2151::new(),
-            ym2413: Opll::new(&OpllPatches::default()),
+            ym2413: Opll::new(&YM2413_PATCHES),
             ym2413_clocks: 0,
             upd7759: S16bUpd7759::default(),
             mcu_rom,
@@ -3158,7 +3183,7 @@ impl ArcadeDriver for SegaS16BDriver {
         self.board.sound_irq_pending = false;
         self.board.sound_halted = false;
         self.board.ym2151.reset();
-        self.board.ym2413 = Opll::new(&OpllPatches::default());
+        self.board.ym2413 = Opll::new(&YM2413_PATCHES);
         self.board.ym2413_clocks = 0;
         self.board.upd7759.reset();
         self.board.main_irq_level = 0;
@@ -3271,8 +3296,9 @@ impl ArcadeDriver for SegaS16BDriver {
             let ym_target = (ym_total_samples * (s + 1)) / slices;
             let ym_prev = (ym_total_samples * s) / slices;
             if self.board.is_korean_ym2413 {
-                let opll_step = ((3_579_545u64 / 60) * (s as u64 + 1)) / (slices as u64)
-                    - ((3_579_545u64 / 60) * (s as u64)) / (slices as u64);
+                // Korean S16B boards (`atomicp`, `snapper`) clock the YM2413 at 5.0 MHz (10 MHz / 2).
+                let opll_step = ((5_000_000u64 / 60) * (s as u64 + 1)) / (slices as u64)
+                    - ((5_000_000u64 / 60) * (s as u64)) / (slices as u64);
                 self.board.ym2413_clocks = self.board.ym2413_clocks.wrapping_add(opll_step);
                 self.board.ym2413.run_to(self.board.ym2413_clocks);
                 if render_audio {
@@ -3338,7 +3364,8 @@ impl ArcadeDriver for SegaS16BDriver {
 
         self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 200);
+            let ym_gain = if self.board.is_korean_ym2413 { 400 } else { 200 };
+            self.mixer.mix_resampled_stereo(&self.ym_buf, ym_gain);
             if !self.upd_buf.is_empty() {
                 self.mixer.mix_resampled_mono(&self.upd_buf, 160);
             }
