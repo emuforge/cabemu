@@ -1282,8 +1282,9 @@ impl FiretrapHw {
                 let color_byte = vram[tile_index + 0x100];
                 let code = code_lo + (usize::from(color_byte & 0x03) << 8);
                 let color = usize::from((color_byte & 0x30) >> 4);
-                let tile_flip_x = (color_byte & 0x04) != 0;
-                let tile_flip_y = (color_byte & 0x08) != 0;
+                // TILE_FLIPXY((color & 0x0c) >> 2): bit 3 flips X, bit 2 flips Y (`firetrap.cpp`).
+                let tile_flip_x = (color_byte & 0x08) != 0;
+                let tile_flip_y = (color_byte & 0x04) != 0;
 
                 let tx = if tile_flip_x { 15 - tx_base } else { tx_base };
                 let ty = if tile_flip_y { 15 - ty_base } else { ty_base };
