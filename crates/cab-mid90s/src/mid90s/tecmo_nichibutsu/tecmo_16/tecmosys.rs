@@ -711,6 +711,9 @@ impl TecmoSysBoard {
             }
             let colour = attr & 0x3F00;
             let priority = (attr & 0x0030) << 10;
+            let attr_hi = colour | priority;
+            let gfx_mask = self.sprite_gfx_mask;
+            let gfx_len = self.sprite_gfx.len();
 
             if zoomx == 0x100 && zoomy == 0x100 {
                 let mut drawx_base = x;
@@ -731,68 +734,139 @@ impl TecmoSysBoard {
                 if srcy >= ysize || drawy >= SCREEN_H as i32 {
                     continue;
                 }
-                let mut ycnt = srcy;
-                while drawy < SCREEN_H as i32 && ycnt < ysize {
+                let drawx_u = drawx_base as usize;
+                let drawy_u = drawy as usize;
+                let span_w = (SCREEN_W - drawx_u).min(xsize - srcx);
+                let span_h = (SCREEN_H - drawy_u).min(ysize - srcy);
+
+                for row_k in 0..span_h {
+                    let ycnt = srcy + row_k;
                     let ressy = if flipy { ysize - 1 - ycnt } else { ycnt };
                     let srcoffs = addr.wrapping_add(ressy * xsize);
-                    let dst_row = drawy as usize * SCREEN_W;
-                    let mut drawx = drawx_base;
-                    let mut xcnt = srcx;
-                    while drawx < SCREEN_W as i32 && xcnt < xsize {
-                        let ressx = if flipx { xsize - 1 - xcnt } else { xcnt };
-                        let data =
-                            self.sprite_gfx[srcoffs.wrapping_add(ressx) & self.sprite_gfx_mask];
-                        if data != 0 {
-                            self.sprite_bitmap[dst_row + drawx as usize] =
-                                (u16::from(data) + colour) | priority;
+                    let dst_start = (drawy_u + row_k) * SCREEN_W + drawx_u;
+                    let dst_span = &mut self.sprite_bitmap[dst_start..dst_start + span_w];
+
+                    if !flipx {
+                        let start_off = srcoffs.wrapping_add(srcx) & gfx_mask;
+                        if start_off + span_w <= gfx_len {
+                            let src_span = &self.sprite_gfx[start_off..start_off + span_w];
+                            for (dst, &data) in dst_span.iter_mut().zip(src_span.iter()) {
+                                if data != 0 {
+                                    *dst = attr_hi | u16::from(data);
+                                }
+                            }
+                        } else {
+                            for (k, dst) in dst_span.iter_mut().enumerate() {
+                                let data =
+                                    self.sprite_gfx[srcoffs.wrapping_add(srcx + k) & gfx_mask];
+                                if data != 0 {
+                                    *dst = attr_hi | u16::from(data);
+                                }
+                            }
                         }
-                        drawx += 1;
-                        xcnt += 1;
+                    } else {
+                        let lo_x = xsize - srcx - span_w;
+                        let start_off = srcoffs.wrapping_add(lo_x) & gfx_mask;
+                        if start_off + span_w <= gfx_len {
+                            let src_span = &self.sprite_gfx[start_off..start_off + span_w];
+                            for (dst, &data) in dst_span.iter_mut().zip(src_span.iter().rev()) {
+                                if data != 0 {
+                                    *dst = attr_hi | u16::from(data);
+                                }
+                            }
+                        } else {
+                            for (k, dst) in dst_span.iter_mut().enumerate() {
+                                let ressx = xsize - 1 - (srcx + k);
+                                let data = self.sprite_gfx[srcoffs.wrapping_add(ressx) & gfx_mask];
+                                if data != 0 {
+                                    *dst = attr_hi | u16::from(data);
+                                }
+                            }
+                        }
                     }
-                    drawy += 1;
-                    ycnt += 1;
                 }
             } else {
                 let max_x = (SCREEN_W as i32) << 8;
                 let max_y = (SCREEN_H as i32) << 8;
                 let mut drawx_base = x << 8;
                 let mut srcx = 0usize;
-                while drawx_base < 0 && srcx < xsize {
-                    drawx_base += zoomx;
-                    srcx += 1;
+                if drawx_base < 0 {
+                    let skip = ((-drawx_base + zoomx - 1) / zoomx) as usize;
+                    if skip >= xsize {
+                        continue;
+                    }
+                    srcx = skip;
+                    drawx_base += (skip as i32) * zoomx;
                 }
-                if srcx >= xsize || drawx_base >= max_x {
+                if drawx_base >= max_x {
                     continue;
                 }
                 let mut drawy = y << 8;
                 let mut srcy = 0usize;
-                while drawy < 0 && srcy < ysize {
-                    drawy += zoomy;
-                    srcy += 1;
+                if drawy < 0 {
+                    let skip = ((-drawy + zoomy - 1) / zoomy) as usize;
+                    if skip >= ysize {
+                        continue;
+                    }
+                    srcy = skip;
+                    drawy += (skip as i32) * zoomy;
                 }
-                if srcy >= ysize || drawy >= max_y {
+                if drawy >= max_y {
                     continue;
                 }
-                let mut ycnt = srcy;
-                while drawy < max_y && ycnt < ysize {
+                let x_steps = (((max_x - 1 - drawx_base) / zoomx) as usize + 1).min(xsize - srcx);
+                let y_steps = (((max_y - 1 - drawy) / zoomy) as usize + 1).min(ysize - srcy);
+
+                for yk in 0..y_steps {
+                    let ycnt = srcy + yk;
                     let ressy = if flipy { ysize - 1 - ycnt } else { ycnt };
                     let srcoffs = addr.wrapping_add(ressy * xsize);
-                    let dst_row = ((drawy >> 8) as usize) * SCREEN_W;
+                    let dst_row_start = ((drawy >> 8) as usize) * SCREEN_W;
+                    let dst_row = &mut self.sprite_bitmap[dst_row_start..dst_row_start + SCREEN_W];
                     let mut drawx = drawx_base;
-                    let mut xcnt = srcx;
-                    while drawx < max_x && xcnt < xsize {
-                        let ressx = if flipx { xsize - 1 - xcnt } else { xcnt };
-                        let data =
-                            self.sprite_gfx[srcoffs.wrapping_add(ressx) & self.sprite_gfx_mask];
-                        if data != 0 {
-                            self.sprite_bitmap[dst_row + ((drawx >> 8) as usize)] =
-                                (u16::from(data) + colour) | priority;
+
+                    if !flipx {
+                        let start_off = srcoffs.wrapping_add(srcx) & gfx_mask;
+                        if start_off + x_steps <= gfx_len {
+                            let src_span = &self.sprite_gfx[start_off..start_off + x_steps];
+                            for &data in src_span {
+                                if data != 0 {
+                                    dst_row[(drawx >> 8) as usize] = attr_hi | u16::from(data);
+                                }
+                                drawx += zoomx;
+                            }
+                        } else {
+                            for xcnt in srcx..srcx + x_steps {
+                                let data = self.sprite_gfx[srcoffs.wrapping_add(xcnt) & gfx_mask];
+                                if data != 0 {
+                                    dst_row[(drawx >> 8) as usize] = attr_hi | u16::from(data);
+                                }
+                                drawx += zoomx;
+                            }
                         }
-                        drawx += zoomx;
-                        xcnt += 1;
+                    } else {
+                        let lo_x = xsize - srcx - x_steps;
+                        let start_off = srcoffs.wrapping_add(lo_x) & gfx_mask;
+                        if start_off + x_steps <= gfx_len {
+                            let src_span = &self.sprite_gfx[start_off..start_off + x_steps];
+                            for &data in src_span.iter().rev() {
+                                if data != 0 {
+                                    dst_row[(drawx >> 8) as usize] = attr_hi | u16::from(data);
+                                }
+                                drawx += zoomx;
+                            }
+                        } else {
+                            for xcnt in srcx..srcx + x_steps {
+                                let ressx = xsize - 1 - xcnt;
+                                let data = self.sprite_gfx[srcoffs.wrapping_add(ressx) & gfx_mask];
+                                if data != 0 {
+                                    dst_row[(drawx >> 8) as usize] = attr_hi | u16::from(data);
+                                }
+                                drawx += zoomx;
+                            }
+                        }
                     }
                     drawy += zoomy;
-                    ycnt += 1;
                 }
             }
         }
@@ -800,15 +874,15 @@ impl TecmoSysBoard {
 
     fn compose_tilemap(&mut self, layer: usize, pri: u16) {
         let tiles = &self.layer_tiles[layer];
-        if tiles.count == 0 {
+        let count = tiles.count;
+        if count == 0 {
             return;
         }
-        let (vram, tile_sz, cols, rows, sx, sy, col_base) = match layer {
-            0 => (&self.vram_0, 8usize, 64usize, 64usize, 0i32, 0i32, 0x400u16),
+        let (vram, tile_sz, cols, sx, sy, col_base) = match layer {
+            0 => (&self.vram_0, 8usize, 64usize, 0i32, 0i32, 0x400u16),
             1 => (
                 &self.vram_1,
                 16usize,
-                32usize,
                 32usize,
                 i32::from(self.scroll[1][0]) + 104,
                 i32::from(self.scroll[1][1]) + 16,
@@ -818,7 +892,6 @@ impl TecmoSysBoard {
                 &self.vram_2,
                 16usize,
                 32usize,
-                32usize,
                 i32::from(self.scroll[2][0]) + 106,
                 i32::from(self.scroll[2][1]) + 17,
                 0x000u16,
@@ -827,39 +900,69 @@ impl TecmoSysBoard {
                 &self.vram_3,
                 16usize,
                 32usize,
-                32usize,
                 i32::from(self.scroll[3][0]) + 106,
                 i32::from(self.scroll[3][1]) + 17,
                 0x000u16,
             ),
         };
-        let map_w = (cols * tile_sz) as i32;
-        let map_h = (rows * tile_sz) as i32;
-        let shift = if tile_sz == 8 { 3 } else { 4 };
-        let mask = (tile_sz - 1) as i32;
+        let shift = if tile_sz == 8 { 3usize } else { 4usize };
+        let mask = tile_sz - 1;
+        let stride = tile_sz * tile_sz;
+        let count_pow2 = count.is_power_of_two();
+        let count_mask = count - 1;
+        let pixels = &tiles.pixels;
+        let mx_start = (sx & 511) as usize;
 
         for out_y in 0..SCREEN_H {
-            let my = (out_y as i32 + sy).rem_euclid(map_h);
-            let ty_idx = (my >> shift) as usize;
-            let py = (my & mask) as usize;
-            let dst_row = out_y * SCREEN_W;
-            for out_x in 0..SCREEN_W {
-                let mx = (out_x as i32 + sx).rem_euclid(map_w);
-                let tx_idx = (mx >> shift) as usize;
-                let px = (mx & mask) as usize;
-                let t_idx = ty_idx * cols + tx_idx;
-                let attr = vram[t_idx * 2];
-                let code = usize::from(vram[t_idx * 2 + 1]);
-                let color = attr & 0x3F;
-                let flipx = (attr & 0x40) != 0;
+            let my = ((out_y as i32).wrapping_add(sy) & 511) as usize;
+            let ty_idx = my >> shift;
+            let py = my & mask;
+            let vram_row = ty_idx * cols;
+            let dst_row = &mut self.compose_bitmap[out_y * SCREEN_W..(out_y + 1) * SCREEN_W];
+
+            let mut out_x = 0usize;
+            let mut mx = mx_start;
+            while out_x < SCREEN_W {
+                let tx_idx = mx >> shift;
+                let px = mx & mask;
+                let span = (tile_sz - px).min(SCREEN_W - out_x);
+
+                let t_idx = (vram_row + tx_idx) * 2;
+                let attr = vram[t_idx];
+                let code = usize::from(vram[t_idx + 1]);
+                let wrapped = if count_pow2 { code & count_mask } else { code % count };
                 let flipy = (attr & 0x80) != 0;
-                let spx = if flipx { tile_sz - 1 - px } else { px };
                 let spy = if flipy { tile_sz - 1 - py } else { py };
-                let pix = tiles.tile(code)[spy * tile_sz + spx];
-                if pix != 0 {
-                    let pen = (col_base + (color << 4) + u16::from(pix)) & 0x07FF;
-                    self.compose_bitmap[dst_row + out_x] = pen | pri;
+                let row_off = wrapped * stride + spy * tile_sz;
+                let tile_row = &pixels[row_off..row_off + tile_sz];
+
+                let row_empty =
+                    tile_row[..8] == [0u8; 8] && (tile_sz == 8 || tile_row[8..16] == [0u8; 8]);
+                if !row_empty {
+                    let flipx = (attr & 0x40) != 0;
+                    let color = attr & 0x3F;
+                    let base_pri = ((col_base + (color << 4)) & 0x07FF) | pri;
+                    let dst_span = &mut dst_row[out_x..out_x + span];
+
+                    if !flipx {
+                        let src_span = &tile_row[px..px + span];
+                        for (dst, &pix) in dst_span.iter_mut().zip(src_span.iter()) {
+                            if pix != 0 {
+                                *dst = base_pri | u16::from(pix);
+                            }
+                        }
+                    } else {
+                        let src_span = &tile_row[tile_sz - px - span..tile_sz - px];
+                        for (dst, &pix) in dst_span.iter_mut().zip(src_span.iter().rev()) {
+                            if pix != 0 {
+                                *dst = base_pri | u16::from(pix);
+                            }
+                        }
+                    }
                 }
+
+                out_x += span;
+                mx = (mx + span) & 511;
             }
         }
     }
@@ -872,60 +975,52 @@ impl TecmoSysBoard {
         self.compose_tilemap(0, 0xC000);
 
         let rgba = self.fb.rgba_mut();
-        let bg_fallback = self.palette_rgba[0x3F00];
-        let bg_penval = self.obj_pal_ram[0x3F00];
+        let obj_pal_ram = &self.obj_pal_ram;
+        let tmap_pal_ram = &self.tmap_pal_ram;
+        let obj_pal_rgba = &self.palette_rgba[..0x4000];
+        let tmap_pal_rgba = &self.palette_rgba[0x4000..0x4800];
+        let bg_fallback = obj_pal_rgba[0x3F00];
 
-        for i in 0..(SCREEN_W * SCREEN_H) {
-            let src = self.compose_bitmap[i];
-            let src2 = self.sprite_bitmap[i];
-            let pri = src & 0xC000;
-            let pri2 = src2 & 0xC000;
-            let t_idx = usize::from(src & 0x07FF);
-            let penvalue = self.tmap_pal_ram[t_idx];
-            let colour = self.palette_rgba[0x4000 + t_idx];
-
-            let (penvalue2, colour2, mask, is_transparent) = if (src2 & 0xFF) != 0 {
-                let s_idx = usize::from(src2 & 0x3FFF);
-                (self.obj_pal_ram[s_idx], self.palette_rgba[s_idx], (src2 & 0xFF) as u8, false)
-            } else if (src & 0xF) != 0 {
-                (penvalue, colour, (src & 0xF) as u8, false)
-            } else {
-                (bg_penval, bg_fallback, 0u8, true)
-            };
-
-            let blend = |c1: [u8; 4], c2: [u8; 4]| -> [u8; 4] {
-                [
-                    ((u16::from(c1[0]) + u16::from(c2[0])) >> 1) as u8,
-                    ((u16::from(c1[1]) + u16::from(c2[1])) >> 1) as u8,
-                    ((u16::from(c1[2]) + u16::from(c2[2])) >> 1) as u8,
-                    0xFF,
-                ]
-            };
-
-            let out = if is_transparent {
-                if (penvalue & 0x8000) != 0 && (src & 0xF) != 0 && (penvalue2 & 0x8000) != 0 {
-                    blend(colour, colour2)
-                } else if (src & 0xF) != 0 {
-                    colour
+        for ((dst, &src), &src2) in rgba
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.compose_bitmap.iter())
+            .zip(self.sprite_bitmap.iter())
+        {
+            let out = if (src2 & 0xFF) == 0 {
+                if (src & 0xF) != 0 {
+                    tmap_pal_rgba[usize::from(src & 0x07FF)]
                 } else {
                     bg_fallback
                 }
-            } else if (penvalue & 0x8000) != 0
-                && (src & 0xF) != 0
-                && (penvalue2 & 0x8000) != 0
-                && mask != 0
-            {
-                blend(colour, colour2)
-            } else if pri2 >= pri && mask != 0 {
-                colour2
-            } else if (src & 0xF) != 0 {
-                colour
             } else {
-                bg_fallback
+                let s_idx = usize::from(src2 & 0x3FFF);
+                if (src & 0xF) == 0 {
+                    if (src2 & 0xC000) >= (src & 0xC000) {
+                        obj_pal_rgba[s_idx]
+                    } else {
+                        bg_fallback
+                    }
+                } else {
+                    let t_idx = usize::from(src & 0x07FF);
+                    if (tmap_pal_ram[t_idx] & 0x8000) != 0 && (obj_pal_ram[s_idx] & 0x8000) != 0 {
+                        let c1 = tmap_pal_rgba[t_idx];
+                        let c2 = obj_pal_rgba[s_idx];
+                        [
+                            ((u16::from(c1[0]) + u16::from(c2[0])) >> 1) as u8,
+                            ((u16::from(c1[1]) + u16::from(c2[1])) >> 1) as u8,
+                            ((u16::from(c1[2]) + u16::from(c2[2])) >> 1) as u8,
+                            0xFF,
+                        ]
+                    } else if (src2 & 0xC000) >= (src & 0xC000) {
+                        obj_pal_rgba[s_idx]
+                    } else {
+                        tmap_pal_rgba[t_idx]
+                    }
+                }
             };
-
-            let off = i * 4;
-            rgba[off..off + 4].copy_from_slice(&out);
+            *dst = out;
         }
 
         // Render sprites for next frame (matches `tecmosys_v.cpp`).

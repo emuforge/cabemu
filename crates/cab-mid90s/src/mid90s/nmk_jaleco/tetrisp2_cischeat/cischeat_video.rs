@@ -143,7 +143,11 @@ impl Ms1Tilemap {
         if num_tiles_8x8 == 0 {
             return;
         }
+        let tiles_pow2 = num_tiles_8x8.is_power_of_two();
+        let tile_mask = num_tiles_8x8 - 1;
         let pal_mask = palette.len() - 1;
+        let pal_fast =
+            palette.len().is_power_of_two() && palette.len() >= 16 && (self.colorbase & 15) == 0;
         let is_8x8 = (self.scroll_flag & 0x10) != 0;
         let layout = (self.scroll_flag & 0x03) as usize;
         let color_shift = 16 - usize::from(self.bits_per_color_code);
@@ -167,51 +171,96 @@ impl Ms1Tilemap {
         let map_h = pages_y * 256;
         let mask_x = map_w - 1;
         let mask_y = map_h - 1;
-        let sx_base = usize::from(self.scrollx);
+        let sx_base = usize::from(self.scrollx) & mask_x;
         let sy_base = usize::from(self.scrolly);
         let ram_len = self.scrollram.len();
+        let fb_px = fb.as_chunks_mut::<4>().0;
 
         for screen_y in vis_y0..vis_y1 {
             let map_y = (screen_y + sy_base) & mask_y;
             let tile_row = map_y >> 3;
             let py = map_y & 7;
-            let dst_row = (screen_y - vis_y0) * width;
+            let dst_row = &mut fb_px[(screen_y - vis_y0) * width..(screen_y - vis_y0 + 1) * width];
 
-            for screen_x in 0..width {
-                let map_x = (screen_x + sx_base) & mask_x;
+            let (row_base, row_sub) = if is_8x8 {
+                ((tile_row >> 5) * 1024 * pages_x + (tile_row & 31), 0u32)
+            } else {
+                let brow = tile_row >> 1;
+                ((brow >> 4) * 256 * pages_x + (brow & 15), (tile_row & 1) as u32)
+            };
+
+            let mut screen_x = 0usize;
+            let mut map_x = sx_base;
+            while screen_x < width {
                 let tile_col = map_x >> 3;
                 let px = map_x & 7;
+                let span = (8 - px).min(width - screen_x);
 
                 let (vram_idx, sub_tile) = if is_8x8 {
-                    let idx = tile_col * 32 + (tile_row / 32) * 1024 * pages_x + (tile_row & 31);
-                    (idx, 0u32)
+                    (tile_col * 32 + row_base, 0u32)
                 } else {
                     let bcol = tile_col >> 1;
-                    let brow = tile_row >> 1;
-                    let idx = bcol * 16 + (brow / 16) * 256 * pages_x + (brow & 15);
-                    let sub = ((tile_row & 1) + ((tile_col & 1) << 1)) as u32;
-                    (idx, sub)
+                    (bcol * 16 + row_base, row_sub + (((tile_col & 1) << 1) as u32))
                 };
 
-                if vram_idx >= ram_len {
-                    continue;
+                if vram_idx < ram_len {
+                    let entry = self.scrollram[vram_idx];
+                    let raw_code = if is_8x8 {
+                        (u32::from(entry & 0x0FFF) + self.tile_bank) as usize
+                    } else {
+                        ((u32::from(entry & 0x0FFF) + self.tile_bank) * 4 + sub_tile) as usize
+                    };
+                    let code =
+                        if tiles_pow2 { raw_code & tile_mask } else { raw_code % num_tiles_8x8 };
+                    let rom_off = code * 32 + py * 4;
+                    let row_bytes = &gfx_rom[rom_off..rom_off + 4];
+                    if row_bytes != [0xFFu8; 4] {
+                        let color = usize::from(entry >> color_shift);
+                        let pal_base = self.colorbase + color * 16;
+                        let dst_span = &mut dst_row[screen_x..screen_x + span];
+
+                        if pal_fast {
+                            let pal_off = pal_base & pal_mask;
+                            let pal_row = &palette[pal_off..pal_off + 16];
+                            if px == 0 && span == 8 {
+                                for (k, &b) in row_bytes.iter().enumerate() {
+                                    if b != 0xFF {
+                                        let p0 = b >> 4;
+                                        if p0 != 15 {
+                                            dst_span[k * 2] = pal_row[usize::from(p0)];
+                                        }
+                                        let p1 = b & 0x0F;
+                                        if p1 != 15 {
+                                            dst_span[k * 2 + 1] = pal_row[usize::from(p1)];
+                                        }
+                                    }
+                                }
+                            } else {
+                                for (k, dst) in dst_span.iter_mut().enumerate() {
+                                    let sx = px + k;
+                                    let b = row_bytes[sx >> 1];
+                                    let pen = if (sx & 1) == 0 { b >> 4 } else { b & 0x0F };
+                                    if pen != 15 {
+                                        *dst = pal_row[usize::from(pen)];
+                                    }
+                                }
+                            }
+                        } else {
+                            for (k, dst) in dst_span.iter_mut().enumerate() {
+                                let sx = px + k;
+                                let b = row_bytes[sx >> 1];
+                                let pen = if (sx & 1) == 0 { b >> 4 } else { b & 0x0F };
+                                if pen != 15 {
+                                    let pal_idx = (pal_base + usize::from(pen)) & pal_mask;
+                                    *dst = palette[pal_idx];
+                                }
+                            }
+                        }
+                    }
                 }
-                let entry = self.scrollram[vram_idx];
-                let code = if is_8x8 {
-                    ((u32::from(entry & 0x0FFF) + self.tile_bank) as usize) % num_tiles_8x8
-                } else {
-                    (((u32::from(entry & 0x0FFF) + self.tile_bank) * 4 + sub_tile) as usize)
-                        % num_tiles_8x8
-                };
-                let byte = gfx_rom[code * 32 + py * 4 + (px >> 1)];
-                let pen = if (px & 1) == 0 { byte >> 4 } else { byte & 0x0F };
-                if pen == 15 {
-                    continue;
-                }
-                let color = usize::from(entry >> color_shift);
-                let pal_idx = (self.colorbase + color * 16 + usize::from(pen)) & pal_mask;
-                let dst = (dst_row + screen_x) * 4;
-                fb[dst..dst + 4].copy_from_slice(&palette[pal_idx]);
+
+                screen_x += span;
+                map_x = (map_x + span) & mask_x;
             }
         }
     }
@@ -267,7 +316,12 @@ impl JalecoRoad {
         if num_lines == 0 {
             return;
         }
+        let lines_pow2 = num_lines.is_power_of_two();
+        let line_mask = num_lines - 1;
         let pal_mask = palette.len() - 1;
+        let pal_fast =
+            palette.len().is_power_of_two() && palette.len() >= 16 && (self.colorbase & 15) == 0;
+        let fb_px = fb.as_chunks_mut::<4>().0;
 
         if !self.zoomable {
             // Standard Cisco Heat / Big Run road format.
@@ -281,22 +335,82 @@ impl JalecoRoad {
                 if pri < min_pri || pri > max_pri {
                     continue;
                 }
-                let code = usize::from(roadram[off]) % num_lines;
+                let raw_code = usize::from(roadram[off]);
+                let code = if lines_pow2 { raw_code & line_mask } else { raw_code % num_lines };
                 let xscroll = usize::from(roadram[off + 1]) & 0x3FF;
                 let color = usize::from(attr & 0x3F);
                 let line_rom = &road_rom[code * 512..(code + 1) * 512];
-                let dst_row = (sy - vis_y0) * width;
+                let dst_row = &mut fb_px[(sy - vis_y0) * width..(sy - vis_y0 + 1) * width];
+                let pal_base = self.colorbase + color * 16;
 
-                for sx in 0..width {
-                    let rx = (xscroll + sx) & 0x3FF;
-                    let b = line_rom[rx >> 1];
-                    let pen = if (rx & 1) == 0 { b >> 4 } else { b & 0x0F };
-                    if transparency && pen == 15 {
-                        continue;
+                if pal_fast {
+                    let pal_off = pal_base & pal_mask;
+                    let pal_row = &palette[pal_off..pal_off + 16];
+                    let mut out_x = 0usize;
+                    let mut cur_rx = xscroll;
+
+                    while out_x < width {
+                        let seg = (1024 - cur_rx).min(width - out_x);
+                        let dst_seg = &mut dst_row[out_x..out_x + seg];
+                        let mut idx = 0usize;
+                        let mut rx = cur_rx;
+
+                        if (rx & 1) != 0 {
+                            let pen = line_rom[rx >> 1] & 0x0F;
+                            if !transparency || pen != 15 {
+                                dst_seg[0] = pal_row[usize::from(pen)];
+                            }
+                            idx = 1;
+                            rx += 1;
+                        }
+
+                        let pairs = (seg - idx) / 2;
+                        let byte_start = rx >> 1;
+                        let src_bytes = &line_rom[byte_start..byte_start + pairs];
+                        let dst_pairs = dst_seg[idx..idx + pairs * 2].as_chunks_mut::<2>().0;
+                        if transparency {
+                            for (dst_pair, &b) in dst_pairs.iter_mut().zip(src_bytes.iter()) {
+                                if b != 0xFF {
+                                    let p0 = b >> 4;
+                                    if p0 != 15 {
+                                        dst_pair[0] = pal_row[usize::from(p0)];
+                                    }
+                                    let p1 = b & 0x0F;
+                                    if p1 != 15 {
+                                        dst_pair[1] = pal_row[usize::from(p1)];
+                                    }
+                                }
+                            }
+                        } else {
+                            for (dst_pair, &b) in dst_pairs.iter_mut().zip(src_bytes.iter()) {
+                                dst_pair[0] = pal_row[usize::from(b >> 4)];
+                                dst_pair[1] = pal_row[usize::from(b & 0x0F)];
+                            }
+                        }
+
+                        idx += pairs * 2;
+                        rx += pairs * 2;
+                        if idx < seg {
+                            let pen = line_rom[rx >> 1] >> 4;
+                            if !transparency || pen != 15 {
+                                dst_seg[idx] = pal_row[usize::from(pen)];
+                            }
+                        }
+
+                        out_x += seg;
+                        cur_rx = (cur_rx + seg) & 0x3FF;
                     }
-                    let pal_idx = (self.colorbase + color * 16 + usize::from(pen)) & pal_mask;
-                    let dst = (dst_row + sx) * 4;
-                    fb[dst..dst + 4].copy_from_slice(&palette[pal_idx]);
+                } else {
+                    for (sx, dst) in dst_row.iter_mut().enumerate() {
+                        let rx = (xscroll + sx) & 0x3FF;
+                        let b = line_rom[rx >> 1];
+                        let pen = if (rx & 1) == 0 { b >> 4 } else { b & 0x0F };
+                        if transparency && pen == 15 {
+                            continue;
+                        }
+                        let pal_idx = (pal_base + usize::from(pen)) & pal_mask;
+                        *dst = palette[pal_idx];
+                    }
                 }
             }
         } else {
@@ -314,7 +428,9 @@ impl JalecoRoad {
                 }
                 let xzoom = i32::from(roadram[off + 1] & 0x3FF);
                 let attr = roadram[off + 2];
-                let line_code = usize::from(roadram[off + 3]) % num_lines;
+                let raw_code = usize::from(roadram[off + 3]);
+                let line_code =
+                    if lines_pow2 { raw_code & line_mask } else { raw_code % num_lines };
                 let color = usize::from((attr >> 8) & 0x3F);
 
                 // Zoom code 0..=0x3FF -> scale 0.0..=2.0 in 16.16 fixed point.
@@ -323,11 +439,12 @@ impl JalecoRoad {
                     continue;
                 }
                 let xdim = xscale << 6;
-                let xscroll = i32::from(xscroll_raw) % 2048;
+                let xscroll = i32::from(xscroll_raw & 0x7FF);
                 let mut sx_fp = ((1024 - xscroll) << 16) - ((1024 * xscale) >> 1);
                 let tile_xscale = xscale + (1 << 10);
                 let line_rom = &road_rom[line_code * 512..(line_code + 1) * 512];
-                let dst_row = (sy - vis_y0) * width;
+                let dst_row = &mut fb_px[(sy - vis_y0) * width..(sy - vis_y0 + 1) * width];
+                let pal_base = self.colorbase + color * 16;
 
                 let mut tile_in_line = 0usize;
                 while sx_fp <= max_x_fp && tile_in_line < 16 {
@@ -339,17 +456,41 @@ impl JalecoRoad {
                         let end_px = (tile_x0 + tile_w).min(width as i32);
                         let mut u_fp = (start_px - tile_x0) * step;
                         let tile_byte_base = tile_in_line * 32;
-                        for px in start_px..end_px {
-                            let u = ((u_fp >> 16) as usize).min(63);
-                            let b = line_rom[tile_byte_base + (u >> 1)];
-                            let pen = if (u & 1) == 0 { b >> 4 } else { b & 0x0F };
-                            if !(transparency && pen == 15) {
-                                let pal_idx =
-                                    (self.colorbase + color * 16 + usize::from(pen)) & pal_mask;
-                                let dst = (dst_row + px as usize) * 4;
-                                fb[dst..dst + 4].copy_from_slice(&palette[pal_idx]);
+                        let dst_span = &mut dst_row[start_px as usize..end_px as usize];
+
+                        if pal_fast {
+                            let pal_off = pal_base & pal_mask;
+                            let pal_row = &palette[pal_off..pal_off + 16];
+                            if transparency {
+                                for dst in dst_span.iter_mut() {
+                                    let u = ((u_fp >> 16) as usize).min(63);
+                                    let b = line_rom[tile_byte_base + (u >> 1)];
+                                    let pen = if (u & 1) == 0 { b >> 4 } else { b & 0x0F };
+                                    if pen != 15 {
+                                        *dst = pal_row[usize::from(pen)];
+                                    }
+                                    u_fp += step;
+                                }
+                            } else {
+                                for dst in dst_span.iter_mut() {
+                                    let u = ((u_fp >> 16) as usize).min(63);
+                                    let b = line_rom[tile_byte_base + (u >> 1)];
+                                    let pen = if (u & 1) == 0 { b >> 4 } else { b & 0x0F };
+                                    *dst = pal_row[usize::from(pen)];
+                                    u_fp += step;
+                                }
                             }
-                            u_fp += step;
+                        } else {
+                            for dst in dst_span.iter_mut() {
+                                let u = ((u_fp >> 16) as usize).min(63);
+                                let b = line_rom[tile_byte_base + (u >> 1)];
+                                let pen = if (u & 1) == 0 { b >> 4 } else { b & 0x0F };
+                                if !(transparency && pen == 15) {
+                                    let pal_idx = (pal_base + usize::from(pen)) & pal_mask;
+                                    *dst = palette[pal_idx];
+                                }
+                                u_fp += step;
+                            }
                         }
                     }
                     sx_fp += xdim;
@@ -402,7 +543,11 @@ impl JalecoZoomSpr {
         if num_tiles == 0 {
             return;
         }
+        let tiles_pow2 = num_tiles.is_power_of_two();
+        let tile_mask = num_tiles - 1;
         let pal_mask = palette.len() - 1;
+        let pal_fast =
+            palette.len().is_power_of_two() && palette.len() >= 16 && (self.colorbase & 15) == 0;
         let high_sprites = priority1 >= 16 || priority2 >= 16;
         let p1 = priority1 & 0x0F;
         let p2 = priority2 & 0x0F;
@@ -410,27 +555,32 @@ impl JalecoZoomSpr {
         let max_pri = p1.max(p2);
 
         let vis_h = vis_y1.saturating_sub(vis_y0) as i32;
+        let fb_px = fb.as_chunks_mut::<4>().0;
         let mut off = 0usize;
         while off + 8 <= spriteram.len() {
             let size = spriteram[off];
+            let attr = spriteram[off + 7];
+            if (size & 0x1000) != 0 {
+                off += 8;
+                continue;
+            }
+            let pri = i32::from((attr >> 8) & 0x07);
+            if pri < min_pri || pri > max_pri {
+                off += 8;
+                continue;
+            }
+            if high_sprites && (attr & 0x0080) == 0 {
+                off += 8;
+                continue;
+            }
+
             let w1 = spriteram[off + 1];
             let w2 = spriteram[off + 2];
             let w3 = spriteram[off + 3];
             let w4 = spriteram[off + 4];
             let mut code = usize::from(spriteram[off + 6]);
-            let attr = spriteram[off + 7];
             off += 8;
 
-            if (size & 0x1000) != 0 {
-                continue;
-            }
-            let pri = i32::from((attr >> 8) & 0x07);
-            if pri < min_pri || pri > max_pri {
-                continue;
-            }
-            if high_sprites && (attr & 0x0080) == 0 {
-                continue;
-            }
             let color = usize::from(attr & 0x007F);
             let shadow = (attr & 0x1000) != 0;
             let xnum = i32::from(size & 0x0F) + 1;
@@ -475,54 +625,127 @@ impl JalecoZoomSpr {
             if tile_w <= 0 || tile_h <= 0 {
                 continue;
             }
+
+            // Whole-sprite screen bounds rejection before per-tile loop.
+            let min_dy0 = (sy_fp >> 16) - vis_y0 as i32;
+            let max_dy1 = ((sy_fp + (ynum - 1) * ydim) >> 16) - vis_y0 as i32 + tile_h;
+            if max_dy1 <= 0 || min_dy0 >= vis_h {
+                continue;
+            }
+            let min_dx0 = sx_fp >> 16;
+            let max_dx1 = ((sx_fp + (xnum - 1) * xdim) >> 16) + tile_w;
+            if max_dx1 <= 0 || min_dx0 >= width as i32 {
+                continue;
+            }
+
             let du = (16 << 16) / tile_w;
             let dv = (16 << 16) / tile_h;
+            let pal_base = self.colorbase + color * 16;
+            let pal_off = pal_base & pal_mask;
 
             for ty_step in 0..ynum {
                 let ty = if flipy { ynum - 1 - ty_step } else { ty_step };
                 let dy0 = ((sy_fp + ty * ydim) >> 16) - vis_y0 as i32;
+                if dy0 >= vis_h || dy0 + tile_h <= 0 {
+                    code += xnum as usize;
+                    continue;
+                }
+                let py_start = dy0.max(0);
+                let py_end = (dy0 + tile_h).min(vis_h);
+
                 for tx_step in 0..xnum {
                     let tx = if flipx { xnum - 1 - tx_step } else { tx_step };
                     let dx0 = (sx_fp + tx * xdim) >> 16;
-                    let tile_idx = code % num_tiles;
+                    let cur_code = code;
                     code += 1;
 
-                    if dx0 >= width as i32 || dx0 + tile_w <= 0 || dy0 >= vis_h || dy0 + tile_h <= 0
-                    {
+                    if dx0 >= width as i32 || dx0 + tile_w <= 0 {
                         continue;
                     }
+                    let tile_idx =
+                        if tiles_pow2 { cur_code & tile_mask } else { cur_code % num_tiles };
                     let tile_data = &sprite_rom[tile_idx * 128..(tile_idx + 1) * 128];
-                    let py_start = dy0.max(0);
-                    let py_end = (dy0 + tile_h).min(vis_h);
                     let px_start = dx0.max(0);
                     let px_end = (dx0 + tile_w).min(width as i32);
+                    let u_fp_init = (px_start - dx0) * du;
 
                     let mut v_fp = (py_start - dy0) * dv;
+                    let mut cached_src_y = usize::MAX;
+                    let mut row_all_trans = false;
+                    let mut row_pens = [15u8; 16];
+
                     for py in py_start..py_end {
                         let raw_v = ((v_fp >> 16) as usize).min(15);
                         let src_y = if flipy { 15 - raw_v } else { raw_v };
-                        let row_base = src_y * 8;
-                        let dst_row = (py as usize) * width;
-                        let mut u_fp = (px_start - dx0) * du;
-                        for px in px_start..px_end {
-                            let raw_u = ((u_fp >> 16) as usize).min(15);
-                            let src_x = if flipx { 15 - raw_u } else { raw_u };
-                            let b = tile_data[row_base + (src_x >> 1)];
-                            let pen = if (src_x & 1) == 0 { b >> 4 } else { b & 0x0F };
-                            if pen != 15 {
-                                let dst = (dst_row + px as usize) * 4;
-                                if pen == 0 && shadow {
-                                    fb[dst] >>= 1;
-                                    fb[dst + 1] >>= 1;
-                                    fb[dst + 2] >>= 1;
-                                    fb[dst + 3] = 0xFF;
+                        if src_y != cached_src_y {
+                            cached_src_y = src_y;
+                            let row_bytes = &tile_data[src_y * 8..src_y * 8 + 8];
+                            if row_bytes == [0xFFu8; 8] {
+                                row_all_trans = true;
+                            } else {
+                                row_all_trans = false;
+                                if !flipx {
+                                    for (k, &b) in row_bytes.iter().enumerate() {
+                                        row_pens[k * 2] = b >> 4;
+                                        row_pens[k * 2 + 1] = b & 0x0F;
+                                    }
                                 } else {
-                                    let pal_idx =
-                                        (self.colorbase + color * 16 + usize::from(pen)) & pal_mask;
-                                    fb[dst..dst + 4].copy_from_slice(&palette[pal_idx]);
+                                    for (k, &b) in row_bytes.iter().enumerate() {
+                                        row_pens[15 - k * 2] = b >> 4;
+                                        row_pens[14 - k * 2] = b & 0x0F;
+                                    }
                                 }
                             }
-                            u_fp += du;
+                        }
+
+                        if !row_all_trans {
+                            let dst_row = (py as usize) * width;
+                            let dst_span =
+                                &mut fb_px[dst_row + px_start as usize..dst_row + px_end as usize];
+                            let mut u_fp = u_fp_init;
+                            if pal_fast {
+                                let pal_row = &palette[pal_off..pal_off + 16];
+                                if !shadow {
+                                    for dst in dst_span.iter_mut() {
+                                        let pen = row_pens[((u_fp >> 16) as usize).min(15)];
+                                        if pen != 15 {
+                                            *dst = pal_row[usize::from(pen)];
+                                        }
+                                        u_fp += du;
+                                    }
+                                } else {
+                                    for dst in dst_span.iter_mut() {
+                                        let pen = row_pens[((u_fp >> 16) as usize).min(15)];
+                                        if pen != 15 {
+                                            if pen == 0 {
+                                                dst[0] >>= 1;
+                                                dst[1] >>= 1;
+                                                dst[2] >>= 1;
+                                                dst[3] = 0xFF;
+                                            } else {
+                                                *dst = pal_row[usize::from(pen)];
+                                            }
+                                        }
+                                        u_fp += du;
+                                    }
+                                }
+                            } else {
+                                for dst in dst_span.iter_mut() {
+                                    let pen = row_pens[((u_fp >> 16) as usize).min(15)];
+                                    if pen != 15 {
+                                        if pen == 0 && shadow {
+                                            dst[0] >>= 1;
+                                            dst[1] >>= 1;
+                                            dst[2] >>= 1;
+                                            dst[3] = 0xFF;
+                                        } else {
+                                            let pal_idx = (pal_base + usize::from(pen)) & pal_mask;
+                                            *dst = palette[pal_idx];
+                                        }
+                                    }
+                                    u_fp += du;
+                                }
+                            }
                         }
                         v_fp += dv;
                     }

@@ -87,15 +87,15 @@ pub fn resolve_indexed_to_rgba(indexed: &[u16], palette: &[[u8; 4]], rgba: &mut 
         rgba.fill(0);
         return;
     }
-    for (i, &pen) in indexed.iter().enumerate() {
-        let idx = (pen as usize) % pal_len;
-        let c = palette[idx];
-        let base = i * 4;
-        if base + 3 < rgba.len() {
-            rgba[base] = c[0];
-            rgba[base + 1] = c[1];
-            rgba[base + 2] = c[2];
-            rgba[base + 3] = c[3];
+    let dst_px = rgba.as_chunks_mut::<4>().0;
+    if pal_len.is_power_of_two() {
+        let mask = pal_len - 1;
+        for (dst, &pen) in dst_px.iter_mut().zip(indexed.iter()) {
+            *dst = palette[(pen as usize) & mask];
+        }
+    } else {
+        for (dst, &pen) in dst_px.iter_mut().zip(indexed.iter()) {
+            *dst = palette[(pen as usize) % pal_len];
         }
     }
 }
@@ -139,7 +139,13 @@ impl TileSet {
     #[must_use]
     pub fn tile(&self, code: usize) -> &[u8] {
         let stride = self.width * self.height;
-        let idx = if self.count == 0 { 0 } else { code % self.count };
+        let idx = if self.count == 0 {
+            0
+        } else if self.count.is_power_of_two() {
+            code & (self.count - 1)
+        } else {
+            code % self.count
+        };
         &self.data[idx * stride..(idx + 1) * stride]
     }
 }
@@ -1369,9 +1375,7 @@ impl X1020 {
         let dest = &mut fb[row_start..row_end];
         let x0 = min_x.max(0) as usize;
         let x1 = (max_x + 1).min(fb_width as i32) as usize;
-        for px in &mut dest[x0..x1] {
-            *px = bg_pen;
-        }
+        dest[x0..x1].fill(bg_pen);
 
         // Bit 0 of vreg 0x30 blanks the screen.
         if (self.vregs[0x30 / 2] & 1) != 0 {
@@ -1468,6 +1472,10 @@ impl X1020 {
 
             let num = usize::from(raw0 & 0x00FF) + 1;
             let sprite_ptr = usize::from(sprite & 0x7FFF);
+            let mode = X1020_BPP_TABLE[which_gfx & 7];
+            let shadow = if use_shadow { mode.shadow } else { 0 };
+            let xoff_px = usedxoffset >> 16;
+            let is_unit_zoom = usedxzoom == 0x10000;
 
             if sprite_ptr < 0x3000 / 8 {
                 let mut s2_idx = sprite_ptr * 4;
@@ -1532,31 +1540,69 @@ impl X1020 {
                         let page = usize::from((w2 & 0x7C00) >> 10);
                         let scrollx = i32::from(w2 & 0x03FF);
 
-                        for x in 0..0x80i32 {
-                            let (code, flipx, flipy, color) =
-                                self.get_tile(is_16x16, x * 8, sourceline, page);
-                            let tileline = (sourceline & 7) as usize;
-                            let dx = sx + scrollx + xoffs + 0x10;
-                            let px = (((dx + x * 8) + 0x10) & 0x3FF) - 0x10;
-                            let mut dst_x = px & 0x3FF;
-                            dst_x = (dst_x & 0x1FF) - (dst_x & 0x200);
+                        let tileline = (sourceline & 7) as usize;
+                        let dx_base = sx + scrollx + xoffs + 0x10;
+                        let min_col = firstcolumn - 8;
+                        let shift = if is_16x16 { 4 } else { 3 };
+                        let ytile = ((sourceline >> shift) ^ 0x1F) & 0x1F;
+                        let page_row_base = (page * (0x2000 / 4)) + ((ytile as usize) << 6);
+                        let y_sub_bit = (sourceline & 8) != 0;
 
-                            if dst_x >= firstcolumn - 8 && dst_x <= lastcolumn {
-                                let realsx = dst_x
-                                    .wrapping_sub(usedxoffset >> 16)
-                                    .wrapping_mul(usedxzoom as i32);
-                                draw_x1020_line(
+                        for x in 0..0x80i32 {
+                            let px = dx_base + (x << 3);
+                            let dst_x = (px & 0x1FF) - (px & 0x200);
+                            if dst_x < min_col || dst_x > lastcolumn {
+                                continue;
+                            }
+
+                            if is_unit_zoom {
+                                let screen_x = dst_x.wrapping_sub(xoff_px);
+                                if screen_x + 7 < min_x || screen_x > max_x {
+                                    continue;
+                                }
+                                let (code, flipx, flipy, color) = self.get_tile_fast(
+                                    is_16x16,
+                                    shift,
+                                    x,
+                                    page_row_base,
+                                    y_sub_bit,
+                                );
+                                draw_x1020_line_unit(
                                     dest,
                                     min_x,
                                     max_x,
-                                    which_gfx,
+                                    mode,
+                                    gfx.tile(code),
+                                    (color as u32) << 4,
+                                    flipx,
+                                    flipy,
+                                    screen_x,
+                                    shadow,
+                                    tileline,
+                                    opaque,
+                                );
+                            } else {
+                                let (code, flipx, flipy, color) = self.get_tile_fast(
+                                    is_16x16,
+                                    shift,
+                                    x,
+                                    page_row_base,
+                                    y_sub_bit,
+                                );
+                                let realsx =
+                                    dst_x.wrapping_sub(xoff_px).wrapping_mul(usedxzoom as i32);
+                                draw_x1020_line_zoomed(
+                                    dest,
+                                    min_x,
+                                    max_x,
+                                    mode,
                                     gfx.tile(code),
                                     (color as u32) << 4,
                                     flipx,
                                     flipy,
                                     realsx,
                                     usedxzoom,
-                                    use_shadow,
+                                    shadow,
                                     tileline,
                                     opaque,
                                 );
@@ -1603,6 +1649,15 @@ impl X1020 {
                         sx = (sx & 0x1FF) - (sx & 0x200);
                         sx -= global_xoffset;
 
+                        if is_unit_zoom {
+                            let sprite_screen_x0 = sx.wrapping_sub(xoff_px);
+                            if sprite_screen_x0 + (sizex + 1) * 8 <= min_x
+                                || sprite_screen_x0 > max_x
+                            {
+                                continue;
+                            }
+                        }
+
                         let line_full = usedscanline - firstline;
                         let tile_y = line_full >> 3;
                         let tile_line = (line_full & 7) as usize;
@@ -1618,27 +1673,52 @@ impl X1020 {
                         let mut basecode =
                             (code + row_sel * (sizex + 1) as usize + col_start) as isize;
                         let code_inc: isize = if flipx { -1 } else { 1 };
+                        let realcolor = (color as u32) << 4;
 
-                        for x in 0..=sizex {
-                            let realsx = (sx + x * 8)
-                                .wrapping_sub(usedxoffset >> 16)
-                                .wrapping_mul(usedxzoom as i32);
-                            draw_x1020_line(
-                                dest,
-                                min_x,
-                                max_x,
-                                which_gfx,
-                                gfx.tile(basecode.max(0) as usize),
-                                (color as u32) << 4,
-                                flipx,
-                                flipy,
-                                realsx,
-                                usedxzoom,
-                                use_shadow,
-                                tile_line,
-                                opaque,
-                            );
-                            basecode += code_inc;
+                        if is_unit_zoom {
+                            let sprite_screen_x0 = sx.wrapping_sub(xoff_px);
+                            for x in 0..=sizex {
+                                let screen_x = sprite_screen_x0 + (x << 3);
+                                if screen_x + 7 >= min_x && screen_x <= max_x {
+                                    draw_x1020_line_unit(
+                                        dest,
+                                        min_x,
+                                        max_x,
+                                        mode,
+                                        gfx.tile(basecode.max(0) as usize),
+                                        realcolor,
+                                        flipx,
+                                        flipy,
+                                        screen_x,
+                                        shadow,
+                                        tile_line,
+                                        opaque,
+                                    );
+                                }
+                                basecode += code_inc;
+                            }
+                        } else {
+                            for x in 0..=sizex {
+                                let realsx = (sx + x * 8)
+                                    .wrapping_sub(xoff_px)
+                                    .wrapping_mul(usedxzoom as i32);
+                                draw_x1020_line_zoomed(
+                                    dest,
+                                    min_x,
+                                    max_x,
+                                    mode,
+                                    gfx.tile(basecode.max(0) as usize),
+                                    realcolor,
+                                    flipx,
+                                    flipy,
+                                    realsx,
+                                    usedxzoom,
+                                    shadow,
+                                    tile_line,
+                                    opaque,
+                                );
+                                basecode += code_inc;
+                            }
                         }
                     }
                 }
@@ -1652,11 +1732,16 @@ impl X1020 {
     }
 
     #[inline]
-    fn get_tile(&self, is_16x16: bool, x: i32, y: i32, page: usize) -> (usize, bool, bool, usize) {
-        let shift = if is_16x16 { 4 } else { 3 };
-        let xtile = (x >> shift) & 0x3F;
-        let ytile = ((y >> shift) ^ 0x1F) & 0x1F;
-        let idx = 2 * ((page * (0x2000 / 4)) + ((ytile as usize) << 6) + xtile as usize);
+    fn get_tile_fast(
+        &self,
+        is_16x16: bool,
+        shift: i32,
+        x_tile8: i32,
+        page_row_base: usize,
+        y_sub_bit: bool,
+    ) -> (usize, bool, bool, usize) {
+        let xtile = ((x_tile8 << 3) >> shift) & 0x3F;
+        let idx = 2 * (page_row_base + xtile as usize);
         let attr = self.spriteram[idx & 0x1FFFF];
         let lo = self.spriteram[(idx + 1) & 0x1FFFF];
         let mut code = usize::from(lo) | (usize::from(attr & 0x0007) << 16);
@@ -1666,10 +1751,11 @@ impl X1020 {
 
         if is_16x16 {
             code &= !3;
-            if (!flipx && (x & 8) != 0) || (flipx && (x & 8) == 0) {
+            let x_odd = (x_tile8 & 1) != 0;
+            if flipx != x_odd {
                 code += 1;
             }
-            if (!flipy && (y & 8) != 0) || (flipy && (y & 8) == 0) {
+            if flipy != y_sub_bit {
                 code += 2;
             }
         }
@@ -1699,7 +1785,112 @@ impl Stateful for X1020 {
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn draw_x1020_pixel(
+fn blit_x1020_unit_iter<I: Iterator<Item = u8>>(
+    dst_span: &mut [u16],
+    src_iter: I,
+    realcolor: u32,
+    shadow: i32,
+    gfx_mask: u8,
+    gfx_shift: u8,
+    opaque: bool,
+) {
+    if shadow == 0 {
+        if opaque {
+            for (dst, s) in dst_span.iter_mut().zip(src_iter) {
+                let pen = (s & gfx_mask) >> gfx_shift;
+                *dst = (realcolor.wrapping_add(u32::from(pen)) & 0x7FFF) as u16;
+            }
+        } else {
+            for (dst, s) in dst_span.iter_mut().zip(src_iter) {
+                let pen = (s & gfx_mask) >> gfx_shift;
+                if pen != 0 {
+                    *dst = (realcolor.wrapping_add(u32::from(pen)) & 0x7FFF) as u16;
+                }
+            }
+        }
+    } else {
+        let pen_shift = (15 - shadow).max(0) as u32;
+        let pen_mask = ((1u32 << pen_shift) - 1) as u16;
+        if opaque {
+            for (dst, s) in dst_span.iter_mut().zip(src_iter) {
+                let pen = (s & gfx_mask) >> gfx_shift;
+                *dst = ((*dst & pen_mask) | (u16::from(pen) << pen_shift)) & 0x7FFF;
+            }
+        } else {
+            for (dst, s) in dst_span.iter_mut().zip(src_iter) {
+                let pen = (s & gfx_mask) >> gfx_shift;
+                if pen != 0 {
+                    *dst = ((*dst & pen_mask) | (u16::from(pen) << pen_shift)) & 0x7FFF;
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn draw_x1020_line_unit(
+    dest: &mut [u16],
+    min_x: i32,
+    max_x: i32,
+    mode: X1020DrawMode,
+    tile_data: &[u8],
+    realcolor: u32,
+    flipx: bool,
+    flipy: bool,
+    screen_x: i32,
+    shadow: i32,
+    mut line: usize,
+    opaque: bool,
+) {
+    if flipy {
+        line = 7 - line;
+    }
+    let source = &tile_data[line * 8..line * 8 + 8];
+    if !opaque {
+        let src_bits = u64::from_ne_bytes([
+            source[0], source[1], source[2], source[3], source[4], source[5], source[6], source[7],
+        ]);
+        let mask_bits = u64::from_ne_bytes([mode.gfx_mask; 8]);
+        if (src_bits & mask_bits) == 0 {
+            return;
+        }
+    }
+
+    let start = (min_x - screen_x).max(0) as usize;
+    let end = (max_x + 1 - screen_x).min(8) as usize;
+    if start >= end {
+        return;
+    }
+    let dst_start = (screen_x + start as i32) as usize;
+    let dst_span = &mut dest[dst_start..dst_start + (end - start)];
+
+    if !flipx {
+        blit_x1020_unit_iter(
+            dst_span,
+            source[start..end].iter().copied(),
+            realcolor,
+            shadow,
+            mode.gfx_mask,
+            mode.gfx_shift,
+            opaque,
+        );
+    } else {
+        blit_x1020_unit_iter(
+            dst_span,
+            source[8 - end..8 - start].iter().rev().copied(),
+            realcolor,
+            shadow,
+            mode.gfx_mask,
+            mode.gfx_shift,
+            opaque,
+        );
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn draw_x1020_pixel_zoomed(
     dest: &mut [u16],
     source: &[u8],
     realcolor: u32,
@@ -1708,6 +1899,8 @@ fn draw_x1020_pixel(
     maxx: i32,
     column: usize,
     shadow: i32,
+    pen_shift: u32,
+    pen_mask: u16,
     gfx_mask: u8,
     gfx_shift: u8,
     opaque: bool,
@@ -1719,10 +1912,7 @@ fn draw_x1020_pixel(
             if shadow == 0 {
                 dest[realsx] = (realcolor.wrapping_add(u32::from(pen)) & 0x7FFF) as u16;
             } else {
-                let pen_shift = (15 - shadow).max(0) as u32;
-                let pen_mask = ((1u32 << pen_shift) - 1) as u16;
-                dest[realsx] =
-                    ((dest[realsx] & pen_mask) | ((u16::from(pen)) << pen_shift)) & 0x7FFF;
+                dest[realsx] = ((dest[realsx] & pen_mask) | (u16::from(pen) << pen_shift)) & 0x7FFF;
             }
         }
     }
@@ -1730,23 +1920,21 @@ fn draw_x1020_pixel(
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn draw_x1020_line(
+fn draw_x1020_line_zoomed(
     dest: &mut [u16],
     min_x: i32,
     max_x: i32,
-    which_gfx: usize,
+    mode: X1020DrawMode,
     tile_data: &[u8],
     realcolor: u32,
     flipx: bool,
     flipy: bool,
     base_sx: i32,
     xzoom: u32,
-    use_shadow: bool,
+    shadow: i32,
     mut line: usize,
     opaque: bool,
 ) {
-    let mode = X1020_BPP_TABLE[which_gfx & 7];
-    let shadow = if use_shadow { mode.shadow } else { 0 };
     let minx = min_x << 16;
     let maxx = (max_x + 1) << 16;
 
@@ -1754,14 +1942,29 @@ fn draw_x1020_line(
         line = 7 - line;
     }
     let source = &tile_data[line * 8..line * 8 + 8];
+    if !opaque {
+        let src_bits = u64::from_ne_bytes([
+            source[0], source[1], source[2], source[3], source[4], source[5], source[6], source[7],
+        ]);
+        let mask_bits = u64::from_ne_bytes([mode.gfx_mask; 8]);
+        if (src_bits & mask_bits) == 0 {
+            return;
+        }
+    }
+
+    let pen_shift = (15 - shadow).max(0) as u32;
+    let pen_mask = ((1u32 << pen_shift) - 1) as u16;
 
     if xzoom < 0x10000 {
         let xz = xzoom as i32;
+        if base_sx >= maxx || base_sx.wrapping_add(7 * xz) < minx {
+            return;
+        }
         let x0 = if flipx { base_sx.wrapping_add(8 * xz).wrapping_sub(xz) } else { base_sx };
         let dx = if flipx { -xz } else { xz };
         let mut sx = x0;
         for column in 0..8usize {
-            draw_x1020_pixel(
+            draw_x1020_pixel_zoomed(
                 dest,
                 source,
                 realcolor,
@@ -1770,6 +1973,8 @@ fn draw_x1020_line(
                 maxx,
                 column,
                 shadow,
+                pen_shift,
+                pen_mask,
                 mode.gfx_mask,
                 mode.gfx_shift,
                 opaque,
@@ -1779,12 +1984,15 @@ fn draw_x1020_line(
     } else {
         let x0 = base_sx;
         let x1 = x0.wrapping_add((8u32.wrapping_mul(xzoom)) as i32);
+        if x1 <= minx || (x0 >= maxx && x1 <= i32::MAX - 0x10000) {
+            return;
+        }
         let col_inc: i32 = if flipx { -1 } else { 1 };
         let mut column: i32 = if flipx { 7 } else { 0 };
         let mut countx: u32 = 0;
         let mut sx = x0;
         while sx < x1 && (0..8).contains(&column) {
-            draw_x1020_pixel(
+            draw_x1020_pixel_zoomed(
                 dest,
                 source,
                 realcolor,
@@ -1793,6 +2001,8 @@ fn draw_x1020_line(
                 maxx,
                 column as usize,
                 shadow,
+                pen_shift,
+                pen_mask,
                 mode.gfx_mask,
                 mode.gfx_shift,
                 opaque,

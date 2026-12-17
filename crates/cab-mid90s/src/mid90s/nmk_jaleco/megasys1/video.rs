@@ -220,52 +220,160 @@ impl Ms1Tilemap {
         let row = map_y >> 3;
         let ty = map_y & 7;
         let num_tiles = self.num_tiles;
+        let tiles_pow2 = num_tiles.is_power_of_two();
+        let tile_mask = num_tiles - 1;
+        let colorbase = usize::from(self.colorbase);
+        let dst_px = dst_rgba.as_chunks_mut::<4>().0;
+        let mut map_x = if flip {
+            255usize.wrapping_add(usize::from(self.scrollx)) & mask_x
+        } else {
+            usize::from(self.scrollx) & mask_x
+        };
+        let mut x = 0usize;
 
         if is_8x8 {
-            let row_page_base =
-                (row / TILES_PER_PAGE_Y) * TILES_PER_PAGE * pages_x + (row % TILES_PER_PAGE_Y);
+            let row_page_base = (row >> 5) * TILES_PER_PAGE * pages_x + (row & 31);
             let factor = self.factor_8x8 as usize;
-            for x in 0..256usize {
-                let eff_x = if flip { 255 - x } else { x };
-                let map_x = eff_x.wrapping_add(usize::from(self.scrollx)) & mask_x;
+            while x < 256 {
                 let col = map_x >> 3;
                 let tx = map_x & 7;
+                let span = if flip { (tx + 1).min(256 - x) } else { (8 - tx).min(256 - x) };
                 let tile_idx = (col * TILES_PER_PAGE_Y + row_page_base) & 0x1FFF;
                 let entry = self.vram[tile_idx];
-                let tile = (usize::from(entry & 0x0FFF) * factor) % num_tiles;
-                let pen = self.gfx[tile * 64 + ty * 8 + tx];
-                if opaque || pen != 15 {
-                    let pal_idx = usize::from(self.colorbase)
-                        + usize::from(entry >> 12) * 16
-                        + usize::from(pen);
-                    let rgba = palette_rgba[pal_idx & 0x3FF];
-                    dst_rgba[x * 4..x * 4 + 4].copy_from_slice(&rgba);
-                    prio_line[x] |= primask;
+                let raw_tile = usize::from(entry & 0x0FFF) * factor;
+                let tile = if tiles_pow2 { raw_tile & tile_mask } else { raw_tile % num_tiles };
+                let row_off = tile * 64 + ty * 8;
+                let tile_row = &self.gfx[row_off..row_off + 8];
+                if opaque || tile_row != [15u8; 8] {
+                    let pal_base = (colorbase + usize::from(entry >> 12) * 16) & 0x3FF;
+                    let pal = &palette_rgba[pal_base..pal_base + 16];
+                    blit_ms1_tile_span(
+                        tile_row,
+                        &mut dst_px[x..x + span],
+                        &mut prio_line[x..x + span],
+                        pal,
+                        opaque,
+                        primask,
+                        flip,
+                        tx,
+                        span,
+                    );
                 }
+                x += span;
+                map_x =
+                    if flip { map_x.wrapping_sub(span) & mask_x } else { (map_x + span) & mask_x };
             }
         } else {
             let row2 = row >> 1;
             let row_sub = row & 1;
-            let row_page_base = (row2 / 16) * 256 * pages_x + (row2 % 16);
+            let row_page_base = (row2 >> 4) * 256 * pages_x + (row2 & 15);
             let factor = self.factor_16x16 as usize;
-            for x in 0..256usize {
-                let eff_x = if flip { 255 - x } else { x };
-                let map_x = eff_x.wrapping_add(usize::from(self.scrollx)) & mask_x;
+            while x < 256 {
                 let col = map_x >> 3;
                 let tx = map_x & 7;
+                let span = if flip { (tx + 1).min(256 - x) } else { (8 - tx).min(256 - x) };
                 let col2 = col >> 1;
                 let sub = row_sub + ((col & 1) << 1);
                 let ram_idx = (col2 * 16 + row_page_base) & 0x1FFF;
                 let entry = self.vram[ram_idx];
-                let tile = (usize::from(entry & 0x0FFF) * factor + sub) % num_tiles;
-                let pen = self.gfx[tile * 64 + ty * 8 + tx];
-                if opaque || pen != 15 {
-                    let pal_idx = usize::from(self.colorbase)
-                        + usize::from(entry >> 12) * 16
-                        + usize::from(pen);
-                    let rgba = palette_rgba[pal_idx & 0x3FF];
-                    dst_rgba[x * 4..x * 4 + 4].copy_from_slice(&rgba);
-                    prio_line[x] |= primask;
+                let raw_tile = usize::from(entry & 0x0FFF) * factor + sub;
+                let tile = if tiles_pow2 { raw_tile & tile_mask } else { raw_tile % num_tiles };
+                let row_off = tile * 64 + ty * 8;
+                let tile_row = &self.gfx[row_off..row_off + 8];
+                if opaque || tile_row != [15u8; 8] {
+                    let pal_base = (colorbase + usize::from(entry >> 12) * 16) & 0x3FF;
+                    let pal = &palette_rgba[pal_base..pal_base + 16];
+                    blit_ms1_tile_span(
+                        tile_row,
+                        &mut dst_px[x..x + span],
+                        &mut prio_line[x..x + span],
+                        pal,
+                        opaque,
+                        primask,
+                        flip,
+                        tx,
+                        span,
+                    );
+                }
+                x += span;
+                map_x =
+                    if flip { map_x.wrapping_sub(span) & mask_x } else { (map_x + span) & mask_x };
+            }
+        }
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn blit_ms1_tile_span(
+    tile_row: &[u8],
+    dst_span: &mut [[u8; 4]],
+    prio_span: &mut [u8],
+    pal: &[[u8; 4]],
+    opaque: bool,
+    primask: u8,
+    flip: bool,
+    tx: usize,
+    span: usize,
+) {
+    if !flip {
+        let src = &tile_row[tx..tx + span];
+        if opaque {
+            if primask == 0 {
+                for (dst, &pen) in dst_span.iter_mut().zip(src.iter()) {
+                    *dst = pal[usize::from(pen)];
+                }
+            } else {
+                for ((dst, prio), &pen) in
+                    dst_span.iter_mut().zip(prio_span.iter_mut()).zip(src.iter())
+                {
+                    *dst = pal[usize::from(pen)];
+                    *prio |= primask;
+                }
+            }
+        } else if primask == 0 {
+            for (dst, &pen) in dst_span.iter_mut().zip(src.iter()) {
+                if pen != 15 {
+                    *dst = pal[usize::from(pen)];
+                }
+            }
+        } else {
+            for ((dst, prio), &pen) in dst_span.iter_mut().zip(prio_span.iter_mut()).zip(src.iter())
+            {
+                if pen != 15 {
+                    *dst = pal[usize::from(pen)];
+                    *prio |= primask;
+                }
+            }
+        }
+    } else {
+        let src = &tile_row[tx + 1 - span..tx + 1];
+        if opaque {
+            if primask == 0 {
+                for (dst, &pen) in dst_span.iter_mut().zip(src.iter().rev()) {
+                    *dst = pal[usize::from(pen)];
+                }
+            } else {
+                for ((dst, prio), &pen) in
+                    dst_span.iter_mut().zip(prio_span.iter_mut()).zip(src.iter().rev())
+                {
+                    *dst = pal[usize::from(pen)];
+                    *prio |= primask;
+                }
+            }
+        } else if primask == 0 {
+            for (dst, &pen) in dst_span.iter_mut().zip(src.iter().rev()) {
+                if pen != 15 {
+                    *dst = pal[usize::from(pen)];
+                }
+            }
+        } else {
+            for ((dst, prio), &pen) in
+                dst_span.iter_mut().zip(prio_span.iter_mut()).zip(src.iter().rev())
+            {
+                if pen != 15 {
+                    *dst = pal[usize::from(pen)];
+                    *prio |= primask;
                 }
             }
         }
@@ -677,17 +785,17 @@ impl MegaSys1Video {
         let flip_screen = (self.screen_flag & 1) != 0;
         let colorbase = usize::from(self.sprite_colorbase);
         let num_sprites = self.num_sprites;
+        let spr_pow2 = num_sprites.is_power_of_two();
+        let spr_mask = num_sprites - 1;
+        let fb_px = self.fb.rgba_mut().as_chunks_mut::<4>().0;
 
         for sprite in (0..0x80usize).rev() {
             let base = sprite * 8;
             let attr = spriteram[base + 4];
             let mut sx = sext9(spriteram[base + 5]);
             let mut sy = sext9(spriteram[base + 6]);
-            let code = usize::from(spriteram[base + 7]) % num_sprites;
-            let color = usize::from(attr & 0x0F);
             let mut flipx = (attr & 0x40) != 0;
             let mut flipy = (attr & 0x80) != 0;
-            let pri_mask: u32 = if (attr & 0x08) != 0 { 0x0C } else { 0x0A };
 
             if flip_screen {
                 flipx = !flipx;
@@ -695,38 +803,58 @@ impl MegaSys1Video {
                 sx = 240 - sx;
                 sy = 240 - sy;
             }
+            if sy + 16 <= VIS_MIN_Y as i32 || sy >= VIS_MAX_Y as i32 || sx + 16 <= 0 || sx >= 256 {
+                continue;
+            }
+
+            let raw_code = usize::from(spriteram[base + 7]);
+            let code = if spr_pow2 { raw_code & spr_mask } else { raw_code % num_sprites };
+            let color = usize::from(attr & 0x0F);
+            let pri_mask: u32 = if (attr & 0x08) != 0 { 0x0C } else { 0x0A };
+            let pal_base = (colorbase + color * 16) & 0x3FF;
+            let pal = &self.palette_rgba[pal_base..pal_base + 16];
 
             let gfx = &self.sprites_gfx[code * 256..code * 256 + 256];
             let yxor = if flipy { 15usize } else { 0 };
-            let xxor = if flipx { 15usize } else { 0 };
+            let y_start = (VIS_MIN_Y as i32 - sy).max(0) as usize;
+            let y_end = (VIS_MAX_Y as i32 - sy).min(16) as usize;
+            let x_start = (-sx).max(0) as usize;
+            let x_end = (256 - sx).min(16) as usize;
+            let dst_x0 = (sx + x_start as i32) as usize;
+            let span = x_end - x_start;
 
-            for y in 0..16usize {
-                let py = sy + y as i32;
-                if py < VIS_MIN_Y as i32 || py >= VIS_MAX_Y as i32 {
-                    continue;
-                }
-                let fb_y = py as usize - VIS_MIN_Y;
+            for y in y_start..y_end {
+                let fb_y = (sy + y as i32) as usize - VIS_MIN_Y;
                 if !self.sprite_en_line[fb_y] {
                     continue;
                 }
-                let src_row = (y ^ yxor) * 16;
-                let row_off = fb_y * 256;
-                for x in 0..16usize {
-                    let px = sx + x as i32;
-                    if !(0..256).contains(&px) {
-                        continue;
+                let src_row = &gfx[(y ^ yxor) * 16..(y ^ yxor) * 16 + 16];
+                if src_row == [15u8; 16] {
+                    continue;
+                }
+                let row_off = fb_y * 256 + dst_x0;
+                let dst_span = &mut fb_px[row_off..row_off + span];
+                let prio_span = &self.prio_buf[row_off..row_off + span];
+
+                if !flipx {
+                    for ((dst, &bg_p), &pen) in dst_span
+                        .iter_mut()
+                        .zip(prio_span.iter())
+                        .zip(src_row[x_start..x_end].iter())
+                    {
+                        if pen != 15 && ((pri_mask >> (bg_p & 0x1F)) & 1) == 0 {
+                            *dst = pal[usize::from(pen)];
+                        }
                     }
-                    let pen = gfx[src_row + (x ^ xxor)];
-                    if pen == 15 {
-                        continue;
-                    }
-                    let dst_x = px as usize;
-                    let bg_prio = self.prio_buf[row_off + dst_x] & 0x1F;
-                    if ((pri_mask >> bg_prio) & 1) == 0 {
-                        let pal_idx = (colorbase + color * 16 + usize::from(pen)) & 0x3FF;
-                        let rgba = self.palette_rgba[pal_idx];
-                        let off = (row_off + dst_x) * 4;
-                        self.fb.rgba_mut()[off..off + 4].copy_from_slice(&rgba);
+                } else {
+                    for ((dst, &bg_p), &pen) in dst_span
+                        .iter_mut()
+                        .zip(prio_span.iter())
+                        .zip(src_row[16 - x_end..16 - x_start].iter().rev())
+                    {
+                        if pen != 15 && ((pri_mask >> (bg_p & 0x1F)) & 1) == 0 {
+                            *dst = pal[usize::from(pen)];
+                        }
                     }
                 }
             }
@@ -736,17 +864,12 @@ impl MegaSys1Video {
     /// System A/B/C/D sprite renderer into the persistent `sprite_buf` bitmap.
     fn draw_sprites_abc(&mut self) {
         if (self.sprite_flag & 0x10) == 0 {
-            for y in VIS_MIN_Y..VIS_MAX_Y {
-                self.sprite_buf[y * 256..y * 256 + 256].fill(0x7FFF);
-            }
+            self.sprite_buf[VIS_MIN_Y * 256..VIS_MAX_Y * 256].fill(0x7FFF);
         } else {
             let param = self.sprite_flag & 0x0F;
-            for y in VIS_MIN_Y..VIS_MAX_Y {
-                let row = &mut self.sprite_buf[y * 256..y * 256 + 256];
-                for px in row.iter_mut() {
-                    let p = *px & 0x7FFF;
-                    *px = if ((p & 0x00F0) >> 4) < param { 0x7FFF } else { p };
-                }
+            for px in &mut self.sprite_buf[VIS_MIN_Y * 256..VIS_MAX_Y * 256] {
+                let p = *px & 0x7FFF;
+                *px = if ((p & 0x00F0) >> 4) < param { 0x7FFF } else { p };
             }
         }
 
@@ -754,32 +877,26 @@ impl MegaSys1Video {
         let bank_off: usize = usize::from(self.sprite_bank & 1) << 12;
         let flip_screen = (self.screen_flag & 1) != 0;
         let num_sprites = self.num_sprites;
+        let spr_pow2 = num_sprites.is_power_of_two();
+        let spr_mask = num_sprites - 1;
 
         let mut offs = (0x800usize - 8) / 2;
         loop {
             for sprite in 0..4usize {
                 let obj_base = offs + (0x800 / 2) * sprite;
                 let obj0 = self.buf2_objectram[obj_base];
-                let obj1 = self.buf2_objectram[obj_base + 1];
-                let obj2 = self.buf2_objectram[obj_base + 2];
-                let obj3 = self.buf2_objectram[obj_base + 3];
-
                 let spr_base = usize::from(obj0 & 0x7F) * 8;
                 let attr = self.buf2_spriteram[spr_base + 4];
                 if usize::from((attr & 0xC0) >> 6) != sprite {
                     continue;
                 }
 
+                let obj1 = self.buf2_objectram[obj_base + 1];
+                let obj2 = self.buf2_objectram[obj_base + 2];
                 let mut sx = sext9(self.buf2_spriteram[spr_base + 5].wrapping_add(obj1));
                 let mut sy = sext9(self.buf2_spriteram[spr_base + 6].wrapping_add(obj2));
-                let raw_code = self.buf2_spriteram[spr_base + 7].wrapping_add(obj3);
-                let code = (usize::from(raw_code & 0x0FFF) + bank_off) % num_sprites;
-                let color = (attr & color_mask) << 4;
                 let mut flipx = (attr & 0x40) != 0;
                 let mut flipy = (attr & 0x80) != 0;
-                let pri_bit: u16 = if (attr & 0x08) != 0 { 0x4000 } else { 0 };
-                let mosaic = ((attr >> 8) & 0x0F) as usize;
-                let mosaicsol = (attr & 0x1000) != 0;
 
                 if flip_screen {
                     flipx = !flipx;
@@ -787,33 +904,75 @@ impl MegaSys1Video {
                     sx = 240 - sx;
                     sy = 240 - sy;
                 }
+                if sy + 16 <= VIS_MIN_Y as i32
+                    || sy >= VIS_MAX_Y as i32
+                    || sx + 16 <= 0
+                    || sx >= 256
+                {
+                    continue;
+                }
+
+                let obj3 = self.buf2_objectram[obj_base + 3];
+                let raw_code = self.buf2_spriteram[spr_base + 7].wrapping_add(obj3);
+                let code_unwrapped = usize::from(raw_code & 0x0FFF) + bank_off;
+                let code =
+                    if spr_pow2 { code_unwrapped & spr_mask } else { code_unwrapped % num_sprites };
+                let color = (attr & color_mask) << 4;
+                let pri_bit: u16 = if (attr & 0x08) != 0 { 0x4000 } else { 0 };
+                let base_val = color | pri_bit | 0x8000;
+                let mosaic = ((attr >> 8) & 0x0F) as usize;
 
                 let gfx = &self.sprites_gfx[code * 256..code * 256 + 256];
                 let yxor = if flipy { 15usize } else { 0 };
-                let xxor = if flipx { 15usize } else { 0 };
+                let y_start = (VIS_MIN_Y as i32 - sy).max(0) as usize;
+                let y_end = (VIS_MAX_Y as i32 - sy).min(16) as usize;
+                let x_start = (-sx).max(0) as usize;
+                let x_end = (256 - sx).min(16) as usize;
+                let dst_x0 = (sx + x_start as i32) as usize;
+                let span = x_end - x_start;
 
-                for y in 0..16usize {
-                    let py = sy + y as i32;
-                    if py < VIS_MIN_Y as i32 || py >= VIS_MAX_Y as i32 {
-                        continue;
-                    }
-                    let srcy = y ^ yxor;
-                    let eff_y = if mosaicsol { srcy | mosaic } else { srcy & !mosaic };
-                    let src_row = eff_y * 16;
-                    let dst_row = &mut self.sprite_buf[py as usize * 256..py as usize * 256 + 256];
-
-                    for x in 0..16usize {
-                        let px = sx + x as i32;
-                        if !(0..256).contains(&px) {
+                if mosaic == 0 {
+                    for y in y_start..y_end {
+                        let src_row = &gfx[(y ^ yxor) * 16..(y ^ yxor) * 16 + 16];
+                        if src_row == [15u8; 16] {
                             continue;
                         }
-                        let srcx = x ^ xxor;
-                        let eff_x = if mosaicsol { srcx | mosaic } else { srcx & !mosaic };
-                        let pen = gfx[src_row + eff_x];
-                        if pen != 15 {
-                            let dst_px = &mut dst_row[px as usize];
-                            if (*dst_px & 0x8000) == 0 {
-                                *dst_px = (u16::from(pen) + color) | pri_bit | 0x8000;
+                        let dst_start = (sy + y as i32) as usize * 256 + dst_x0;
+                        let dst_span = &mut self.sprite_buf[dst_start..dst_start + span];
+                        if !flipx {
+                            for (dst_px, &pen) in
+                                dst_span.iter_mut().zip(src_row[x_start..x_end].iter())
+                            {
+                                if pen != 15 && (*dst_px & 0x8000) == 0 {
+                                    *dst_px = base_val | u16::from(pen);
+                                }
+                            }
+                        } else {
+                            for (dst_px, &pen) in dst_span
+                                .iter_mut()
+                                .zip(src_row[16 - x_end..16 - x_start].iter().rev())
+                            {
+                                if pen != 15 && (*dst_px & 0x8000) == 0 {
+                                    *dst_px = base_val | u16::from(pen);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let mosaicsol = (attr & 0x1000) != 0;
+                    let xxor = if flipx { 15usize } else { 0 };
+                    for y in y_start..y_end {
+                        let srcy = y ^ yxor;
+                        let eff_y = if mosaicsol { srcy | mosaic } else { srcy & !mosaic };
+                        let src_row = &gfx[eff_y * 16..eff_y * 16 + 16];
+                        let dst_start = (sy + y as i32) as usize * 256 + dst_x0;
+                        let dst_span = &mut self.sprite_buf[dst_start..dst_start + span];
+                        for (k, dst_px) in dst_span.iter_mut().enumerate() {
+                            let srcx = (x_start + k) ^ xxor;
+                            let eff_x = if mosaicsol { srcx | mosaic } else { srcx & !mosaic };
+                            let pen = src_row[eff_x];
+                            if pen != 15 && (*dst_px & 0x8000) == 0 {
+                                *dst_px = base_val | u16::from(pen);
                             }
                         }
                     }
@@ -829,24 +988,26 @@ impl MegaSys1Video {
     /// Composites `sprite_buf` onto the RGBA framebuffer using per-pixel tilemap priorities.
     fn mix_sprite_bitmap(&mut self) {
         let colorbase = usize::from(self.sprite_colorbase);
-        for fb_y in 0..SCREEN_HEIGHT as usize {
-            if !self.sprite_en_line[fb_y] {
+        let fb_px = self.fb.rgba_mut().as_chunks_mut::<4>().0;
+        let palette = &self.palette_rgba;
+        for (fb_y, &enabled) in self.sprite_en_line.iter().enumerate() {
+            if !enabled {
                 continue;
             }
             let screen_y = fb_y + VIS_MIN_Y;
             let src_row = &self.sprite_buf[screen_y * 256..screen_y * 256 + 256];
             let prio_row = &self.prio_buf[fb_y * 256..fb_y * 256 + 256];
-            let dst_row = &mut self.fb.rgba_mut()[fb_y * 256 * 4..(fb_y + 1) * 256 * 4];
+            let dst_row = &mut fb_px[fb_y * 256..(fb_y + 1) * 256];
 
-            for x in 0..256usize {
-                let pixel = src_row[x];
+            for ((dst, &pixel), &prio) in
+                dst_row.iter_mut().zip(src_row.iter()).zip(prio_row.iter())
+            {
                 if (pixel & 0x0F) != 0x0F {
                     let pri_mask: u32 = if (pixel & 0x4000) != 0 { 0x0C } else { 0x0A };
-                    if ((pri_mask >> (prio_row[x] & 0x1F)) & 1) == 0 {
+                    if ((pri_mask >> (prio & 0x1F)) & 1) == 0 {
                         let coldat = usize::from(pixel & 0x3FFF);
                         let pal_idx = (coldat + colorbase) & 0x3FF;
-                        let rgba = self.palette_rgba[pal_idx];
-                        dst_row[x * 4..x * 4 + 4].copy_from_slice(&rgba);
+                        *dst = palette[pal_idx];
                     }
                 }
             }

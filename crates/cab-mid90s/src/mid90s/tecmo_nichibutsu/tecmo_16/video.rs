@@ -70,7 +70,9 @@ impl DecodedTiles {
             return &[];
         }
         let stride = self.width * self.height;
-        let idx = (code % self.count) * stride;
+        let wrapped =
+            if self.count.is_power_of_two() { code & (self.count - 1) } else { code % self.count };
+        let idx = wrapped * stride;
         &self.pixels[idx..idx + stride]
     }
 }

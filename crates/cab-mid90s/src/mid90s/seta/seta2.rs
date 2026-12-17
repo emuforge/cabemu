@@ -113,6 +113,7 @@ struct Seta2Hw {
     extra_ram: Vec<u8>,
     nvram: Vec<u8>,
     pal_ram: Vec<u16>,
+    pal_rgba: Vec<[u8; 4]>,
     pal_extra: Vec<u16>,
 
     tmp: Tmp68301,
@@ -199,6 +200,7 @@ impl Seta2Hw {
             extra_ram: vec![0; extra_ram_size],
             nvram,
             pal_ram: vec![0; 0x8000],
+            pal_rgba: vec![[0, 0, 0, 0xFF]; 0x8000],
             pal_extra: vec![0; 0x8000],
             tmp: Tmp68301::new(),
             vdp: X1020::new(),
@@ -230,6 +232,7 @@ impl Seta2Hw {
         self.main_ram.fill(0);
         self.extra_ram.fill(0);
         self.pal_ram.fill(0);
+        self.pal_rgba.fill([0, 0, 0, 0xFF]);
         self.pal_extra.fill(0);
         self.tmp.reset();
         self.vdp.reset();
@@ -259,7 +262,9 @@ impl Seta2Hw {
             0x00000..=0x3FFFE => self.vdp.spriteram_w((off >> 1) as usize, data, mask),
             0x40000..=0x4FFFE => {
                 let idx = ((off - 0x40000) >> 1) as usize;
-                self.pal_ram[idx] = (self.pal_ram[idx] & !mask) | (data & mask);
+                let w = (self.pal_ram[idx] & !mask) | (data & mask);
+                self.pal_ram[idx] = w;
+                self.pal_rgba[idx] = xrgb555_to_rgba(w);
             }
             0x50000..=0x5FFFE => {
                 let idx = ((off - 0x50000) >> 1) as usize;
@@ -774,6 +779,9 @@ impl Stateful for Seta2Hw {
         self.audio_frac.state(io);
 
         if io.loading() {
+            for (dst, &raw) in self.pal_rgba.iter_mut().zip(self.pal_ram.iter()) {
+                *dst = xrgb555_to_rgba(raw);
+            }
             for slot in 0..8 {
                 let bank = self.x1snd.banks[slot];
                 self.x1snd.set_bank_128k(slot, bank, &self.x1_rom_full);
@@ -1001,14 +1009,11 @@ impl Seta2Driver {
     }
 
     fn resolve_rgba(&mut self) {
-        for (i, &pen) in self.indexed_fb.iter().enumerate() {
-            let raw = self.hw.pal_ram[(pen as usize) & 0x7FFF];
-            let c = xrgb555_to_rgba(raw);
-            let o = i * 4;
-            self.rgba_fb[o] = c[0];
-            self.rgba_fb[o + 1] = c[1];
-            self.rgba_fb[o + 2] = c[2];
-            self.rgba_fb[o + 3] = c[3];
+        let pal = &self.hw.pal_rgba;
+        for (dst, &pen) in
+            self.rgba_fb.as_chunks_mut::<4>().0.iter_mut().zip(self.indexed_fb.iter())
+        {
+            *dst = pal[(pen as usize) & 0x7FFF];
         }
     }
 }
