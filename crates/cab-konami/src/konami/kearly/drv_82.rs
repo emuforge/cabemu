@@ -1539,10 +1539,14 @@ impl ArcadeDriver for TutankhmDriver {
                 dsw1: self.dsw1,
                 dsw2: self.dsw2,
             };
-            self.cpu.run_cycles(&mut bus, frame_cycles);
-        }
-        if clear_irq {
-            self.cpu.set_irq(false);
+            let mut done = 0u32;
+            while done < frame_cycles {
+                done = done.saturating_add(self.cpu.step(&mut bus));
+                if *bus.cpu_irq_clear {
+                    self.cpu.set_irq(false);
+                    *bus.cpu_irq_clear = false;
+                }
+            }
         }
         self.irq_toggle = !self.irq_toggle;
         if self.irq_toggle && self.irq_enable {
@@ -2138,10 +2142,14 @@ impl ArcadeDriver for JunofrstDriver {
                 dsw1: self.dsw1,
                 dsw2: self.dsw2,
             };
-            self.main_cpu.run_cycles(&mut bus, frame_cycles);
-        }
-        if clear_irq {
-            self.main_cpu.set_irq(false);
+            let mut done = 0u32;
+            while done < frame_cycles {
+                done = done.saturating_add(self.main_cpu.step(&mut bus));
+                if *bus.cpu_irq_clear {
+                    self.main_cpu.set_irq(false);
+                    *bus.cpu_irq_clear = false;
+                }
+            }
         }
         self.irq_toggle = !self.irq_toggle;
         if self.irq_toggle && self.irq_enable {
@@ -2527,10 +2535,14 @@ impl ArcadeDriver for RocnropeDriver {
                 dsw2: self.dsw2,
                 dsw3: self.dsw3,
             };
-            self.cpu.run_cycles(&mut bus, frame_cycles);
-        }
-        if clear_irq {
-            self.cpu.set_irq(false);
+            let mut done = 0u32;
+            while done < frame_cycles {
+                done = done.saturating_add(self.cpu.step(&mut bus));
+                if *bus.cpu_irq_clear {
+                    self.cpu.set_irq(false);
+                    *bus.cpu_irq_clear = false;
+                }
+            }
         }
         if self.irq_mask {
             self.cpu.set_irq(true);
