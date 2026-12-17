@@ -194,7 +194,9 @@ impl Z80Bus for M52Bus<'_> {
                     self.work_ram[(a - 0xE000) & 0x7FF]
                 }
             }
-            _ => 0xFF,
+            // Unmapped: MAME's address space reads 0 (Alpha One tests $7107 bit 0, past its
+            // ROM, and takes a test path when it is set).
+            _ => 0,
         }
     }
 
