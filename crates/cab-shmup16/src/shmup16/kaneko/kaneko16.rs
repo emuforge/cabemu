@@ -236,7 +236,7 @@ struct Kaneko16State {
     ym2151_rate: f64,
     ym2151_addr: u8,
 
-    irq_level: u8,
+    irq_mask: u8,
     input: FrameInput,
     wheel_val: u8,
 }
@@ -1049,16 +1049,23 @@ impl M68kBus for Kaneko16State {
     }
 
     fn ipl(&mut self, _at: u64) -> u8 {
-        self.irq_level
+        for lvl in (1..=7u8).rev() {
+            if (self.irq_mask & (1 << lvl)) != 0 {
+                return lvl;
+            }
+        }
+        0
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.irq_level != 0 { at } else { u64::MAX }
+        if self.irq_mask != 0 { at } else { u64::MAX }
     }
 
-    fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
-        // Hold-line semantics: clear IRQ once CPU acknowledges it.
-        self.irq_level = 0;
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        // Hold-line semantics: clear only the acknowledged IRQ level.
+        if (1..=7).contains(&level) {
+            self.irq_mask &= !(1 << level);
+        }
         None
     }
 }
@@ -1107,7 +1114,9 @@ impl Z80Bus for BlazeonZ80Bus<'_> {
     }
 
     fn int(&mut self, _at: u64) -> bool {
-        self.st.ym2151.irq()
+        // Blaze On / Wing Force poll YM2151 timers in their Z80 main loop
+        // (vector 0x0038 is `EI; RETI` / `RETI`); YM2151 /IRQ is not wired to Z80 /INT.
+        false
     }
 
     fn nmi(&mut self, _at: u64) -> bool {
@@ -1396,7 +1405,7 @@ impl Kaneko16Board {
             ym2151: Ym2151::new(),
             ym2151_rate,
             ym2151_addr: 0,
-            irq_level: 0,
+            irq_mask: 0,
             input: FrameInput::default(),
             wheel_val: 0x80,
         };
@@ -1588,24 +1597,8 @@ impl Kaneko16Board {
             }
         }
 
-        if self.st.variant.has_z80() {
-            self.ym2151_acc += self.st.ym2151_rate / hz;
-            let n = self.ym2151_acc.floor() as usize;
-            self.ym2151_acc -= n as f64;
-            self.ym2151_tmp.clear();
-            if render_audio {
-                self.ym2151_tmp.reserve(n * 2);
-            }
-            for _ in 0..n {
-                let (l, r) = self.st.ym2151.step_sample();
-                if render_audio {
-                    self.ym2151_tmp.push(l);
-                    self.ym2151_tmp.push(r);
-                }
-            }
-            if render_audio && !self.ym2151_tmp.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.ym2151_tmp, 150);
-            }
+        if self.st.variant.has_z80() && render_audio && !self.ym2151_tmp.is_empty() {
+            self.mixer.mix_resampled_stereo(&self.ym2151_tmp, 150);
         }
 
         self.mixer.finish_frame(false);
@@ -1660,7 +1653,7 @@ impl ArcadeDriver for Kaneko16Board {
         self.st.sound_nmi_pending = false;
         self.st.ym2151 = Ym2151::new();
         self.st.ym2151_addr = 0;
-        self.st.irq_level = 0;
+        self.st.irq_mask = 0;
         self.mixer.reset();
         self.audio_phase = 0.0;
         self.ym2149_acc = 0.0;
@@ -1692,6 +1685,10 @@ impl ArcadeDriver for Kaneko16Board {
         let z80_per_line = (self.z80_hz / hz / self.total_lines as f64).round() as u64;
         let is_calc3 = self.st.variant.is_calc3();
         let has_z80 = self.st.variant.has_z80();
+        if has_z80 {
+            self.ym2151_tmp.clear();
+        }
+        let ym_per_line = self.st.ym2151_rate / hz / self.total_lines as f64;
 
         // The frame starts at VBLANK on the 68000's clock; the scanline timer first fires at line 0
         // after power on (`crate::frame`).
@@ -1704,10 +1701,10 @@ impl ArcadeDriver for Kaneko16Board {
             if start < 0 && i < lines - vblank && vblank != 0 {
                 // Before line 0 at power on: no timer has fired yet.
             } else if line == 64 {
-                self.st.irq_level = if is_calc3 { 3 } else { 4 };
+                self.st.irq_mask |= 1 << if is_calc3 { 3 } else { 4 };
                 self.cpu.invalidate_irq_cache();
             } else if line == 144 {
-                self.st.irq_level = if is_calc3 { 2 } else { 3 };
+                self.st.irq_mask |= 1 << if is_calc3 { 2 } else { 3 };
                 self.cpu.invalidate_irq_cache();
             } else if line == 224 {
                 self.st.sprite.render_sprites(
@@ -1718,21 +1715,27 @@ impl ArcadeDriver for Kaneko16Board {
                     self.height,
                 );
                 self.st.spriteram_buf.copy_from_slice(&self.st.spriteram_live);
-                self.st.irq_level = if is_calc3 { 4 } else { 5 };
+                self.st.irq_mask |= 1 << if is_calc3 { 4 } else { 5 };
                 self.cpu.invalidate_irq_cache();
             }
 
             let target = crate::frame::at(start, frame_len * u64::from(i + 1) / u64::from(lines));
             self.cpu.run(&mut self.st, target);
-            if self.st.irq_level != 0 && (line == 64 || line == 144 || line == 224) {
-                self.st.irq_level = 0;
-                self.cpu.invalidate_irq_cache();
-            }
 
             if has_z80 {
                 let ztarget = self.z80.cycles().wrapping_add(z80_per_line);
                 let mut zbus = BlazeonZ80Bus { st: &mut self.st };
                 self.z80.run(&mut zbus, ztarget);
+                self.ym2151_acc += ym_per_line;
+                let n = self.ym2151_acc.floor() as usize;
+                self.ym2151_acc -= n as f64;
+                for _ in 0..n {
+                    let (l, r) = self.st.ym2151.step_sample();
+                    if render_audio {
+                        self.ym2151_tmp.push(l);
+                        self.ym2151_tmp.push(r);
+                    }
+                }
             }
         }
 
@@ -1804,7 +1807,7 @@ impl ArcadeDriver for Kaneko16Board {
             self.st.sound_nmi_pending.state(io);
             self.st.ym2151.state(io);
             self.st.ym2151_addr.state(io);
-            self.st.irq_level.state(io);
+            self.st.irq_mask.state(io);
             self.st.wheel_val.state(io);
             self.mixer.state(io);
             self.audio_phase.state(io);
