@@ -1353,6 +1353,247 @@ fn zaxxon_find_minimum_x(value: u8, flip: bool) -> i32 {
     x & 0xFF
 }
 
+/// Sega Universal Sound Board (`segausb.cpp`): I8035 @ 8 MHz + 1 KiB work RAM + 3x 8253 PITs
+/// used by `razmataz` and `ixion`.
+struct SegaUsbSound {
+    cpu: Mcs48Cpu,
+    rom: Vec<u8>,
+    work_ram: [u8; 0x400],
+    pits: [Pit8253; 3],
+    in_latch: u8,
+    out_latch: u8,
+    p2: u8,
+    t1_clock: bool,
+    t1_accum: u32,
+    pit_clk_accum: f64,
+    lfsr: u32,
+    noise_accum: [f64; 3],
+    noise_out: [f32; 3],
+    lp1: f32,
+    lp2: f32,
+}
+
+impl SegaUsbSound {
+    fn new(rom: Vec<u8>) -> Self {
+        let mut s = Self {
+            cpu: Mcs48Cpu::new(Mcs48Model::I8048),
+            rom,
+            work_ram: [0; 0x400],
+            pits: [Pit8253::default(), Pit8253::default(), Pit8253::default()],
+            in_latch: 0,
+            out_latch: 0xFF,
+            p2: 0,
+            t1_clock: false,
+            t1_accum: 0,
+            pit_clk_accum: 0.0,
+            lfsr: 0x1_3579,
+            noise_accum: [0.0; 3],
+            noise_out: [1.0; 3],
+            lp1: 0.0,
+            lp2: 0.0,
+        };
+        s.reset();
+        s
+    }
+
+    fn reset(&mut self) {
+        self.cpu.reset();
+        self.work_ram.fill(0);
+        self.pits = [Pit8253::default(), Pit8253::default(), Pit8253::default()];
+        self.in_latch = 0;
+        self.out_latch = 0xFF;
+        self.p2 = 0;
+        self.t1_clock = false;
+        self.t1_accum = 0;
+        self.pit_clk_accum = 0.0;
+        self.lfsr = 0x1_3579;
+        self.noise_accum = [0.0; 3];
+        self.noise_out = [1.0; 3];
+        self.lp1 = 0.0;
+        self.lp2 = 0.0;
+    }
+
+    fn write_command(&mut self, value: u8) {
+        self.in_latch = value;
+    }
+
+    fn read_status(&self) -> u8 {
+        // Bit 7 = input latch ready (cleared while Z80 command awaits P2.6 ack);
+        // Bit 0 = I8035 P1.7 (used by razmataz to request music stream packets / signal queue full).
+        let ready = if (self.in_latch & 0x7F) == 0 { 0x80 } else { 0x00 };
+        ready | ((self.out_latch >> 7) & 1)
+    }
+
+    fn step_cpu(&mut self, cycles: u64) {
+        if self.rom.is_empty() || cycles == 0 {
+            return;
+        }
+        let target = self.cpu.cycles() + cycles;
+        while self.cpu.cycles() < target {
+            let before = self.cpu.cycles();
+            let step_end = (before + 32).min(target);
+            let mut cpu = core::mem::replace(&mut self.cpu, Mcs48Cpu::new(Mcs48Model::I8048));
+            let mut bus = SegaUsbBus { usb: self };
+            cpu.run(&mut bus, step_end);
+            self.cpu = cpu;
+            let elapsed = self.cpu.cycles().saturating_sub(before) as u32;
+            if (self.p2 & 0x80) != 0 {
+                self.t1_clock = false;
+                self.t1_accum = 0;
+            } else {
+                // 8 MHz / 256 / 64 = 488.28 Hz -> 1092 I8035 machine cycles per T1 tick.
+                self.t1_accum += elapsed;
+                if self.t1_accum >= 1092 {
+                    self.t1_accum -= 1092;
+                    self.t1_clock = true;
+                }
+            }
+        }
+    }
+
+    fn step_sample(&mut self) -> i16 {
+        if self.rom.is_empty() {
+            return 0;
+        }
+        // PIT master clock = 2.000 MHz -> ~45.351 clocks per 44.1 kHz sample.
+        self.pit_clk_accum += 2_000_000.0 * AUDIO_DT;
+        let clocks = self.pit_clk_accum as u32;
+        self.pit_clk_accum -= f64::from(clocks);
+
+        let mut mix = 0.0f32;
+        for g in 0..3usize {
+            let base = g * 8;
+            // Channels 0 & 1: 16-bit square-wave oscillators (mode 3 toggles every period/2 clocks).
+            for ch in 0..2usize {
+                let period = u32::from(self.pits[g].reload[ch]);
+                let half = period / 2;
+                if half >= 4 {
+                    let mut c = u32::from(self.pits[g].count[ch]);
+                    if clocks >= c {
+                        let rem = clocks - c;
+                        let toggles = 1 + rem / half;
+                        if (toggles & 1) != 0 {
+                            self.pits[g].out_high[ch] = !self.pits[g].out_high[ch];
+                        }
+                        c = half - (rem % half);
+                    } else {
+                        c -= clocks;
+                    }
+                    self.pits[g].count[ch] = c as u16;
+                }
+                let gate = self.work_ram[base + 4 + ch];
+                if gate != 0 && half >= 4 {
+                    let level = f32::from((gate & 0x0F).max(6)) / 15.0;
+                    mix += if self.pits[g].out_high[ch] { level } else { -level };
+                }
+            }
+            // Channel 2: 8-bit timer clocking a filtered noise/pulse channel.
+            let gate2 = self.work_ram[base + 6] | self.work_ram[base + 7];
+            if gate2 != 0 {
+                let div = f64::from(self.pits[g].reload[2].max(1));
+                let noise_hz = (2_000_000.0 / (div * 64.0)).clamp(60.0, 20_000.0);
+                self.noise_accum[g] += noise_hz * AUDIO_DT;
+                while self.noise_accum[g] >= 1.0 {
+                    self.noise_accum[g] -= 1.0;
+                    let bit = ((self.lfsr >> 16) ^ (self.lfsr >> 13)) & 1;
+                    self.lfsr = ((self.lfsr << 1) | bit) & 0x1_FFFF;
+                    self.noise_out[g] = if (self.lfsr & 1) != 0 { 1.0 } else { -1.0 };
+                }
+                let level = f32::from((gate2 & 0x0F).max(6)) / 15.0;
+                mix += self.noise_out[g] * level * 0.65;
+            }
+        }
+        // Analog low-pass output stage (~2.5 kHz) matching the Sega USB op-amp filter.
+        const ALPHA: f32 = 0.28;
+        self.lp1 += (mix - self.lp1) * ALPHA;
+        self.lp2 = self.lp1;
+        (self.lp1 * 6_400.0).clamp(-32_768.0, 32_767.0) as i16
+    }
+}
+
+impl Stateful for SegaUsbSound {
+    fn state(&mut self, io: &mut StateIo) {
+        self.cpu.state(io);
+        self.work_ram.state(io);
+        for p in &mut self.pits {
+            p.state(io);
+        }
+        self.in_latch.state(io);
+        self.out_latch.state(io);
+        self.p2.state(io);
+        self.t1_clock.state(io);
+        self.t1_accum.state(io);
+        self.pit_clk_accum.state(io);
+        self.lfsr.state(io);
+        self.noise_accum.state(io);
+        self.noise_out.state(io);
+        self.lp1.state(io);
+        self.lp2.state(io);
+    }
+}
+
+struct SegaUsbBus<'a> {
+    usb: &'a mut SegaUsbSound,
+}
+
+impl Mcs48Bus for SegaUsbBus<'_> {
+    fn program(&mut self, address: u16, _at: u64) -> u8 {
+        self.usb.rom.get(usize::from(address & 0xFFF)).copied().unwrap_or(0)
+    }
+
+    fn read_external(&mut self, address: u8, _at: u64) -> u8 {
+        let full = (usize::from(self.usb.p2 & 0x03) << 8) | usize::from(address);
+        self.usb.work_ram[full]
+    }
+
+    fn write_external(&mut self, address: u8, value: u8, _at: u64) {
+        let page = self.usb.p2 & 0x03;
+        let full = (usize::from(page) << 8) | usize::from(address);
+        self.usb.work_ram[full] = value;
+        if page == 0 && address < 0x18 {
+            let group = usize::from(address >> 3);
+            let reg = address & 7;
+            if reg < 4 {
+                self.usb.pits[group].write(reg, value);
+            }
+        }
+    }
+
+    fn input(&mut self, port: u8, _latch: u8, _at: u64) -> u8 {
+        match port {
+            1 => self.usb.in_latch,
+            2 => self.usb.p2,
+            _ => 0xFF,
+        }
+    }
+
+    fn output(&mut self, port: u8, value: u8, _at: u64) {
+        match port {
+            1 => self.usb.out_latch = value,
+            2 => {
+                let prev = self.usb.p2;
+                self.usb.p2 = value;
+                if (value & 0x80) != 0 {
+                    self.usb.t1_clock = false;
+                    self.usb.t1_accum = 0;
+                }
+                if (prev & 0x40) != 0 && (value & 0x40) == 0 {
+                    self.usb.in_latch = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn t0(&mut self, _at: u64) -> bool {
+        (self.usb.in_latch & 0x80) != 0
+    }
+
+    fn t1(&mut self, _at: u64) -> bool {
+        self.usb.t1_clock
+    }
+}
+
 struct ZaxxonBoard {
     desc: &'static RomSetDesc,
     variant: SegaClassicVariant,
@@ -1362,6 +1603,7 @@ struct ZaxxonBoard {
     sn2: Sn76489,
     ppi: Ppi8255,
     sfx: ZaxxonDiscreteAudio,
+    usb: SegaUsbSound,
     main_rom: Vec<u8>,
     main_opcodes: Vec<u8>,
     sound_rom: Vec<u8>,
@@ -1429,6 +1671,11 @@ impl ZaxxonBoard {
         } else {
             load_unpacked_region(rom_set, "soundcpu", 0x2000)
         };
+        let usb_rom = if rom_set.region("usbcpu").is_some() {
+            load_unpacked_region(rom_set, "usbcpu", 0x1000)
+        } else {
+            Vec::new()
+        };
         let gfx_tx = load_unpacked_region(rom_set, "gfx_tx", 0x1000);
         let gfx_bg = load_unpacked_region(rom_set, "gfx_bg", 0x6000);
         let gfx_spr = load_unpacked_region(rom_set, "gfx_spr", 0x6000);
@@ -1454,6 +1701,7 @@ impl ZaxxonBoard {
             sn2: Sn76489::new(PsgKind::Ti),
             ppi: Ppi8255::default(),
             sfx: ZaxxonDiscreteAudio::default(),
+            usb: SegaUsbSound::new(usb_rom),
             main_rom,
             main_opcodes,
             sound_rom,
@@ -1924,7 +2172,7 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
                 if self.board.variant == SegaClassicVariant::Razmataz
                     && (address & 0xFF) == 0x3C =>
             {
-                self.board.usb_in_latch & 0x7E
+                self.board.usb.read_status()
             }
             _ => 0xFF,
         }
@@ -1962,6 +2210,7 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
                     if self.board.variant == SegaClassicVariant::Razmataz {
                         if low == 0x3C {
                             self.board.usb_in_latch = value;
+                            self.board.usb.write_command(value);
                         }
                     } else if let Some((p, v)) = self.board.ppi.write((low & 3) as u8, value) {
                         self.board.sfx.write_port(p, v);
@@ -2131,7 +2380,18 @@ impl ArcadeDriver for ZaxxonBoard {
                         self.sub_irq_next = self.sub_irq_next.saturating_add(16_384);
                     }
                 }
-            } else if render_audio && self.variant != SegaClassicVariant::Razmataz {
+            } else if self.variant == SegaClassicVariant::Razmataz {
+                let u_start = (line * 8889) / 264;
+                let u_end = ((line + 1) * 8889) / 264;
+                self.usb.step_cpu((u_end - u_start) as u64);
+                if render_audio {
+                    let s_start = (line * out_samples) / 264;
+                    let s_end = ((line + 1) * out_samples) / 264;
+                    for _ in s_start..s_end {
+                        self.audio_buf.push(self.usb.step_sample());
+                    }
+                }
+            } else if render_audio {
                 let s_start = (line * out_samples) / 264;
                 let s_end = ((line + 1) * out_samples) / 264;
                 for _ in s_start..s_end {
@@ -2152,7 +2412,7 @@ impl ArcadeDriver for ZaxxonBoard {
                 self.mixer.mix_resampled_stereo(self.sn2.samples(), 180);
                 self.sn1.clear();
                 self.sn2.clear();
-            } else if self.variant != SegaClassicVariant::Razmataz {
+            } else {
                 self.mixer.mix_mono(&self.audio_buf, 256);
             }
             let _ = self.mixer.finish_frame(false);
@@ -2165,6 +2425,7 @@ impl ArcadeDriver for ZaxxonBoard {
         self.sn2 = Sn76489::new(PsgKind::Ti);
         self.ppi = Ppi8255::default();
         self.sfx = ZaxxonDiscreteAudio::default();
+        self.usb.reset();
         self.ram.fill(0);
         self.sub_ram.fill(0);
         self.vram.fill(0);
@@ -2211,7 +2472,7 @@ impl ArcadeDriver for ZaxxonBoard {
         self.dsw03 = dsw03;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"ZAXX", 3, |io, v| {
+        io.section(*b"ZAXX", 4, |io, v| {
             self.z80.state(io);
             self.sub_z80.state(io);
             self.sn1.state(io);
@@ -2247,6 +2508,9 @@ impl ArcadeDriver for ZaxxonBoard {
                 self.sub_irq_next.state(io);
                 self.usb_in_latch.state(io);
                 self.razmataz_counter.state(io);
+            }
+            if v >= 4 {
+                self.usb.state(io);
             }
         });
     }
