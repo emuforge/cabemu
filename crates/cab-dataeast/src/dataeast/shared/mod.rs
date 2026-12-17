@@ -80,9 +80,13 @@ mod tests {
     fn deco_irq_fires_raster_and_vblank_and_acknowledges() {
         let mut irq = DecoIrq::new();
         irq.scanline_w(120);
-        irq.control_w(0x00); // unmask raster1
+        irq.control_w(0x10); // unmasked, bit 4 targets raster1
         irq.step_scanline(120, 8, 247);
         assert_eq!(irq.active_ipl(3, 4, 5), 3);
+        assert_eq!(irq.raster_irq_ack_r(), 0xFF);
+        irq.control_w(0x00); // bit 4 clear targets raster2
+        irq.step_scanline(120, 8, 247);
+        assert_eq!(irq.active_ipl(3, 4, 5), 4);
         assert_eq!(irq.raster_irq_ack_r(), 0xFF);
         assert_eq!(irq.active_ipl(3, 4, 5), 0);
 
