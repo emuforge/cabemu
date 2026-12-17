@@ -757,7 +757,7 @@ impl ArcadeDriver for CbusterDriver {
         }
         self.board.sound.step_frame(REFRESH_HZ, render_audio, &mut self.mixer);
         if render_audio {
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         }
 
         if render_video {

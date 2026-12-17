@@ -992,24 +992,34 @@ impl ArcadeDriver for ThedeepBoard {
                 }
             }
 
-            // Advance Z80 main CPU.
+            // Z80 and MCU step in time order: the byte-by-byte transfer between them through
+            // $E000 and the MCU ports loses bytes when one runs ahead of the other.
             let z80_num = z80_hz + self.z80_rem;
             let z80_step = z80_num / denom;
             self.z80_rem = z80_num % denom;
             let z80_target = self.main_cpu.cycles().wrapping_add(z80_step);
-            {
-                let mut bus = ThedeepZ80Bus(&mut self.state);
-                self.main_cpu.run(&mut bus, z80_target);
-            }
-
-            // Advance i8751 MCU tightly alongside Z80.
             let mcu_num = MCU_OSC_HZ + self.mcu_rem;
             let mcu_step = mcu_num / mcu_denom;
             self.mcu_rem = mcu_num % mcu_denom;
             let mcu_target = self.mcu.cycles().wrapping_add(mcu_step);
-            {
-                let mut bus = ThedeepMcuBus(&mut self.state);
-                self.mcu.run(&mut bus, mcu_target);
+            let (z80_start, mcu_start) = (z80_target - z80_step, mcu_target - mcu_step);
+            loop {
+                let z_left = self.main_cpu.cycles() < z80_target;
+                let m_left = self.mcu.cycles() < mcu_target;
+                if !z_left && !m_left {
+                    break;
+                }
+                let z_done = u128::from(self.main_cpu.cycles() - z80_start);
+                let m_done = u128::from(self.mcu.cycles() - mcu_start);
+                if z_left
+                    && (!m_left || z_done * u128::from(mcu_step) <= m_done * u128::from(z80_step))
+                {
+                    let mut bus = ThedeepZ80Bus(&mut self.state);
+                    self.main_cpu.step(&mut bus);
+                } else {
+                    let mut bus = ThedeepMcuBus(&mut self.state);
+                    self.mcu.step(&mut bus);
+                }
             }
 
             // Advance 65C02 audio CPU and YM2203.

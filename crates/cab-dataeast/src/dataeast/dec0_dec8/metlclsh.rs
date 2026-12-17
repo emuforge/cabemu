@@ -721,32 +721,22 @@ impl MetlclshDriver {
         self.sub_cpu.set_nmi(self.hw.sub_nmi_line);
     }
 
-    fn run_cpus_interleaved(&mut self, mut main_budget: i32, mut sub_budget: i32) {
-        let step_chunk = 32i32;
-        while main_budget > 0 || sub_budget > 0 {
-            if main_budget > 0 {
-                let mut slice = main_budget.min(step_chunk);
-                while slice > 0 {
-                    self.sync_irqs();
-                    let cyc = {
-                        let mut bus = MasterBus(&mut self.hw);
-                        self.main_cpu.step(&mut bus) as i32
-                    };
-                    slice -= cyc;
-                    main_budget -= cyc;
-                }
-            }
-            if sub_budget > 0 {
-                let mut slice = sub_budget.min(step_chunk);
-                while slice > 0 {
-                    self.sync_irqs();
-                    let cyc = {
-                        let mut bus = SlaveBus(&mut self.hw);
-                        self.sub_cpu.step(&mut bus) as i32
-                    };
-                    slice -= cyc;
-                    sub_budget -= cyc;
-                }
+    /// Steps whichever CPU is behind in time, so neither sees the other's writes early.
+    /// The command handshake needs it: the sub CPU clears its command byte, then acks its
+    /// IRQ; the main CPU's next command must not land between the two.
+    fn run_cpus_interleaved(&mut self, main_budget: i32, sub_budget: i32) {
+        let (main_total, sub_total) = (i64::from(main_budget.max(0)), i64::from(sub_budget.max(0)));
+        let (mut main_done, mut sub_done) = (0i64, 0i64);
+        while main_done < main_total || sub_done < sub_total {
+            self.sync_irqs();
+            let main_next = sub_done >= sub_total
+                || (main_done < main_total && main_done * sub_total <= sub_done * main_total);
+            if main_next {
+                let mut bus = MasterBus(&mut self.hw);
+                main_done += i64::from(self.main_cpu.step(&mut bus));
+            } else {
+                let mut bus = SlaveBus(&mut self.hw);
+                sub_done += i64::from(self.sub_cpu.step(&mut bus));
             }
         }
         self.sync_irqs();
