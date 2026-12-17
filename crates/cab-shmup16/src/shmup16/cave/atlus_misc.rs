@@ -115,6 +115,9 @@ struct OhMyGodBoard {
     spritebank: u8,
     sndbank: u8,
     vblank_irq: bool,
+    /// Cycles elapsed since last watchdog reset read at `0xC00000` (3 s = `36_000_000` cycles).
+    watchdog_cycles: u64,
+    watchdog_kicked: bool,
 
     input: FrameInput,
     free_play: bool,
@@ -154,6 +157,8 @@ impl OhMyGodBoard {
             spritebank: 0,
             sndbank: 0,
             vblank_irq: false,
+            watchdog_cycles: 0,
+            watchdog_kicked: false,
             input: FrameInput::default(),
             free_play: config.free_play,
             difficulty: config.difficulty,
@@ -326,8 +331,11 @@ impl M68kBus for OhMyGodBus<'_> {
             0x80_0002 => self.b.read_player(1),
             0xA0_0000 => self.b.read_dsw1(),
             0xA0_0002 => self.b.read_dsw2(),
-            0xB0_0000 => u16::from(self.b.oki.read_status()),
-            0xC0_0000 => 0xFFFF,
+            0xB0_0000 => 0x00F0 | u16::from(self.b.oki.read_status()),
+            0xC0_0000 => {
+                self.b.watchdog_kicked = true;
+                0xFFFF
+            }
             _ => 0xFFFF,
         }
     }
@@ -403,13 +411,33 @@ impl ArcadeDriver for OhMyGodBoard {
         self.input = *input;
         self.oki_buf.clear();
         let cycles = (12_000_000u64 * u64::from(self.cpu_speed_percent)) / (100 * 60);
-        self.vblank_irq = true;
-        self.m68k.invalidate_irq_cache();
         let mut cpu = std::mem::take(&mut self.m68k);
         let target = cpu.cycles().saturating_add(cycles);
+        self.watchdog_kicked = false;
         {
             let mut bus = OhMyGodBus { b: self };
-            cpu.run(&mut bus, target);
+            crate::trace::run_m68k(&mut cpu, &mut bus, target, |_| true);
+        }
+        self.vblank_irq = true;
+        cpu.invalidate_irq_cache();
+        if self.watchdog_kicked {
+            self.watchdog_cycles = 0;
+        } else {
+            self.watchdog_cycles = self.watchdog_cycles.saturating_add(cycles);
+            // MAME `WATCHDOG_TIMER` 3 s timeout (`ohmygod.cpp`): soft-reset CPU preserving RAM
+            // so the boot watchdog self-test (`$703FFC == $12345678` / `$704000 == $1234`) passes.
+            if self.watchdog_cycles >= 36_000_000 {
+                self.watchdog_cycles = 0;
+                self.vblank_irq = false;
+                self.scrollx = 0;
+                self.scrolly = 0;
+                self.spritebank = 0;
+                self.sndbank = 0;
+                self.oki.reset();
+                self.rebuild_oki_view();
+                let mut bus = OhMyGodBus { b: self };
+                cpu.reset(&mut bus);
+            }
         }
         self.m68k = cpu;
 
@@ -447,6 +475,8 @@ impl ArcadeDriver for OhMyGodBoard {
         self.spritebank = 0;
         self.sndbank = 0;
         self.vblank_irq = false;
+        self.watchdog_cycles = 0;
+        self.watchdog_kicked = false;
         self.oki.reset();
         self.oki_phase = 0.0;
         self.rebuild_oki_view();
@@ -491,6 +521,7 @@ impl ArcadeDriver for OhMyGodBoard {
             self.spritebank.state(io);
             self.sndbank.state(io);
             self.vblank_irq.state(io);
+            self.watchdog_cycles.state(io);
             self.oki.state(io);
             self.oki_phase.state(io);
             self.mixer.state(io);
@@ -526,7 +557,8 @@ struct PataPataBoard {
     nmk_banks: [[u8; 4]; 2],
     oki_phase: [f64; 2],
     oki_buf: [Vec<i16>; 2],
-    irq_pending: u8,
+    irq1_pending: bool,
+    irq4_pending: bool,
 
     input: FrameInput,
     mixer: AudioMixer,
@@ -562,7 +594,8 @@ impl PataPataBoard {
             nmk_banks: [[0; 4]; 2],
             oki_phase: [0.0; 2],
             oki_buf: [Vec::with_capacity(512), Vec::with_capacity(512)],
-            irq_pending: 0,
+            irq1_pending: false,
+            irq4_pending: false,
             input: FrameInput::default(),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_phase: 0.0,
@@ -730,8 +763,8 @@ impl M68kBus for PataPataBus<'_> {
             0x12_0000..=0x12_05FF => self.b.pal_ram[((a - 0x12_0000) >> 1) as usize],
             0x13_0000..=0x13_FFFF => self.b.fg_ram[((a - 0x13_0000) >> 1) as usize],
             0x14_0000..=0x14_FFFF => self.b.bg_ram[((a - 0x14_0000) >> 1) as usize],
-            0x15_0000 => u16::from(self.b.oki[0].read_status()),
-            0x15_0010 => u16::from(self.b.oki[1].read_status()),
+            0x15_0000 => 0x00F0 | u16::from(self.b.oki[0].read_status()),
+            0x15_0010 => 0x00F0 | u16::from(self.b.oki[1].read_status()),
             0x18_0000..=0x18_FFFF => self.b.work_ram[((a - 0x18_0000) >> 1) as usize],
             _ => 0xFFFF,
         }
@@ -785,16 +818,26 @@ impl M68kBus for PataPataBus<'_> {
     }
 
     fn ipl(&mut self, _at: u64) -> u8 {
-        self.b.irq_pending
+        if self.b.irq4_pending {
+            4
+        } else if self.b.irq1_pending {
+            1
+        } else {
+            0
+        }
     }
 
-    fn acknowledge_interrupt(&mut self, _level: u8, _at: u64) -> Option<u8> {
-        self.b.irq_pending = 0;
+    fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
+        match level {
+            4 => self.b.irq4_pending = false,
+            1 => self.b.irq1_pending = false,
+            _ => {}
+        }
         None
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.b.irq_pending != 0 { at } else { u64::MAX }
+        if self.b.irq4_pending || self.b.irq1_pending { at } else { u64::MAX }
     }
 }
 
@@ -815,22 +858,31 @@ impl ArcadeDriver for PataPataBoard {
         self.input = *input;
         self.oki_buf[0].clear();
         self.oki_buf[1].clear();
-        let half = (16_000_000u64 * u64::from(self.cpu_speed_percent)) / (100 * 60 * 2);
-
-        self.irq_pending = 1;
-        self.m68k.invalidate_irq_cache();
+        // MAME `patapata.cpp`: 512 total scanlines, 352 visible; scanline 128 asserts IRQ1,
+        // VBlank (line 352) asserts IRQ4.
+        let total = (16_000_000u64 * u64::from(self.cpu_speed_percent)) / (100 * 60);
+        let q1 = total / 4; // line 128
+        let q2 = (total * 352) / 512; // line 352 (VBlank)
         let mut cpu = std::mem::take(&mut self.m68k);
-        let t1 = cpu.cycles().saturating_add(half);
+        let start = cpu.cycles();
+        let t1 = start.saturating_add(q1);
+        let t2 = start.saturating_add(q2);
+        let t3 = start.saturating_add(total);
         {
             let mut bus = PataPataBus { b: self };
-            cpu.run(&mut bus, t1);
+            crate::trace::run_m68k(&mut cpu, &mut bus, t1, |_| true);
         }
-        self.irq_pending = 4;
+        self.irq1_pending = true;
         cpu.invalidate_irq_cache();
-        let t2 = cpu.cycles().saturating_add(half);
         {
             let mut bus = PataPataBus { b: self };
-            cpu.run(&mut bus, t2);
+            crate::trace::run_m68k(&mut cpu, &mut bus, t2, |_| true);
+        }
+        self.irq4_pending = true;
+        cpu.invalidate_irq_cache();
+        {
+            let mut bus = PataPataBus { b: self };
+            crate::trace::run_m68k(&mut cpu, &mut bus, t3, |_| true);
         }
         self.m68k = cpu;
 
@@ -874,7 +926,8 @@ impl ArcadeDriver for PataPataBoard {
         self.oki_phase = [0.0; 2];
         self.rebuild_oki(0);
         self.rebuild_oki(1);
-        self.irq_pending = 0;
+        self.irq1_pending = false;
+        self.irq4_pending = false;
         self.mixer.reset();
         self.audio_phase = 0.0;
         let mut cpu = std::mem::take(&mut self.m68k);
@@ -921,7 +974,8 @@ impl ArcadeDriver for PataPataBoard {
             self.nmk_banks[1].state(io);
             self.oki_phase[0].state(io);
             self.oki_phase[1].state(io);
-            self.irq_pending.state(io);
+            self.irq1_pending.state(io);
+            self.irq4_pending.state(io);
             self.mixer.state(io);
             self.audio_phase.state(io);
         });

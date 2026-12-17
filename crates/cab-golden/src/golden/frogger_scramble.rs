@@ -825,9 +825,9 @@ impl FroggerScrambleDriver {
             let raw = if self.shared.sound_muted {
                 0.0
             } else if two_chips {
-                (self.ay0.output() + self.ay1.output()) * 0.25
+                (self.ay0.output() + self.ay1.output()) * 0.5
             } else {
-                self.ay0.output() * 0.45
+                self.ay0.output()
             };
 
             // First-order DC blocker (removes positive unipolar AY DAC offset cleanly)
@@ -835,7 +835,7 @@ impl FroggerScrambleDriver {
             self.dc_prev_in = raw;
             self.dc_prev_out = filtered;
 
-            let sample = (filtered * 16_000.0).clamp(-32_768.0, 32_767.0) as i16;
+            let sample = (filtered * 28_000.0).clamp(-32_768.0, 32_767.0) as i16;
             self.scratch_mono.push(sample);
         }
     }

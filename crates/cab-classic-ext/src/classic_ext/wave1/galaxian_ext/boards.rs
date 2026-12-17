@@ -21,8 +21,8 @@ use super::meta::{GameMeta, load_patched_region};
 use super::roms_galaxian::find_meta as find_galaxian_meta;
 use super::roms_scramble::find_meta as find_scramble_meta;
 use super::video::{
-    BackgroundMode, ExtBulletMode, ExtendMode, VideoRenderParams, decode_extended_palette,
-    render_extended_galaxian_frame,
+    BackgroundMode, ExtBulletMode, ExtendMode, VideoRenderParams, decode_darkplnt_palette,
+    decode_extended_palette, decode_galaxold_palette, render_extended_galaxian_frame,
 };
 use crate::golden::galaxian::{
     GALAXIAN_CYCLES_PER_FRAME, GALAXIAN_SAMPLES_PER_FRAME, GalaxianStarTable, STAR_RNG_PERIOD,
@@ -312,11 +312,14 @@ impl BoardProfile {
             "init_frogg" | "init_frogger" | "init_froggers" | "init_froggermc" | "init_froggrs"
             | "init_quaak" => BackgroundMode::FroggerRiver,
             "init_explorer" => BackgroundMode::Black,
-            "init_scobra" | "init_scobrae" | "init_losttomb" | "init_rescue" | "init_minefld"
-            | "init_scramble" | "init_atlantis" | "init_scorpion" | "init_ckongs"
-            | "init_calipso" | "init_superbon" | "init_mimonkey" | "init_mimonkeyb"
-            | "init_tazmani2" | "init_tazmaniet" | "init_jungsub" | "init_mandinga"
-            | "init_mandingaeg" => BackgroundMode::ScrambleBlueStars,
+            "init_minefld" => BackgroundMode::MinefldGradient,
+            "init_rescue" => BackgroundMode::RescueGradient,
+            "init_scobra" | "init_scobrae" | "init_losttomb" | "init_scramble"
+            | "init_atlantis" | "init_scorpion" | "init_ckongs" | "init_calipso"
+            | "init_superbon" | "init_mimonkey" | "init_mimonkeyb" | "init_tazmani2"
+            | "init_tazmaniet" | "init_jungsub" | "init_mandinga" | "init_mandingaeg" => {
+                BackgroundMode::ScrambleBlueStars
+            }
             _ => match mem_map {
                 MemMapKind::Turtles
                 | MemMapKind::Turpinnv
@@ -338,13 +341,15 @@ impl BoardProfile {
             "init_darkplnt" => ExtBulletMode::Darkplnt,
             "init_turtles" | "init_zigzag" | "init_frogger" | "init_froggers"
             | "init_froggermc" | "init_froggrs" | "init_quaak" => ExtBulletMode::None,
-            "init_scobra" | "init_scobrae" | "init_losttomb" | "init_rescue" | "init_minefld"
-            | "init_scramble" | "init_atlantis" | "init_azurian" | "init_jumpbug"
-            | "init_jumpbugbc" | "init_anteater" | "init_anteateruk" | "init_calipso"
-            | "init_superbon" | "init_mimonkey" | "init_mimonkeyb" | "init_scorpion"
-            | "init_ckongs" | "init_explorer" | "init_stratgyx" | "init_tazmani2"
-            | "init_tazmaniet" | "init_namenayo" | "init_jungsub" | "init_mandinga"
-            | "init_mandingaeg" => ExtBulletMode::Scramble,
+            "init_rescue" | "init_minefld" => ExtBulletMode::Rescue,
+            "init_scobra" | "init_scobrae" | "init_losttomb" | "init_scramble"
+            | "init_atlantis" | "init_azurian" | "init_jumpbug" | "init_jumpbugbc"
+            | "init_anteater" | "init_anteateruk" | "init_calipso" | "init_superbon"
+            | "init_mimonkey" | "init_mimonkeyb" | "init_scorpion" | "init_ckongs"
+            | "init_explorer" | "init_stratgyx" | "init_tazmani2" | "init_tazmaniet"
+            | "init_namenayo" | "init_jungsub" | "init_mandinga" | "init_mandingaeg" => {
+                ExtBulletMode::Scramble
+            }
             _ => match mem_map {
                 MemMapKind::Turtles
                 | MemMapKind::Frogger
@@ -2048,6 +2053,8 @@ pub struct GalaxianExtDriver {
     /// The game's input ports as MAME defines them (`input_ports.tsv`).
     layout: Option<Layout>,
     fb: Framebuffer,
+    /// Cropped `216 x 224` output framebuffer for SF-X / Monster Zero (`x = 24..240`).
+    crop_fb: Option<Framebuffer>,
     mixer: AudioMixer,
     native_audio: Vec<i16>,
     main_ay_dc_in: f64,
@@ -2150,7 +2157,13 @@ impl GalaxianExtDriver {
         let pens8 = meta.machine == "newsin7";
         let (tiles, sprites) =
             if pens8 { decrypt::decode_newsin7_gfx(&gfx1) } else { decode_galaxian_gfx(&gfx1) };
-        let palette = decode_extended_palette(&proms);
+        let palette = if meta.init == "init_darkplnt" {
+            decode_darkplnt_palette(&proms)
+        } else if rom_set.desc.driver_id == "scobra_ext" {
+            decode_galaxold_palette(&proms)
+        } else {
+            decode_extended_palette(&proms)
+        };
 
         let speech = profile.kingball.then(|| KingballSpeech::new(sound_rom.clone()));
         let sound_board = match profile.sound_mode {
@@ -2230,6 +2243,7 @@ impl GalaxianExtDriver {
             dial_pos: 0,
             layout: layout(rom_set.desc.shortname),
             fb: Framebuffer::new(256, 224),
+            crop_fb: profile.sfx_adjust.then(|| Framebuffer::new(216, 224)),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             native_audio: Vec::with_capacity(4096),
             main_ay_dc_in: 0.0,
@@ -2583,6 +2597,15 @@ impl GalaxianExtDriver {
             pens8: self.pens8,
         };
         render_extended_galaxian_frame(&mut self.fb, &params);
+        if let Some(crop) = &mut self.crop_fb {
+            let src = self.fb.rgba();
+            let dst = crop.rgba_mut();
+            for y in 0..224usize {
+                let src_off = (y * 256 + 24) * 4;
+                let dst_off = y * 216 * 4;
+                dst[dst_off..dst_off + 216 * 4].copy_from_slice(&src[src_off..src_off + 216 * 4]);
+            }
+        }
     }
 }
 
@@ -2836,7 +2859,8 @@ impl ArcadeDriver for GalaxianExtDriver {
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
-        VideoFrame { width: self.fb.width(), height: self.fb.height(), rgba: self.fb.rgba() }
+        let fb = self.crop_fb.as_ref().unwrap_or(&self.fb);
+        VideoFrame { width: fb.width(), height: fb.height(), rgba: fb.rgba() }
     }
 
     fn audio_samples(&self) -> &[i16] {

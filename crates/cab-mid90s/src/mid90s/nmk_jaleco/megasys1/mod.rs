@@ -196,7 +196,7 @@ impl BoardState {
             InputProfile::Edf => Some(&EDF_SEQ),
             InputProfile::Street64 => Some(&STREET64_SEQ),
             InputProfile::Bigstrik => Some(&BIGSTRIK_SEQ),
-            InputProfile::Chimerab => Some(&CHIMERABA_SEQ),
+            InputProfile::Chimerab => Some(&CYBATTLR_SEQ),
             InputProfile::Cybattlr => Some(&CYBATTLR_SEQ),
             InputProfile::Hayaosi1 => Some(&HAYAOSI1_SEQ),
             _ => None,
@@ -431,7 +431,7 @@ impl BoardState {
                 _ => return,
             };
             self.main_irq_mask |= 1 << 2;
-        } else if matches!(cmd, 0xF0 | 0xFA | 0xFB | 0xFC | 0xFF) {
+        } else if matches!(cmd, 0xF0 | 0xF2 | 0xFA | 0xFB | 0xFC | 0xFF) {
             self.ip_latched = 0x000D;
             self.main_irq_mask |= 1 << 2;
         }

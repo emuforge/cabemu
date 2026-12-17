@@ -844,6 +844,8 @@ pub struct CaveBoard {
     agallet_vblank_irq: bool,
     sailormn_tilebank: u8,
     startup_reset_pending: bool,
+    watchdog_cycles: u64,
+    watchdog_limit: u64,
 
     eeprom: Eeprom93c46,
     default_eeprom: Vec<u8>,
@@ -1356,7 +1358,7 @@ impl CaveBoard {
             main_rom,
             user1_rom,
             work_ram: vec![0u16; 0x8000],
-            extra_ram: vec![0u16; 0x8000],
+            extra_ram: vec![0u16; if machine == CaveMachine::Metmqstr { 0xC000 } else { 0x8000 }],
             pal_ram: vec![0u16; pal_pow2],
             pal_rgba: vec![[0, 0, 0, 0xFF]; pal_pow2],
             tilemaps,
@@ -1379,6 +1381,12 @@ impl CaveBoard {
             agallet_vblank_irq: false,
             sailormn_tilebank: 0,
             startup_reset_pending: matches!(machine, CaveMachine::SailorMn | CaveMachine::Agallet),
+            watchdog_cycles: 0,
+            watchdog_limit: if matches!(machine, CaveMachine::Mazinger | CaveMachine::Metmqstr) {
+                m68k_hz * 3
+            } else {
+                0
+            },
             eeprom,
             default_eeprom,
             audio,
@@ -2143,13 +2151,20 @@ impl CaveBoard {
             MemMapKind::Metmqstr => match a {
                 0x00_0000..=0x27_FFFF => Self::read_rom_u16(&self.main_rom, a),
                 0x40_8000..=0x40_8FFF => self.pal_ram[((a - 0x40_8000) >> 1) as usize],
-                0x60_0000 => 0xFFFF, // watchdog
+                0x60_0000 => {
+                    self.watchdog_cycles = 0;
+                    0xFFFF
+                }
                 0x88_0000..=0x88_7FFF => self.tilemaps[2].vram_read(a - 0x88_0000),
                 0x88_8000..=0x88_FFFF => self.extra_ram[((a - 0x88_8000) >> 1) as usize & 0x3FFF],
                 0x90_0000..=0x90_7FFF => self.tilemaps[1].vram_read(a - 0x90_0000),
-                0x90_8000..=0x90_FFFF => self.extra_ram[((a - 0x90_8000) >> 1) as usize & 0x3FFF],
+                0x90_8000..=0x90_FFFF => {
+                    self.extra_ram[0x4000 + (((a - 0x90_8000) >> 1) as usize & 0x3FFF)]
+                }
                 0x98_0000..=0x98_7FFF => self.tilemaps[0].vram_read(a - 0x98_0000),
-                0x98_8000..=0x98_FFFF => self.extra_ram[((a - 0x98_8000) >> 1) as usize & 0x3FFF],
+                0x98_8000..=0x98_FFFF => {
+                    self.extra_ram[0x8000 + (((a - 0x98_8000) >> 1) as usize & 0x3FFF)]
+                }
                 0xA8_0000..=0xA8_0007 => self.irq_cause_read(((a - 0xA8_0000) >> 1) as usize),
                 0xA8_006C => self.audio.sound_flags_ack_read(),
                 0xA8_006E => self.audio.sound_ack_read(),
@@ -2510,6 +2525,7 @@ impl CaveBoard {
                 0x20_0000..=0x20_FFFF => {
                     write_u16(&mut self.spritegen.spriteram[((a - 0x20_0000) >> 1) as usize]);
                 }
+                0x30_0068 => self.watchdog_cycles = 0,
                 0x30_006E => self.audio.send_sound_cmd(data, self.machine),
                 0x30_0000..=0x30_007F => {
                     write_u16(&mut self.spritegen.videoregs[((a - 0x30_0000) >> 1) as usize]);
@@ -2538,12 +2554,17 @@ impl CaveBoard {
                 }
                 0x90_0000..=0x90_7FFF => self.tilemaps[1].vram_write(a - 0x90_0000, data, mask),
                 0x90_8000..=0x90_FFFF => {
-                    write_u16(&mut self.extra_ram[((a - 0x90_8000) >> 1) as usize & 0x3FFF]);
+                    write_u16(
+                        &mut self.extra_ram[0x4000 + (((a - 0x90_8000) >> 1) as usize & 0x3FFF)],
+                    );
                 }
                 0x98_0000..=0x98_7FFF => self.tilemaps[0].vram_write(a - 0x98_0000, data, mask),
                 0x98_8000..=0x98_FFFF => {
-                    write_u16(&mut self.extra_ram[((a - 0x98_8000) >> 1) as usize & 0x3FFF]);
+                    write_u16(
+                        &mut self.extra_ram[0x8000 + (((a - 0x98_8000) >> 1) as usize & 0x3FFF)],
+                    );
                 }
+                0xA8_0068 => self.watchdog_cycles = 0,
                 0xA8_006E => self.audio.send_sound_cmd(data, self.machine),
                 0xA8_0000..=0xA8_007F => {
                     write_u16(&mut self.spritegen.videoregs[((a - 0xA8_0000) >> 1) as usize]);
@@ -2763,14 +2784,39 @@ impl CaveBoard {
         blit_cave_palette(&mut self.fb, &self.indexed_fb, &self.pal_rgba);
     }
 
-    fn run_m68k_cycles(&mut self, cycles: u64) {
+    fn watchdog_reset(&mut self) {
+        self.watchdog_cycles = 0;
+        self.vblank_irq = false;
+        self.sound_irq = false;
+        self.unknown_irq = false;
+        self.agallet_vblank_irq = false;
+        self.sailormn_tilebank = 0;
+        self.eeprom.reset_lines();
+        self.audio.reset();
         let mut cpu = std::mem::take(&mut self.m68k);
-        let target = cpu.cycles().saturating_add(cycles);
         {
             let mut bus = CaveM68kBus { board: self };
-            cpu.run(&mut bus, target);
+            cpu.reset(&mut bus);
         }
         self.m68k = cpu;
+    }
+
+    fn run_m68k_cycles(&mut self, cycles: u64) {
+        let mut cpu = std::mem::take(&mut self.m68k);
+        let start = cpu.cycles();
+        let target = start.saturating_add(cycles);
+        {
+            let mut bus = CaveM68kBus { board: self };
+            crate::trace::run_m68k(&mut cpu, &mut bus, target, |_| true);
+        }
+        let elapsed = cpu.cycles().saturating_sub(start);
+        self.m68k = cpu;
+        if self.watchdog_limit > 0 {
+            self.watchdog_cycles = self.watchdog_cycles.saturating_add(elapsed);
+            if self.watchdog_cycles >= self.watchdog_limit {
+                self.watchdog_reset();
+            }
+        }
     }
 }
 
@@ -2929,6 +2975,7 @@ impl ArcadeDriver for CaveBoard {
         self.sailormn_tilebank = 0;
         self.startup_reset_pending =
             matches!(self.machine, CaveMachine::SailorMn | CaveMachine::Agallet);
+        self.watchdog_cycles = 0;
         self.eeprom.reset_lines();
         self.audio.reset();
         self.mixer.reset();
@@ -2990,6 +3037,7 @@ impl ArcadeDriver for CaveBoard {
             self.agallet_vblank_irq.state(io);
             self.sailormn_tilebank.state(io);
             self.startup_reset_pending.state(io);
+            self.watchdog_cycles.state(io);
             self.eeprom.state(io);
             self.audio.state(io);
             self.mixer.state(io);
@@ -3021,6 +3069,10 @@ impl ArcadeDriver for CaveBoard {
     }
 
     fn system_ram_words(&self) -> Option<&[u16]> {
-        Some(&self.work_ram)
+        if self.machine == CaveMachine::Metmqstr {
+            Some(&self.spritegen.spriteram)
+        } else {
+            Some(&self.work_ram)
+        }
     }
 }
