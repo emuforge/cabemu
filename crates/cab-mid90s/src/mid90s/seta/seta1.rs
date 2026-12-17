@@ -624,6 +624,7 @@ struct Seta1Hw {
     vregs: u8,
     samples_bank: u8,
     oki_bank: u8,
+    /// The tilemaps flip opposite to the sprites (MAME `set_tilemaps_flip(1)`).
     tilemaps_flip: bool,
     setaroul_led: u8,
     setaroul_mux: u8,
@@ -766,7 +767,7 @@ impl Seta1Hw {
             vregs: 0,
             samples_bank: 0,
             oki_bank: 0,
-            tilemaps_flip: false,
+            tilemaps_flip: matches!(spec.map, MapKind::Oisipuzl | MapKind::Triplfun),
             setaroul_led: 0x80,
             setaroul_mux: 0,
             jockeyc_mux: 0,
@@ -824,7 +825,7 @@ impl Seta1Hw {
         self.vregs = 0;
         self.samples_bank = 0;
         self.oki_bank = 0;
-        self.tilemaps_flip = false;
+        self.tilemaps_flip = matches!(self.spec.map, MapKind::Oisipuzl | MapKind::Triplfun);
         self.setaroul_led = 0x80;
         self.setaroul_mux = 0;
         self.jockeyc_mux = 0;
@@ -2556,11 +2557,15 @@ impl Seta1Driver {
         let spec = BoardSpec::from_shortname(rom_set.desc.shortname);
         let hw = Seta1Hw::new(spec, rom_set);
 
-        let sprites_rom = reconstruct_region(
+        let mut sprites_rom = reconstruct_region(
             rom_set,
             "gfx1",
             seta1_roms::continue_chunks(rom_set.desc.shortname),
         );
+        // These boards store their sprite ROMs inverted (MAME `ROMREGION_INVERT`).
+        if matches!(rom_set.desc.shortname, "oisipuzl" | "utoukond") {
+            sprites_rom.iter_mut().for_each(|b| *b = !*b);
+        }
         let sprites_gfx = decode_seta1_sprites(spec, &sprites_rom);
         let (layer0_gfx0, layer0_gfx1, layer1_gfx0, layer1_gfx1) =
             decode_seta1_layers(spec, rom_set);
