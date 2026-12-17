@@ -30,6 +30,11 @@ use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::taito::chips::{Tc0140Syt, Tc0220Ioc};
+use crate::taito::ports::Ports;
+
+/// The input ports `taito_l_input_ports.tsv` lists, in its column order.
+const TL_PORT_TAGS: [&str; 5] = ["DSWA", "DSWB", "IN0", "IN1", "IN2"];
+const TL_PORTS: &str = include_str!("taito_l_input_ports.tsv");
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Taito L-System hardware.
@@ -570,6 +575,8 @@ struct BoardState {
     variant: BoardVariant,
     input_layout: InputLayout,
     shortname: &'static str,
+    /// The game's input ports as MAME defines them (`taito_l_input_ports.tsv`), when listed.
+    ports: Option<Ports>,
 
     // Immutable ROMs
     main_rom: Vec<u8>,
@@ -1264,6 +1271,24 @@ impl BoardState {
                 self.in0 = in0;
                 self.in1 = in1;
                 self.in2 = in2;
+            }
+        }
+        // The game's ports as MAME defines them, where listed.
+        if let Some(p) = &self.ports {
+            if config.dip_a == 0 && input.dip_a == 0 && p.has(0) {
+                self.dsw_a = p.read(0, input) & if test_sw { !0x04 } else { 0xFF };
+            }
+            if config.dip_b == 0
+                && input.dip_b == 0
+                && config.difficulty == Difficulty::Default
+                && p.has(1)
+            {
+                self.dsw_b = p.read(1, input);
+            }
+            for (port, v) in [(2, &mut self.in0), (3, &mut self.in1), (4, &mut self.in2)] {
+                if p.has(port) {
+                    *v = p.read(port, input);
+                }
             }
         }
         self.update_ym2203_ports();
@@ -2179,6 +2204,8 @@ impl TaitoLDriver {
             variant,
             input_layout,
             shortname: desc.shortname,
+            ports: Ports::find(TL_PORTS, &TL_PORT_TAGS, desc.shortname)
+                .or_else(|| Ports::find(TL_PORTS, &TL_PORT_TAGS, desc.parent?)),
             main_rom,
             slave_rom,
             audio_rom,
