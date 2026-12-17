@@ -36,7 +36,9 @@ const SCREEN_H: u32 = 240;
 const MAIN_CLOCK_HZ: u64 = 8_000_000;
 const OKI_CLOCK_HZ: u64 = 1_000_000;
 const MSTWORLD_AUDIO_CLOCK_HZ: u64 = 6_000_000;
-const MSTWORLD_MAIN_CLOCK_HZ: u64 = 24_000_000;
+/// Monsters World's main Z80: a TMPZ84C00AP-6 on the 12 MHz crystal halved, as on TCH's Speed
+/// Spin board (MAME `mitchell.cpp` board notes, `speedspn.cpp`).
+const MSTWORLD_MAIN_CLOCK_HZ: u64 = 6_000_000;
 
 /// Hardware variant within the Mitchell family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1059,7 +1061,7 @@ impl ArcadeDriver for MitchellDriver {
 
     fn hardware_summary(&self) -> String {
         if self.profile.variant == MitchellVariant::Mstworld {
-            "Z80 24MHz + Z80 6MHz Audio + OKI6295 (Mitchell / Monsters World)".to_owned()
+            "Z80 6MHz + Z80 6MHz Audio + OKI6295 (Mitchell / Monsters World)".to_owned()
         } else if self.profile.kabuki.is_some() {
             "Kabuki Z80 8MHz + YM2413 4MHz + OKI6295 1MHz + 93C46 EEPROM".to_owned()
         } else {
@@ -1068,8 +1070,6 @@ impl ArcadeDriver for MitchellDriver {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
-        // Monsters World's main Z80 runs at 24 MHz in MAME (`mitchell.cpp` `mstworld`: the
-        // screen is built up in pieces at the 6 MHz the board's parts suggest).
         let clock = if self.profile.variant == MitchellVariant::Mstworld {
             MSTWORLD_MAIN_CLOCK_HZ
         } else {
