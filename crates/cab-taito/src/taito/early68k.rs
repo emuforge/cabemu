@@ -300,6 +300,7 @@ struct Early68kState {
     irq_vbl_b: bool,
     z80_reset_requested: bool,
     syt_prev_nmi: bool,
+    opwolf_coin_prev: u8,
     track_x: u8,
     track_y: u8,
 
@@ -652,6 +653,7 @@ impl Early68kState {
             irq_vbl_b: false,
             z80_reset_requested: false,
             syt_prev_nmi: false,
+            opwolf_coin_prev: 0,
             track_x: 0,
             track_y: 0,
             z80_rom,
@@ -681,10 +683,17 @@ impl Early68kState {
 
     fn apply_config(&mut self, config: &DriverConfig) {
         let idle = FrameInput::default();
-        let def =
-            |p: usize| self.ports.as_ref().filter(|t| t.has(p)).map_or(0xFF, |t| t.read(p, &idle));
-        self.dsw_a = if config.dip_a != 0 { config.dip_a } else { def(0) };
-        self.dsw_b = if config.dip_b != 0 { config.dip_b } else { def(1) };
+        let (fallback_a, fallback_b) = match self.kind {
+            BoardKind::Rbisland => (0xFE, 0xBF),
+            BoardKind::Opwolf => (0xFF, 0x3F),
+            BoardKind::Volfied => (0xFE, 0x7F),
+            _ => (0xFF, 0xFF),
+        };
+        let def = |p: usize, fallback: u8| {
+            self.ports.as_ref().filter(|t| t.has(p)).map_or(fallback, |t| t.read(p, &idle))
+        };
+        self.dsw_a = if config.dip_a != 0 { config.dip_a } else { def(0, fallback_a) };
+        self.dsw_b = if config.dip_b != 0 { config.dip_b } else { def(1, fallback_b) };
         if config.free_play {
             self.dsw_a &= !0x30;
         }
@@ -734,6 +743,7 @@ impl Early68kState {
         self.irq_vbl_b = false;
         self.z80_reset_requested = false;
         self.syt_prev_nmi = false;
+        self.opwolf_coin_prev = 0;
         self.track_x = 0;
         self.track_y = 0;
         self.z80_ram.fill(0);
@@ -871,6 +881,13 @@ impl Early68kState {
                 }
                 if p1.has(ArcadePad::START) {
                     in1 &= !0x10;
+                }
+                let coin_bits = in0 & 0x03;
+                let coin_edges = coin_bits & !self.opwolf_coin_prev;
+                self.opwolf_coin_prev = coin_bits;
+                if coin_edges != 0 {
+                    let add = coin_edges.count_ones() as u8;
+                    self.cchip.sram[0x053] = self.cchip.sram[0x053].saturating_add(add).min(9);
                 }
                 self.cchip.sram[0x004] = in0;
                 self.cchip.sram[0x005] = in1;
@@ -4129,7 +4146,7 @@ impl ArcadeDriver for Early68kBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TE68", 1, |io, _| {
+        io.section(*b"TE68", 2, |io, ver| {
             self.cpua.state(io);
             self.cpub.state(io);
             self.z80.state(io);
@@ -4183,6 +4200,11 @@ impl ArcadeDriver for Early68kBoard {
             self.state.irq_vbl_b.state(io);
             self.state.z80_reset_requested.state(io);
             self.state.syt_prev_nmi.state(io);
+            if ver >= 2 {
+                self.state.opwolf_coin_prev.state(io);
+            } else if io.loading() {
+                self.state.opwolf_coin_prev = 0;
+            }
             self.state.track_x.state(io);
             self.state.track_y.state(io);
             io.bytes(&mut self.state.z80_ram);

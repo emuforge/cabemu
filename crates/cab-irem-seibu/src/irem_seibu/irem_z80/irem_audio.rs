@@ -204,6 +204,7 @@ pub struct IremAudio {
     frame_sample_frac: u64,
     dc_prev_in: f32,
     dc_prev_out: f32,
+    lp1: f32,
     sample_buf: Vec<i16>,
     mixer: AudioMixer,
 }
@@ -424,6 +425,7 @@ impl IremAudio {
             frame_sample_frac: 0,
             dc_prev_in: 0.0,
             dc_prev_out: 0.0,
+            lp1: 0.0,
             sample_buf: Vec::with_capacity(1024),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         };
@@ -458,6 +460,7 @@ impl IremAudio {
         self.frame_sample_frac = 0;
         self.dc_prev_in = 0.0;
         self.dc_prev_out = 0.0;
+        self.lp1 = 0.0;
         self.sample_buf.clear();
         self.mixer.reset();
 
@@ -612,7 +615,21 @@ impl IremAudio {
             f32::from(self.adpcm2.output()) / 32768.0 * 0.42
         };
 
-        let raw = ay_sum + adpcm1 + adpcm2 + drum * 0.35;
+        // On M62 PCBs, the analog output stage applies an RC low-pass filter to the
+        // AY-3-8910 and discrete drum buses while MSM5205 speech keeps its 1-2 kHz formant band.
+        let ay_drum = ay_sum + drum * 0.35;
+        let filtered_ay_drum = if self.variant == IremAudioVariant::M62 {
+            const LP_ALPHA: f32 = 0.20;
+            self.lp1 += LP_ALPHA * (ay_drum - self.lp1);
+            if self.lp1.abs() < 1.0e-6 && ay_drum == 0.0 {
+                self.lp1 = 0.0;
+            }
+            self.lp1
+        } else {
+            ay_drum
+        };
+
+        let raw = filtered_ay_drum + adpcm1 + adpcm2;
 
         // First-order DC-blocking high-pass filter (~27 Hz cutoff at 44.1 kHz) removes
         // unipolar AY-3-8910 bias and any residual ADPCM predictor offset cleanly to zero.
@@ -623,7 +640,7 @@ impl IremAudio {
         self.dc_prev_in = raw;
         self.dc_prev_out = hp;
 
-        (hp * 22_000.0).clamp(-32768.0, 32767.0) as i16
+        (hp * 23_000.0).clamp(-32768.0, 32767.0) as i16
     }
 
     /// Finalizes the current frame's stereo PCM buffer matching `refresh_hz` via [`AudioMixer`].
@@ -650,7 +667,7 @@ impl IremAudio {
 
 impl Stateful for IremAudio {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"IRMA", 1, |io, _| {
+        io.section(*b"IRMA", 2, |io, ver| {
             self.variant.state(io);
             self.cpu.state(io);
             self.ay_45m.state(io);
@@ -672,6 +689,11 @@ impl Stateful for IremAudio {
             self.frame_sample_frac.state(io);
             self.dc_prev_in.state(io);
             self.dc_prev_out.state(io);
+            if ver >= 2 {
+                self.lp1.state(io);
+            } else if io.loading() {
+                self.lp1 = 0.0;
+            }
             self.mixer.state(io);
         });
     }

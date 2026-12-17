@@ -520,22 +520,35 @@ impl Sys1State {
                 self.write_videomode(val);
             }
             2 => {
-                self.ppi_out[2] = val;
-                self.write_sound_control(val);
+                if self.ppi_port_a_strobed() {
+                    // In i8255 Mode 1/2 Group A output, PC7 (/OBF) is hardware-owned and
+                    // cannot be overwritten by a Port C write (e.g. System 2 VRAM bank switch).
+                    self.ppi_out[2] = (self.ppi_out[2] & 0x80) | (val & 0x7F);
+                } else {
+                    self.ppi_out[2] = val;
+                }
+                let pc = self.ppi_out[2];
+                self.write_sound_control(pc);
             }
             _ => {
                 if (val & 0x80) == 0 {
                     // i8255 BSR single-bit set/reset on Port C
                     let bit = (val >> 1) & 7;
-                    if (val & 1) != 0 {
-                        self.ppi_out[2] |= 1 << bit;
-                    } else {
-                        self.ppi_out[2] &= !(1 << bit);
+                    if !(bit == 7 && self.ppi_port_a_strobed()) {
+                        if (val & 1) != 0 {
+                            self.ppi_out[2] |= 1 << bit;
+                        } else {
+                            self.ppi_out[2] &= !(1 << bit);
+                        }
                     }
                     let pc = self.ppi_out[2];
                     self.write_sound_control(pc);
                 } else {
                     self.ppi_ctrl = val;
+                    if self.ppi_port_a_strobed() {
+                        self.ppi_out[2] |= 0x80;
+                        self.sound_nmi_line_low = false;
+                    }
                 }
             }
         }

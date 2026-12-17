@@ -1283,17 +1283,31 @@ impl Deco16Bus for MainBus<'_> {
 
     fn deco_custom_op(&mut self, info: TrapInfo) -> CustomOpAction {
         match info.opcode {
-            0x67 | 0x87 => CustomOpAction::Default,
-            0xBB => CustomOpAction::Complete {
+            // DECO16 $67 imm8: reads AS_IO port 0 into A.
+            0x67 => {
+                let v = self.read_io(0);
+                CustomOpAction::Complete { set_a: Some(v), extra_bytes: 1, extra_cycles: 1 }
+            }
+            // DECO16 $4B imm8: reads AS_IO port 1 (IN0 / VBlank) into A.
+            0x4B | 0xBB => CustomOpAction::Complete {
                 set_a: Some(self.0.read_in0()),
                 extra_bytes: 1,
                 extra_cycles: 1,
             },
-            0x0B | 0x2B | 0x4B => {
+            0x87 => CustomOpAction::Default,
+            0x0B | 0x2B => {
                 CustomOpAction::Complete { set_a: None, extra_bytes: 1, extra_cycles: 1 }
             }
             0x3F => CustomOpAction::Complete { set_a: None, extra_bytes: 2, extra_cycles: 2 },
             _ => CustomOpAction::Default,
+        }
+    }
+
+    fn illegal_opcode(&mut self, info: TrapInfo) -> forge_deco16::TrapAction {
+        match info.opcode {
+            // DECO16 $8F imm8 (VBL): 2-byte I/O write instruction.
+            0x8F => forge_deco16::TrapAction::Handled { extra_bytes: 1, extra_cycles: 2 },
+            _ => forge_deco16::TrapAction::Default,
         }
     }
 
@@ -1354,7 +1368,9 @@ impl ExprraidDriver {
         let palette = build_exprraid_palette(proms_raw);
 
         let main_cfg = match variant {
-            ExprraidVariant::Deco16Original | ExprraidVariant::WexpressB1 => Deco16Config::deco16(),
+            ExprraidVariant::Deco16Original | ExprraidVariant::WexpressB1 => {
+                Deco16Config::deco16().with_vbl_opcode(false)
+            }
             ExprraidVariant::WexpressB2 | ExprraidVariant::WexpressB3 => {
                 Deco16Config::encrypted_6502(DecryptorConfig::identity())
             }
@@ -1533,7 +1549,10 @@ impl ArcadeDriver for ExprraidDriver {
             ym2_done = ym2_target;
 
             while self.slave_cpu.cycles() < slave_target {
-                self.slave_cpu.set_nmi(self.hw.slave_nmi_pending);
+                // Only assert NMI once 6809 has initialized S (armed NMI), so an early boot
+                // soundlatch write does not consume the edge while NMI is still disarmed.
+                let nmi_line = self.hw.slave_nmi_pending && self.slave_cpu.s != 0;
+                self.slave_cpu.set_nmi(nmi_line);
                 self.slave_cpu.set_irq(self.hw.ym2.irq());
                 let mut bus = SlaveBus(&mut self.hw);
                 self.slave_cpu.step(&mut bus);
