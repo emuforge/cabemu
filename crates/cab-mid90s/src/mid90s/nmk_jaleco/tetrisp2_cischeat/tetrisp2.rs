@@ -1894,14 +1894,17 @@ fn draw_tetrisp2_sprites(
                     continue;
                 }
                 let p_slot = dst_row + px as usize;
+                if (pri_buf[p_slot] & 0x80) != 0 {
+                    continue;
+                }
                 let bg_pri = pri_buf[p_slot] & 0x07;
+                pri_buf[p_slot] |= 0x80;
                 if (primask & (1 << bg_pri)) != 0 {
                     continue;
                 }
                 let pal_idx = (pal_base + usize::from(pen)) & 0x7FFF;
                 let dst_idx = p_slot * 4;
                 fb[dst_idx..dst_idx + 4].copy_from_slice(&palette[pal_idx]);
-                pri_buf[p_slot] |= 0x80;
             }
         }
     }
