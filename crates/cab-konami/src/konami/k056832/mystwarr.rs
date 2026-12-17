@@ -2869,4 +2869,8 @@ impl ArcadeDriver for MystwarrDriver {
             self.mixer.reset();
         }
     }
+
+    fn system_ram_words(&self) -> Option<&[u16]> {
+        Some(&self.board.work_ram)
+    }
 }
