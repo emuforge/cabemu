@@ -306,14 +306,14 @@ impl Namco51xxHle {
         let p1_dir = if self.remap_joy { Self::remap_joystick(in0 & 0x0F) } else { in0 & 0x0F };
         let p2_dir = if self.remap_joy { Self::remap_joystick(in0 >> 4) } else { in0 >> 4 };
 
-        // Bits 4 (held) and 5 (press edge) are active-LOW for fire buttons
-        let p1_fire_held = if (in1 & 0x01) == 0 { 0 } else { 0x10 };
-        let p1_fire_edge = if (falling & 0x01) != 0 { 0 } else { 0x20 };
-        let p2_fire_held = if (in1 & 0x02) == 0 { 0 } else { 0x10 };
-        let p2_fire_edge = if (falling & 0x02) != 0 { 0 } else { 0x20 };
+        // Bits 4 (press edge) and 5 (held) are active-LOW for fire buttons
+        let p1_fire_edge = if (falling & 0x01) != 0 { 0 } else { 0x10 };
+        let p1_fire_held = if (in1 & 0x01) == 0 { 0 } else { 0x20 };
+        let p2_fire_edge = if (falling & 0x02) != 0 { 0 } else { 0x10 };
+        let p2_fire_held = if (in1 & 0x02) == 0 { 0 } else { 0x20 };
 
-        let b1 = 0xC0 | p1_fire_edge | p1_fire_held | (p1_dir & 0x0F);
-        let b2 = 0xC0 | p2_fire_edge | p2_fire_held | (p2_dir & 0x0F);
+        let b1 = 0xC0 | p1_fire_held | p1_fire_edge | (p1_dir & 0x0F);
+        let b2 = 0xC0 | p2_fire_held | p2_fire_edge | (p2_dir & 0x0F);
         self.reply = [bcd_credits, b1, b2];
     }
 

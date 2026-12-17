@@ -326,14 +326,14 @@ impl Namco51xxHle {
         let p1_dir = if self.remap_joy { Self::remap_joystick(in0 & 0x0F) } else { in0 & 0x0F };
         let p2_dir = if self.remap_joy { Self::remap_joystick(in0 >> 4) } else { in0 >> 4 };
 
-        // Bits 4 (held) and 5 (press edge) are active-LOW for fire buttons
-        let p1_fire_held = if (in1 & 0x01) == 0 { 0 } else { 0x10 };
-        let p1_fire_edge = if (falling & 0x01) != 0 { 0 } else { 0x20 };
-        let p2_fire_held = if (in1 & 0x02) == 0 { 0 } else { 0x10 };
-        let p2_fire_edge = if (falling & 0x02) != 0 { 0 } else { 0x20 };
+        // Bits 4 (press edge) and 5 (held) are active-LOW for fire buttons
+        let p1_fire_edge = if (falling & 0x01) != 0 { 0 } else { 0x10 };
+        let p1_fire_held = if (in1 & 0x01) == 0 { 0 } else { 0x20 };
+        let p2_fire_edge = if (falling & 0x02) != 0 { 0 } else { 0x10 };
+        let p2_fire_held = if (in1 & 0x02) == 0 { 0 } else { 0x20 };
 
-        let b1 = 0xC0 | p1_fire_edge | p1_fire_held | (p1_dir & 0x0F);
-        let b2 = 0xC0 | p2_fire_edge | p2_fire_held | (p2_dir & 0x0F);
+        let b1 = 0xC0 | p1_fire_held | p1_fire_edge | (p1_dir & 0x0F);
+        let b2 = 0xC0 | p2_fire_held | p2_fire_edge | (p2_dir & 0x0F);
         self.reply = [bcd_credits, b1, b2];
     }
 
@@ -1146,5 +1146,39 @@ mod tests {
         n51.write(0x02); // re-enter credit mode
         n51.begin_read(0xFF, 0xFF);
         assert_eq!(n51.read_next(), 0x00); // still 1C/1C, NOT free play 0xA0!
+    }
+
+    #[test]
+    fn namco51_fire_bit4_is_edge_and_bit5_is_held() {
+        let mut n51 = Namco51xxHle::new();
+        n51.write(0x02); // credit mode
+
+        n51.begin_read(0xFF, 0xFF);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xF8);
+        assert_eq!(n51.read_next(), 0xF8);
+
+        // Initial P1 fire press -> bit 4 (edge) and bit 5 (held) both low (0xC8).
+        n51.begin_read(0xFF, 0xFE);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xC8);
+        assert_eq!(n51.read_next(), 0xF8);
+
+        // Sustained P1 fire hold -> bit 4 returns high, bit 5 remains low (0xD8).
+        n51.begin_read(0xFF, 0xFE);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xD8);
+        assert_eq!(n51.read_next(), 0xF8);
+
+        // Initial P2 fire press -> P2 reports 0xC8 then 0xD8 while held.
+        n51.begin_read(0xFF, 0xFC);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xD8);
+        assert_eq!(n51.read_next(), 0xC8);
+
+        n51.begin_read(0xFF, 0xFC);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xD8);
+        assert_eq!(n51.read_next(), 0xD8);
     }
 }

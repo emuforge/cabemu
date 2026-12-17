@@ -229,6 +229,36 @@ mod tests {
         assert_eq!(n51.read_next(), 0x00);
         assert_eq!(n51.read_next() & 0x0F, 6); // Left remaps to 6
 
+        // Fire button bit layout in credit mode (active-LOW):
+        // bit 4 (0x10) = press edge (0 only on press transition), bit 5 (0x20) = held (0 while held).
+        n51.begin_read(0xFF, 0xFF); // release all
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xF8);
+        assert_eq!(n51.read_next(), 0xF8);
+
+        // Press P1 fire (IN1 bit 0 low) -> both bit 4 (edge) and bit 5 (held) go low (0xC8).
+        n51.begin_read(0xFF, 0xFE);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xC8);
+        assert_eq!(n51.read_next(), 0xF8);
+
+        // Continue holding P1 fire -> bit 4 (edge) returns high, bit 5 (held) stays low (0xD8).
+        n51.begin_read(0xFF, 0xFE);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xD8);
+        assert_eq!(n51.read_next(), 0xF8);
+
+        // Press P2 fire (IN1 bit 1 low) while P1 stays held -> P2 edge+held low (0xC8), then held only (0xD8).
+        n51.begin_read(0xFF, 0xFC);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xD8);
+        assert_eq!(n51.read_next(), 0xC8);
+
+        n51.begin_read(0xFF, 0xFC);
+        let _ = n51.read_next();
+        assert_eq!(n51.read_next(), 0xD8);
+        assert_eq!(n51.read_next(), 0xD8);
+
         // Namco 54xx explosion synthesis
         let mut n54 = galaga::Namco54xxHle::new();
         n54.write(0x10); // trigger channel A explosion
