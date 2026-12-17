@@ -198,8 +198,14 @@ mod tests {
         pc90.draw_sprites(&mut dest, &mut pri, 320, 224, 0, 16, 0, 0);
 
         let mut vco = Tc0080Vco::new(vec![5u8; 256 * 16], true);
+        vco.word_w(0x10406, 0x3F7F, 0xFFFF); // BG0 normal zoom (0x3F, 0x7F)
+        vco.word_w(0x10401, 16, 0xFFFF); // BG0 scroll X = +16 shifts tile 0 right to x=16
         vco.word_w(0x6000, 1, 0xFFFF);
-        vco.draw_tilemap(&mut dest, &mut pri, 320, 224, 0, 16, 0, true, 1, 0xFF);
+        vco.word_w(0xE000, 2, 0xFFFF); // color 2 -> pen 0x25
+        dest.fill(0);
+        vco.draw_tilemap(&mut dest, &mut pri, 320, 224, 0, 0, 0, true, 1, 0xFF);
+        assert_eq!(dest[16], 0x25);
+        assert_eq!(dest[0], 0x05);
 
         let mut rod = Tc0150Rod::new(vec![0xFFu8; 0x400]);
         rod.word_w(3, 0x0001, 0xFFFF);

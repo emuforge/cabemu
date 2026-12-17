@@ -1827,6 +1827,19 @@ const TC0080VCO_ZOOMY_TABLE: [i32; 128] = [
     0x67, 0x68, 0x6A, 0x6B, 0x6C, 0x6E, 0x6F, 0x71, 0x72, 0x74, 0x76, 0x78, 0x80, 0x7B, 0x7D, 0x7F,
 ];
 
+/// Sprite priority selection mode for [`Tc0080Vco::draw_sprites`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tc0080SpritePriority {
+    /// Draw all sprites (Syvalion).
+    All,
+    /// Record Breaker / Tetris split at sprite word offset `0x01B0`:
+    /// `0` draws `offs >= 0x01B0`, `1` draws `offs < 0x01B0`.
+    Recordbr(u8),
+    /// Dynamite League: `pribit = (spriteram[offs] >> 12) & 1`, forced to `0` when
+    /// `zoomx < 63`, and forced to `1` when `scroll_ram[2] & 0x8000 != 0`.
+    Dleague(u8),
+}
+
 /// Taito `TC0080VCO` combined dual 16x16 tilemap, 3bpp 8x8 FG0, and zooming sprite generator.
 #[derive(Clone)]
 pub struct Tc0080Vco {
@@ -1947,27 +1960,115 @@ impl Tc0080Vco {
         let bg_attr_base = if layer == 0 { 0xE000usize } else { 0xF000usize };
         let rowscroll_base = 0x10000usize;
 
+        let zoom = scroll_ram[6 + layer];
+        let zx_reg = i32::from((zoom >> 8) & 0xFF);
+        let zy_reg = i32::from(zoom & 0xFF);
+
+        if zx_reg == 0x3F && zy_reg == 0x7F {
+            for sy in 0..height {
+                let raw_y = vis_y + sy as i32;
+                let ty_px = ((if flip {
+                    511 - raw_y - base_sy + 2
+                } else {
+                    raw_y + base_sy - self.bg_yoffs
+                }) & 0x3FF) as usize;
+                let row_dx = if layer == 0 {
+                    let r = i32::from(self.ram[rowscroll_base + (ty_px & 0x1FF)] as i16);
+                    if flip { -r } else { r }
+                } else {
+                    0
+                };
+                let tile_row = ty_px >> 4;
+                let fine_y = ty_px & 15;
+                let dst_row = sy * width;
+
+                for sx in 0..width {
+                    let raw_x = vis_x + sx as i32;
+                    let tx_px = ((if flip {
+                        511 - raw_x - base_sx - row_dx
+                    } else {
+                        raw_x - base_sx - row_dx - self.bg_xoffs
+                    }) & 0x3FF) as usize;
+                    let tile_col = tx_px >> 4;
+                    let fine_x = tx_px & 15;
+                    let tile_idx = tile_row * 64 + tile_col;
+                    let code =
+                        usize::from(self.ram[bg_code_base + tile_idx] & 0x7FFF) % self.tile_count;
+                    let attr = self.ram[bg_attr_base + tile_idx];
+                    let color = attr & 0x001F;
+                    let fx = (attr & 0x0040) != 0;
+                    let fy = (attr & 0x0080) != 0;
+                    let px = if fx { 15 - fine_x } else { fine_x };
+                    let py = if fy { 15 - fine_y } else { fine_y };
+                    let pen = self.gfx[code * 256 + py * 16 + px];
+                    if pen != 0 || opaque {
+                        let idx = dst_row + sx;
+                        dest[idx] = (self.colbase + (color << 4) + u16::from(pen)) & 0x0FFF;
+                        pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                    }
+                }
+            }
+            return;
+        }
+
+        // Zoomed BG0 / BG1 scanline draw (matches MAME tc0080vco bg0/bg1_tilemap_draw).
+        let zoomx = if zx_reg < 63 {
+            let dx = 16 - (zx_reg + 2) / 8;
+            let ex = (zx_reg + 2) % 8;
+            ((dx << 3) - ex) << 10
+        } else {
+            0x10000 - ((zx_reg - 0x3F) * 256)
+        };
+        let zoomy = if zy_reg < 127 {
+            let dy = 16 - (zy_reg + 2) / 16;
+            let ey = (zy_reg + 2) % 16;
+            ((dy << 4) - ey) << 9
+        } else {
+            0x10000 - ((zy_reg - 0x7F) * 512)
+        };
+
+        let min_x = vis_x;
+        let max_x = vis_x + width as i32 - 1;
+        let min_y = vis_y;
+        let max_y = vis_y + height as i32 - 1;
+        let s_raw_x = i32::from(scroll_ram[1 + layer]);
+        let s_raw_y = i32::from(scroll_ram[3 + layer]);
+
+        let sx_base = if !flip {
+            ((-s_raw_x - 1) << 16).wrapping_add(min_x.wrapping_mul(zoomx))
+        } else {
+            (((0x200 + s_raw_x) << 16).wrapping_sub((max_x + min_x).wrapping_mul(zoomx - 0x10000)))
+                .wrapping_add(min_x.wrapping_mul(zoomx))
+        };
+        let mut y_index = if !flip {
+            ((s_raw_y - 1) << 16).wrapping_add(min_y.wrapping_mul(zoomy))
+        } else if layer == 0 {
+            ((-s_raw_y - 2) << 16)
+                .wrapping_add(min_y.wrapping_mul(zoomy))
+                .wrapping_sub((max_y + min_y).wrapping_mul(zoomy - 0x10000))
+        } else {
+            ((0x3FE - s_raw_y) << 16)
+                .wrapping_add(min_y.wrapping_mul(zoomy))
+                .wrapping_sub((max_y + min_y).wrapping_mul(zoomy - 0x10000))
+        };
+
         for sy in 0..height {
-            let raw_y = vis_y + sy as i32;
-            let row_dx = if layer == 0 {
-                i32::from(
-                    self.ram[rowscroll_base + ((raw_y - self.bg_yoffs) & 0x1FF) as usize] as i16,
-                )
+            let src_y = ((y_index >> 16) & 0x3FF) as usize;
+            let row_shift = if layer == 0 {
+                let r_idx = if flip { 0x1FF - (src_y & 0x1FF) } else { src_y & 0x1FF };
+                i32::from(self.ram[rowscroll_base + r_idx]) << 16
             } else {
                 0
             };
-            let ty_px =
-                ((if flip { 511 - raw_y + base_sy } else { raw_y + base_sy - self.bg_yoffs })
-                    & 0x3FF) as usize;
-            let tile_row = ty_px >> 4;
-            let fine_y = ty_px & 15;
+            let mut x_index = sx_base.wrapping_sub(row_shift);
+            let tile_row = src_y >> 4;
+            let fine_y = src_y & 15;
             let dst_row = sy * width;
 
             for sx in 0..width {
-                let raw_x = vis_x + sx as i32;
-                let tx_px = ((raw_x + base_sx - row_dx - self.bg_xoffs) & 0x3FF) as usize;
-                let tile_col = tx_px >> 4;
-                let fine_x = tx_px & 15;
+                let src_x = ((x_index >> 16) & 0x3FF) as usize;
+                let tile_col = src_x >> 4;
+                let fine_x = src_x & 15;
                 let tile_idx = tile_row * 64 + tile_col;
                 let code =
                     usize::from(self.ram[bg_code_base + tile_idx] & 0x7FFF) % self.tile_count;
@@ -1983,12 +2084,14 @@ impl Tc0080Vco {
                     dest[idx] = (self.colbase + (color << 4) + u16::from(pen)) & 0x0FFF;
                     pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
                 }
+                x_index = x_index.wrapping_add(zoomx);
             }
+            y_index = y_index.wrapping_add(zoomy);
         }
     }
 
-    /// Draws all `TC0080VCO` sprites (0x100 entries in `spriteram` at `0x20400..0x207FF`)
-    /// matching `priority_select` (`None` draws all, `Some(p)` draws matching bit 15 of word 3).
+    /// Draws all `TC0080VCO` sprites (`0x100` entries in `spriteram` at `0x20400..0x207FF`)
+    /// matching `priority_mode`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_sprites(
         &self,
@@ -1998,24 +2101,41 @@ impl Tc0080Vco {
         vis_x: i32,
         vis_y: i32,
         zoomy_enable: bool,
-        priority_filter: Option<u8>,
+        priority_mode: Tc0080SpritePriority,
     ) {
         let flip = self.flipscreen();
         let spriteram = &self.ram[0x10200..0x10400];
+        let scroll_ram = &self.ram[0x10400..0x10408];
         let sizes = [1usize, 2, 4, 4];
 
         for i in (0..128).rev() {
             let offs = i * 4;
-            let w3 = spriteram[offs + 3];
-            if let Some(want) = priority_filter {
-                let spri = ((w3 >> 15) & 1) as u8;
-                if spri != want {
-                    continue;
+            match priority_mode {
+                Tc0080SpritePriority::All => {}
+                Tc0080SpritePriority::Recordbr(want) => {
+                    if (offs < 0x01B0 && want == 0) || (offs >= 0x01B0 && want == 1) {
+                        continue;
+                    }
                 }
+                Tc0080SpritePriority::Dleague(_) => {}
             }
+            let w3 = spriteram[offs + 3];
             let mut tile_offs = usize::from(w3 & 0x1FFF) << 2;
             if tile_offs == 0 {
                 continue;
+            }
+            let zoomx = i32::from((spriteram[offs + 2] >> 8) & 0x7F);
+            if let Tc0080SpritePriority::Dleague(want) = priority_mode {
+                let mut pribit = ((spriteram[offs] >> 12) & 1) as u8;
+                if zoomx < 63 {
+                    pribit = 0;
+                }
+                if (scroll_ram[2] & 0x8000) != 0 {
+                    pribit = 1;
+                }
+                if pribit != want {
+                    continue;
+                }
             }
             let mut x0 = i32::from(spriteram[offs + 1] & 0x03FF);
             let mut y0 = i32::from(spriteram[offs] & 0x03FF);
@@ -2025,7 +2145,6 @@ impl Tc0080Vco {
             if y0 >= 0x200 {
                 y0 -= 0x400;
             }
-            let zoomx = i32::from((spriteram[offs + 2] >> 8) & 0x7F);
             let zoomy = if zoomy_enable {
                 TC0080VCO_ZOOMY_TABLE[usize::from(spriteram[offs + 2] & 0x7F)]
             } else {
@@ -2071,7 +2190,7 @@ impl Tc0080Vco {
             for _ in 0..ysize {
                 let mut cur_x = x0 - vis_x;
                 for _ in 0..4 {
-                    if (0x1000..0x6000).contains(&tile_offs) {
+                    if tile_offs >= 0x1000 && (0x8000 + tile_offs) < self.ram.len() {
                         let code = usize::from(self.ram[tile_offs] & 0x7FFF) % self.tile_count;
                         let attr = self.ram[0x8000 + tile_offs];
                         let color = attr & 0x001F;

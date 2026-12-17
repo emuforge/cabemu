@@ -49,6 +49,17 @@ const fn pal4bit(v: u8) -> u8 {
     (n << 4) | n
 }
 
+/// Converts a 4-bit PROM channel (`0..=15`) using the standard 220/470/1k/2.2k
+/// resistor ladder (`RGB_444_PROMS`) to 8-bit (`0..=255`).
+#[inline]
+const fn pal4bit_prom(v: u8) -> u8 {
+    let b0 = v & 1;
+    let b1 = (v >> 1) & 1;
+    let b2 = (v >> 2) & 1;
+    let b3 = (v >> 3) & 1;
+    0x0E * b0 + 0x1F * b1 + 0x43 * b2 + 0x8F * b3
+}
+
 /// Converts a 5-bit channel (`0..=31`) to 8-bit (`0..=255`).
 #[inline]
 const fn pal5bit(v: u8) -> u8 {
@@ -977,13 +988,17 @@ impl TsamuraiHw {
 
         let mut palette = [[0u8, 0, 0, 0xFF]; 256];
         for (i, slot) in palette.iter_mut().enumerate() {
-            let r = pal4bit(read_byte(proms, i));
-            let g = pal4bit(read_byte(proms, i + 0x100));
-            let b = pal4bit(read_byte(proms, i + 0x200));
+            let r = pal4bit_prom(read_byte(proms, i));
+            let g = pal4bit_prom(read_byte(proms, i + 0x100));
+            let b = pal4bit_prom(read_byte(proms, i + 0x200));
             *slot = [r, g, b, 0xFF];
         }
 
-        let dsw2 = if variant.is_m660_hw() { 0x90 } else { 0x00 };
+        let dsw2 = match variant {
+            TsamuraiVariant::VsGongF => 0x00,
+            TsamuraiVariant::M660 | TsamuraiVariant::The26thZ => 0x9C,
+            TsamuraiVariant::Tsamurai => 0xFC,
+        };
 
         Ok(Self {
             variant,
@@ -1023,8 +1038,8 @@ impl TsamuraiHw {
             vsgongf_snd_nmi_pending: false,
             ay: Ym2149::ay38910(),
             ay_addr: 0,
-            dac1: 0x80,
-            dac2: 0x80,
+            dac1: 0x00,
+            dac2: 0x00,
             in_p1: 0,
             in_p2: 0,
             in_sys: 0,
@@ -1061,8 +1076,8 @@ impl TsamuraiHw {
         self.vsgongf_snd_nmi_pending = false;
         self.ay = Ym2149::ay38910();
         self.ay_addr = 0;
-        self.dac1 = 0x80;
-        self.dac2 = 0x80;
+        self.dac1 = 0x00;
+        self.dac2 = 0x00;
     }
 
     fn update_inputs(&mut self, input: &FrameInput) {
@@ -1081,11 +1096,12 @@ impl TsamuraiHw {
         if p1.has(ArcadePad::DOWN) {
             b1 |= 0x08;
         }
+        let swap_btns = self.shortname == "yamagchi";
         if p1.has(ArcadePad::BTN1) {
-            b1 |= 0x10;
+            b1 |= if swap_btns { 0x20 } else { 0x10 };
         }
         if p1.has(ArcadePad::BTN2) {
-            b1 |= 0x20;
+            b1 |= if swap_btns { 0x10 } else { 0x20 };
         }
         self.in_p1 = b1;
 
@@ -1103,10 +1119,10 @@ impl TsamuraiHw {
             b2 |= 0x08;
         }
         if p2.has(ArcadePad::BTN1) {
-            b2 |= 0x10;
+            b2 |= if swap_btns { 0x20 } else { 0x10 };
         }
         if p2.has(ArcadePad::BTN2) {
-            b2 |= 0x20;
+            b2 |= if swap_btns { 0x10 } else { 0x20 };
         }
         self.in_p2 = b2;
 
@@ -1254,9 +1270,9 @@ impl TsamuraiHw {
         let plane = rom.len() / 3;
         let off = code * 8 + py;
         let shift = 7 - px;
-        let b2 = (read_byte(rom, off) >> shift) & 1;
+        let b0 = (read_byte(rom, off) >> shift) & 1;
         let b1 = (read_byte(rom, plane + off) >> shift) & 1;
-        let b0 = (read_byte(rom, 2 * plane + off) >> shift) & 1;
+        let b2 = (read_byte(rom, 2 * plane + off) >> shift) & 1;
         (b2 << 2) | (b1 << 1) | b0
     }
 
@@ -1702,6 +1718,9 @@ impl ArcadeDriver for TsamuraiDriver {
 
         for s in 0..slices {
             if s == 54 {
+                if render_video {
+                    self.hw.render_frame(&mut self.fb);
+                }
                 if self.hw.nmi_enabled {
                     self.main_cpu.nmi();
                 }
@@ -1748,19 +1767,16 @@ impl ArcadeDriver for TsamuraiDriver {
                 smp_acc += SAMPLES_PER_FRAME_60 as u32;
                 while smp_acc >= slices as u32 {
                     smp_acc -= slices as u32;
-                    let ay_s = i32::from(ym2149_sample_i16(&self.hw.ay));
-                    let d1 = (i32::from(self.hw.dac1) - 128) * 64;
-                    let d2 = (i32::from(self.hw.dac2) - 128) * 64;
-                    let mix =
-                        ((ay_s + d1 + d2) / 2).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+                    // Hardware routes AY-3-8910 and both 8-bit R2R DACs at 0.1 gain each.
+                    let ay_s = (self.hw.ay.output() * 2_200.0) as i32;
+                    let d1 = (i32::from(self.hw.dac1) - 128) * 26;
+                    let d2 = (i32::from(self.hw.dac2) - 128) * 26;
+                    let mix = (ay_s + d1 + d2).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
                     self.audio_buf.push(mix as i16);
                 }
             }
         }
 
-        if render_video {
-            self.hw.render_frame(&mut self.fb);
-        }
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
             self.mixer.mix_resampled_mono(&self.audio_buf, 256);
@@ -3937,6 +3953,21 @@ mod tests {
         let loaded = make_synthetic_zip(&classic_misc_roms::TSAMURAI_DESC);
         let mut drv = create_tsamurai_driver(&loaded, &DriverConfig::default()).unwrap();
         check_savestate_roundtrip(drv.as_mut());
+    }
+
+    #[test]
+    fn tsamurai_planar_3bpp_plane_order_and_prom_weights() {
+        // Plane 0 (offset 0) is LSB (bit 0), plane 1 (offset 8) is bit 1, plane 2 (offset 16) is MSB (bit 2).
+        let mut rom = [0u8; 24];
+        rom[0] = 0x80; // plane 0, pixel (0,0) -> pen 1
+        rom[9] = 0x40; // plane 1, pixel (1,1) -> pen 2
+        rom[18] = 0x20; // plane 2, pixel (2,2) -> pen 4
+        assert_eq!(TsamuraiHw::planar_8x8_3bpp(&rom, 0, 0, 0), 1);
+        assert_eq!(TsamuraiHw::planar_8x8_3bpp(&rom, 0, 1, 1), 2);
+        assert_eq!(TsamuraiHw::planar_8x8_3bpp(&rom, 0, 2, 2), 4);
+        assert_eq!(pal4bit_prom(0x00), 0x00);
+        assert_eq!(pal4bit_prom(0x08), 0x8F);
+        assert_eq!(pal4bit_prom(0x0F), 0xFF);
     }
 
     #[test]

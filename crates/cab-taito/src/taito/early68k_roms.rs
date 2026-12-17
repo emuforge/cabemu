@@ -4680,7 +4680,7 @@ static DLEAGUE_REGIONS: &[RomRegionDesc] = &[
     },
     RomRegionDesc {
         name: "tc0080vco_w0",
-        total_size: 0x100000,
+        total_size: 0x80000,
         fill_byte: 0x0,
         entries: &[RomEntry {
             name: "c02-05.21",
@@ -4692,7 +4692,7 @@ static DLEAGUE_REGIONS: &[RomRegionDesc] = &[
     },
     RomRegionDesc {
         name: "tc0080vco_w1",
-        total_size: 0x100000,
+        total_size: 0x80000,
         fill_byte: 0x0,
         entries: &[RomEntry {
             name: "c02-24.19",
@@ -4704,7 +4704,7 @@ static DLEAGUE_REGIONS: &[RomRegionDesc] = &[
     },
     RomRegionDesc {
         name: "tc0080vco_w2",
-        total_size: 0x100000,
+        total_size: 0x80000,
         fill_byte: 0x0,
         entries: &[RomEntry {
             name: "c02-03.17",
@@ -4716,7 +4716,7 @@ static DLEAGUE_REGIONS: &[RomRegionDesc] = &[
     },
     RomRegionDesc {
         name: "tc0080vco_w3",
-        total_size: 0x100000,
+        total_size: 0x80000,
         fill_byte: 0x0,
         entries: &[RomEntry {
             name: "c02-02.15",
@@ -4724,6 +4724,102 @@ static DLEAGUE_REGIONS: &[RomRegionDesc] = &[
             crc32: 0xB273F854,
             offset: 0x0,
             flags: RomFlags::SWAP_16,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b0",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-13.20",
+            size: 0x20000,
+            crc32: 0x8EB3194D,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b1",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-09.9",
+            size: 0x20000,
+            crc32: 0xA614D234,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b2",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-12.18",
+            size: 0x20000,
+            crc32: 0xB1C151C5,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b3",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-08.8",
+            size: 0x20000,
+            crc32: 0x1A3C2F93,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b4",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-11.16",
+            size: 0x20000,
+            crc32: 0xFBE548B8,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b5",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-07.7",
+            size: 0x20000,
+            crc32: 0x8C1E3296,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b6",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-10.14",
+            size: 0x20000,
+            crc32: 0x50C02F0F,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b7",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-06.6",
+            size: 0x20000,
+            crc32: 0xB8473C7B,
+            offset: 0x0,
+            flags: RomFlags::NONE,
         }],
     },
     RomRegionDesc {
@@ -4823,7 +4919,7 @@ static DLEAGUEJ_REGIONS: &[RomRegionDesc] = &[
     },
     RomRegionDesc {
         name: "tc0080vco_w0",
-        total_size: 0x100000,
+        total_size: 0x80000,
         fill_byte: 0x0,
         entries: &[RomEntry {
             name: "c02-05.21",
@@ -4835,7 +4931,7 @@ static DLEAGUEJ_REGIONS: &[RomRegionDesc] = &[
     },
     RomRegionDesc {
         name: "tc0080vco_w1",
-        total_size: 0x100000,
+        total_size: 0x80000,
         fill_byte: 0x0,
         entries: &[RomEntry {
             name: "c02-24.19",
@@ -4847,7 +4943,7 @@ static DLEAGUEJ_REGIONS: &[RomRegionDesc] = &[
     },
     RomRegionDesc {
         name: "tc0080vco_w2",
-        total_size: 0x100000,
+        total_size: 0x80000,
         fill_byte: 0x0,
         entries: &[RomEntry {
             name: "c02-03.17",
@@ -4859,7 +4955,7 @@ static DLEAGUEJ_REGIONS: &[RomRegionDesc] = &[
     },
     RomRegionDesc {
         name: "tc0080vco_w3",
-        total_size: 0x100000,
+        total_size: 0x80000,
         fill_byte: 0x0,
         entries: &[RomEntry {
             name: "c02-02.15",
@@ -4867,6 +4963,102 @@ static DLEAGUEJ_REGIONS: &[RomRegionDesc] = &[
             crc32: 0xB273F854,
             offset: 0x0,
             flags: RomFlags::SWAP_16,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b0",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-13.20",
+            size: 0x20000,
+            crc32: 0x8EB3194D,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b1",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-09.9",
+            size: 0x20000,
+            crc32: 0xA614D234,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b2",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-12.18",
+            size: 0x20000,
+            crc32: 0xB1C151C5,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b3",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-08.8",
+            size: 0x20000,
+            crc32: 0x1A3C2F93,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b4",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-11.16",
+            size: 0x20000,
+            crc32: 0xFBE548B8,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b5",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-07.7",
+            size: 0x20000,
+            crc32: 0x8C1E3296,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b6",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-10.14",
+            size: 0x20000,
+            crc32: 0x50C02F0F,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "tc0080vco_b7",
+        total_size: 0x40000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "c02-06.6",
+            size: 0x20000,
+            crc32: 0xB8473C7B,
+            offset: 0x0,
+            flags: RomFlags::NONE,
         }],
     },
     RomRegionDesc {
