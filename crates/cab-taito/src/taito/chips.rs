@@ -893,7 +893,7 @@ impl Tc0480Scp {
         let zoomx = 0x1_0000i32 - i32::from(zreg & 0xFF00);
         let zoomy = 0x1_0000i32 - (i32::from(zreg & 0x00FF) - 0x7F) * 512;
 
-        if zoomx == 0x1_0000 && zoomy == 0x1_0000 {
+        if layer < 2 && zoomx == 0x1_0000 && zoomy == 0x1_0000 {
             for sy in 0..height {
                 let raw_scr_y = vis_y + sy as i32;
                 let ty_px = if flip {
@@ -945,12 +945,43 @@ impl Tc0480Scp {
                 .wrapping_add(dy_frac)
                 .wrapping_sub((self.y_offset - vis_y).wrapping_mul(zoomy));
 
+            let is_bg23 = layer >= 2;
+            let rowzoom_base = (if dbl { 0x5000 } else { 0x3000 }) + layer.saturating_sub(2) * 0x200;
+            let colscroll_base =
+                (if dbl { 0x5400 } else { 0x3400 }) + layer.saturating_sub(2) * 0x200;
+            let rowzoom_en = is_bg23 && (usize::from(self.pri_reg) & (layer - 1)) != 0;
+
             for sy in 0..height {
-                let ty_px = (y_index >> 16) & h_mask;
+                let raw_scr_y = vis_y + sy as i32;
+                let ty_px = if is_bg23 {
+                    let col_idx = if flip {
+                        (0x1FF - ((raw_scr_y - self.y_offset) & 0x1FF)) as usize
+                    } else {
+                        ((raw_scr_y - self.y_offset) & 0x1FF) as usize
+                    };
+                    let col_dy = i32::from(self.ram[colscroll_base + col_idx]);
+                    ((y_index >> 16).wrapping_add(col_dy)) & h_mask
+                } else {
+                    (y_index >> 16) & h_mask
+                };
                 let row_idx = if flip { (0x1FF - ty_px) & 0x1FF } else { ty_px & 0x1FF } as usize;
                 let row_dx = (self.ram[rowscroll_base + row_idx] as i16) as i32;
-                let mut x_index =
-                    sx_start.wrapping_sub(row_dx << 16).wrapping_add(vis_x.wrapping_mul(zoomx));
+                let row_lo = (i32::from(self.ram[rowscroll_base + 0x0800 + row_idx]) << 8) & 0xFFFF;
+                let row_zoom = if rowzoom_en { i32::from(self.ram[rowzoom_base + row_idx]) } else { 0 };
+                let x_step = if row_zoom != 0 {
+                    zoomx.wrapping_sub(((row_zoom & 0xFF) * 256) & 0xFFFF)
+                } else {
+                    zoomx
+                };
+                let mut x_index = sx_start
+                    .wrapping_sub(row_dx << 16)
+                    .wrapping_sub(row_lo)
+                    .wrapping_add(vis_x.wrapping_mul(x_step));
+                if is_bg23 && row_zoom != 0 {
+                    x_index = x_index.wrapping_sub(
+                        (self.x_offset - 0x1F + l4).wrapping_mul((row_zoom & 0xFF) << 8),
+                    );
+                }
                 let tile_row = (ty_px as usize) >> 4;
                 let fine_y = (ty_px as usize) & 15;
                 let dst_row = sy * width;
@@ -975,7 +1006,7 @@ impl Tc0480Scp {
                         dest[idx] = (color << 4) | u16::from(pen);
                         pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
                     }
-                    x_index = x_index.wrapping_add(zoomx);
+                    x_index = x_index.wrapping_add(x_step);
                 }
                 y_index = y_index.wrapping_add(zoomy);
             }
@@ -3495,5 +3526,41 @@ mod tests {
             assert_eq!(bus.read(0xE000, 189) & 0x80, 0x80);
             assert_eq!(bus.read(0xE000, 206) & 0x80, 0x00);
         }
+    }
+
+    #[test]
+    fn tc0480scp_bg2_applies_rowzoom_and_colscroll() {
+        // Two 16x16 tiles: tile 0 = all 0, tile 1 = left half pen 1, right half pen 2.
+        let mut gfx = vec![0u8; 2 * 256];
+        for y in 0..16 {
+            for x in 0..16 {
+                gfx[256 + y * 16 + x] = if x < 8 { 1 } else { 2 };
+            }
+        }
+        let mut scp = Tc0480Scp::new(gfx);
+        scp.x_offset = 0x1F;
+        scp.y_offset = 0x08;
+        // Put tile 1 across row 1 of BG2 (map_base = 2 * 0x800 = 0x1000).
+        for col in 0..32 {
+            let idx = 0x1000 + (32 + col) * 2;
+            scp.ram[idx] = 0;
+            scp.ram[idx + 1] = 1;
+        }
+        // Enable BG2 rowzoom (pri_reg bit 0) and set zoomx/zoomy to neutral (0x007F).
+        scp.ctrl_w(0x0A, 0x007F, 0xFFFF);
+        scp.ctrl_w(0x0F, 0x0001, 0xFFFF);
+        // Set colscroll for screen y=8 (col_idx = 0) to +16 so it samples tile row 1.
+        scp.ram[0x3400] = 16;
+        // Set rowzoom for src_y = 16 to 0x80 -> x_step = 0x8000 (2x horizontal zoom).
+        scp.ram[0x3000 + 16] = 0x0080;
+
+        let mut dest = vec![0u16; 64];
+        let mut pri = vec![0u8; 64];
+        scp.draw_layer(&mut dest, &mut pri, 64, 1, 0, 8, 2, true, 1, 0xFF);
+        // With 2x zoom, each 8-pixel half of tile 1 stretches to 16 pixels.
+        let pen1_count = dest.iter().filter(|&&p| (p & 0xF) == 1).count();
+        let pen2_count = dest.iter().filter(|&&p| (p & 0xF) == 2).count();
+        assert_eq!(pen1_count, 32);
+        assert_eq!(pen2_count, 32);
     }
 }
