@@ -1894,6 +1894,7 @@ struct SuperQixHw {
     nmi_mask: bool,
     flip_screen: bool,
     vblank: bool,
+    pb_irq_pending: bool,
     z80_reset_held: bool,
     z80_reset_pending: bool,
 
@@ -1972,6 +1973,7 @@ impl SuperQixHw {
             nmi_mask: false,
             flip_screen: false,
             vblank: false,
+            pb_irq_pending: false,
             z80_reset_held: false,
             z80_reset_pending: false,
             from_mcu: 0,
@@ -2018,6 +2020,7 @@ impl SuperQixHw {
         self.nmi_mask = false;
         self.flip_screen = false;
         self.vblank = false;
+        self.pb_irq_pending = false;
         self.z80_reset_held = false;
         self.z80_reset_pending = false;
         self.from_mcu = 0;
@@ -2182,18 +2185,23 @@ impl SuperQixHw {
 
     fn pb_ay_porta(&self) -> u8 {
         let mut v = self.pb_buttons & 0x3F;
-        if !self.z80_has_written {
+        if !self.has_mcu_rom {
+            // Bootleg without MCU ties bit 6 high (Z80->MCU free) and bit 7 low (MCU ready).
             v |= 0x40;
-        }
-        if !self.mcu_has_written {
-            v |= 0x80;
+        } else {
+            if !self.z80_has_written {
+                v |= 0x40;
+            }
+            if !self.mcu_has_written {
+                v |= 0x80;
+            }
         }
         v
     }
 
     fn pb_ay_portb(&self) -> u8 {
         let mut v = self.system & 0x7F;
-        if self.vblank {
+        if !self.vblank {
             v |= 0x80;
         }
         v
@@ -2259,11 +2267,8 @@ impl SuperQixHw {
                     self.from_mcu
                 }
                 0x0418 => {
-                    if self.has_mcu_rom {
-                        0xFF
-                    } else {
-                        self.pb_ay_portb()
-                    }
+                    self.pb_irq_pending = false;
+                    if self.has_mcu_rom { 0xFF } else { self.pb_ay_portb() }
                 }
                 0x0C00 if self.variant == SuperQixVariant::PbillianNoMcu => self.dsw1,
                 0x0C01 if self.variant == SuperQixVariant::PbillianNoMcu => self.dsw2,
@@ -2620,7 +2625,10 @@ impl BusZ80 for SuperQixZ80Bus<'_> {
         0
     }
     fn int(&mut self, _at: u64) -> bool {
-        false
+        self.0.pb_irq_pending
+    }
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        if self.0.pb_irq_pending { at } else { u64::MAX }
     }
 }
 
@@ -2746,6 +2754,8 @@ pub struct SuperQixDriver {
     fb: Framebuffer,
     mixer: AudioMixer,
     audio_buf: Vec<i16>,
+    dc_prev_x: f32,
+    dc_prev_y: f32,
     cpu_speed_pct: u32,
 }
 
@@ -2765,6 +2775,8 @@ impl SuperQixDriver {
             fb: Framebuffer::new(SCREEN_W as u32, SCREEN_H as u32),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_buf: Vec::with_capacity(SAMPLES_PER_FRAME_60),
+            dc_prev_x: 0.0,
+            dc_prev_y: 0.0,
             cpu_speed_pct: config.cpu_speed_percent.clamp(25, 400),
         };
         drv.reset();
@@ -2792,6 +2804,8 @@ impl ArcadeDriver for SuperQixDriver {
         self.mcs51_cpu.reset();
         self.hw.reset();
         self.mixer.reset();
+        self.dc_prev_x = 0.0;
+        self.dc_prev_y = 0.0;
         if self.hw.variant.has_m6805() && self.hw.has_mcu_rom {
             let mut bus = SuperQixM6805Bus(&mut self.hw);
             self.m6805_cpu.reset(&mut bus);
@@ -2825,8 +2839,12 @@ impl ArcadeDriver for SuperQixDriver {
             self.hw.vblank = s >= 108;
 
             if self.hw.variant.is_pbillian_hw() {
-                if s == 108 && self.hw.nmi_mask {
-                    self.main_cpu.nmi();
+                if (s == 29 || s == 59 || s == 89 || s == 108) && self.hw.nmi_mask {
+                    if self.hw.variant == SuperQixVariant::PbillianNoMcu {
+                        self.hw.pb_irq_pending = true;
+                    } else {
+                        self.main_cpu.nmi();
+                    }
                 }
             } else if (s == 29 || s == 59 || s == 89 || s == 119) && self.hw.nmi_mask {
                 // Super Qix runs 4 NMIs per frame (240 Hz timer NMI).
@@ -2881,7 +2899,11 @@ impl ArcadeDriver for SuperQixDriver {
                     } else {
                         i32::from(ym2149_sample_i16(&self.hw.ay2))
                     };
-                    self.audio_buf.push(((s1 + s2) >> 1) as i16);
+                    let raw = ((s1 + s2) >> 1) as f32;
+                    let y = raw - self.dc_prev_x + 0.995 * self.dc_prev_y;
+                    self.dc_prev_x = raw;
+                    self.dc_prev_y = y;
+                    self.audio_buf.push(y.clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16);
                 }
             }
         }
@@ -2909,12 +2931,21 @@ impl ArcadeDriver for SuperQixDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SQIX", 1, |io, _| {
+        io.section(*b"SQIX", 2, |io, ver| {
             self.main_cpu.state(io);
             self.mcs51_cpu.state(io);
             self.m6805_cpu.state(io);
             self.hw.state(io);
             self.mixer.state(io);
+            if ver >= 2 {
+                self.hw.pb_irq_pending.state(io);
+                self.dc_prev_x.state(io);
+                self.dc_prev_y.state(io);
+            } else if io.loading() {
+                self.hw.pb_irq_pending = false;
+                self.dc_prev_x = 0.0;
+                self.dc_prev_y = 0.0;
+            }
         });
     }
 }
