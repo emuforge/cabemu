@@ -496,6 +496,10 @@ struct MainState {
     irq_enable: bool,
     /// New Sinbad 7's IRQ, held from VBLANK until acknowledged.
     irq0_pending: bool,
+    /// The VBLANK interrupt flip-flop's output: set at VBLANK while enabled, cleared only by
+    /// writing 0 to the enable (`galaxian.cpp` vblank_interrupt_w, irq_enable_w). The Z80 takes
+    /// the NMI on its rising edge, so a handler that never clears it gets no further NMI.
+    nmi_line: bool,
     flip_x: bool,
     flip_y: bool,
     stars_enabled: bool,
@@ -1901,6 +1905,9 @@ impl Z80Bus for MainState {
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
         self.write_mem(address, value);
+        if !self.irq_enable {
+            self.nmi_line = false;
+        }
     }
 
     fn input(&mut self, port: u16, _at: u64) -> u8 {
@@ -2179,6 +2186,7 @@ impl GalaxianExtDriver {
                 gfxbank: [0; 5],
                 irq_enable: false,
                 irq0_pending: false,
+                nmi_line: false,
                 flip_x: false,
                 flip_y: false,
                 stars_enabled: false,
@@ -2618,6 +2626,7 @@ impl ArcadeDriver for GalaxianExtDriver {
         self.main.zigzag_swap = false;
         self.main.gfxbank = [0; 5];
         self.main.irq_enable = false;
+        self.main.nmi_line = false;
         self.main.flip_x = false;
         self.main.flip_y = false;
         self.main.stars_enabled = false;
@@ -2707,7 +2716,8 @@ impl ArcadeDriver for GalaxianExtDriver {
             // irq0_line_hold, its NMI enable unmapped).
             if start >= 0 && self.main.profile.mem_map == MemMapKind::Newsin7 {
                 self.main.irq0_pending = true;
-            } else if start >= 0 && self.main.irq_enable {
+            } else if start >= 0 && self.main.irq_enable && !self.main.nmi_line {
+                self.main.nmi_line = true;
                 self.z80.nmi();
             }
 
@@ -2923,6 +2933,9 @@ impl Stateful for GalaxianExtDriver {
             self.main.kb_sound.state(io);
             self.main.kb_speech_dip.state(io);
             self.main.kb_noise.state(io);
+        }
+        if io.has_more() {
+            self.main.nmi_line.state(io);
         }
         if io.loading() {
             self.render_frame();
