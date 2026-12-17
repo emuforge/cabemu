@@ -2108,15 +2108,6 @@ impl Z80Bus for SubBus<'_> {
             0xC000..=0xC002 => match self.st.variant {
                 TnzsVariant::PlumpPop | TnzsVariant::Extrmatn | TnzsVariant::TnzsMcu => {
                     if address <= 0xC001 {
-                        // Sync MCU before reading status/data.
-                        self.st.mcu.step_cycles(
-                            32,
-                            self.st.in0,
-                            self.st.in1,
-                            self.st.in2,
-                            self.st.coin1_t0,
-                            self.st.coin2_t1,
-                        );
                         self.st.mcu.master_r((address & 1) as u8)
                     } else {
                         0xFF
@@ -2219,14 +2210,6 @@ impl Z80Bus for SubBus<'_> {
             0xC000..=0xC001 => match self.st.variant {
                 TnzsVariant::PlumpPop | TnzsVariant::Extrmatn | TnzsVariant::TnzsMcu => {
                     self.st.mcu.master_w((address & 1) as u8, value);
-                    self.st.mcu.step_cycles(
-                        64,
-                        self.st.in0,
-                        self.st.in1,
-                        self.st.in2,
-                        self.st.coin1_t0,
-                        self.st.coin2_t1,
-                    );
                 }
                 TnzsVariant::Arknoid2 => {
                     self.st.ark2_mcu.write((address & 1) as u8, value);
@@ -2317,6 +2300,7 @@ impl Z80Bus for AudioBus<'_> {
         if (port & 0xFF) <= 0x01 {
             let is_data = (port & 1) == 1;
             self.st.ym2203.write_port((port & 1) as u8, value);
+            self.st.audio_prev_ym_irq = self.st.ym2203.irq();
             if self.st.variant == TnzsVariant::KabukiZ && is_data {
                 match self.st.ym2203.addr {
                     0x0E => {
@@ -2610,6 +2594,11 @@ impl ArcadeDriver for TnzsDriver {
         let has_audio_cpu = self.board.variant.has_audio_cpu();
         let has_sample_cpu = self.board.variant.has_sample_cpu();
         let has_mcu = self.board.mcu.enabled;
+        let sub_slices: u32 = if has_mcu || has_audio_cpu || has_sample_cpu { 16 } else { 1 };
+        let slice_hz = line_hz * f64::from(sub_slices);
+        let z80_per_slice = z80_per_line / f64::from(sub_slices);
+        let sample_per_slice = sample_per_line / f64::from(sub_slices);
+        let mcu_per_slice = mcu_per_line / f64::from(sub_slices);
 
         for line in 0..TOTAL_LINES {
             if line == 240 {
@@ -2631,66 +2620,68 @@ impl ArcadeDriver for TnzsDriver {
                 self.board.sub_irq_line = true;
             }
 
-            self.z80_cycle_rem += z80_per_line;
-            let z80_ticks = self.z80_cycle_rem.floor() as u64;
-            self.z80_cycle_rem -= z80_ticks as f64;
+            for _ in 0..sub_slices {
+                self.z80_cycle_rem += z80_per_slice;
+                let z80_ticks = self.z80_cycle_rem.floor() as u64;
+                self.z80_cycle_rem -= z80_ticks as f64;
 
-            if z80_ticks > 0 {
-                // Main Z80 runs first each scanline slice.
-                let target = self.main_cpu.cycles().saturating_add(z80_ticks);
-                let mut bus = MainBus { st: &mut self.board };
-                self.main_cpu.run(&mut bus, target);
+                if z80_ticks > 0 {
+                    // Main Z80 runs first each slice.
+                    let target = self.main_cpu.cycles().saturating_add(z80_ticks);
+                    let mut bus = MainBus { st: &mut self.board };
+                    crate::trace::run_z80(&mut self.main_cpu, &mut bus, target);
 
-                // Sub Z80 (respecting /RESET controlled by main $F600 bit 4).
-                if self.board.sub_reset_edge {
-                    self.board.sub_reset_edge = false;
-                    self.sub_cpu.reset();
-                    self.board.sub_irq_line = false;
-                }
-                if !self.board.sub_reset_held {
-                    let target = self.sub_cpu.cycles().saturating_add(z80_ticks);
-                    let mut bus = SubBus { st: &mut self.board };
-                    self.sub_cpu.run(&mut bus, target);
+                    // Sub Z80 (respecting /RESET controlled by main $F600 bit 4).
+                    if self.board.sub_reset_edge {
+                        self.board.sub_reset_edge = false;
+                        self.sub_cpu.reset();
+                        self.board.sub_irq_line = false;
+                    }
+                    if !self.board.sub_reset_held {
+                        let target = self.sub_cpu.cycles().saturating_add(z80_ticks);
+                        let mut bus = SubBus { st: &mut self.board };
+                        crate::trace::run_z80_as("sub", &mut self.sub_cpu, &mut bus, target);
+                    }
+
+                    // Optional 3rd audio Z80 (`tnzs`/`tnzsj`/`kabukiz`).
+                    if has_audio_cpu {
+                        let target = self.audio_cpu.cycles().saturating_add(z80_ticks);
+                        let mut bus = AudioBus { st: &mut self.board };
+                        crate::trace::run_z80_as("audiocpu", &mut self.audio_cpu, &mut bus, target);
+                    }
                 }
 
-                // Optional 3rd audio Z80 (`tnzs`/`tnzsj`/`kabukiz`).
-                if has_audio_cpu {
-                    let target = self.audio_cpu.cycles().saturating_add(z80_ticks);
-                    let mut bus = AudioBus { st: &mut self.board };
-                    self.audio_cpu.run(&mut bus, target);
+                // Optional sample Z80 (`kageki`).
+                if has_sample_cpu {
+                    self.sample_cycle_rem += sample_per_slice;
+                    let s_ticks = self.sample_cycle_rem.floor() as u64;
+                    self.sample_cycle_rem -= s_ticks as f64;
+                    if s_ticks > 0 {
+                        let target = self.sample_cpu.cycles().saturating_add(s_ticks);
+                        let mut bus = SampleBus { st: &mut self.board };
+                        self.sample_cpu.run(&mut bus, target);
+                    }
                 }
+
+                // Optional Intel 8742 MCU slice.
+                if has_mcu {
+                    self.mcu_cycle_rem += mcu_per_slice;
+                    let m_ticks = self.mcu_cycle_rem.floor() as i32;
+                    self.mcu_cycle_rem -= f64::from(m_ticks);
+                    if m_ticks > 0 {
+                        self.board.mcu.step_cycles(
+                            m_ticks,
+                            self.board.in0,
+                            self.board.in1,
+                            self.board.in2,
+                            self.board.coin1_t0,
+                            self.board.coin2_t1,
+                        );
+                    }
+                }
+
+                self.step_sound_for_line(slice_hz, render_audio);
             }
-
-            // Optional sample Z80 (`kageki`).
-            if has_sample_cpu {
-                self.sample_cycle_rem += sample_per_line;
-                let s_ticks = self.sample_cycle_rem.floor() as u64;
-                self.sample_cycle_rem -= s_ticks as f64;
-                if s_ticks > 0 {
-                    let target = self.sample_cpu.cycles().saturating_add(s_ticks);
-                    let mut bus = SampleBus { st: &mut self.board };
-                    self.sample_cpu.run(&mut bus, target);
-                }
-            }
-
-            // Optional Intel 8742 MCU slice.
-            if has_mcu {
-                self.mcu_cycle_rem += mcu_per_line;
-                let m_ticks = self.mcu_cycle_rem.floor() as i32;
-                self.mcu_cycle_rem -= f64::from(m_ticks);
-                if m_ticks > 0 {
-                    self.board.mcu.step_cycles(
-                        m_ticks,
-                        self.board.in0,
-                        self.board.in1,
-                        self.board.in2,
-                        self.board.coin1_t0,
-                        self.board.coin2_t1,
-                    );
-                }
-            }
-
-            self.step_sound_for_line(line_hz, render_audio);
         }
 
         self.audio_frame_rem += f64::from(DEFAULT_SAMPLE_RATE) / refresh_hz;
@@ -2977,5 +2968,37 @@ mod tests {
         drv.step_frame(&input, true, true);
         assert_eq!(drv.video_frame().rgba, expected_video.as_slice());
         assert_eq!(drv.audio_samples(), expected_audio.as_slice());
+    }
+
+    #[test]
+    fn kabukiz_ym2203_timer_ack_rearms_nmi_edge() {
+        let rom_set = make_synthetic_tnzs_set();
+        let mut drv = TnzsDriver::new(&rom_set, &DriverConfig::default()).unwrap();
+        drv.board.variant = TnzsVariant::KabukiZ;
+
+        // Arm Timer A with max reload (1 tick to overflow) and enable IRQ.
+        let mut bus = AudioBus { st: &mut drv.board };
+        bus.output(0, 0x24, 0);
+        bus.output(1, 0xFF, 0);
+        bus.output(0, 0x25, 0);
+        bus.output(1, 0x03, 0);
+        bus.output(0, 0x27, 0);
+        bus.output(1, 0x35, 0);
+
+        // First overflow raises NMI edge.
+        drv.step_sound_for_line(15_000.0, false);
+        assert!(drv.board.audio_nmi_pending);
+        assert!(drv.board.audio_prev_ym_irq);
+        drv.board.audio_nmi_pending = false;
+
+        // Writing Timer A reset (reg 0x27 = 0x35) clears IRQ and must drop audio_prev_ym_irq.
+        let mut bus = AudioBus { st: &mut drv.board };
+        bus.output(0, 0x27, 0);
+        bus.output(1, 0x35, 0);
+        assert!(!drv.board.audio_prev_ym_irq);
+
+        // Next overflow re-triggers NMI.
+        drv.step_sound_for_line(15_000.0, false);
+        assert!(drv.board.audio_nmi_pending);
     }
 }
