@@ -119,6 +119,10 @@ struct Sys1Profile {
     sw_ab_swapped: bool,
     /// MAME's SWA and SWB with nothing set (its DIP switch defaults), from `sys1_dips.tsv`.
     mame_dips: Option<(u8, u8)>,
+    /// The visible dots: from `vis_x0`, `vis_w` of them (480 from dot 16 on the boards whose
+    /// monitor shows less, MAME system1.cpp `sys1ppis`, `sys1pios`).
+    vis_x0: usize,
+    vis_w: usize,
 }
 
 fn build_indirect_palette(color_proms: Option<&[u8]>) -> [[u8; 4]; 256] {
@@ -912,7 +916,7 @@ impl Sys1State {
         if (self.video_mode & 0x10) != 0 {
             if let Some(row) = out_row {
                 let c0 = self.indirect_palette[usize::from(self.paletteram[0])];
-                for px in row[..SCREEN_W * 4].as_chunks_mut::<4>().0 {
+                for px in row.as_chunks_mut::<4>().0 {
                     px.copy_from_slice(&c0);
                 }
             }
@@ -1019,6 +1023,8 @@ impl Sys1State {
             }
 
             if let Some(row) = row_rgba.as_deref_mut()
+                && x >= self.profile.vis_x0
+                && x < self.profile.vis_x0 + self.profile.vis_w
             {
                 let pal_idx = match lookup_val & 3 {
                     0 => usize::from(sprpix & 0x1FF),
@@ -1026,7 +1032,7 @@ impl Sys1State {
                     _ => 0x400 | usize::from(bgpix & 0x1FF),
                 };
                 let color = self.indirect_palette[usize::from(self.paletteram[pal_idx])];
-                let o = x * 4;
+                let o = (x - self.profile.vis_x0) * 4;
                 row[o..o + 4].copy_from_slice(&color);
             }
         }
@@ -1414,7 +1420,8 @@ impl ArcadeDriver for Sys1Driver {
                 // The i8751 pulses the Z80's /INT for 5 machine cycles (30 Z80 cycles) and the Z80 must
                 // see it, so the two run in turns of 16 Z80 cycles (a line in 16).
                 const SLICES: u64 = 16;
-                let line_from = if i == 0 { main_start.max(0) as u64 } else { self.main_cpu.cycles() };
+                let line_from =
+                    if i == 0 { main_start.max(0) as u64 } else { self.main_cpu.cycles() };
                 let mcu_line_end = if last {
                     mcu_end
                 } else {
@@ -1422,8 +1429,7 @@ impl ArcadeDriver for Sys1Driver {
                 };
                 let mcu_from = mcu.cycles();
                 for k in 1..=SLICES {
-                    let main_slice =
-                        line_from + main_target.saturating_sub(line_from) * k / SLICES;
+                    let main_slice = line_from + main_target.saturating_sub(line_from) * k / SLICES;
                     if self.state.z80_busreq {
                         // Held off the bus by the i8751, the Z80's clock still runs.
                         self.main_cpu.set_cycles(self.main_cpu.cycles().max(main_slice));
@@ -1457,10 +1463,12 @@ impl ArcadeDriver for Sys1Driver {
             if usize::from(line) < SCREEN_H {
                 let y = usize::from(line);
                 if render_video {
-                    let row_off = y * SCREEN_W * 4;
+                    let row_off = y * self.state.profile.vis_w * 4;
                     self.state.render_scanline(
                         y,
-                        Some(&mut self.framebuffer[row_off..row_off + SCREEN_W * 4]),
+                        Some(
+                            &mut self.framebuffer[row_off..row_off + self.state.profile.vis_w * 4],
+                        ),
                     );
                 } else {
                     self.state.render_scanline(y, None);
@@ -1486,7 +1494,11 @@ impl ArcadeDriver for Sys1Driver {
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
-        VideoFrame { width: SCREEN_W as u32, height: SCREEN_H as u32, rgba: &self.framebuffer }
+        VideoFrame {
+            width: self.state.profile.vis_w as u32,
+            height: SCREEN_H as u32,
+            rgba: &self.framebuffer,
+        }
     }
 
     fn audio_samples(&self) -> &[i16] {
@@ -1680,6 +1692,8 @@ fn build_profile(machine: &str, input_tag: &str, init: &str, has_mcu_region: boo
         default_sw_b,
         sw_ab_swapped,
         mame_dips: None,
+        vis_x0: 0,
+        vis_w: SCREEN_W,
     }
 }
 
@@ -1744,6 +1758,10 @@ fn create_sys1_from_regions(
 
     let mut profile = build_profile(machine, input_tag, init, !mcu_rom.is_empty());
     profile.mame_dips = mame_dips(shortname);
+    if matches!(machine, "starjack" | "mrviking" | "wmatch" | "spatter" | "spattera") {
+        profile.vis_x0 = 16;
+        profile.vis_w = 480;
+    }
 
     let (main_opcodes, main_data, banked_opcodes, fixed_op_base, bank_op_base) =
         if let Some(chip) = sega_crypt_chip(machine) {
@@ -1868,7 +1886,7 @@ fn create_sys1_from_regions(
         sound_cpu: crate::z80::power_on(),
         mcu_cpu,
         state,
-        framebuffer: vec![0; SCREEN_W * SCREEN_H * 4],
+        framebuffer: vec![0; profile.vis_w * SCREEN_H * 4],
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         sn0_total_cycles: 0,
         sn1_total_cycles: 0,
