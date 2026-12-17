@@ -2282,7 +2282,7 @@ impl Default for TurboDiscreteAudio {
             accel: 0,
             speed: 0,
             osel: 0,
-            bsel: 0,
+            bsel: 3,
             eng_phase: 0.0,
             other_phase: 0.0,
             ambu_phase: 0.0,
@@ -2348,16 +2348,16 @@ impl TurboDiscreteAudio {
         let noise = if (self.lfsr & 1) != 0 { 1.0 } else { -1.0 };
 
         let mut out = 0.0f64;
-        // Player engine RPM proportional to accel (0..63) + speed (0..15)
-        if self.accel > 0 || self.speed > 0 {
+        // Player engine RPM proportional to accel (0..63) + speed (0..15); BSEL == 3 is off.
+        if self.bsel != 3 && (self.accel > 0 || self.speed > 0) {
             let eng_hz = 55.0 + f64::from(self.accel) * 3.8 + f64::from(self.speed) * 6.0;
             self.eng_phase = (self.eng_phase + eng_hz * AUDIO_DT) % 1.0;
             let saw = self.eng_phase * 2.0 - 1.0;
             let sq = if self.eng_phase < 0.5 { 1.0 } else { -1.0 };
             out += (0.55 * saw + 0.35 * sq + 0.10 * noise) * 0.24;
         }
-        // Traffic / background engine (`osel` != 0)
-        if self.osel > 0 {
+        // Traffic / background engine (`osel` != 0 while sound enabled)
+        if self.bsel != 3 && self.osel > 0 {
             let f = 75.0 + f64::from(self.osel) * 24.0;
             self.other_phase = (self.other_phase + f * AUDIO_DT) % 1.0;
             out += (if self.other_phase < 0.5 { 1.0 } else { -1.0 }) * 0.10;
@@ -2415,23 +2415,85 @@ impl Stateful for TurboDiscreteAudio {
     }
 }
 
+/// Sega 315-5014 decryption table (`buckrog`, `zoom909`).
+const SEGA_315_5014: [[u8; 4]; 32] = [
+    [0x80, 0x00, 0x88, 0x08],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0xA0, 0x80, 0x20, 0x00],
+    [0x28, 0xA8, 0x08, 0x88],
+    [0xA8, 0xA0, 0x88, 0x80],
+    [0x80, 0x00, 0x88, 0x08],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0xA0, 0x80, 0x20, 0x00],
+    [0x80, 0x00, 0x88, 0x08],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x28, 0xA8, 0x08, 0x88],
+    [0xA8, 0xA0, 0x88, 0x80],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0xA0, 0x80, 0x20, 0x00],
+    [0x28, 0xA8, 0x08, 0x88],
+    [0xA8, 0xA0, 0x88, 0x80],
+    [0x80, 0x00, 0x88, 0x08],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x80, 0x00, 0x88, 0x08],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0xA0, 0x80, 0x20, 0x00],
+    [0x80, 0x00, 0x88, 0x08],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0xA0, 0x80, 0x20, 0x00],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0xA0, 0x80, 0x20, 0x00],
+    [0x28, 0xA8, 0x08, 0x88],
+    [0xA8, 0xA0, 0x88, 0x80],
+];
+
+/// Buck Rogers 10-bit RGB palette (`turbo_v.cpp` `buckrog_state::palette`).
+fn buckrog_rgb10(i: usize) -> [u8; 4] {
+    let r = ((i & 1) * 36 + ((i >> 1) & 1) * 73 + ((i >> 2) & 1) * 146).min(255) as u8;
+    let g = (((i >> 3) & 1) * 36 + ((i >> 4) & 1) * 73 + ((i >> 5) & 1) * 146).min(255) as u8;
+    // Blue uses shuffled bits (8, 9, 6, 7) with resistors (2200, 1000, 500, 250).
+    let b = ((((i >> 8) & 1) * 16)
+        + (((i >> 9) & 1) * 34)
+        + (((i >> 6) & 1) * 68)
+        + (((i >> 7) & 1) * 137))
+        .min(255) as u8;
+    [r, g, b, 255]
+}
+
+fn bitswap4(v: u8, b3: u8, b2: u8, b1: u8, b0: u8) -> u8 {
+    (((v >> b3) & 1) << 3)
+        | (((v >> b2) & 1) << 2)
+        | (((v >> b1) & 1) << 1)
+        | ((v >> b0) & 1)
+}
+
 struct TurboBoard {
     desc: &'static RomSetDesc,
     variant: SegaClassicVariant,
     z80: Z80Cpu,
+    sub_z80: Z80Cpu,
     ppi: [Ppi8255; 4],
     sfx: TurboDiscreteAudio,
     main_rom: Vec<u8>,
+    main_opcodes: Vec<u8>,
+    sub_rom: Vec<u8>,
     gfx1: Vec<u8>,
     spriteroms: Vec<u8>,
     roadroms: Vec<u8>,
+    bgcolorrom: Vec<u8>,
     proms: Vec<u8>,
     palette: Palette,
     ram: Vec<u8>,
+    sub_ram: Vec<u8>,
+    bitmap_ram: Vec<u8>,
     vram: Vec<u8>,
     spriteram: Vec<u8>,
     sprite_pos: Vec<u8>,
-    // Video registers from PPI 0, 1, 3
+    // Video registers from PPI 0, 1, 3 (Turbo)
     opa: u8,
     opb: u8,
     opc: u8,
@@ -2441,18 +2503,29 @@ struct TurboBoard {
     fbpla: u8,
     fbcol: u8,
     collision: u8,
-    // Controls (modern gamepad driving adaptation)
+    // SubRoc-3D registers
+    subroc_ply: u8,
+    subroc_col: u8,
+    subroc_flip: bool,
+    // Buck Rogers registers
+    buck_fchg: u8,
+    buck_mov: u8,
+    buck_obch: u8,
+    buck_command: u8,
+    // Controls
     wheel_pos: u8,
     last_analog: u8,
     pedal_val: u8,
     gear_high: bool,
     prev_gear_btn: bool,
     in0_buttons: u8,
+    in1_buttons: u8,
     dsw1: u8,
     dsw2: u8,
     dsw3: u8,
     i8279_cmd: u8,
     irq_pending: bool,
+    sub_irq_pending: bool,
     config: DriverConfig,
     fb: Framebuffer,
     mixer: AudioMixer,
@@ -2462,31 +2535,65 @@ struct TurboBoard {
 impl TurboBoard {
     fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let variant = variant_for(rom_set.desc.shortname);
-        let main_rom = load_unpacked_region(rom_set, "maincpu", 0xA000);
-        let gfx1 = load_unpacked_region(rom_set, "gfx1", 0x1000);
+        let mut main_rom = load_unpacked_region(rom_set, "maincpu", 0xA000);
+        let main_opcodes = match rom_set.desc.shortname {
+            "buckrog" | "zoom909" => sega_decode_rom(&mut main_rom, 0x8000, &SEGA_315_5014),
+            _ => Vec::new(),
+        };
+        let sub_rom = if rom_set.region("subcpu").is_some() {
+            load_unpacked_region(rom_set, "subcpu", 0x2000)
+        } else {
+            Vec::new()
+        };
+        let gfx1 = if rom_set.region("fgtiles").is_some() {
+            load_unpacked_region(rom_set, "fgtiles", 0x1000)
+        } else {
+            load_unpacked_region(rom_set, "gfx1", 0x1000)
+        };
         let spriteroms = load_unpacked_region(rom_set, "sprites", 0x20000);
         let roadroms = load_unpacked_region(rom_set, "road", 0x4800);
+        let bgcolorrom = if rom_set.region("bgcolor").is_some() {
+            load_unpacked_region(rom_set, "bgcolor", 0x2000)
+        } else {
+            Vec::new()
+        };
         let proms = load_unpacked_region(rom_set, "proms", 0x1000);
 
-        let mut palette = Palette::new(256);
-        for i in 0..256usize {
-            let rgba = sega_rgb332(i as u8);
-            palette.set_rgb(i, rgba[0], rgba[1], rgba[2]);
-        }
+        let palette = if variant == SegaClassicVariant::BuckRog {
+            let mut pal = Palette::new(1024);
+            for i in 0..1024usize {
+                let rgba = buckrog_rgb10(i);
+                pal.set_rgb(i, rgba[0], rgba[1], rgba[2]);
+            }
+            pal
+        } else {
+            let mut pal = Palette::new(256);
+            for i in 0..256usize {
+                let rgba = sega_rgb332(i as u8);
+                pal.set_rgb(i, rgba[0], rgba[1], rgba[2]);
+            }
+            pal
+        };
 
         let mut board = Self {
             desc: rom_set.desc,
             variant,
             z80: crate::z80::power_on(),
+            sub_z80: crate::z80::power_on(),
             ppi: [Ppi8255::default(), Ppi8255::default(), Ppi8255::default(), Ppi8255::default()],
             sfx: TurboDiscreteAudio::default(),
             main_rom,
+            main_opcodes,
+            sub_rom,
             gfx1,
             spriteroms,
             roadroms,
+            bgcolorrom,
             proms,
             palette,
             ram: vec![0u8; 0x800],
+            sub_ram: vec![0u8; 0x800],
+            bitmap_ram: vec![0u8; 0xE000],
             vram: vec![0u8; 0x800],
             spriteram: vec![0u8; 0x400],
             sprite_pos: vec![0u8; 0x400],
@@ -2499,17 +2606,26 @@ impl TurboBoard {
             fbpla: 0,
             fbcol: 0,
             collision: 0,
+            subroc_ply: 0,
+            subroc_col: 0,
+            subroc_flip: false,
+            buck_fchg: 0,
+            buck_mov: 0,
+            buck_obch: 0,
+            buck_command: 0,
             wheel_pos: 0,
             last_analog: 0,
             pedal_val: 0,
             gear_high: false,
             prev_gear_btn: false,
             in0_buttons: 0xF8,
+            in1_buttons: 0xFF,
             dsw1: 0xFB,
             dsw2: 0xFF,
             dsw3: 0x30,
             i8279_cmd: 0,
             irq_pending: false,
+            sub_irq_pending: false,
             config: *config,
             fb: Framebuffer::new(256, 224),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
@@ -2523,6 +2639,84 @@ impl TurboBoard {
     fn update_inputs(&mut self, input: &FrameInput) {
         let p1 = input.pads[0];
         let p2 = input.pads[1];
+        if self.variant == SegaClassicVariant::Subroc3d {
+            let mut in0 = 0x0Cu8;
+            if p1.has(ArcadePad::DOWN) {
+                in0 &= !0x04;
+            }
+            if p1.has(ArcadePad::UP) {
+                in0 &= !0x08;
+            }
+            let mut in1 = 0xFFu8;
+            if p1.has(ArcadePad::RIGHT) {
+                in1 &= !0x01;
+            }
+            if p1.has(ArcadePad::LEFT) {
+                in1 &= !0x02;
+            }
+            if p1.has(ArcadePad::BTN1) {
+                in1 &= !0x04;
+            }
+            if p1.has(ArcadePad::START) {
+                in1 &= !0x08;
+            }
+            if input.service_active || p1.has(ArcadePad::SERVICE) {
+                in1 &= !0x20;
+            }
+            if p2.has(ArcadePad::COIN) {
+                in1 &= !0x40;
+            }
+            if p1.has(ArcadePad::COIN) {
+                in1 &= !0x80;
+            }
+            self.in0_buttons = in0;
+            self.in1_buttons = in1;
+            return;
+        }
+        if self.variant == SegaClassicVariant::BuckRog {
+            let mut in0 = 0xF8u8;
+            if p2.has(ArcadePad::START) {
+                in0 &= !0x08;
+            }
+            if p1.has(ArcadePad::BTN2) {
+                in0 &= !0x10;
+            }
+            if p1.has(ArcadePad::BTN3) {
+                in0 &= !0x20;
+            }
+            if p1.has(ArcadePad::DOWN) {
+                in0 &= !0x40;
+            }
+            if p1.has(ArcadePad::UP) {
+                in0 &= !0x80;
+            }
+            let mut in1 = 0xFFu8;
+            if p1.has(ArcadePad::LEFT) {
+                in1 &= !0x01;
+            }
+            if p1.has(ArcadePad::RIGHT) {
+                in1 &= !0x02;
+            }
+            if p1.has(ArcadePad::BTN1) {
+                in1 &= !0x04;
+            }
+            if p1.has(ArcadePad::START) {
+                in1 &= !0x08;
+            }
+            if input.service_active || p1.has(ArcadePad::SERVICE) {
+                in1 &= !0x20;
+            }
+            if p2.has(ArcadePad::COIN) {
+                in1 &= !0x40;
+            }
+            if p1.has(ArcadePad::COIN) {
+                in1 &= !0x80;
+            }
+            self.in0_buttons = in0;
+            self.in1_buttons = in1;
+            return;
+        }
+
         let ax = input.axes[0];
         let trig = input.triggers[0];
 
@@ -2585,22 +2779,25 @@ impl TurboBoard {
         (self.in0_buttons & 0xF8) | gear | gray
     }
 
-    fn sprite_xscale(dacinput: u8) -> u32 {
-        // Turbo VCO formula from `turbo_v.cpp` (`VR1 = 310 Ohm`, `VR2 = 910 Ohm`, `C = 100 pF`).
-        let iref = 5.0 / (1.5e3 + 910.0);
+    fn sprite_xscale_params(dacinput: u8, vr1: f64, vr2: f64, cext: f64) -> u32 {
+        let iref = 5.0 / (1.5e3 + vr2);
         let iout = iref * (f64::from(dacinput) / 256.0);
-        let vref = 5.0 * 1e3 / (3.8e3 + 1e3 + 310.0);
+        let vref = 5.0 * 1e3 / (3.8e3 + 1e3 + vr1);
         let vco_cv = (2.2e3 * iout + vref).clamp(0.0, 5.0);
         let vco_freq = 10.0f64.powf(
-            -0.989_294_2 * (100e-12f64).log10() - 0.030_969_7 * vco_cv * vco_cv
+            -0.989_294_2 * cext.log10() - 0.030_969_7 * vco_cv * vco_cv
                 + 0.344_079_975 * vco_cv
                 - 4.086_395_841,
         );
         ((vco_freq / 5.0e6) * 16_777_216.0).clamp(0.0, f64::from(u32::MAX)) as u32
     }
 
-    fn render_turbo(&mut self) {
-        self.fb.clear([0, 0, 0, 255]);
+    fn sprite_xscale(dacinput: u8) -> u32 {
+        // Turbo VCO formula from `turbo_v.cpp` (`VR1 = 310 Ohm`, `VR2 = 910 Ohm`, `C = 100 pF`).
+        Self::sprite_xscale_params(dacinput, 310.0, 910.0, 100e-12)
+    }
+
+    fn render_turbo_scanline(&mut self, y: usize, render_video: bool) {
         let pr1114 = &self.proms[0x000..0x020];
         let pr1115 = &self.proms[0x020..0x040];
         let pr1116 = &self.proms[0x040..0x060];
@@ -2611,195 +2808,420 @@ impl TurboBoard {
         let pr1122 = &self.proms[0x800..0xC00];
         let pr1123 = &self.proms[0xC00..0x1000];
 
-        // Precompute foreground tilemap 256x256 raw pen indices (`gfx1`: 2bpp planar 8x8).
         let half_fg = self.gfx1.len() / 2;
         let num_fg = (half_fg / 8).max(1);
 
-        // Work copy of spriteram for per-scanline offset accumulation (matches hardware RAM writeback).
-        for y in 0..224usize {
-            let mut road = 0u8;
-            let mut va = (y + usize::from(self.opa)) & 0xFF;
-            if (self.opc & 0x80) == 0 {
-                va ^= 0xFF;
+        let mut road = 0u8;
+        let mut va = (y + usize::from(self.opa)) & 0xFF;
+        if (self.opc & 0x80) == 0 {
+            va ^= 0xFF;
+        }
+
+        // Prepare 16 hardware sprites across 8 priority levels (`prepare_sprites` in `turbo_v.cpp`).
+        let mut ve = 0u16;
+        let mut lst = 0u8;
+        let mut latched = [0u32; 8];
+        let mut spr_off = [0u16; 8];
+        let mut spr_frac = [0u32; 8];
+        let mut spr_step = [0u32; 8];
+
+        for sprnum in 0..16usize {
+            let base = sprnum * 8;
+            let level = sprnum & 7;
+            let b0 = self.spriteram[base];
+            let b1 = self.spriteram[base + 1];
+            let mut sum = (y as u32) + u32::from(b0 ^ 0xFF);
+            let clo = (sum >> 8) & 1;
+            sum += ((y as u32) << 8) + (u32::from(b1 ^ 0xFF) << 8);
+            let chi = (sum >> 16) & 1;
+            if (clo & (chi ^ 1)) != 0 {
+                let xscale = self.spriteram[base + 2] ^ 0xFF;
+                let yscale = self.spriteram[base + 3];
+                let mut offset = u16::from(self.spriteram[base + 6])
+                    | (u16::from(self.spriteram[base + 7]) << 8);
+                ve |= 1 << sprnum;
+                let po = ((sum & 0xFF) | (u32::from(yscale & 0x08) << 5)) as usize;
+                if ((pr1119[po & 0x3FF] >> (yscale & 7)) & 1) == 0 {
+                    let rowbytes = u16::from(self.spriteram[base + 4])
+                        | (u16::from(self.spriteram[base + 5]) << 8);
+                    offset = offset.wrapping_add(rowbytes);
+                    self.spriteram[base + 6] = offset as u8;
+                    self.spriteram[base + 7] = (offset >> 8) as u8;
+                }
+                latched[level] = 0;
+                spr_off[level] = offset;
+                spr_frac[level] = 0;
+                spr_step[level] = Self::sprite_xscale(xscale);
+            }
+        }
+
+        let ty = y >> 3;
+        let py = y & 7;
+        for x in 0..256usize {
+            let mut he =
+                u16::from(self.sprite_pos[x]) | (u16::from(self.sprite_pos[x + 0x100]) << 8);
+            he &= ve;
+            lst |= (he | (he >> 8)) as u8;
+
+            let carry = (x + usize::from(self.opb)) >> 8;
+            let (sel, coch) = if carry != 0 {
+                (usize::from(self.ipb), usize::from(self.ipc >> 4))
+            } else {
+                (usize::from(self.ipa), usize::from(self.ipc & 0x0F))
+            };
+
+            let o12 = va | ((sel & 0x0F) << 8);
+            let a0 = ((usize::from(self.roadroms[o12 & 0xFFF]) + x) >> 8) & 1;
+            let a1 = ((usize::from(self.roadroms[0x1000 | (o12 & 0xFFF)]) + x) >> 8) & 1;
+            let o34 = va | ((sel & 0xF0) << 4);
+            let a2 = ((usize::from(self.roadroms[0x2000 | (o34 & 0xFFF)]) + x) >> 8) & 1;
+            let a3 = ((usize::from(self.roadroms[0x3000 | (o34 & 0xFFF)]) + x) >> 8) & 1;
+            let o5 = (x >> 3) | (usize::from(self.opc & 0x3F) << 5);
+            let a4 = usize::from((self.roadroms[0x4000 + (o5 & 0x7FF)] >> (7 - (x & 7))) & 1);
+            let area = a0 | (a1 << 1) | (a2 << 2) | (a3 << 3) | (a4 << 4);
+
+            let babit = pr1115[area & 0x1F];
+            let slipar_acciar = babit & 0x30;
+            if road == 0 && (slipar_acciar & 0x20) != 0 {
+                road = 1;
             }
 
-            // Prepare 16 hardware sprites across 8 priority levels (`prepare_sprites` in `turbo_v.cpp`).
-            let mut ve = 0u16;
-            let mut lst = 0u8;
-            let mut latched = [0u32; 8];
-            let mut spr_off = [0u16; 8];
-            let mut spr_frac = [0u32; 8];
-            let mut spr_step = [0u32; 8];
-
-            for sprnum in 0..16usize {
-                let base = sprnum * 8;
-                let level = sprnum & 7;
-                let b0 = self.spriteram[base];
-                let b1 = self.spriteram[base + 1];
-                let mut sum = (y as u32) + u32::from(b0 ^ 0xFF);
-                let clo = (sum >> 8) & 1;
-                sum += ((y as u32) << 8) + (u32::from(b1 ^ 0xFF) << 8);
-                let chi = (sum >> 16) & 1;
-                if (clo & (chi ^ 1)) != 0 {
-                    let xscale = self.spriteram[base + 2] ^ 0xFF;
-                    let yscale = self.spriteram[base + 3];
-                    let mut offset = u16::from(self.spriteram[base + 6])
-                        | (u16::from(self.spriteram[base + 7]) << 8);
-                    ve |= 1 << sprnum;
-                    let po = ((sum & 0xFF) | (u32::from(yscale & 0x08) << 5)) as usize;
-                    if ((pr1119[po & 0x3FF] >> (yscale & 7)) & 1) == 0 {
-                        let rowbytes = u16::from(self.spriteram[base + 4])
-                            | (u16::from(self.spriteram[base + 5]) << 8);
-                        offset = offset.wrapping_add(rowbytes);
-                        self.spriteram[base + 6] = offset as u8;
-                        self.spriteram[base + 7] = (offset >> 8) as u8;
-                    }
-                    latched[level] = 0;
-                    spr_off[level] = offset;
-                    spr_frac[level] = 0;
-                    spr_step[level] = Self::sprite_xscale(xscale);
-                }
-            }
-
-            let ty = y >> 3;
-            let py = y & 7;
-            for x in 0..256usize {
-                let mut he =
-                    u16::from(self.sprite_pos[x]) | (u16::from(self.sprite_pos[x + 0x100]) << 8);
-                he &= ve;
-                lst |= (he | (he >> 8)) as u8;
-
-                let carry = (x + usize::from(self.opb)) >> 8;
-                let (sel, coch) = if carry != 0 {
-                    (usize::from(self.ipb), usize::from(self.ipc >> 4))
-                } else {
-                    (usize::from(self.ipa), usize::from(self.ipc & 0x0F))
-                };
-
-                let o12 = va | ((sel & 0x0F) << 8);
-                let a0 = ((usize::from(self.roadroms[o12 & 0xFFF]) + x) >> 8) & 1;
-                let a1 = ((usize::from(self.roadroms[0x1000 | (o12 & 0xFFF)]) + x) >> 8) & 1;
-                let o34 = va | ((sel & 0xF0) << 4);
-                let a2 = ((usize::from(self.roadroms[0x2000 | (o34 & 0xFFF)]) + x) >> 8) & 1;
-                let a3 = ((usize::from(self.roadroms[0x3000 | (o34 & 0xFFF)]) + x) >> 8) & 1;
-                let o5 = (x >> 3) | (usize::from(self.opc & 0x3F) << 5);
-                let a4 = usize::from((self.roadroms[0x4000 + (o5 & 0x7FF)] >> (7 - (x & 7))) & 1);
-                let area = a0 | (a1 << 1) | (a2 << 2) | (a3 << 3) | (a4 << 4);
-
-                let babit = pr1115[area & 0x1F];
-                let slipar_acciar = babit & 0x30;
-                if road == 0 && (slipar_acciar & 0x20) != 0 {
-                    road = 1;
-                }
-
-                let co = (coch & 0x0F) | (usize::from(self.fbcol & 1) << 4);
-                let bacol = usize::from(pr1114[co]) | (usize::from(pr1117[co]) << 8);
-
-                // Foreground character lookup (shifted right by 8 pixels on hardware).
-                let foreraw = if x < 8 {
-                    0usize
-                } else {
-                    let fx = x - 8;
-                    let code = usize::from(self.vram[ty * 32 + (fx >> 3)]) % num_fg;
-                    let bit = 7 - (fx & 7);
-                    let p0 = self.gfx1.get(code * 8 + py).copied().unwrap_or(0);
-                    let p1 = self.gfx1.get(half_fg + code * 8 + py).copied().unwrap_or(0);
-                    let pix = usize::from(((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1));
-                    ((code >> 2) << 2) | pix
-                };
-                let forebits = pr1118[foreraw & 0xFF];
-
-                // Step live sprite levels
-                let mut sprlive = if road == 0 { lst & 0x07 } else { lst };
-                let mut sprbits = 0u32;
-                for level in 0..8usize {
-                    if (sprlive & (1 << level)) != 0 {
-                        sprbits |= latched[level];
-                        spr_frac[level] = spr_frac[level].wrapping_add(spr_step[level]);
-                        while spr_frac[level] >= 0x0100_0000 {
-                            let off = spr_off[level];
-                            let ridx = (level << 14) | usize::from((off >> 1) & 0x3FFF);
-                            let byte = self.spriteroms.get(ridx).copied().unwrap_or(0);
-                            let pixdata = byte >> (if (off & 1) == 0 { 4 } else { 0 });
-                            latched[level] = SPRITE_EXPAND[usize::from(pixdata & 0x0F)] << level;
-                            if (pixdata & 0x0C) == 0x04 {
-                                lst &= !(1 << level);
-                                sprlive &= !(1 << level);
-                            }
-                            spr_off[level] = if (off & 0x8000) != 0 {
-                                off.wrapping_sub(1)
-                            } else {
-                                off.wrapping_add(1)
-                            };
-                            spr_frac[level] -= 0x0100_0000;
+            // Step live sprite levels (must run even when not rendering video to track collisions).
+            let mut sprlive = if road == 0 { lst & 0x07 } else { lst };
+            let mut sprbits = 0u32;
+            for level in 0..8usize {
+                if (sprlive & (1 << level)) != 0 {
+                    sprbits |= latched[level];
+                    spr_frac[level] = spr_frac[level].wrapping_add(spr_step[level]);
+                    while spr_frac[level] >= 0x0100_0000 {
+                        let off = spr_off[level];
+                        let ridx = (level << 14) | usize::from((off >> 1) & 0x3FFF);
+                        let byte = self.spriteroms.get(ridx).copied().unwrap_or(0);
+                        let pixdata = byte >> (if (off & 1) == 0 { 4 } else { 0 });
+                        latched[level] = SPRITE_EXPAND[usize::from(pixdata & 0x0F)] << level;
+                        if (pixdata & 0x0C) == 0x04 {
+                            lst &= !(1 << level);
+                            sprlive &= !(1 << level);
                         }
+                        spr_off[level] =
+                            if (off & 0x8000) != 0 { off.wrapping_sub(1) } else { off.wrapping_add(1) };
+                        spr_frac[level] -= 0x0100_0000;
                     }
                 }
-
-                self.collision |=
-                    pr1116[(((sprbits >> 24) & 7) as usize) | usize::from(slipar_acciar >> 1)];
-
-                let prio_idx =
-                    (((sprbits & 0xFE00_0000) >> 25) as usize) | (usize::from(self.fbpla & 7) << 7);
-                let priority = usize::from(pr1122[prio_idx & 0x3FF]);
-
-                let mx_idx = (priority & 7)
-                    | (((sprbits & 0x0100_0000) >> 21) as usize)
-                    | ((foreraw & 0x80) >> 3)
-                    | (usize::from(forebits & 0x08) << 2)
-                    | (usize::from(babit & 7) << 6)
-                    | (usize::from(self.fbpla & 8) << 6);
-                let mx = usize::from(pr1123[mx_idx & 0x3FF] & 0x0F);
-
-                let red = (sprbits & 0xFF)
-                    | (u32::from(forebits & 1) << 8)
-                    | (((bacol & 0x001F) as u32) << 9)
-                    | (1 << 14);
-                let grn = ((sprbits >> 8) & 0xFF)
-                    | (u32::from(forebits & 2) << 7)
-                    | (((bacol & 0x03E0) as u32) << 4)
-                    | (1 << 14);
-                let blu = ((sprbits >> 16) & 0xFF)
-                    | (u32::from(forebits & 4) << 6)
-                    | (((bacol & 0x7C00) as u32) >> 1)
-                    | (1 << 14);
-
-                let p_off = mx
-                    | ((((!red >> mx) & 1) as usize) << 4)
-                    | ((((!grn >> mx) & 1) as usize) << 5)
-                    | ((((!blu >> mx) & 1) as usize) << 6)
-                    | (usize::from(self.fbcol & 6) << 6);
-                let pen = usize::from(pr1121[p_off & 0x1FF]);
-                self.fb.put_pixel_prio(x as i32, y as i32, self.palette.get(pen), 0);
             }
+
+            self.collision |=
+                pr1116[(((sprbits >> 24) & 7) as usize) | usize::from(slipar_acciar >> 1)];
+
+            if !render_video {
+                continue;
+            }
+
+            let co = (coch & 0x0F) | (usize::from(self.fbcol & 1) << 4);
+            let bacol = usize::from(pr1114[co]) | (usize::from(pr1117[co]) << 8);
+
+            // Foreground character lookup (shifted right by 8 pixels on hardware).
+            let foreraw = if x < 8 {
+                0usize
+            } else {
+                let fx = x - 8;
+                let code = usize::from(self.vram[ty * 32 + (fx >> 3)]) % num_fg;
+                let bit = 7 - (fx & 7);
+                let p0 = self.gfx1.get(code * 8 + py).copied().unwrap_or(0);
+                let p1 = self.gfx1.get(half_fg + code * 8 + py).copied().unwrap_or(0);
+                let pix = usize::from(((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1));
+                ((code >> 2) << 2) | pix
+            };
+            let forebits = pr1118[foreraw & 0xFF];
+
+            let prio_idx =
+                (((sprbits & 0xFE00_0000) >> 25) as usize) | (usize::from(self.fbpla & 7) << 7);
+            let priority = usize::from(pr1122[prio_idx & 0x3FF]);
+
+            let mx_idx = (priority & 7)
+                | (((sprbits & 0x0100_0000) >> 21) as usize)
+                | ((foreraw & 0x80) >> 3)
+                | (usize::from(forebits & 0x08) << 2)
+                | (usize::from(babit & 7) << 6)
+                | (usize::from(self.fbpla & 8) << 6);
+            let mx = usize::from(pr1123[mx_idx & 0x3FF] & 0x0F);
+
+            let red = (sprbits & 0xFF)
+                | (u32::from(forebits & 1) << 8)
+                | (((bacol & 0x001F) as u32) << 9)
+                | (1 << 14);
+            let grn = ((sprbits >> 8) & 0xFF)
+                | (u32::from(forebits & 2) << 7)
+                | (((bacol & 0x03E0) as u32) << 4)
+                | (1 << 14);
+            let blu = ((sprbits >> 16) & 0xFF)
+                | (u32::from(forebits & 4) << 6)
+                | (((bacol & 0x7C00) as u32) >> 1)
+                | (1 << 14);
+
+            let p_off = mx
+                | ((((!red >> mx) & 1) as usize) << 4)
+                | ((((!grn >> mx) & 1) as usize) << 5)
+                | ((((!blu >> mx) & 1) as usize) << 6)
+                | (usize::from(self.fbcol & 6) << 6);
+            let pen = usize::from(pr1121[p_off & 0x1FF]);
+            self.fb.put_pixel_prio(x as i32, y as i32, self.palette.get(pen), 0);
         }
     }
 
-    fn render_fg_only(&mut self) {
-        self.fb.clear([0, 0, 0, 255]);
+    fn fg_pixel_raw(&self, x: usize, y: usize) -> usize {
         let half_fg = self.gfx1.len() / 2;
         let num_fg = (half_fg / 8).max(1);
-        for ty in 0..28usize {
-            for tx in 0..32usize {
-                let code = usize::from(self.vram[ty * 32 + tx]) % num_fg;
-                for py in 0..8usize {
-                    let p0 = self.gfx1.get(code * 8 + py).copied().unwrap_or(0);
-                    let p1 = self.gfx1.get(half_fg + code * 8 + py).copied().unwrap_or(0);
-                    for px in 0..8usize {
-                        let bit = 7 - px;
-                        let pix = ((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1);
-                        if pix != 0 {
-                            let pen = ((code >> 2) * 4 + usize::from(pix)) & 0xFF;
-                            self.fb.put_pixel_prio(
-                                (tx * 8 + px) as i32,
-                                (ty * 8 + py) as i32,
-                                self.palette.get(pen),
-                                0,
-                            );
+        let ty = y >> 3;
+        let py = y & 7;
+        let code = usize::from(self.vram[(ty * 32 + (x >> 3)) & 0x7FF]) % num_fg;
+        let bit = 7 - (x & 7);
+        let p0 = self.gfx1.get(code * 8 + py).copied().unwrap_or(0);
+        let p1 = self.gfx1.get(half_fg + code * 8 + py).copied().unwrap_or(0);
+        let pix = usize::from(((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1));
+        ((code >> 2) << 2) | pix
+    }
+
+    fn render_subroc3d_scanline(&mut self, y: usize, render_video: bool) {
+        const PLB_END: [u8; 16] = [0, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 2];
+        let pr1419 = &self.proms[0x000..0x200];
+        let pr1620 = &self.proms[0x200..0x300];
+        let pr1449 = &self.proms[0x300..0x500];
+        let pr1450 = &self.proms[0x500..0x700];
+        let pr1454 = &self.proms[0x920..0x940];
+
+        let mut ve = 0u16;
+        let mut lst = 0u8;
+        let mut latched = [0u32; 8];
+        let mut plb_arr = [0u8; 8];
+        let mut spr_off = [0u32; 8];
+        let mut spr_frac = [0u32; 8];
+        let mut spr_step = [0u32; 8];
+
+        for sprnum in 0..16usize {
+            let base = sprnum * 8;
+            let level = sprnum & 7;
+            let b0 = self.spriteram[base];
+            let b1 = self.spriteram[base + 1];
+            let mut sum = (y as u32) + u32::from(b0);
+            let clo = (sum >> 8) & 1;
+            sum += ((y as u32) << 8) + (u32::from(b1) << 8);
+            let chi = (sum >> 16) & 1;
+            if (clo & (chi ^ 1)) != 0 {
+                let xscale = self.spriteram[base + 2] ^ 0xFF;
+                let yscale = self.spriteram[base + 3];
+                let mut offset = u16::from(self.spriteram[base + 6])
+                    | (u16::from(self.spriteram[base + 7]) << 8);
+                ve |= 1 << sprnum;
+                let po = ((sum & 0xFF) | (u32::from(yscale & 0x08) << 5)) as usize;
+                if ((pr1449[po & 0x1FF] >> (yscale & 7)) & 1) == 0 {
+                    let rowbytes = u16::from(self.spriteram[base + 4])
+                        | (u16::from(self.spriteram[base + 5]) << 8);
+                    offset = offset.wrapping_add(rowbytes);
+                    self.spriteram[base + 6] = offset as u8;
+                    self.spriteram[base + 7] = (offset >> 8) as u8;
+                }
+                latched[level] = 0;
+                plb_arr[level] = 0;
+                spr_off[level] = u32::from(offset) << 1;
+                spr_frac[level] = 0;
+                spr_step[level] = Self::sprite_xscale_params(xscale, 1.2e3, 1.2e3, 220e-12);
+            }
+        }
+
+        if !render_video {
+            return;
+        }
+
+        for x in 0..256usize {
+            let mut he = u16::from(self.sprite_pos[x * 2])
+                | (u16::from(self.sprite_pos[x * 2 + 1]) << 8);
+            he &= ve;
+            lst |= (he | (he >> 8)) as u8;
+
+            let fg_x = if !self.subroc_flip {
+                x
+            } else {
+                (usize::from(pr1454[(x >> 3) & 0x1F]) << 3) | (x & 7)
+            };
+            let foreraw = self.fg_pixel_raw(fg_x & 0xFF, y);
+            let forebits = pr1620[foreraw & 0xFF];
+            let mplb = (foreraw & 0x80) != 0 || (forebits & 0x0F) == 0;
+
+            let mut sprbits = 0u32;
+            let mut plb = 0u8;
+            for level in 0..8usize {
+                if (lst & (1 << level)) != 0 {
+                    sprbits |= latched[level];
+                    plb |= plb_arr[level];
+                    spr_frac[level] = spr_frac[level].wrapping_add(spr_step[level]);
+                    while spr_frac[level] >= 0x0080_0000 {
+                        let off = spr_off[level];
+                        let ridx = (level << 15) | ((off >> 1) as usize & 0x7FFF);
+                        let byte = self.spriteroms.get(ridx).copied().unwrap_or(0);
+                        let pixdata = (byte >> (if (off & 1) == 0 { 4 } else { 0 })) & 0x0F;
+                        latched[level] = SPRITE_EXPAND[usize::from(pixdata)] << level;
+                        plb_arr[level] = (PLB_END[usize::from(pixdata)] & 1) << level;
+                        if (PLB_END[usize::from(pixdata)] & 2) != 0 {
+                            lst &= !(1 << level);
                         }
+                        spr_off[level] = if (off & 0x10000) != 0 {
+                            off.wrapping_sub(1)
+                        } else {
+                            off.wrapping_add(1)
+                        };
+                        spr_frac[level] -= 0x0080_0000;
                     }
                 }
             }
+
+            let mux = if mplb {
+                let offs = usize::from(plb ^ 0xFF) | (usize::from(self.subroc_ply & 2) << 7);
+                pr1450[offs & 0x1FF] >> ((self.subroc_ply & 1) * 4)
+            } else {
+                0
+            };
+            let s = sprbits >> (mux & 7);
+            let cd = ((s & 1)
+                | (((s >> 8) & 1) << 1)
+                | (((s >> 16) & 1) << 2)
+                | (((s >> 24) & 1) << 3)) as u8;
+            let finalbits = if (mux & 0x08) != 0 { cd } else { forebits };
+            let pal_offs = usize::from(finalbits & 0x0F)
+                | (usize::from(mux & 0x08) << 1)
+                | (usize::from(self.subroc_col) << 5);
+            let pen = usize::from(pr1419[pal_offs & 0x1FF]);
+            self.fb.put_pixel_prio(x as i32, y as i32, self.palette.get(pen), 0);
+        }
+    }
+
+    fn render_buckrog_scanline(&mut self, y: usize, render_video: bool) {
+        const PLB_END: [u8; 16] = [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2];
+        let pr5194 = &self.proms[0x000..0x020];
+        let pr5196 = &self.proms[0x100..0x300];
+        let pr5198 = &self.proms[0x500..0x700];
+        let pr5199 = &self.proms[0x700..0xB00];
+
+        let mut ve = 0u16;
+        let mut lst = 0u8;
+        let mut latched = [0u32; 8];
+        let mut plb_arr = [0u8; 8];
+        let mut spr_off = [0u32; 8];
+        let mut spr_frac = [0u32; 8];
+        let mut spr_step = [0u32; 8];
+
+        for sprnum in 0..16usize {
+            let base = sprnum * 8;
+            let level = sprnum & 7;
+            let b0 = self.spriteram[base];
+            let b1 = self.spriteram[base + 1];
+            let mut sum = (y as u32) + u32::from(b0);
+            let clo = (sum >> 8) & 1;
+            sum += ((y as u32) << 8) + (u32::from(b1) << 8);
+            let chi = (sum >> 16) & 1;
+            if (clo & (chi ^ 1)) != 0 {
+                let xscale = self.spriteram[base + 2] ^ 0xFF;
+                let yscale = self.spriteram[base + 3];
+                let mut offset = u16::from(self.spriteram[base + 6])
+                    | (u16::from(self.spriteram[base + 7]) << 8);
+                ve |= 1 << sprnum;
+                let po = ((sum & 0xFF) | (u32::from(yscale & 0x08) << 5)) as usize;
+                if ((pr5196[po & 0x1FF] >> (yscale & 7)) & 1) == 0 {
+                    let rowbytes = u16::from(self.spriteram[base + 4])
+                        | (u16::from(self.spriteram[base + 5]) << 8);
+                    offset = offset.wrapping_add(rowbytes);
+                    self.spriteram[base + 6] = offset as u8;
+                    self.spriteram[base + 7] = (offset >> 8) as u8;
+                }
+                latched[level] = 0;
+                plb_arr[level] = 0;
+                spr_off[level] = u32::from(offset) << 1;
+                spr_frac[level] = 0;
+                spr_step[level] = Self::sprite_xscale_params(xscale, 1.2e3, 820.0, 220e-12);
+            }
+        }
+
+        if !render_video {
+            return;
+        }
+
+        let bg_raw = self
+            .bgcolorrom
+            .get(y | (usize::from(self.buck_mov & 0x1F) << 8))
+            .copied()
+            .unwrap_or(0);
+        let bg_pal = usize::from(bg_raw & 0xC0)
+            | (usize::from(bg_raw & 0x30) << 4)
+            | (usize::from(bg_raw & 0x0F) << 2);
+
+        for x in 0..256usize {
+            let mut he = u16::from(self.sprite_pos[x * 2])
+                | (u16::from(self.sprite_pos[x * 2 + 1]) << 8);
+            he &= ve;
+            lst |= (he | (he >> 8)) as u8;
+
+            let fg_col = ((x >> 3).wrapping_sub(1)) & 0x1F;
+            let fg_x = (usize::from(pr5194[fg_col]) << 3) | (x & 7);
+            let foreraw = self.fg_pixel_raw(fg_x & 0xFF, y);
+            let fg_offs =
+                (foreraw & 0x03) | ((foreraw & 0xF8) >> 1) | (usize::from(self.buck_fchg & 3) << 7);
+            let forebits = pr5198[fg_offs & 0x1FF];
+
+            let star = self.bitmap_ram[y * 256 + x];
+
+            let mut sprbits = 0u32;
+            let mut plb = 0u8;
+            for level in 0..8usize {
+                if (lst & (1 << level)) != 0 {
+                    sprbits |= latched[level];
+                    plb |= plb_arr[level];
+                    spr_frac[level] = spr_frac[level].wrapping_add(spr_step[level]);
+                    while spr_frac[level] >= 0x0080_0000 {
+                        let off = spr_off[level];
+                        let ridx = (level << 15) | ((off >> 1) as usize & 0x7FFF);
+                        let byte = self.spriteroms.get(ridx).copied().unwrap_or(0);
+                        let pixdata = (byte >> (if (off & 1) == 0 { 4 } else { 0 })) & 0x0F;
+                        latched[level] = SPRITE_EXPAND[usize::from(pixdata)] << level;
+                        plb_arr[level] = (PLB_END[usize::from(pixdata)] & 1) << level;
+                        if (PLB_END[usize::from(pixdata)] & 2) != 0 {
+                            lst &= !(1 << level);
+                        }
+                        spr_off[level] = if (off & 0x10000) != 0 {
+                            off.wrapping_sub(1)
+                        } else {
+                            off.wrapping_add(1)
+                        };
+                        spr_frac[level] -= 0x0080_0000;
+                    }
+                }
+            }
+
+            // Lowest set bit of `plb` (matching `countl_zero(bitswap<8>(plb, 0..7))`).
+            let mux = if plb == 0 { 0x0Fu8 } else { plb.trailing_zeros() as u8 };
+            let s = sprbits >> (mux & 7);
+            let cd = ((s & 1)
+                | (((s >> 8) & 1) << 1)
+                | (((s >> 16) & 1) << 2)
+                | (((s >> 24) & 1) << 3)) as usize;
+
+            let palbits = if (forebits & 0x80) == 0 {
+                (usize::from(forebits & 0x3C) << 2)
+                    | (usize::from(forebits & 0x06) << 1)
+                    | usize::from(forebits & 0x01)
+            } else if (mux & 0x08) == 0 {
+                let offs =
+                    (cd & 0x0F) | (usize::from(mux & 7) << 4) | (usize::from(self.buck_obch & 7) << 7);
+                usize::from(pr5199[offs & 0x3FF])
+            } else if (forebits & 0x40) == 0 {
+                (usize::from(forebits & 0x3C) << 2)
+                    | (usize::from(forebits & 0x06) << 1)
+                    | usize::from(forebits & 0x01)
+            } else if star != 0 {
+                0xFF
+            } else {
+                bg_pal
+            };
+            self.fb.put_pixel_prio(x as i32, y as i32, self.palette.get(palbits & 0x3FF), 0);
         }
     }
 }
@@ -2809,84 +3231,212 @@ struct TurboZ80Bus<'a> {
 }
 
 impl Z80Bus for TurboZ80Bus<'_> {
+    fn fetch(&mut self, address: u16, at: u64) -> u8 {
+        if !self.board.main_opcodes.is_empty() && usize::from(address) < self.board.main_opcodes.len()
+        {
+            return self.board.main_opcodes[usize::from(address)];
+        }
+        self.read(address, at)
+    }
+
     fn read(&mut self, address: u16, _at: u64) -> u8 {
-        match address {
-            0x0000..=0x9FFF => {
-                self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
-            }
-            0xA000..=0xA7FF => {
-                let off = usize::from((address & 0x07) | ((address & 0xF0) >> 1));
-                self.board.spriteram[off]
-            }
-            0xB000..=0xB7FF => self.board.sprite_pos[usize::from(address & 0x3FF)],
-            0xE000..=0xE7FF => self.board.vram[usize::from(address - 0xE000)],
-            0xF000..=0xF7FF => self.board.ram[usize::from(address - 0xF000)],
-            0xFB00..=0xFBFF => match address & 3 {
-                0 => self.board.wheel_pos.wrapping_sub(self.board.last_analog),
-                1 => self.board.dsw2,
+        match self.board.variant {
+            SegaClassicVariant::Subroc3d => match address {
+                0x0000..=0x9FFF => {
+                    self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+                }
+                0xA000..=0xA3FF => self.board.sprite_pos[usize::from(address & 0x3FF)],
+                0xA400..=0xA7FF => self.board.spriteram[usize::from(address & 0x3FF)],
+                0xA800..=0xAFFF => match address & 3 {
+                    0 => self.board.in0_buttons,
+                    1 => self.board.in1_buttons,
+                    2 => self.board.dsw2,
+                    _ => self.board.dsw3,
+                },
+                0xB000..=0xB7FF => self.board.ram[usize::from(address - 0xB000)],
+                0xE000..=0xE7FF => self.board.vram[usize::from(address - 0xE000)],
+                0xF800..=0xFFFF => {
+                    if (address & 1) == 0 {
+                        self.board.dsw1
+                    } else {
+                        0x00
+                    }
+                }
                 _ => 0xFF,
             },
-            0xFC00..=0xFCFF => {
-                if (address & 1) == 0 {
-                    self.board.dsw1
-                } else {
-                    0x00
+            SegaClassicVariant::BuckRog => match address {
+                0x0000..=0x7FFF => {
+                    self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
                 }
-            }
-            0xFD00..=0xFDFF => self.board.read_in0(),
-            0xFE00..=0xFEFF => (self.board.dsw3 & 0xF0) | (self.board.collision & 0x0F),
-            _ => 0xFF,
+                0xC000..=0xC7FF => self.board.vram[usize::from(address - 0xC000)],
+                0xC800..=0xCFFF => match address & 3 {
+                    0 => self.board.buck_command,
+                    1 => self.board.buck_mov,
+                    2 => {
+                        let obf_n = if self.board.sub_irq_pending { 0x00 } else { 0x80 };
+                        let intr = if self.board.sub_irq_pending { 0x00 } else { 0x08 };
+                        obf_n | intr | (self.board.buck_fchg & 0x07)
+                    }
+                    _ => 0xFF,
+                },
+                0xD800..=0xDFFF => {
+                    if (address & 1) == 0 {
+                        self.board.dsw1
+                    } else {
+                        0x00
+                    }
+                }
+                0xE000..=0xE3FF => self.board.sprite_pos[usize::from(address & 0x3FF)],
+                0xE400..=0xE7FF => self.board.spriteram[usize::from(address & 0x3FF)],
+                0xE800..=0xEFFF => match address & 3 {
+                    0 => self.board.in0_buttons,
+                    1 => self.board.in1_buttons,
+                    2 => {
+                        bitswap4(self.board.dsw1, 6, 4, 3, 0)
+                            | (bitswap4(self.board.dsw2, 6, 4, 3, 0) << 4)
+                    }
+                    _ => {
+                        bitswap4(self.board.dsw1, 7, 5, 2, 1)
+                            | (bitswap4(self.board.dsw2, 7, 5, 2, 1) << 4)
+                    }
+                },
+                0xF800..=0xFFFF => self.board.ram[usize::from(address - 0xF800)],
+                _ => 0xFF,
+            },
+            _ => match address {
+                0x0000..=0x9FFF => {
+                    self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+                }
+                0xA000..=0xA7FF => {
+                    let off = usize::from((address & 0x07) | ((address & 0xF0) >> 1));
+                    self.board.spriteram[off]
+                }
+                0xB000..=0xB7FF => self.board.sprite_pos[usize::from(address & 0x3FF)],
+                0xE000..=0xE7FF => self.board.vram[usize::from(address - 0xE000)],
+                0xF000..=0xF7FF => self.board.ram[usize::from(address - 0xF000)],
+                0xFB00..=0xFBFF => match address & 3 {
+                    0 => self.board.wheel_pos.wrapping_sub(self.board.last_analog),
+                    1 => self.board.dsw2,
+                    _ => 0xFF,
+                },
+                0xFC00..=0xFCFF => {
+                    if (address & 1) == 0 {
+                        self.board.dsw1
+                    } else {
+                        0x00
+                    }
+                }
+                0xFD00..=0xFDFF => self.board.read_in0(),
+                0xFE00..=0xFEFF => (self.board.dsw3 & 0xF0) | (self.board.collision & 0x0F),
+                _ => 0xFF,
+            },
         }
     }
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
-        match address {
-            0xA000..=0xA7FF => {
-                let off = usize::from((address & 0x07) | ((address & 0xF0) >> 1));
-                self.board.spriteram[off] = value;
-            }
-            0xB000..=0xB7FF => self.board.sprite_pos[usize::from(address & 0x3FF)] = value,
-            0xB800..=0xBFFF => self.board.last_analog = self.board.wheel_pos,
-            0xE000..=0xE7FF => self.board.vram[usize::from(address - 0xE000)] = value,
-            0xE800..=0xEFFF => self.board.collision = 0,
-            0xF000..=0xF7FF => self.board.ram[usize::from(address - 0xF000)] = value,
-            0xF800..=0xF8FF => {
-                if let Some((p, v)) = self.board.ppi[0].write((address & 3) as u8, value) {
-                    match p {
-                        0 => self.board.opa = v,
-                        1 => self.board.opb = v,
-                        _ => self.board.opc = v,
+        match self.board.variant {
+            SegaClassicVariant::Subroc3d => match address {
+                0xA000..=0xA3FF => self.board.sprite_pos[usize::from(address & 0x3FF)] = value,
+                0xA400..=0xA7FF => self.board.spriteram[usize::from(address & 0x3FF)] = value,
+                0xB000..=0xB7FF => self.board.ram[usize::from(address - 0xB000)] = value,
+                0xE000..=0xE7FF => self.board.vram[usize::from(address - 0xE000)] = value,
+                0xE800..=0xEFFF => {
+                    if let Some((p, v)) = self.board.ppi[0].write((address & 3) as u8, value) {
+                        match p {
+                            0 => self.board.subroc_ply = v & 0x0F,
+                            1 => self.board.subroc_flip = (v & 0x10) != 0,
+                            _ => self.board.subroc_col = v & 0x0F,
+                        }
                     }
                 }
-            }
-            0xF900..=0xF9FF => {
-                if let Some((p, v)) = self.board.ppi[1].write((address & 3) as u8, value) {
-                    match p {
-                        0 => self.board.ipa = v,
-                        1 => self.board.ipb = v,
-                        _ => self.board.ipc = v,
+                0xF000..=0xF7FF => {
+                    let _ = self.board.ppi[1].write((address & 3) as u8, value);
+                }
+                0xF800..=0xFFFF if (address & 1) != 0 => {
+                    self.board.i8279_cmd = value;
+                }
+                _ => {}
+            },
+            SegaClassicVariant::BuckRog => match address {
+                0xC000..=0xC7FF => self.board.vram[usize::from(address - 0xC000)] = value,
+                0xC800..=0xCFFF => {
+                    if let Some((p, v)) = self.board.ppi[0].write((address & 3) as u8, value) {
+                        match p {
+                            0 => {
+                                self.board.buck_command = v;
+                                self.board.sub_irq_pending = true;
+                            }
+                            1 => self.board.buck_mov = v & 0x3F,
+                            _ => {
+                                self.board.buck_fchg = v & 0x07;
+                                if (self.board.ppi[0].ctrl & 0x60) == 0 {
+                                    self.board.sub_irq_pending = (v & 0x80) == 0;
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            0xFA00..=0xFAFF => {
-                if let Some((p, v)) = self.board.ppi[2].write((address & 3) as u8, value) {
-                    match p {
-                        0 => self.board.sfx.write_a(v),
-                        1 => self.board.sfx.write_b(v),
-                        _ => self.board.sfx.write_c(v),
+                0xD000..=0xD7FF => {
+                    if let Some((2, v)) = self.board.ppi[1].write((address & 3) as u8, value) {
+                        self.board.buck_obch = v & 0x07;
                     }
                 }
-            }
-            0xFB00..=0xFBFF => {
-                if let Some((2, v)) = self.board.ppi[3].write((address & 3) as u8, value) {
-                    self.board.fbpla = v & 0x0F;
-                    self.board.fbcol = (v >> 4) & 0x07;
+                0xD800..=0xDFFF if (address & 1) != 0 => {
+                    self.board.i8279_cmd = value;
                 }
-            }
-            0xFC00..=0xFCFF if (address & 1) != 0 => {
-                self.board.i8279_cmd = value;
-            }
-            _ => {}
+                0xE000..=0xE3FF => self.board.sprite_pos[usize::from(address & 0x3FF)] = value,
+                0xE400..=0xE7FF => self.board.spriteram[usize::from(address & 0x3FF)] = value,
+                0xF800..=0xFFFF => self.board.ram[usize::from(address - 0xF800)] = value,
+                _ => {}
+            },
+            _ => match address {
+                0xA000..=0xA7FF => {
+                    let off = usize::from((address & 0x07) | ((address & 0xF0) >> 1));
+                    self.board.spriteram[off] = value;
+                }
+                0xB000..=0xB7FF => self.board.sprite_pos[usize::from(address & 0x3FF)] = value,
+                0xB800..=0xBFFF => self.board.last_analog = self.board.wheel_pos,
+                0xE000..=0xE7FF => self.board.vram[usize::from(address - 0xE000)] = value,
+                0xE800..=0xEFFF => self.board.collision = 0,
+                0xF000..=0xF7FF => self.board.ram[usize::from(address - 0xF000)] = value,
+                0xF800..=0xF8FF => {
+                    if let Some((p, v)) = self.board.ppi[0].write((address & 3) as u8, value) {
+                        match p {
+                            0 => self.board.opa = v,
+                            1 => self.board.opb = v,
+                            _ => self.board.opc = v,
+                        }
+                    }
+                }
+                0xF900..=0xF9FF => {
+                    if let Some((p, v)) = self.board.ppi[1].write((address & 3) as u8, value) {
+                        match p {
+                            0 => self.board.ipa = v,
+                            1 => self.board.ipb = v,
+                            _ => self.board.ipc = v,
+                        }
+                    }
+                }
+                0xFA00..=0xFAFF => {
+                    if let Some((p, v)) = self.board.ppi[2].write((address & 3) as u8, value) {
+                        match p {
+                            0 => self.board.sfx.write_a(v),
+                            1 => self.board.sfx.write_b(v),
+                            _ => self.board.sfx.write_c(v),
+                        }
+                    }
+                }
+                0xFB00..=0xFBFF => {
+                    if let Some((2, v)) = self.board.ppi[3].write((address & 3) as u8, value) {
+                        self.board.fbpla = v & 0x0F;
+                        self.board.fbcol = (v >> 4) & 0x07;
+                    }
+                }
+                0xFC00..=0xFCFF if (address & 1) != 0 => {
+                    self.board.i8279_cmd = value;
+                }
+                _ => {}
+            },
         }
     }
 
@@ -2901,6 +3451,41 @@ impl Z80Bus for TurboZ80Bus<'_> {
     }
     fn acknowledge(&mut self, _at: u64) -> u8 {
         self.board.irq_pending = false;
+        0xFF
+    }
+}
+
+struct BuckSubZ80Bus<'a> {
+    board: &'a mut TurboBoard,
+}
+
+impl Z80Bus for BuckSubZ80Bus<'_> {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        match address {
+            0x0000..=0x1FFF => {
+                self.board.sub_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+            }
+            0xE000..=0xFFFF => self.board.sub_ram[usize::from(address & 0x7FF)],
+            _ => 0xFF,
+        }
+    }
+    fn write(&mut self, address: u16, value: u8, _at: u64) {
+        match address {
+            0x0000..=0xDFFF => self.board.bitmap_ram[usize::from(address)] = value & 1,
+            0xE000..=0xFFFF => self.board.sub_ram[usize::from(address & 0x7FF)] = value,
+        }
+    }
+    fn input(&mut self, _port: u16, _at: u64) -> u8 {
+        self.board.sub_irq_pending = false;
+        self.board.buck_command
+    }
+    fn output(&mut self, _port: u16, _value: u8, _at: u64) -> u32 {
+        0
+    }
+    fn int(&mut self, _at: u64) -> bool {
+        self.board.sub_irq_pending
+    }
+    fn acknowledge(&mut self, _at: u64) -> u8 {
         0xFF
     }
 }
@@ -2922,49 +3507,72 @@ impl ArcadeDriver for TurboBoard {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.update_inputs(input);
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        let z80_per_line = (318 * speed_pct) / 100; // 5 MHz / 60 Hz / 262 lines
+        let z80_per_line = (320 * speed_pct) / 100; // 19.968 MHz / 4 = 4.992 MHz, 320 pixels/line, 264 lines
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
         self.audio_buf.clear();
 
-        for line in 0..262usize {
+        for line in 0..264usize {
             if line == 224 {
                 self.irq_pending = true;
             }
-            let target = self.z80.cycles() + z80_per_line;
-            let mut z80 = self.z80;
-            let mut bus = TurboZ80Bus { board: self };
-            z80.run(&mut bus, target);
-            self.z80 = z80;
+            if self.variant == SegaClassicVariant::BuckRog {
+                let slice = (z80_per_line / 4).max(1);
+                for _ in 0..4 {
+                    let target = self.z80.cycles() + slice;
+                    let mut z80 = self.z80;
+                    let mut bus = TurboZ80Bus { board: self };
+                    z80.run(&mut bus, target);
+                    self.z80 = z80;
 
-            if render_audio {
-                let s_start = (line * out_samples) / 262;
-                let s_end = ((line + 1) * out_samples) / 262;
+                    let starget = self.sub_z80.cycles() + slice;
+                    let mut sz = self.sub_z80;
+                    let mut sbus = BuckSubZ80Bus { board: self };
+                    sz.run(&mut sbus, starget);
+                    self.sub_z80 = sz;
+                }
+            } else {
+                let target = self.z80.cycles() + z80_per_line;
+                let mut z80 = self.z80;
+                let mut bus = TurboZ80Bus { board: self };
+                z80.run(&mut bus, target);
+                self.z80 = z80;
+            }
+
+            if line < 224 {
+                match self.variant {
+                    SegaClassicVariant::Subroc3d => self.render_subroc3d_scanline(line, render_video),
+                    SegaClassicVariant::BuckRog => self.render_buckrog_scanline(line, render_video),
+                    _ => self.render_turbo_scanline(line, render_video),
+                }
+            }
+
+            if render_audio && self.variant == SegaClassicVariant::Turbo {
+                let s_start = (line * out_samples) / 264;
+                let s_end = ((line + 1) * out_samples) / 264;
                 for _ in s_start..s_end {
                     self.audio_buf.push(self.sfx.step_sample());
                 }
             }
         }
 
-        if render_video {
-            if self.variant == SegaClassicVariant::Turbo {
-                self.render_turbo();
-            } else {
-                self.render_fg_only();
-            }
-        }
         if render_audio {
             self.mixer.begin_frame(out_samples);
-            self.mixer.mix_mono(&self.audio_buf, 256);
+            if self.variant == SegaClassicVariant::Turbo {
+                self.mixer.mix_mono(&self.audio_buf, 256);
+            }
             let _ = self.mixer.finish_frame(false);
         }
     }
     fn reset(&mut self) {
         self.z80 = crate::z80::power_on();
+        self.sub_z80 = crate::z80::power_on();
         self.ppi = [Ppi8255::default(), Ppi8255::default(), Ppi8255::default(), Ppi8255::default()];
         self.sfx = TurboDiscreteAudio::default();
         self.ram.fill(0);
+        self.sub_ram.fill(0);
+        self.bitmap_ram.fill(0);
         self.vram.fill(0);
         self.spriteram.fill(0);
         self.sprite_pos.fill(0);
@@ -2977,6 +3585,13 @@ impl ArcadeDriver for TurboBoard {
         self.fbpla = 0;
         self.fbcol = 0;
         self.collision = 0;
+        self.subroc_ply = 0;
+        self.subroc_col = 0;
+        self.subroc_flip = false;
+        self.buck_fchg = 0;
+        self.buck_mov = 0;
+        self.buck_obch = 0;
+        self.buck_command = 0;
         self.wheel_pos = 0;
         self.last_analog = 0;
         self.pedal_val = 0;
@@ -2984,6 +3599,7 @@ impl ArcadeDriver for TurboBoard {
         self.prev_gear_btn = false;
         self.i8279_cmd = 0;
         self.irq_pending = false;
+        self.sub_irq_pending = false;
         self.mixer.reset();
     }
     fn video_frame(&self) -> VideoFrame<'_> {
@@ -2994,12 +3610,26 @@ impl ArcadeDriver for TurboBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        self.dsw1 = 0xFB;
-        self.dsw2 = 0xFF;
-        self.dsw3 = 0x30;
+        match self.variant {
+            SegaClassicVariant::Subroc3d => {
+                self.dsw1 = 0x00;
+                self.dsw2 = 0x40;
+                self.dsw3 = if config.free_play { 0xAF } else { 0xBF };
+            }
+            SegaClassicVariant::BuckRog => {
+                self.dsw1 = 0xC0;
+                self.dsw2 = 0x92;
+                self.dsw3 = 0x00;
+            }
+            _ => {
+                self.dsw1 = 0xFB;
+                self.dsw2 = 0xFF;
+                self.dsw3 = 0x30;
+            }
+        }
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TURB", 1, |io, _| {
+        io.section(*b"TURB", 2, |io, v| {
             self.z80.state(io);
             for p in &mut self.ppi {
                 p.state(io);
@@ -3026,6 +3656,19 @@ impl ArcadeDriver for TurboBoard {
             self.i8279_cmd.state(io);
             self.irq_pending.state(io);
             self.mixer.state(io);
+            if v >= 2 {
+                self.sub_z80.state(io);
+                self.sub_ram.state(io);
+                self.bitmap_ram.state(io);
+                self.subroc_ply.state(io);
+                self.subroc_col.state(io);
+                self.subroc_flip.state(io);
+                self.buck_fchg.state(io);
+                self.buck_mov.state(io);
+                self.buck_obch.state(io);
+                self.buck_command.state(io);
+                self.sub_irq_pending.state(io);
+            }
         });
     }
     fn system_ram(&mut self) -> Option<&mut [u8]> {
