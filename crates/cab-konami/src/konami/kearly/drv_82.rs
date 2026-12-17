@@ -410,12 +410,13 @@ impl Z80Bus for TimepltBus<'_> {
                 0x0200 => {} // watchdog reset
                 0x0300 if (address & 0x00F0) == 0 => {
                     let bit = (value & 1) != 0;
+                    let is_psurge = self.variant == TimepltVariant::Psurge;
                     match (address >> 1) & 7 {
-                        0 => *self.nmi_enable = bit,
+                        0 if !is_psurge => *self.nmi_enable = bit,
                         1 => *self.flip_screen = !bit,
                         2 => self.audio.set_irq_trigger(bit),
                         3 => self.audio.set_mute(bit),
-                        4 => *self.video_enable = bit,
+                        4 if !is_psurge => *self.video_enable = bit,
                         _ => {}
                     }
                 }
@@ -577,7 +578,10 @@ fn create_timeplt(
     }
 
     let tiles = decode_konami_2bpp_8x8(&tiles_raw);
-    let sprites = decode_konami_2bpp_16x16(&sprites_raw, variant == TimepltVariant::Chkun);
+    let sprites = decode_konami_2bpp_16x16(
+        &sprites_raw,
+        matches!(variant, TimepltVariant::Chkun | TimepltVariant::Bikkuric),
+    );
     let tile_count = tiles.len() / 64;
     let sprite_count = sprites.len() / 256;
 
@@ -648,7 +652,7 @@ impl ArcadeDriver for TimepltDriver {
             }
             TimepltVariant::Bikkuric => {
                 self.dsw0 = 0xFF;
-                self.dsw1 = 0xFE; // 1C1C
+                self.dsw1 = 0xFF; // 2C1C (MAME default)
             }
         }
     }
@@ -752,7 +756,7 @@ impl ArcadeDriver for TimepltDriver {
             if render_video && (16..240).contains(&line) {
                 self.render_scanline(line);
             }
-            if line == 240 && self.nmi_enable {
+            if line == 240 && (self.nmi_enable || self.variant == TimepltVariant::Psurge) {
                 self.cpu.nmi();
             }
         }
