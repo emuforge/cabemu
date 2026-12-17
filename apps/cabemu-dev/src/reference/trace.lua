@@ -20,7 +20,9 @@ local cpu = find_cpu()
 local fmt
 if cpu[2].state["D0"] then
   fmt = 'tracelog "%06X %04X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X '
-    .. '%08X %08X %08X %d ",pc,sr,d0,d1,d2,d3,d4,d5,d6,d7,a0,a1,a2,a3,a4,a5,a6,sp,totalcycles'
+    .. '%08X %08X %08X %d ",pc,sr,d0,d1,d2,d3,d4,d5,d6,d7,a0,a1,a2,a3,a4,a5,a6,'
+    -- A7 is the active stack pointer: MAME's SP is the supervisor one, USP the user one.
+    .. '((sr & 0x2000) != 0) * sp + ((sr & 0x2000) == 0) * usp,totalcycles'
 else
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %04X %d ",'
     .. 'pc,a,f,bc,de,hl,ix,iy,sp,totalcycles'
