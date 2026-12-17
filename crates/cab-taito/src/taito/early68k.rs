@@ -3782,7 +3782,7 @@ impl ArcadeDriver for Early68kBoard {
                 a_start + (m68k_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
             if self.cpua.cycles() < a_target {
                 let mut bus = EarlyCpuABus(&mut self.state);
-                self.cpua.run(&mut bus, a_target);
+                crate::trace::run_m68k(&mut self.cpua, &mut bus, a_target, |_| true);
             }
 
             if has_sub_68k {
