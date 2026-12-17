@@ -67,24 +67,25 @@ impl Stateful for LowPass1 {
 /// First-order DC-blocking high-pass filter for unipolar DAC / AY outputs.
 #[derive(Clone, Debug, Default)]
 pub struct DcBlocker {
-    prev_in: i32,
-    prev_out: i32,
+    prev_in: f32,
+    prev_out: f32,
 }
 
 impl DcBlocker {
     /// Resets DC blocker state.
     pub fn reset(&mut self) {
-        self.prev_in = 0;
-        self.prev_out = 0;
+        self.prev_in = 0.0;
+        self.prev_out = 0.0;
     }
 
-    /// Processes one sample (`y[n] = x[n] - x[n-1] + 0.996 * y[n-1]`).
+    /// Processes one sample (`y[n] = x[n] - x[n-1] + 0.9997 * y[n-1]`).
     #[inline]
     pub fn process(&mut self, input: i32) -> i32 {
-        let out = input - self.prev_in + ((i64::from(self.prev_out) * 65_280) >> 16) as i32;
-        self.prev_in = input;
-        self.prev_out = out.clamp(-1_000_000, 1_000_000);
-        self.prev_out
+        let x = input as f32;
+        let out = (x - self.prev_in + 0.9997 * self.prev_out).clamp(-1_000_000.0, 1_000_000.0);
+        self.prev_in = x;
+        self.prev_out = out;
+        out.round() as i32
     }
 }
 
@@ -696,10 +697,8 @@ impl SsioBoard {
             self.sample_acc += chunk;
             if self.sample_acc >= SSIO_CYCLES_PER_SAMPLE {
                 self.sample_acc -= SSIO_CYCLES_PER_SAMPLE;
-                self.ay0.clock_many(SSIO_CYCLES_PER_SAMPLE);
-                self.ay1.clock_many(SSIO_CYCLES_PER_SAMPLE);
+                let (l, r) = self.clock_and_sample_stereo(render_audio);
                 if render_audio {
-                    let (l, r) = self.sample_stereo();
                     self.stereo_buf.push(l);
                     self.stereo_buf.push(r);
                 }
@@ -710,26 +709,33 @@ impl SsioBoard {
     }
 
     #[inline]
-    fn sample_stereo(&mut self) -> (i16, i16) {
-        if self.mute {
-            let l = self.dc_l.process(0).clamp(-32768, 32767) as i16;
-            let r = self.dc_r.process(0).clamp(-32768, 32767) as i16;
-            return (l, r);
+    fn clock_and_sample_stereo(&mut self, render_audio: bool) -> (i16, i16) {
+        if !render_audio {
+            self.ay0.clock_many(SSIO_CYCLES_PER_SAMPLE);
+            self.ay1.clock_many(SSIO_CYCLES_PER_SAMPLE);
+            return (0, 0);
         }
-        let mut sum0 = 0i32;
-        let mut sum1 = 0i32;
-        for ch in 0..3 {
-            let a0 = AY_DAC_LEVELS[usize::from(self.ay0.channel(ch) & 0x0F)];
-            let v0 = SSIO_DUTY_VOL_Q8[usize::from(self.duty_cycle[0][ch] & 0x0F)];
-            sum0 += (a0 * v0) >> 8;
+        // Average all 4 internal AY-3-8910 ticks (4 x 8 = 32 clocks) to suppress aliasing.
+        let mut acc0 = 0i32;
+        let mut acc1 = 0i32;
+        for _ in 0..4 {
+            self.ay0.clock_many(8);
+            self.ay1.clock_many(8);
+            if !self.mute {
+                for ch in 0..3 {
+                    let a0 = AY_DAC_LEVELS[usize::from(self.ay0.channel(ch) & 0x0F)];
+                    let v0 = SSIO_DUTY_VOL_Q8[usize::from(self.duty_cycle[0][ch] & 0x0F)];
+                    acc0 += (a0 * v0) >> 8;
 
-            let a1 = AY_DAC_LEVELS[usize::from(self.ay1.channel(ch) & 0x0F)];
-            let v1 = SSIO_DUTY_VOL_Q8[usize::from(self.duty_cycle[1][ch] & 0x0F)];
-            sum1 += (a1 * v1) >> 8;
+                    let a1 = AY_DAC_LEVELS[usize::from(self.ay1.channel(ch) & 0x0F)];
+                    let v1 = SSIO_DUTY_VOL_Q8[usize::from(self.duty_cycle[1][ch] & 0x0F)];
+                    acc1 += (a1 * v1) >> 8;
+                }
+            }
         }
-        // Apply DC blocking and boost to comfortable stereo headroom.
-        let l = self.dc_l.process(sum0 * 2).clamp(-32768, 32767) as i16;
-        let r = self.dc_r.process(sum1 * 2).clamp(-32768, 32767) as i16;
+        // Apply DC blocking and boost to comfortable stereo headroom (`acc / 4 * 2 == acc / 2`).
+        let l = self.dc_l.process(acc0 >> 1).clamp(-32768, 32767) as i16;
+        let r = self.dc_r.process(acc1 >> 1).clamp(-32768, 32767) as i16;
         (l, r)
     }
 
