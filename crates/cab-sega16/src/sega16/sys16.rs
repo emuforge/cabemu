@@ -194,7 +194,7 @@ impl CpuCrypto {
             }
             Self::Fd1094 { state } => {
                 let raw = read_be_u16(rom, rom_off);
-                let dec = state.decrypt_fetch(cpu_addr & 0x00FF_FFFE, raw);
+                let dec = state.decrypt_fetch_cached(cpu_addr & 0x00FF_FFFE, raw);
                 state.observe_fetch(cpu_addr & 0x00FF_FFFE, dec);
                 dec
             }

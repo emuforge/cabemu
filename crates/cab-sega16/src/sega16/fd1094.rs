@@ -119,11 +119,17 @@ const fn bitswap16(
         | ((v >> b0) & 1)
 }
 
+const FETCH_CACHE_SIZE: usize = 4096;
+const FETCH_CACHE_MASK: usize = FETCH_CACHE_SIZE - 1;
+
 /// Stateful Hitachi FD1094 decryption unit.
 #[derive(Clone, Debug)]
 pub struct Fd1094 {
     key: [u8; 0x2000],
+    gkeys: [[u8; 3]; 256],
     masked_lookup: [[u8; 4096]; 2],
+    cache_tag: Vec<u64>,
+    cache_val: Vec<u16>,
     state: u8,
     irq_mode: bool,
     // Instruction-boundary tracking for CMPI.L #$xxxxFFFF, D0 and RTE.
@@ -159,9 +165,61 @@ impl Fd1094 {
             }
         }
 
+        let mut gkeys = [[0u8; 3]; 256];
+        for (s, slot) in gkeys.iter_mut().enumerate() {
+            let state = s as u8;
+            let mut gkey1 = key[1];
+            let mut gkey2 = key[2];
+            let mut gkey3 = key[3];
+            if (state & 0x01) != 0 {
+                gkey1 ^= 0x04;
+                gkey2 ^= 0x80;
+                gkey3 ^= 0x80;
+            }
+            if (state & 0x02) != 0 {
+                gkey1 ^= 0x01;
+                gkey2 ^= 0x10;
+                gkey3 ^= 0x01;
+            }
+            if (state & 0x04) != 0 {
+                gkey1 ^= 0x80;
+                gkey2 ^= 0x40;
+                gkey3 ^= 0x04;
+            }
+            if (state & 0x08) != 0 {
+                gkey1 ^= 0x20;
+                gkey2 ^= 0x02;
+                gkey3 ^= 0x20;
+            }
+            if (state & 0x10) != 0 {
+                gkey1 ^= 0x02;
+                gkey1 ^= 0x40;
+                gkey2 ^= 0x08;
+            }
+            if (state & 0x20) != 0 {
+                gkey1 ^= 0x08;
+                gkey3 ^= 0x08;
+                gkey3 ^= 0x10;
+            }
+            if (state & 0x40) != 0 {
+                gkey1 ^= 0x10;
+                gkey2 ^= 0x20;
+                gkey2 ^= 0x04;
+            }
+            if (state & 0x80) != 0 {
+                gkey2 ^= 0x01;
+                gkey3 ^= 0x02;
+                gkey3 ^= 0x40;
+            }
+            *slot = [gkey1, gkey2, gkey3];
+        }
+
         Self {
             key,
+            gkeys,
             masked_lookup,
+            cache_tag: vec![u64::MAX; FETCH_CACHE_SIZE],
+            cache_val: vec![0u16; FETCH_CACHE_SIZE],
             state: 0,
             irq_mode: false,
             opcode_pc: u32::MAX,
@@ -295,53 +353,28 @@ impl Fd1094 {
         self.decrypt_one(word_addr, raw_word, state, byte_addr < 8)
     }
 
+    /// Decrypts a single 16-bit opcode word at 24-bit byte address `byte_addr` using the active
+    /// state, backed by a direct-mapped cache keyed on `(state, aligned_addr, raw_word)`.
+    #[inline]
+    pub fn decrypt_fetch_cached(&mut self, byte_addr: u32, raw_word: u16) -> u16 {
+        let aligned = byte_addr & 0x00FF_FFFE;
+        let state = self.active_state();
+        let tag = (u64::from(state) << 40) | (u64::from(aligned) << 16) | u64::from(raw_word);
+        let slot =
+            (((aligned >> 1) as usize) ^ ((usize::from(state) & 0x1F) << 7)) & FETCH_CACHE_MASK;
+        if self.cache_tag[slot] == tag {
+            return self.cache_val[slot];
+        }
+        let dec = self.decrypt_one(aligned >> 1, raw_word, state, aligned < 8);
+        self.cache_tag[slot] = tag;
+        self.cache_val[slot] = dec;
+        dec
+    }
+
     /// Core FD1094 16-bit word decryption for word address `address` (`byte_addr / 2`).
     #[must_use]
     pub fn decrypt_one(&self, address: u32, mut val: u16, state: u8, vector_fetch: bool) -> u16 {
-        let mut gkey1 = self.key[1];
-        let mut gkey2 = self.key[2];
-        let mut gkey3 = self.key[3];
-
-        if (state & 0x01) != 0 {
-            gkey1 ^= 0x04;
-            gkey2 ^= 0x80;
-            gkey3 ^= 0x80;
-        }
-        if (state & 0x02) != 0 {
-            gkey1 ^= 0x01;
-            gkey2 ^= 0x10;
-            gkey3 ^= 0x01;
-        }
-        if (state & 0x04) != 0 {
-            gkey1 ^= 0x80;
-            gkey2 ^= 0x40;
-            gkey3 ^= 0x04;
-        }
-        if (state & 0x08) != 0 {
-            gkey1 ^= 0x20;
-            gkey2 ^= 0x02;
-            gkey3 ^= 0x20;
-        }
-        if (state & 0x10) != 0 {
-            gkey1 ^= 0x02;
-            gkey1 ^= 0x40;
-            gkey2 ^= 0x08;
-        }
-        if (state & 0x20) != 0 {
-            gkey1 ^= 0x08;
-            gkey3 ^= 0x08;
-            gkey3 ^= 0x10;
-        }
-        if (state & 0x40) != 0 {
-            gkey1 ^= 0x10;
-            gkey2 ^= 0x20;
-            gkey2 ^= 0x04;
-        }
-        if (state & 0x80) != 0 {
-            gkey2 ^= 0x01;
-            gkey3 ^= 0x02;
-            gkey3 ^= 0x40;
-        }
+        let [mut gkey1, mut gkey2, mut gkey3] = self.gkeys[usize::from(state)];
 
         let mainkey = if (address & 0x0FFC) == 0 && address >= 4 {
             self.key[((address & 0x1FFF) | 0x1000) as usize]

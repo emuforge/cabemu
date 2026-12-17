@@ -2272,7 +2272,7 @@ impl M68kBus for CpuBus<'_> {
             && let Some(fd) = &mut self.board.sub_fd1094
         {
             let a = addr & 0x00FF_FFFF;
-            let word = if a < 0x10_0000 { fd.decrypt_fetch(a, raw) } else { raw };
+            let word = if a < 0x10_0000 { fd.decrypt_fetch_cached(a, raw) } else { raw };
             fd.observe_fetch(a, word);
             return word;
         }

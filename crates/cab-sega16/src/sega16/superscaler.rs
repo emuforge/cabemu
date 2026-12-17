@@ -1646,7 +1646,7 @@ impl M68kBus for HangOnSubBus<'_> {
         if a <= 0x03_FFFF {
             let raw = read_be_u16(&self.0.sub_rom, a as usize);
             if let Some(fd) = &mut self.0.sub_fd1094 {
-                let dec = fd.decrypt_fetch(a, raw);
+                let dec = fd.decrypt_fetch_cached(a, raw);
                 fd.observe_fetch(a, dec);
                 return dec;
             }
@@ -3006,7 +3006,7 @@ impl M68kBus for OutRunMainBus<'_> {
         if let OutRunTarget::MainRom(off) = self.0.decode_main_addr(a) {
             let raw = read_be_u16(&self.0.main_rom_op, off as usize);
             if let Some(fd) = &mut self.0.main_fd1094 {
-                let dec = fd.decrypt_fetch(a, raw);
+                let dec = fd.decrypt_fetch_cached(a, raw);
                 fd.observe_fetch(a, dec);
                 return dec;
             }
@@ -4537,7 +4537,7 @@ impl M68kBus for XBoardMainBus<'_> {
         if a <= 0x07_FFFF {
             let raw = read_be_u16(&self.0.main_rom, a as usize);
             if let Some(fd) = &mut self.0.main_fd1094 {
-                let dec = fd.decrypt_fetch(a, raw);
+                let dec = fd.decrypt_fetch_cached(a, raw);
                 fd.observe_fetch(a, dec);
                 return dec;
             }
