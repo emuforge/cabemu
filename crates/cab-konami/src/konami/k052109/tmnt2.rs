@@ -29,7 +29,7 @@ use crate::konami::chips::k052109::K052109Tile;
 use crate::konami::chips::k053244::K053244Sprite;
 use crate::konami::chips::{
     GfxBank, K051960, K052109, K053244, K053251, K054000, KonamiPalFormat, KonamiPalette,
-    KonamiSurface, state_u16_slice,
+    KonamiSurface, decode_xbgr555, state_u16_slice,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -1334,9 +1334,56 @@ pub struct Tmnt2Driver {
     pcm_acc: f64,
     oki_acc: f64,
     sh1_next_z80: u64,
+    last_dimpal: u8,
 }
 
 impl Tmnt2Driver {
+    fn apply_palette_dimming(&mut self) {
+        if !matches!(
+            self.state.board,
+            Tmnt2Board::Tmnt2 | Tmnt2Board::Ssriders | Tmnt2Board::Sunsetbl
+        ) {
+            return;
+        }
+        let enable = self.state.k053251.get_priority(5);
+        let mut dimpal = 0u8;
+        if enable != 0x3E {
+            dimpal |= 1u8 << ((self.state.layer_colorbase[1] >> 4) & 7);
+            if (enable & 0x10) == 0 {
+                for i in 0..2 {
+                    dimpal |= 1u8 << (((self.state.sprite_colorbase >> 4) | i) & 7);
+                }
+                dimpal |= 1u8 << ((self.state.layer_colorbase[2] >> 4) & 7);
+            }
+        }
+        let factor = i32::from(self.state.dim_v | ((!self.state.dim_c & 0x10) >> 1));
+        // MAME PALETTE_DEFAULT_SHADOW_FACTOR = 0.6
+        let brt = 1.0 - (1.0 - 0.6) * (f64::from(factor) / 8.0);
+        let dirty = dimpal | self.last_dimpal;
+        if dirty != 0 {
+            let pal = &mut self.state.palette;
+            for bank in 0..8usize {
+                if (dirty & (1u8 << bank)) == 0 {
+                    continue;
+                }
+                let dimmed = (dimpal & (1u8 << bank)) != 0 && brt < 0.999;
+                let start = bank * 256;
+                let end = (start + 256).min(pal.rgba.len());
+                for idx in start..end {
+                    let word = u16::from_be_bytes([pal.ram[idx * 2], pal.ram[idx * 2 + 1]]);
+                    let mut c = decode_xbgr555(word);
+                    if dimmed {
+                        c[0] = (f64::from(c[0]) * brt).round().clamp(0.0, 255.0) as u8;
+                        c[1] = (f64::from(c[1]) * brt).round().clamp(0.0, 255.0) as u8;
+                        c[2] = (f64::from(c[2]) * brt).round().clamp(0.0, 255.0) as u8;
+                    }
+                    pal.rgba[idx] = c;
+                }
+            }
+        }
+        self.last_dimpal = dimpal;
+    }
+
     fn render_screen(&mut self) {
         const CI: [usize; 3] = [K053251::CI2, K053251::CI4, K053251::CI3];
         let bg_colorbase = self.state.k053251.get_palette_index(K053251::CI0);
@@ -1344,6 +1391,7 @@ impl Tmnt2Driver {
         for (i, &ci) in CI.iter().enumerate() {
             self.state.layer_colorbase[i] = self.state.k053251.get_palette_index(ci);
         }
+        self.apply_palette_dimming();
         let raw_pri = [
             self.state.k053251.get_priority(CI[0]),
             self.state.k053251.get_priority(CI[1]),
@@ -1548,6 +1596,25 @@ impl ArcadeDriver for Tmnt2Driver {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
             if self.state.board == Tmnt2Board::Sunsetbl {
                 self.mixer.mix_resampled_mono(&self.oki_buf, 224);
+            } else if self.state.board == Tmnt2Board::Punkshot {
+                // Punk Shot routes both YM2151 outputs (1.0 each) and both K053260 outputs
+                // (0.70 each) into a mono speaker.
+                for pair in self.ym_buf.chunks_exact_mut(2) {
+                    let sum = (i32::from(pair[0]) + i32::from(pair[1]))
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                        as i16;
+                    pair[0] = sum;
+                    pair[1] = sum;
+                }
+                for pair in self.pcm_buf.chunks_exact_mut(2) {
+                    let sum = (i32::from(pair[0]) + i32::from(pair[1]))
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                        as i16;
+                    pair[0] = sum;
+                    pair[1] = sum;
+                }
+                self.mixer.mix_resampled_stereo(&self.ym_buf, 320);
+                self.mixer.mix_resampled_stereo(&self.pcm_buf, 256);
             } else {
                 self.mixer.mix_resampled_stereo(&self.ym_buf, 176);
                 self.mixer.mix_resampled_stereo(&self.pcm_buf, 160);
@@ -1593,6 +1660,7 @@ impl ArcadeDriver for Tmnt2Driver {
         self.pcm_acc = 0.0;
         self.oki_acc = 0.0;
         self.sh1_next_z80 = 64;
+        self.last_dimpal = 0;
         self.mixer.reset();
         self.m68k.reset(&mut self.state);
         self.z80.reset();
@@ -1667,6 +1735,9 @@ impl ArcadeDriver for Tmnt2Driver {
             self.sh1_next_z80.state(io);
             self.mixer.state(io);
         });
+        if io.loading() {
+            self.last_dimpal = 0xFF;
+        }
     }
 
     fn nvram(&self) -> Option<&[u8]> {
@@ -1835,6 +1906,7 @@ pub fn create_driver(
         pcm_acc: 0.0,
         oki_acc: 0.0,
         sh1_next_z80: 64,
+        last_dimpal: 0,
     };
     drv.apply_config(config);
     drv.reset();
