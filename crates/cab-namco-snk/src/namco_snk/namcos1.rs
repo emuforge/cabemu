@@ -1284,6 +1284,10 @@ impl NamcoS1Driver {
             pri_buf: vec![0; SCREEN_PIXELS],
             framebuffer: vec![0; SCREEN_PIXELS * 4],
         };
+        // Default NVRAM shipped with the set (MAME: mmaze.nv avoids TEST PROGRAM INITIALIZE ERROR).
+        if let Some(nv) = rom_set.region("nvram") {
+            driver.load_nvram(nv);
+        }
         driver.reset();
         Ok(driver)
     }
