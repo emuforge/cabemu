@@ -821,8 +821,9 @@ fn reports(out: &Path) -> Result<Vec<Value>, String> {
 }
 
 /// What a player would see wrong in a game, worst first: `hang`, `blank`, `garbled` (pictures
-/// different), `partly-garbled`, `rotated`, `colours`, `silent`, `sound` (pitch, tempo, level
-/// and the like); `ok` when nothing; `unknown` when MAME gave nothing to compare with.
+/// different), `partly-garbled`, `rotated`, `colours`, `silent`, `sound` (pitch, tempo, level,
+/// cutoff and the like), `bright` (missing analog filter, low priority); `ok` when nothing;
+/// `unknown` when MAME gave nothing to compare with.
 fn visible(r: &Value) -> Vec<&'static str> {
     let mut v = Vec::new();
     let pictures = r["pictures"]["verdict"].as_str().unwrap_or("");
@@ -832,7 +833,14 @@ fn visible(r: &Value) -> Vec<&'static str> {
     match pictures {
         "BLANK" | "CABEMU_FAILED" => v.push("blank"),
         "DIFFERENT" => v.push("garbled"),
-        "PARTLY" => v.push("partly-garbled"),
+        "PARTLY" => {
+            let same = r["pictures"]["same"].as_f64().unwrap_or(0.0);
+            let attract_same = r["pictures"]["attract_same"].as_f64().unwrap_or(same);
+            let play_same = r["pictures"]["play_same"].as_f64().unwrap_or(same);
+            if same < 0.95 || attract_same < 0.92 || play_same < 0.92 {
+                v.push("partly-garbled");
+            }
+        }
         "ORIENTATION" => v.push("rotated"),
         _ => {}
     }
@@ -845,11 +853,16 @@ fn visible(r: &Value) -> Vec<&'static str> {
         .unwrap_or_default();
     if symptoms.iter().any(|s| s.starts_with("AUDIO_SILENT")) {
         v.push("silent");
-    } else if symptoms.iter().any(|s| !s.starts_with("AUDIO_MISSING_WAV")) {
+    } else if symptoms
+        .iter()
+        .any(|s| !s.starts_with("AUDIO_MISSING_WAV") && !s.starts_with("AUDIO_BRIGHT"))
+    {
         v.push("sound");
+    } else if symptoms.iter().any(|s| s.starts_with("AUDIO_BRIGHT")) {
+        v.push("bright");
     }
     if v.is_empty() {
-        let compared = matches!(pictures, "EXACT" | "SAME" | "CLOSE");
+        let compared = matches!(pictures, "EXACT" | "SAME" | "CLOSE" | "PARTLY");
         v.push(if compared { "ok" } else { "unknown" });
     }
     v
@@ -964,6 +977,7 @@ fn report(out: &Path) -> Result<(), String> {
         "colours",
         "silent",
         "sound",
+        "bright",
         "ok",
         "unknown",
     ];

@@ -316,22 +316,25 @@ pub fn compare(cab: &Wav, mame: &Wav, attract: i64) -> Value {
     let keys: Vec<&str> = BANDS.iter().map(|b| b.0).collect();
     let cb: Vec<f64> = keys.iter().map(|k| f(&c, &["spectral", "band_energy", k])).collect();
     let mb: Vec<f64> = keys.iter().map(|k| f(&m, &["spectral", "band_energy", k])).collect();
-    let dot: f64 = cb.iter().zip(&mb).map(|(a, b)| a * b).sum();
-    let (na, nb) = (
-        cb.iter().map(|x| x * x).sum::<f64>().sqrt(),
-        mb.iter().map(|x| x * x).sum::<f64>().sqrt(),
-    );
+    let cosine = |a: &[f64], b: &[f64]| {
+        let dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+        let na = a.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let nb = b.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if na < 1e-9 || nb < 1e-9 { 0.0 } else { round(dot / (na * nb), 4) }
+    };
     let onset_delta = match (c["onset_ms"].as_f64(), m["onset_ms"].as_f64()) {
         (Some(a), Some(b)) => json!(round(a - b, 1)),
         _ => Value::Null,
     };
     let diff = json!({
         "ingame_ac_rms_ratio": ratio(f(&c, &["ingame", "ac_rms"]), f(&m, &["ingame", "ac_rms"])),
+        "active_seconds_ratio": ratio(f(&c, &["spectral", "active_seconds"]), f(&m, &["spectral", "active_seconds"])),
         "onset_delta_ms": onset_delta,
         "centroid_ratio": ratio(f(&c, &["spectral", "spectral_centroid_hz"]), f(&m, &["spectral", "spectral_centroid_hz"])),
         "zcr_ratio": ratio(f(&c, &["ingame", "zcr_hz"]), f(&m, &["ingame", "zcr_hz"])),
         "envelope_tempo_ratio": ratio(f(&c, &["spectral", "envelope_tempo_hz"]), f(&m, &["spectral", "envelope_tempo_hz"])),
-        "spectral_cosine_sim": if na < 1e-9 || nb < 1e-9 { 0.0 } else { round(dot / (na * nb), 4) },
+        "spectral_cosine_sim": cosine(&cb, &mb),
+        "low_band_cosine_sim": cosine(&cb[..5], &mb[..5]),
     });
     let symptoms = symptoms(&c, &m, &diff);
     json!({"cabemu_sample_rate": cab.rate, "mame_sample_rate": mame.rate, "split_sec": round(split, 2),
@@ -343,11 +346,21 @@ fn symptoms(c: &Value, m: &Value, d: &Value) -> Vec<String> {
         |v: &Value, p: &[&str]| -> f64 { p.iter().fold(v, |v, k| &v[*k]).as_f64().unwrap_or(0.0) };
     let (ci, mi) = (&c["ingame"], &m["ingame"]);
     let mut out = Vec::new();
-    if g(ci, &["ac_rms"]) < 5.0 && g(mi, &["ac_rms"]) >= 40.0 {
+    let is_silent = g(ci, &["ac_rms"]) < 5.0 && g(mi, &["ac_rms"]) >= 40.0;
+    if is_silent {
         out.push(format!(
             "AUDIO_SILENT: cabemu ingame ac_rms={} vs MAME {}",
             ci["ac_rms"], mi["ac_rms"]
         ));
+    } else if g(mi, &["ac_rms"]) >= 40.0 {
+        let c_act = g(c, &["spectral", "active_seconds"]);
+        let m_act = g(m, &["spectral", "active_seconds"]);
+        if m_act >= 2.0 && c_act / m_act < 0.35 {
+            out.push(format!(
+                "AUDIO_SHORT: cabemu active {c_act:.2}s vs MAME {m_act:.2}s ({:.2}x)",
+                c_act / m_act
+            ));
+        }
     }
     if g(ci, &["dc_offset"]).abs() > 2000.0 && g(mi, &["dc_offset"]).abs() < 1000.0 {
         out.push(format!(
@@ -381,7 +394,16 @@ fn symptoms(c: &Value, m: &Value, d: &Value) -> Vec<String> {
             if r < 0.55 {
                 out.push(format!("AUDIO_PITCH_SLOW: spectral centroid {r:.2}x of MAME"));
             } else if r > 1.85 {
-                out.push(format!("AUDIO_PITCH_FAST: spectral centroid {r:.2}x of MAME"));
+                let c_hf = g(c, &["spectral", "hf_energy_ratio"]);
+                let m_hf = g(m, &["spectral", "hf_energy_ratio"]);
+                let low_sim = d["low_band_cosine_sim"].as_f64().unwrap_or(0.0);
+                if c_hf > 0.45 && m_hf < 0.25 && low_sim >= 0.80 {
+                    out.push(format!(
+                        "AUDIO_BRIGHT: spectral centroid {r:.2}x (hf {c_hf:.2} vs MAME {m_hf:.2}, low-band sim {low_sim:.2})"
+                    ));
+                } else {
+                    out.push(format!("AUDIO_PITCH_FAST: spectral centroid {r:.2}x of MAME"));
+                }
             }
         }
         if let Some(r) = d["envelope_tempo_ratio"].as_f64().filter(|_| active) {
