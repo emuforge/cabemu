@@ -285,7 +285,7 @@ impl BoardProfile {
             "init_calipso" => ExtendMode::Calipso,
             "init_frogg" | "init_frogger" | "init_froggers" | "init_froggermc" | "init_froggrs"
             | "init_quaak" => ExtendMode::Frogger,
-            "init_kong" | "init_fantastc" | "init_timefgtr" | "init_crazym" => {
+            "init_kong" | "init_fantastc" | "init_timefgtr" | "init_crazym" | "init_devilfsh" => {
                 ExtendMode::UpperSprites
             }
             "init_sfx" | "init_monsterz" => ExtendMode::Sfx,
@@ -316,6 +316,7 @@ impl BoardProfile {
             "init_explorer" => BackgroundMode::Black,
             "init_minefld" => BackgroundMode::MinefldGradient,
             "init_rescue" => BackgroundMode::RescueGradient,
+            "init_mariner" => BackgroundMode::MarinerOcean,
             "init_scobra" | "init_scobrae" | "init_losttomb" | "init_scramble"
             | "init_atlantis" | "init_scorpion" | "init_ckongs" | "init_calipso"
             | "init_superbon" | "init_mimonkey" | "init_mimonkeyb" | "init_tazmani2"
@@ -2057,6 +2058,7 @@ pub struct GalaxianExtDriver {
     tiles: Vec<[u8; 64]>,
     sprites: Vec<[u8; 256]>,
     palette: [[u8; 4]; 64],
+    mariner_prom: Vec<u8>,
     stars: GalaxianStarTable,
     star_origin: u32,
     star_blink: u8,
@@ -2167,11 +2169,24 @@ impl GalaxianExtDriver {
         }
 
         let pens8 = meta.machine == "newsin7";
-        let (tiles, sprites) =
-            if pens8 { decrypt::decode_newsin7_gfx(&gfx1) } else { decode_galaxian_gfx(&gfx1) };
+        let (tiles, sprites) = if pens8 {
+            decrypt::decode_newsin7_gfx(&gfx1)
+        } else if meta.machine == "mrkougar" || meta.machine == "mrkougb" {
+            decrypt::decode_mrkougar_gfx(&gfx1)
+        } else {
+            decode_galaxian_gfx(&gfx1)
+        };
+        let mariner_prom = if meta.init == "init_mariner" {
+            load_patched_region(rom_set, meta.patches, "user1")
+        } else {
+            Vec::new()
+        };
         let palette = if meta.init == "init_darkplnt" {
             decode_darkplnt_palette(&proms)
-        } else if rom_set.desc.driver_id == "scobra_ext" || meta.machine == "ad2083" {
+        } else if rom_set.desc.driver_id == SCOBRA_EXT_DRIVER_ID
+            || rom_set.desc.driver_id == SCRAMBLE_EXT_DRIVER_ID
+            || meta.machine == "ad2083"
+        {
             decode_galaxold_palette(&proms)
         } else {
             decode_extended_palette(&proms)
@@ -2253,6 +2268,7 @@ impl GalaxianExtDriver {
             tiles,
             sprites,
             palette,
+            mariner_prom,
             stars: GalaxianStarTable::build(),
             star_origin: 0,
             star_blink: 0,
@@ -2614,6 +2630,7 @@ impl GalaxianExtDriver {
             frogger_adjust: self.main.profile.frogger_adjust,
             sfx_adjust: self.main.profile.sfx_adjust,
             pens8: self.pens8,
+            mariner_prom: &self.mariner_prom,
         };
         render_extended_galaxian_frame(&mut self.fb, &params);
         if let Some(crop) = &mut self.crop_fb {

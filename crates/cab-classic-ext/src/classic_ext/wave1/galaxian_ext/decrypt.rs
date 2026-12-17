@@ -596,3 +596,47 @@ pub fn decode_newsin7_gfx(gfx: &[u8]) -> (Vec<[u8; 64]>, Vec<[u8; 256]>) {
     }
     (tiles, sprites)
 }
+
+/// Mr. Kougar's nibble-packed 2bpp graphics (`scramble.cpp` `mrkougar_charlayout` /
+/// `mrkougar_spritelayout`): planes at bit offsets `{0, 4}`, 16 bytes per 8x8 tile
+/// (`x=0..4` in bytes `+8..+15`, `x=4..8` in bytes `+0..+7`), 64 bytes per 16x16 sprite.
+#[must_use]
+pub fn decode_mrkougar_gfx(gfx: &[u8]) -> (Vec<[u8; 64]>, Vec<[u8; 256]>) {
+    let pixel = |byte: u8, bx: usize| {
+        let p0 = (byte >> (7 - bx)) & 1;
+        let p1 = (byte >> (3 - bx)) & 1;
+        (p0 << 1) | p1
+    };
+    let mut tiles = vec![[0u8; 64]; 256];
+    for (t, tile) in tiles.iter_mut().enumerate() {
+        let base = t * 16;
+        for y in 0..8usize {
+            let hi = gfx.get(base + 8 + y).copied().unwrap_or(0);
+            let lo = gfx.get(base + y).copied().unwrap_or(0);
+            for bx in 0..4usize {
+                tile[y * 8 + bx] = pixel(hi, bx);
+                tile[y * 8 + 4 + bx] = pixel(lo, bx);
+            }
+        }
+    }
+    let mut sprites = vec![[0u8; 256]; 64];
+    for (s, sprite) in sprites.iter_mut().enumerate() {
+        let base = s * 64;
+        for y in 0..16usize {
+            let y_off = if y < 8 { y } else { 32 + (y - 8) };
+            for quad in 0..4usize {
+                let q_off = match quad {
+                    0 => 8,
+                    1 => 0,
+                    2 => 24,
+                    _ => 16,
+                };
+                let byte = gfx.get(base + y_off + q_off).copied().unwrap_or(0);
+                for bx in 0..4usize {
+                    sprite[y * 16 + quad * 4 + bx] = pixel(byte, bx);
+                }
+            }
+        }
+    }
+    (tiles, sprites)
+}

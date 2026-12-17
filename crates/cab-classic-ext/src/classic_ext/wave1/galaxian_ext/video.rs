@@ -75,6 +75,8 @@ pub enum BackgroundMode {
     MinefldGradient,
     /// Stern Rescue graduated blue sky (x < 128) + blue sea (128 <= x < 248) + top-half stars.
     RescueGradient,
+    /// Mariner graduated blue ocean background driven by 32-byte PROM `user2` + stars.
+    MarinerOcean,
 }
 
 /// Bullet rendering mode.
@@ -202,6 +204,8 @@ pub(crate) struct VideoRenderParams<'a> {
     pub sfx_adjust: bool,
     /// Three bit planes, eight pens a colour (New Sinbad 7).
     pub pens8: bool,
+    /// Optional 32-byte Mariner ocean gradient PROM (`user2`).
+    pub mariner_prom: &'a [u8],
 }
 
 #[inline]
@@ -397,6 +401,38 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                     if bs != 2 || ((y + 16) & 2) != 0 {
                         let so = (((y + 16) as u32) * 512) % STAR_RNG_PERIOD;
                         draw_star_row(pixels, p.stars, y, 128, so, MASKS[bs]);
+                    }
+                }
+            }
+        }
+        BackgroundMode::MarinerOcean => {
+            // Mariner ocean gradient PROM (`user1`, indexed by 8-pixel column `eff_x >> 3`,
+            // 4-bit blue weights 14/31/67/143).
+            let mut row_colors = [[0u8, 0, 0, 0xFF]; 256];
+            for (x, slot) in row_colors.iter_mut().enumerate() {
+                let eff_x = if p.flip_x { 255 - x } else { x };
+                let v = p.mariner_prom.get(((eff_x >> 3) + 1) & 0x1F).copied().unwrap_or(0);
+                let b =
+                    14 * (v & 1) + 31 * ((v >> 1) & 1) + 67 * ((v >> 2) & 1) + 143 * ((v >> 3) & 1);
+                *slot = [0, 0, b, 0xFF];
+            }
+            for y in 0..224usize {
+                let row_off = y * 256 * 4;
+                for (x, c) in row_colors.iter().enumerate() {
+                    let off = row_off + x * 4;
+                    pixels[off..off + 4].copy_from_slice(c);
+                }
+            }
+            if p.stars_enabled {
+                for y in 0..224usize {
+                    let so = (p.star_origin + ((y + 16) as u32) * 512) % STAR_RNG_PERIOD;
+                    draw_star_row(pixels, p.stars, y, 256, so, 0xFF);
+                    // Mariner masks stars out of the black score area (eff_x < 64).
+                    let row_off = y * 256 * 4;
+                    let (start, end) = if p.flip_x { (192, 256) } else { (0, 64) };
+                    for (x, c) in row_colors.iter().enumerate().take(end).skip(start) {
+                        let off = row_off + x * 4;
+                        pixels[off..off + 4].copy_from_slice(c);
                     }
                 }
             }
