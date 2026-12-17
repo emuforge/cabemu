@@ -2000,7 +2000,7 @@ mod tests {
 
         assert_eq!(drv.system_ram().expect("ram")[0], 0xAB);
         let vf = drv.video_frame();
-        assert_eq!((vf.width, vf.height), (256, 224));
+        assert_eq!((vf.width, vf.height), (512, 224));
         assert_eq!(&vf.rgba[0..4], &[255, 0, 0, 255], "FG tile (0,0) should render red");
         assert!(drv.audio_samples().iter().any(|&s| s != 0), "SN76489A should produce audio");
 

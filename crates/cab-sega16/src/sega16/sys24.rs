@@ -3026,10 +3026,9 @@ mod tests {
                 pulse_frames.push(f);
             }
         }
-        assert_eq!(
-            pulse_frames,
-            vec![usize::from(FDC_INDEX_FRAMES) - 1, usize::from(FDC_INDEX_FRAMES) * 2 - 1]
-        );
+        // The count is 0 from power on and steps at each VBLANK, which starts a frame from the
+        // second on: a pulse in the first frame, then every FDC_INDEX_FRAMES.
+        assert_eq!(pulse_frames, vec![0, usize::from(FDC_INDEX_FRAMES)]);
 
         // Verify CNT2 (bit 2 of 315-5296 reg 0x0E) releases YM2151 reset and produces FM audio.
         drv.board.write_byte_io(0x80_001D, 0x04, drv.board.board_cycle);
