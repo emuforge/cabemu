@@ -130,7 +130,8 @@ fn konami_player_port(pad: ArcadePad, axes: [i16; 4], swap_b12: bool) -> u8 {
     v
 }
 
-/// Decodes 2bpp Konami 8x8 tiles (16 bytes/tile, planes at bit 4 and bit 0, 2 half-columns).
+/// Decodes 2bpp Konami 8x8 tiles (16 bytes/tile, 2 half-columns). MAME `planeoffset {4, 0}`: the
+/// pen's high bit is byte bit 3 - x, its low bit byte bit 7 - x.
 fn decode_konami_2bpp_8x8(rom: &[u8]) -> Vec<u8> {
     let count = rom.len() / 16;
     let mut out = vec![0u8; count * 64];
@@ -144,10 +145,10 @@ fn decode_konami_2bpp_8x8(rom: &[u8]) -> Vec<u8> {
                 let shift = 3 - x;
                 let p0 = (b_left >> shift) & 1;
                 let p1 = (b_left >> (4 + shift)) & 1;
-                out[dst + y * 8 + x] = (p1 << 1) | p0;
+                out[dst + y * 8 + x] = (p0 << 1) | p1;
                 let q0 = (b_right >> shift) & 1;
                 let q1 = (b_right >> (4 + shift)) & 1;
-                out[dst + y * 8 + 4 + x] = (q1 << 1) | q0;
+                out[dst + y * 8 + 4 + x] = (q0 << 1) | q1;
             }
         }
     }
@@ -169,7 +170,7 @@ fn decode_konami_2bpp_16x16(rom: &[u8], swap_planes: bool) -> Vec<u8> {
                     let shift = 3 - x;
                     let lo = (b >> shift) & 1;
                     let hi = (b >> (4 + shift)) & 1;
-                    let px = if swap_planes { (lo << 1) | hi } else { (hi << 1) | lo };
+                    let px = if swap_planes { (hi << 1) | lo } else { (lo << 1) | hi };
                     out[dst + y * 16 + blk * 4 + x] = px;
                 }
             }
@@ -196,7 +197,7 @@ fn decode_konami_4bpp_8x8(rom: &[u8]) -> Vec<u8> {
                     let p1 = (b_lo >> (4 + shift)) & 1;
                     let p2 = (b_hi >> shift) & 1;
                     let p3 = (b_hi >> (4 + shift)) & 1;
-                    out[dst + y * 8 + col * 4 + x] = (p3 << 3) | (p2 << 2) | (p1 << 1) | p0;
+                    out[dst + y * 8 + col * 4 + x] = (p2 << 3) | (p3 << 2) | (p0 << 1) | p1;
                 }
             }
         }
@@ -223,7 +224,7 @@ fn decode_konami_4bpp_16x16(rom: &[u8]) -> Vec<u8> {
                     let p1 = (b_lo >> (4 + shift)) & 1;
                     let p2 = (b_hi >> shift) & 1;
                     let p3 = (b_hi >> (4 + shift)) & 1;
-                    out[dst + y * 16 + blk * 4 + x] = (p3 << 3) | (p2 << 2) | (p1 << 1) | p0;
+                    out[dst + y * 16 + blk * 4 + x] = (p2 << 3) | (p3 << 2) | (p0 << 1) | p1;
                 }
             }
         }
@@ -2598,7 +2599,7 @@ fn decode_gyruss_sprites(rom: &[u8], base_offset: usize) -> Vec<u8> {
                     let p1 = (lo >> (4 + shift)) & 1;
                     let p2 = (hi >> shift) & 1;
                     let p3 = (hi >> (4 + shift)) & 1;
-                    out[dst + y * 8 + col * 4 + x] = (p3 << 3) | (p2 << 2) | (p1 << 1) | p0;
+                    out[dst + y * 8 + col * 4 + x] = (p2 << 3) | (p3 << 2) | (p0 << 1) | p1;
                 }
             }
         }
