@@ -833,6 +833,8 @@ impl DowntownHw {
                 Variant::Metafox | Variant::Arbalest => match addr {
                     0x1000 => self.in_coins,
                     0x1002 => self.in_p1,
+                    // Read at boot and expected 0; nothing drives it (MAME `metafox_sub_map`).
+                    0x1004 => 0x00,
                     0x1006 => self.in_p2,
                     _ => 0xFF,
                 },
