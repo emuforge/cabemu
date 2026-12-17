@@ -1599,14 +1599,14 @@ impl ArcadeDriver for Tmnt2Driver {
             } else if self.state.board == Tmnt2Board::Punkshot {
                 // Punk Shot routes both YM2151 outputs (1.0 each) and both K053260 outputs
                 // (0.70 each) into a mono speaker.
-                for pair in self.ym_buf.chunks_exact_mut(2) {
+                for pair in self.ym_buf.as_chunks_mut::<2>().0 {
                     let sum = (i32::from(pair[0]) + i32::from(pair[1]))
                         .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
                         as i16;
                     pair[0] = sum;
                     pair[1] = sum;
                 }
-                for pair in self.pcm_buf.chunks_exact_mut(2) {
+                for pair in self.pcm_buf.as_chunks_mut::<2>().0 {
                     let sum = (i32::from(pair[0]) + i32::from(pair[1]))
                         .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
                         as i16;
