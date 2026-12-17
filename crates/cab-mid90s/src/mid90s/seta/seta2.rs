@@ -1084,7 +1084,17 @@ impl ArcadeDriver for Seta2Driver {
 
         self.mixer.begin_frame(out_frames);
         if render_audio && !self.hw.x1_buf.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.hw.x1_buf, 220);
+            // One speaker (MAME `seta2`: both outputs to "mono" at 1.0). The X1-010 gives a
+            // channel at full volume as sample x 15 here and as sample x 15 x 546 / 256 there.
+            let mono: Vec<i16> = self
+                .hw
+                .x1_buf
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[l, r]| ((i32::from(*l) + i32::from(*r)) / 2) as i16)
+                .collect();
+            self.mixer.mix_resampled_mono(&mono, 2 * 546);
         }
         let _ = self.mixer.finish_frame(false);
     }
