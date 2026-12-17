@@ -473,19 +473,22 @@ fn read_frames(data: &[u8]) -> BTreeMap<i64, Frame> {
 }
 
 impl Mame {
-    /// Runs `game` from power on with MAME's debugger tracing its main CPU for frames
+    /// Runs `game` from power on with MAME's debugger tracing the CPU tagged `cpu` for frames
     /// `from..=to` (`trace.lua`); returns the trace; from `cache` when it has the same run.
+    #[allow(clippy::too_many_arguments)]
     pub fn trace(
         &self,
         game: &str,
         roms: &Path,
         work: &Path,
+        cpu: &str,
         from: i64,
         to: i64,
         cache: &Cache,
     ) -> Result<String, String> {
         let (root, rom_path) = self.roots(roms, work);
         let script = include_str!("trace.lua")
+            .replace("@CPU@", cpu)
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
             .replace("@ROOT@", &root);
