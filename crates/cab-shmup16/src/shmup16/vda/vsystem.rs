@@ -4999,10 +4999,11 @@ impl VSystemBoard {
             a.swap_with_slice(&mut b[..0x100000]);
         }
 
-        // Decode sprite lookup ROM where present (spinlbrk, spikes91)
+        // Sprite lookup ROM where present (spinlbrk, spikes91): big-endian words (MAME
+        // `ROM_REGION16_BE`, `ROM_LOAD16_BYTE` with the even byte high).
         let spr_lookup_rom: Vec<u16> = rom_set
             .region("sprlookuprom")
-            .map(|r| r.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect())
+            .map(|r| r.as_chunks::<2>().0.iter().map(|&c| u16::from_be_bytes(c)).collect())
             .unwrap_or_default();
 
         let [gfx_bg0, gfx_bg1, gfx_spr0, gfx_spr1, gfx_roz] = Self::decode_gfx(rom_set, machine);

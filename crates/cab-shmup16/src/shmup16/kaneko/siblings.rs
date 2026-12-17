@@ -3030,6 +3030,8 @@ struct SandscrpState {
     latch: [u8; 2],
     latch_full: [bool; 2],
     audio_nmi_pending: bool,
+    /// Set by a read of `$EC0000`, which resets the watchdog (MAME `sandscrp.cpp`).
+    watchdog_kicked: bool,
     input: FrameInput,
 }
 
@@ -3039,7 +3041,13 @@ impl SandscrpState {
         self.palette_ram.fill(0);
         self.palette_rgba.fill([0, 0, 0, 0xFF]);
         self.audio_ram.fill(0);
+        self.soft_reset();
+    }
+
+    /// Everything but RAM back to its reset state (a watchdog reset).
+    fn soft_reset(&mut self) {
         self.audio_bank = 0;
+        self.watchdog_kicked = false;
         self.view2.reset();
         self.pandora.reset();
         self.calc1.reset();
@@ -3135,6 +3143,10 @@ impl SandscrpState {
             0xE0_0000 => {
                 self.latch_full[1] = false;
                 u16::from(self.latch[1])
+            }
+            0xEC_0000 => {
+                self.watchdog_kicked = true;
+                0xFFFF
             }
             0xE4_0000 => {
                 let v: u8 = (if self.latch_full[0] { 0x80 } else { 0 })
@@ -3280,6 +3292,9 @@ impl Z80Bus for SandscrpAudioBus<'_> {
 }
 
 /// Sand Scorpion arcade board driver.
+/// 3 s of the 12 MHz 68000.
+const SANDSCRP_WATCHDOG_CYCLES: u64 = 36_000_000;
+
 pub struct SandscrpBoard {
     rom_set: &'static RomSetDesc,
     m68k: M68kCpu,
@@ -3292,6 +3307,9 @@ pub struct SandscrpBoard {
     z80_frac: f64,
     ym_frac: f64,
     oki_frac: f64,
+    /// 68000 cycles until the watchdog resets the board (MAME `sandscrp.cpp`, 3 s); reads of
+    /// `$EC0000` or of CALC1 register 0 restart it. The game waits for it after power on.
+    watchdog_left: u64,
     pri_buf: Vec<u8>,
     fb: Framebuffer,
 }
@@ -3322,6 +3340,7 @@ impl SandscrpBoard {
             latch: [0, 0],
             latch_full: [false, false],
             audio_nmi_pending: false,
+            watchdog_kicked: false,
             input: FrameInput::default(),
         };
         st.reset();
@@ -3342,9 +3361,20 @@ impl SandscrpBoard {
             z80_frac: 0.0,
             ym_frac: 0.0,
             oki_frac: 0.0,
+            watchdog_left: SANDSCRP_WATCHDOG_CYCLES,
             pri_buf: vec![0; 256 * 224],
             fb: Framebuffer::new(256, 224),
         })
+    }
+}
+
+impl SandscrpBoard {
+    /// The watchdog's reset: the CPUs and chips, with RAM kept (MAME `running_machine::soft_reset`).
+    fn watchdog_reset(&mut self) {
+        self.st.soft_reset();
+        crate::m68k::reset(&mut self.m68k, &mut self.st);
+        self.z80.reset();
+        self.watchdog_left = SANDSCRP_WATCHDOG_CYCLES;
     }
 }
 
@@ -3366,6 +3396,7 @@ impl ArcadeDriver for SandscrpBoard {
         self.z80.reset();
         self.mixer.reset();
         self.m68k_frac = 0.0;
+        self.watchdog_left = SANDSCRP_WATCHDOG_CYCLES;
         self.z80_frac = 0.0;
         self.ym_frac = 0.0;
         self.oki_frac = 0.0;
@@ -3399,6 +3430,15 @@ impl ArcadeDriver for SandscrpBoard {
             if mstep > 0 {
                 let target = self.m68k.cycles().saturating_add(mstep);
                 crate::trace::run_m68k(&mut self.m68k, &mut self.st, target, |_| true);
+                if self.st.watchdog_kicked || self.st.calc1.watchdog_kicked {
+                    self.st.watchdog_kicked = false;
+                    self.st.calc1.watchdog_kicked = false;
+                    self.watchdog_left = SANDSCRP_WATCHDOG_CYCLES;
+                } else if self.watchdog_left <= mstep {
+                    self.watchdog_reset();
+                } else {
+                    self.watchdog_left -= mstep;
+                }
             }
 
             self.z80_frac += z80_per_line;
@@ -3488,7 +3528,7 @@ impl ArcadeDriver for SandscrpBoard {
     }
     fn apply_config(&mut self, _config: &DriverConfig) {}
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SDSC", 1, |io, _| {
+        io.section(*b"SDSC", 2, |io, v| {
             self.m68k.state(io);
             self.z80.state(io);
             self.mixer.state(io);
@@ -3511,6 +3551,12 @@ impl ArcadeDriver for SandscrpBoard {
             self.z80_frac.state(io);
             self.ym_frac.state(io);
             self.oki_frac.state(io);
+            if v >= 2 {
+                self.watchdog_left.state(io);
+                self.st.watchdog_kicked.state(io);
+            } else {
+                self.watchdog_left = SANDSCRP_WATCHDOG_CYCLES;
+            }
         });
         if io.loading() {
             for (i, &w) in self.st.palette_ram.iter().enumerate() {
