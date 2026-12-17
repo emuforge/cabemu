@@ -933,8 +933,9 @@ impl KncljoeDriver {
                 let attr = self.bus.videoram[2 * tile_index + 1];
                 let code = (lo + (usize::from(attr & 0xC0) << 2) + tile_bank) % num_tiles;
                 let color = usize::from(attr & 0x0F);
-                let fx = (attr & 0x10) != 0;
-                let fy = (attr & 0x20) != 0;
+                // TILE_FLIPXY((attr & 0x30) >> 4): bit 5 flips X, bit 4 flips Y (`kncljoe.cpp`).
+                let fx = (attr & 0x20) != 0;
+                let fy = (attr & 0x10) != 0;
                 let tx = if fx { 7 - tx_base } else { tx_base };
                 let ty = if fy { 7 - ty_base } else { ty_base };
                 let pen = usize::from(self.tiles[code * 64 + ty * 8 + tx]);
