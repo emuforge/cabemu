@@ -23,6 +23,11 @@ pub fn state_u16_slice(io: &mut StateIo, data: &mut [u16]) {
     }
 }
 
+#[inline(always)]
+const fn wrap_mod(idx: usize, count: usize) -> usize {
+    if count.is_power_of_two() { idx & (count - 1) } else { idx % count }
+}
+
 // ---------------------------------------------------------------------------
 // Palette & TC0110PCR
 // ---------------------------------------------------------------------------
@@ -155,13 +160,13 @@ impl Tc0110Pcr {
     #[inline]
     #[must_use]
     pub fn direct_r(&self, idx: usize) -> u16 {
-        self.ram[idx % self.ram.len()]
+        self.ram[wrap_mod(idx, self.ram.len())]
     }
 
     /// Directly writes palette word `idx` with byte-enable mask (`0xFF00` / `0x00FF` / `0xFFFF`).
     #[inline]
     pub fn direct_w(&mut self, idx: usize, data: u16, mask: u16) {
-        let slot = idx % self.ram.len();
+        let slot = wrap_mod(idx, self.ram.len());
         let val = (self.ram[slot] & !mask) | (data & mask);
         self.ram[slot] = val;
         self.rgba[slot] = decode_taito_color(val, self.format);
@@ -171,7 +176,7 @@ impl Tc0110Pcr {
     #[inline]
     #[must_use]
     pub fn color(&self, idx: usize) -> [u8; 4] {
-        self.rgba[idx % self.rgba.len()]
+        self.rgba[wrap_mod(idx, self.rgba.len())]
     }
 }
 
@@ -576,6 +581,11 @@ impl Tc0100Scn {
             let char_base = if dbl { 0x8800usize } else { 0x3000usize };
             let sx_reg = -(self.ctrl[2] as i16) as i32;
             let sy_reg = -(self.ctrl[5] as i16) as i32;
+            let x_const = if flip {
+                width as i32 - 1 - vis_x + sx_reg + xd + 16 + 7 + self.flip_text_xoffs
+            } else {
+                vis_x + sx_reg - scrolldx
+            };
 
             for sy in 0..height {
                 let raw_y = vis_y + sy as i32;
@@ -587,33 +597,54 @@ impl Tc0100Scn {
                 let tile_row = (ty_px as usize) >> 3;
                 let fine_y = (ty_px as usize) & 7;
                 let dst_row = sy * width;
-                for sx in 0..width {
-                    let raw_x = vis_x + sx as i32;
+                let dest_line = &mut dest[dst_row..dst_row + width];
+                let pri_line = &mut pri_buf[dst_row..dst_row + width];
+                let map_row = map_base + tile_row * cols;
+
+                let mut sx = 0usize;
+                while sx < width {
                     let tx_px = if flip {
-                        (width as i32 - 1 - raw_x + sx_reg + xd + 16 + 7 + self.flip_text_xoffs)
-                            & w_mask
+                        (x_const - sx as i32) & w_mask
                     } else {
-                        (raw_x + sx_reg - scrolldx) & w_mask
+                        (x_const + sx as i32) & w_mask
+                    } as usize;
+                    let fine_x0 = tx_px & 7;
+                    let span = if flip {
+                        (fine_x0 + 1).min(width - sx)
+                    } else {
+                        (8 - fine_x0).min(width - sx)
                     };
-                    let tile_col = (tx_px as usize) >> 3;
-                    let fine_x = (tx_px as usize) & 7;
-                    let entry = self.ram[map_base + tile_row * cols + tile_col];
+                    let entry = self.ram[map_row + (tx_px >> 3)];
                     let ch = usize::from(entry & 0x00FF);
-                    let color = (((entry & 0x3F00) >> 8) + self.colbanks[2]) & 0xFF;
                     let fx = (entry & 0x4000) != 0;
                     let fy = (entry & 0x8000) != 0;
                     let py = if fy { 7 - fine_y } else { fine_y };
-                    let px = if fx { 7 - fine_x } else { fine_x };
                     let word = self.ram[char_base + ch * 8 + py];
-                    let bit = 7 - px;
-                    let p1 = ((word >> 8) >> bit) & 1;
-                    let p0 = (word >> bit) & 1;
-                    let pen = (p1 << 1) | p0;
-                    if pen != 0 || opaque {
-                        let idx = dst_row + sx;
-                        dest[idx] = (color << 4) | pen;
-                        pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+
+                    if word != 0 || opaque {
+                        let color_hi = ((((entry & 0x3F00) >> 8) + self.colbanks[2]) & 0xFF) << 4;
+                        let px0 = if fx { 7 - fine_x0 } else { fine_x0 };
+                        let step_rev = flip ^ fx;
+                        if word == 0 {
+                            for k in 0..span {
+                                dest_line[sx + k] = color_hi;
+                                pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                            }
+                        } else {
+                            for k in 0..span {
+                                let px = if step_rev { px0 - k } else { px0 + k };
+                                let bit = 7 - px;
+                                let p1 = ((word >> 8) >> bit) & 1;
+                                let p0 = (word >> bit) & 1;
+                                let pen = (p1 << 1) | p0;
+                                if pen != 0 || opaque {
+                                    dest_line[sx + k] = color_hi | pen;
+                                    pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                                }
+                            }
+                        }
                     }
+                    sx += span;
                 }
             }
             return;
@@ -636,6 +667,7 @@ impl Tc0100Scn {
         let base_sx = -(self.ctrl[layer] as i16) as i32;
         let base_sy = -(self.ctrl[3 + layer] as i16) as i32;
         let colbank = self.colbanks[layer];
+        let tile_count = self.bg_tile_count;
 
         for sy in 0..height {
             let raw_y = vis_y + sy as i32;
@@ -647,38 +679,65 @@ impl Tc0100Scn {
             } else {
                 (raw_y + base_sy - scrolldy) & h_mask
             };
+            let x_const = if flip {
+                width as i32 - 1 - vis_x + eff_sx + xd + 16 + self.flip_xoffs
+            } else {
+                vis_x + eff_sx - scrolldx
+            };
             let dst_row = sy * width;
+            let dest_line = &mut dest[dst_row..dst_row + width];
+            let pri_line = &mut pri_buf[dst_row..dst_row + width];
 
-            for sx in 0..width {
-                let raw_x = vis_x + sx as i32;
+            let mut sx = 0usize;
+            while sx < width {
                 let tx_px = if flip {
-                    (width as i32 - 1 - raw_x + eff_sx + xd + 16 + self.flip_xoffs) & w_mask
+                    (x_const - sx as i32) & w_mask
                 } else {
-                    (raw_x + eff_sx - scrolldx) & w_mask
+                    (x_const + sx as i32) & w_mask
+                } as usize;
+                let fine_x0 = tx_px & 7;
+                let span = if flip {
+                    (fine_x0 + 1).min(width - sx)
+                } else {
+                    (8 - fine_x0).min(width - sx)
                 };
                 let ty_px = if layer == 1 {
-                    let col_off = (self.ram[colscroll_base + (((tx_px as usize) & 0x3FF) >> 3)]
-                        as i16) as i32;
-                    (base_ty - col_off) & h_mask
+                    let col_off = (self.ram[colscroll_base + ((tx_px & 0x3FF) >> 3)] as i16) as i32;
+                    ((base_ty - col_off) & h_mask) as usize
                 } else {
-                    base_ty
+                    base_ty as usize
                 };
 
-                let tile_idx = ((ty_px as usize) >> 3) * cols + ((tx_px as usize) >> 3);
+                let tile_idx = (ty_px >> 3) * cols + (tx_px >> 3);
                 let attr = self.ram[map_base + tile_idx * 2];
                 let code_lo = u32::from(self.ram[map_base + tile_idx * 2 + 1]);
-                let code = ((code_lo & 0x7FFF) | self.tile_bank_hi) as usize % self.bg_tile_count;
-                let color = ((attr & 0x00FF).wrapping_add(colbank)) & 0x00FF;
+                let code = wrap_mod(((code_lo & 0x7FFF) | self.tile_bank_hi) as usize, tile_count);
+                let color_hi = (((attr & 0x00FF).wrapping_add(colbank)) & 0x00FF) << 4;
                 let fx = (attr & 0x4000) != 0;
                 let fy = (attr & 0x8000) != 0;
-                let px = if fx { 7 - ((tx_px as usize) & 7) } else { (tx_px as usize) & 7 };
-                let py = if fy { 7 - ((ty_px as usize) & 7) } else { (ty_px as usize) & 7 };
-                let pen = self.gfx_bg[code * 64 + py * 8 + px];
-                if pen != 0 || opaque {
-                    let idx = dst_row + sx;
-                    dest[idx] = (color << 4) | u16::from(pen);
-                    pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                let py = if fy { 7 - (ty_px & 7) } else { ty_px & 7 };
+                let tile_row = &self.gfx_bg[code * 64 + py * 8..code * 64 + py * 8 + 8];
+                let px0 = if fx { 7 - fine_x0 } else { fine_x0 };
+                let step_rev = flip ^ fx;
+
+                if opaque {
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        let pen = tile_row[px];
+                        dest_line[sx + k] = color_hi | u16::from(pen);
+                        pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                    }
+                } else {
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        let pen = tile_row[px];
+                        if pen != 0 {
+                            dest_line[sx + k] = color_hi | u16::from(pen);
+                            pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                        }
+                    }
                 }
+                sx += span;
             }
         }
     }
@@ -832,6 +891,11 @@ impl Tc0480Scp {
             let sy_reg =
                 -(if flip { raw_tx_y + self.text_yoffs } else { raw_tx_y - self.text_yoffs });
             let scrolldx = xd - 3;
+            let x_const = if flip {
+                width as i32 - 1 - vis_x + sx_reg + scrolldx
+            } else {
+                vis_x + sx_reg - scrolldx
+            };
 
             for sy in 0..height {
                 let raw_y = vis_y + sy as i32;
@@ -843,31 +907,45 @@ impl Tc0480Scp {
                 let tile_row = (ty_px as usize) >> 3;
                 let fine_y = (ty_px as usize) & 7;
                 let dst_row = sy * width;
+                let dest_line = &mut dest[dst_row..dst_row + width];
+                let pri_line = &mut pri_buf[dst_row..dst_row + width];
+                let map_row = 0x6000 + tile_row * 64;
 
-                for sx in 0..width {
-                    let raw_x = vis_x + sx as i32;
+                let mut sx = 0usize;
+                while sx < width {
                     let tx_px = if flip {
-                        (width as i32 - 1 - raw_x + sx_reg + scrolldx) & 0x1FF
+                        (x_const - sx as i32) & 0x1FF
                     } else {
-                        (raw_x + sx_reg - scrolldx) & 0x1FF
+                        (x_const + sx as i32) & 0x1FF
+                    } as usize;
+                    let fine_x0 = tx_px & 7;
+                    let span = if flip {
+                        (fine_x0 + 1).min(width - sx)
+                    } else {
+                        (8 - fine_x0).min(width - sx)
                     };
-                    let tile_col = (tx_px as usize) >> 3;
-                    let fine_x = (tx_px as usize) & 7;
-                    let attr = self.ram[0x6000 + tile_row * 64 + tile_col];
+                    let attr = self.ram[map_row + (tx_px >> 3)];
                     let ch = usize::from(attr & 0x00FF);
-                    let color = ((attr & 0x3F00) >> 8) + self.col_base;
                     let fx = (attr & 0x4000) != 0;
                     let fy = (attr & 0x8000) != 0;
                     let py = if fy { 7 - fine_y } else { fine_y };
-                    let px = if fx { 7 - fine_x } else { fine_x };
-                    let word = self.ram[0x7000 + ch * 16 + py * 2 + (px >> 2)];
-                    let shift = (px & 3) * 4;
-                    let pen = (word >> shift) & 0x000F;
-                    if pen != 0 || opaque {
-                        let idx = dst_row + sx;
-                        dest[idx] = (color << 4) | pen;
-                        pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                    let w0 = self.ram[0x7000 + ch * 16 + py * 2];
+                    let w1 = self.ram[0x7000 + ch * 16 + py * 2 + 1];
+                    if (w0 | w1) != 0 || opaque {
+                        let color_hi = (((attr & 0x3F00) >> 8) + self.col_base) << 4;
+                        let px0 = if fx { 7 - fine_x0 } else { fine_x0 };
+                        let step_rev = flip ^ fx;
+                        for k in 0..span {
+                            let px = if step_rev { px0 - k } else { px0 + k };
+                            let word = if (px >> 2) == 0 { w0 } else { w1 };
+                            let pen = (word >> ((px & 3) * 4)) & 0x000F;
+                            if pen != 0 || opaque {
+                                dest_line[sx + k] = color_hi | pen;
+                                pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                            }
+                        }
                     }
+                    sx += span;
                 }
             }
             return;
@@ -892,6 +970,7 @@ impl Tc0480Scp {
         let zreg = self.ctrl[0x08 + layer];
         let zoomx = 0x1_0000i32 - i32::from(zreg & 0xFF00);
         let zoomy = 0x1_0000i32 - (i32::from(zreg & 0x00FF) - 0x7F) * 512;
+        let tile_count = self.bg_tile_count;
 
         if layer < 2 && zoomx == 0x1_0000 && zoomy == 0x1_0000 {
             for sy in 0..height {
@@ -904,34 +983,60 @@ impl Tc0480Scp {
                 let row_idx = (ty_px & 0x1FF) as usize;
                 let row_dx = (self.ram[rowscroll_base + row_idx] as i16) as i32;
                 let eff_sx = if flip { base_sx + row_dx } else { base_sx - row_dx };
+                let x_const =
+                    if flip { width as i32 - 1 - vis_x + eff_sx + xd } else { vis_x + eff_sx - xd };
                 let tile_row = (ty_px as usize) >> 4;
                 let fine_y = (ty_px as usize) & 15;
                 let dst_row = sy * width;
+                let dest_line = &mut dest[dst_row..dst_row + width];
+                let pri_line = &mut pri_buf[dst_row..dst_row + width];
+                let map_row = tile_row * cols;
 
-                for sx in 0..width {
-                    let raw_scr_x = vis_x + sx as i32;
+                let mut sx = 0usize;
+                while sx < width {
                     let tx_px = if flip {
-                        (width as i32 - 1 - raw_scr_x + eff_sx + xd) & w_mask
+                        (x_const - sx as i32) & w_mask
                     } else {
-                        (raw_scr_x + eff_sx - xd) & w_mask
+                        (x_const + sx as i32) & w_mask
+                    } as usize;
+                    let fine_x0 = tx_px & 15;
+                    let span = if flip {
+                        (fine_x0 + 1).min(width - sx)
+                    } else {
+                        (16 - fine_x0).min(width - sx)
                     };
-                    let tile_col = (tx_px as usize) >> 4;
-                    let fine_x = (tx_px as usize) & 15;
-                    let tile_idx = tile_row * cols + tile_col;
+                    let tile_idx = map_row + (tx_px >> 4);
                     let attr = self.ram[map_base + tile_idx * 2];
-                    let code = usize::from(self.ram[map_base + tile_idx * 2 + 1] & 0x7FFF)
-                        % self.bg_tile_count;
-                    let color = (attr & 0x00FF) + self.col_base;
+                    let code = wrap_mod(
+                        usize::from(self.ram[map_base + tile_idx * 2 + 1] & 0x7FFF),
+                        tile_count,
+                    );
+                    let color_hi = ((attr & 0x00FF) + self.col_base) << 4;
                     let fx = (attr & 0x4000) != 0;
                     let fy = (attr & 0x8000) != 0;
-                    let px = if fx { 15 - fine_x } else { fine_x };
                     let py = if fy { 15 - fine_y } else { fine_y };
-                    let pen = self.gfx_bg[code * 256 + py * 16 + px];
-                    if pen != 0 || opaque {
-                        let idx = dst_row + sx;
-                        dest[idx] = (color << 4) | u16::from(pen);
-                        pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                    let tile_slice = &self.gfx_bg[code * 256 + py * 16..code * 256 + py * 16 + 16];
+                    let px0 = if fx { 15 - fine_x0 } else { fine_x0 };
+                    let step_rev = flip ^ fx;
+
+                    if opaque {
+                        for k in 0..span {
+                            let px = if step_rev { px0 - k } else { px0 + k };
+                            let pen = tile_slice[px];
+                            dest_line[sx + k] = color_hi | u16::from(pen);
+                            pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                        }
+                    } else {
+                        for k in 0..span {
+                            let px = if step_rev { px0 - k } else { px0 + k };
+                            let pen = tile_slice[px];
+                            if pen != 0 {
+                                dest_line[sx + k] = color_hi | u16::from(pen);
+                                pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                            }
+                        }
                     }
+                    sx += span;
                 }
             }
         } else {
@@ -987,26 +1092,38 @@ impl Tc0480Scp {
                 let tile_row = (ty_px as usize) >> 4;
                 let fine_y = (ty_px as usize) & 15;
                 let dst_row = sy * width;
+                let dest_line = &mut dest[dst_row..dst_row + width];
+                let pri_line = &mut pri_buf[dst_row..dst_row + width];
+                let map_row = tile_row * cols;
+                let mut last_col = usize::MAX;
+                let mut cached_color_hi = 0u16;
+                let mut cached_fx = false;
+                let mut cached_row_off = 0usize;
 
                 for sx in 0..width {
-                    let tx_px = (x_index >> 16) & w_mask;
-                    let tile_col = (tx_px as usize) >> 4;
-                    let fine_x = (tx_px as usize) & 15;
-                    let tile_idx = tile_row * cols + tile_col;
-                    let attr = self.ram[map_base + tile_idx * 2];
-                    let code = usize::from(self.ram[map_base + tile_idx * 2 + 1] & 0x7FFF)
-                        % self.bg_tile_count;
-                    let color = (attr & 0x00FF) + self.col_base;
-                    let fx = (attr & 0x4000) != 0;
-                    let fy = (attr & 0x8000) != 0;
-                    let px = if fx { 15 - fine_x } else { fine_x };
-                    let py = if fy { 15 - fine_y } else { fine_y };
-                    let pen = self.gfx_bg[code * 256 + py * 16 + px];
+                    let tx_px = ((x_index >> 16) & w_mask) as usize;
+                    let tile_col = tx_px >> 4;
+                    if tile_col != last_col {
+                        last_col = tile_col;
+                        let tile_idx = map_row + tile_col;
+                        let attr = self.ram[map_base + tile_idx * 2];
+                        let code = wrap_mod(
+                            usize::from(self.ram[map_base + tile_idx * 2 + 1] & 0x7FFF),
+                            tile_count,
+                        );
+                        cached_color_hi = ((attr & 0x00FF) + self.col_base) << 4;
+                        cached_fx = (attr & 0x4000) != 0;
+                        let fy = (attr & 0x8000) != 0;
+                        let py = if fy { 15 - fine_y } else { fine_y };
+                        cached_row_off = code * 256 + py * 16;
+                    }
+                    let fine_x = tx_px & 15;
+                    let px = if cached_fx { 15 - fine_x } else { fine_x };
+                    let pen = self.gfx_bg[cached_row_off + px];
                     if pen != 0 || opaque {
                         let dst_x = if flip { width - 1 - sx } else { sx };
-                        let idx = dst_row + dst_x;
-                        dest[idx] = (color << 4) | u16::from(pen);
-                        pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                        dest_line[dst_x] = cached_color_hi | u16::from(pen);
+                        pri_line[dst_x] = (pri_line[dst_x] & pmask) | priority;
                     }
                     x_index = x_index.wrapping_add(x_step);
                 }
@@ -1128,6 +1245,7 @@ impl Tc0280Grd {
         let dyx = incyx << 4;
         let dyy = incyy << 4;
 
+        let tile_count = self.tile_count;
         for sy in 0..height {
             let y_screen = vis_y + sy as i32;
             let mut cx =
@@ -1135,18 +1253,19 @@ impl Tc0280Grd {
             let mut cy =
                 sy0.wrapping_add(y_screen.wrapping_mul(dyy)).wrapping_add(vis_x.wrapping_mul(dxy));
             let dst_row = sy * width;
+            let dest_line = &mut dest[dst_row..dst_row + width];
+            let pri_line = &mut pri_buf[dst_row..dst_row + width];
 
             for sx in 0..width {
                 let tx = ((cx >> 16) & 0x1FF) as usize;
                 let ty = ((cy >> 16) & 0x1FF) as usize;
                 let attr = self.ram[(ty >> 3) * 64 + (tx >> 3)];
-                let code = usize::from(attr & 0x3FFF) % self.tile_count;
+                let code = wrap_mod(usize::from(attr & 0x3FFF), tile_count);
                 let pen = self.gfx[code * 64 + (ty & 7) * 8 + (tx & 7)];
                 if pen != 0 {
                     let color = (((attr >> 14) & 3) + base_color) & 0xFF;
-                    let idx = dst_row + sx;
-                    dest[idx] = (color << 4) | u16::from(pen);
-                    pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                    dest_line[sx] = (color << 4) | u16::from(pen);
+                    pri_line[sx] = (pri_line[sx] & pmask) | priority;
                 }
                 cx = cx.wrapping_add(dxx);
                 cy = cy.wrapping_add(dxy);
@@ -1591,6 +1710,7 @@ impl Pc080Sn {
         let scrolldx = -16 + self.x_offset;
         let scrolldy = self.y_offset;
 
+        let tile_count = self.tile_count;
         for sy in 0..height {
             let raw_y = vis_y + sy as i32;
             let row_dx = if self.dblwidth {
@@ -1599,6 +1719,11 @@ impl Pc080Sn {
                 (self.ram[rowscroll_base + ((raw_y - scrolldy) & 0xFF) as usize] as i16) as i32
             };
             let eff_sx = base_sx - row_dx;
+            let x_const = if flip {
+                width as i32 - 1 - vis_x + eff_sx + scrolldx
+            } else {
+                vis_x + eff_sx - scrolldx
+            };
             let ty_px = if flip {
                 (256 - 1 - raw_y + base_sy + scrolldy) & h_mask
             } else {
@@ -1607,34 +1732,56 @@ impl Pc080Sn {
             let tile_row = (ty_px as usize) >> 3;
             let fine_y = (ty_px as usize) & 7;
             let dst_row = sy * width;
+            let dest_line = &mut dest[dst_row..dst_row + width];
+            let pri_line = &mut pri_buf[dst_row..dst_row + width];
+            let map_row = tile_row * cols;
 
-            for sx in 0..width {
-                let raw_x = vis_x + sx as i32;
+            let mut sx = 0usize;
+            while sx < width {
                 let tx_px = if flip {
-                    (width as i32 - 1 - raw_x + eff_sx + scrolldx) & w_mask
+                    (x_const - sx as i32) & w_mask
                 } else {
-                    (raw_x + eff_sx - scrolldx) & w_mask
+                    (x_const + sx as i32) & w_mask
+                } as usize;
+                let fine_x0 = tx_px & 7;
+                let span = if flip {
+                    (fine_x0 + 1).min(width - sx)
+                } else {
+                    (8 - fine_x0).min(width - sx)
                 };
-                let tile_col = (tx_px as usize) >> 3;
-                let fine_x = (tx_px as usize) & 7;
-                let tile_idx = tile_row * cols + tile_col;
+                let tile_idx = map_row + (tx_px >> 3);
                 let (attr, code_raw) = if self.dblwidth {
                     (self.ram[map_base + tile_idx], self.ram[map_base + tile_idx + 0x2000])
                 } else {
                     (self.ram[map_base + tile_idx * 2], self.ram[map_base + tile_idx * 2 + 1])
                 };
-                let code = usize::from(code_raw & 0x3FFF) % self.tile_count;
-                let color = attr & 0x01FF;
+                let code = wrap_mod(usize::from(code_raw & 0x3FFF), tile_count);
+                let color_hi = ((attr & 0x01FF) << 4) & 0x0FF0;
                 let fx = (attr & 0x4000) != 0;
                 let fy = (attr & 0x8000) != 0;
-                let px = if fx { 7 - fine_x } else { fine_x };
                 let py = if fy { 7 - fine_y } else { fine_y };
-                let pen = self.gfx[code * 64 + py * 8 + px];
-                if pen != 0 || opaque {
-                    let idx = dst_row + sx;
-                    dest[idx] = ((color << 4) | u16::from(pen)) & 0x0FFF;
-                    pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                let tile_slice = &self.gfx[code * 64 + py * 8..code * 64 + py * 8 + 8];
+                let px0 = if fx { 7 - fine_x0 } else { fine_x0 };
+                let step_rev = flip ^ fx;
+
+                if opaque {
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        let pen = tile_slice[px];
+                        dest_line[sx + k] = color_hi | u16::from(pen);
+                        pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                    }
+                } else {
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        let pen = tile_slice[px];
+                        if pen != 0 {
+                            dest_line[sx + k] = color_hi | u16::from(pen);
+                            pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                        }
+                    }
                 }
+                sx += span;
             }
         }
     }
@@ -1753,7 +1900,7 @@ impl Pc090Oj {
             if code == 0 {
                 continue;
             }
-            let code = code % self.tile_count;
+            let code = wrap_mod(code, self.tile_count);
             let mut x = i32::from(self.ram_buffered[offs + 3] & 0x01FF);
             let mut y = i32::from(self.ram_buffered[offs + 1] & 0x01FF);
             if x > 0x140 {
@@ -1929,25 +2076,33 @@ impl Tc0080Vco {
                 let tile_row = ty_px >> 3;
                 let fine_y = ty_px & 7;
                 let dst_row = sy * width;
-                for sx in 0..width {
-                    let raw_x = (vis_x + sx as i32) & 0x1FF;
-                    let tile_col = (raw_x as usize) >> 3;
-                    let fine_x = (raw_x as usize) & 7;
-                    let t_idx = tile_row * 64 + tile_col;
+                let dest_line = &mut dest[dst_row..dst_row + width];
+                let pri_line = &mut pri_buf[dst_row..dst_row + width];
+                let mut sx = 0usize;
+                while sx < width {
+                    let raw_x = ((vis_x + sx as i32) & 0x1FF) as usize;
+                    let fine_x0 = raw_x & 7;
+                    let span = (8 - fine_x0).min(width - sx);
+                    let t_idx = tile_row * 64 + (raw_x >> 3);
                     let word = self.ram[0x0800 + (t_idx >> 1)];
                     let ch = usize::from(if (t_idx & 1) == 0 { word >> 8 } else { word & 0xFF });
                     let lo_w = self.ram[ch * 8 + fine_y];
                     let hi_w = self.ram[0x8000 + ch * 8 + fine_y];
-                    let bit = 7 - fine_x;
-                    let b0 = ((lo_w & 0xFF) >> bit) & 1;
-                    let b1 = ((lo_w >> 8) >> bit) & 1;
-                    let b2 = ((hi_w & 0xFF) >> bit) & 1;
-                    let pen = (b2 << 2) | (b1 << 1) | b0;
-                    if pen != 0 || opaque {
-                        let idx = dst_row + sx;
-                        dest[idx] = (self.colbase + 512 + pen) & 0x0FFF;
-                        pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                    if (lo_w | (hi_w & 0xFF)) != 0 || opaque {
+                        let base = self.colbase + 512;
+                        for k in 0..span {
+                            let bit = 7 - (fine_x0 + k);
+                            let b0 = ((lo_w & 0xFF) >> bit) & 1;
+                            let b1 = ((lo_w >> 8) >> bit) & 1;
+                            let b2 = ((hi_w & 0xFF) >> bit) & 1;
+                            let pen = (b2 << 2) | (b1 << 1) | b0;
+                            if pen != 0 || opaque {
+                                dest_line[sx + k] = (base + pen) & 0x0FFF;
+                                pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                            }
+                        }
                     }
+                    sx += span;
                 }
             }
             return;
@@ -1963,6 +2118,7 @@ impl Tc0080Vco {
         let zoom = scroll_ram[6 + layer];
         let zx_reg = i32::from((zoom >> 8) & 0xFF);
         let zy_reg = i32::from(zoom & 0xFF);
+        let tile_count = self.tile_count;
 
         if zx_reg == 0x3F && zy_reg == 0x7F {
             for sy in 0..height {
@@ -1978,34 +2134,63 @@ impl Tc0080Vco {
                 } else {
                     0
                 };
+                let x_const = if flip {
+                    511 - vis_x - base_sx - row_dx
+                } else {
+                    vis_x - base_sx - row_dx - self.bg_xoffs
+                };
                 let tile_row = ty_px >> 4;
                 let fine_y = ty_px & 15;
                 let dst_row = sy * width;
+                let dest_line = &mut dest[dst_row..dst_row + width];
+                let pri_line = &mut pri_buf[dst_row..dst_row + width];
+                let map_row = tile_row * 64;
 
-                for sx in 0..width {
-                    let raw_x = vis_x + sx as i32;
-                    let tx_px = ((if flip {
-                        511 - raw_x - base_sx - row_dx
+                let mut sx = 0usize;
+                while sx < width {
+                    let tx_px = if flip {
+                        (x_const - sx as i32) & 0x3FF
                     } else {
-                        raw_x - base_sx - row_dx - self.bg_xoffs
-                    }) & 0x3FF) as usize;
-                    let tile_col = tx_px >> 4;
-                    let fine_x = tx_px & 15;
-                    let tile_idx = tile_row * 64 + tile_col;
-                    let code =
-                        usize::from(self.ram[bg_code_base + tile_idx] & 0x7FFF) % self.tile_count;
+                        (x_const + sx as i32) & 0x3FF
+                    } as usize;
+                    let fine_x0 = tx_px & 15;
+                    let span = if flip {
+                        (fine_x0 + 1).min(width - sx)
+                    } else {
+                        (16 - fine_x0).min(width - sx)
+                    };
+                    let tile_idx = map_row + (tx_px >> 4);
+                    let code = wrap_mod(
+                        usize::from(self.ram[bg_code_base + tile_idx] & 0x7FFF),
+                        tile_count,
+                    );
                     let attr = self.ram[bg_attr_base + tile_idx];
-                    let color = attr & 0x001F;
+                    let color_base = self.colbase + ((attr & 0x001F) << 4);
                     let fx = (attr & 0x0040) != 0;
                     let fy = (attr & 0x0080) != 0;
-                    let px = if fx { 15 - fine_x } else { fine_x };
                     let py = if fy { 15 - fine_y } else { fine_y };
-                    let pen = self.gfx[code * 256 + py * 16 + px];
-                    if pen != 0 || opaque {
-                        let idx = dst_row + sx;
-                        dest[idx] = (self.colbase + (color << 4) + u16::from(pen)) & 0x0FFF;
-                        pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                    let tile_slice = &self.gfx[code * 256 + py * 16..code * 256 + py * 16 + 16];
+                    let px0 = if fx { 15 - fine_x0 } else { fine_x0 };
+                    let step_rev = flip ^ fx;
+
+                    if opaque {
+                        for k in 0..span {
+                            let px = if step_rev { px0 - k } else { px0 + k };
+                            let pen = tile_slice[px];
+                            dest_line[sx + k] = (color_base + u16::from(pen)) & 0x0FFF;
+                            pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                        }
+                    } else {
+                        for k in 0..span {
+                            let px = if step_rev { px0 - k } else { px0 + k };
+                            let pen = tile_slice[px];
+                            if pen != 0 {
+                                dest_line[sx + k] = (color_base + u16::from(pen)) & 0x0FFF;
+                                pri_line[sx + k] = (pri_line[sx + k] & pmask) | priority;
+                            }
+                        }
                     }
+                    sx += span;
                 }
             }
             return;
@@ -2064,25 +2249,37 @@ impl Tc0080Vco {
             let tile_row = src_y >> 4;
             let fine_y = src_y & 15;
             let dst_row = sy * width;
+            let dest_line = &mut dest[dst_row..dst_row + width];
+            let pri_line = &mut pri_buf[dst_row..dst_row + width];
+            let map_row = tile_row * 64;
+            let mut last_col = usize::MAX;
+            let mut cached_color_base = 0u16;
+            let mut cached_fx = false;
+            let mut cached_row_off = 0usize;
 
             for sx in 0..width {
                 let src_x = ((x_index >> 16) & 0x3FF) as usize;
                 let tile_col = src_x >> 4;
+                if tile_col != last_col {
+                    last_col = tile_col;
+                    let tile_idx = map_row + tile_col;
+                    let code = wrap_mod(
+                        usize::from(self.ram[bg_code_base + tile_idx] & 0x7FFF),
+                        tile_count,
+                    );
+                    let attr = self.ram[bg_attr_base + tile_idx];
+                    cached_color_base = self.colbase + ((attr & 0x001F) << 4);
+                    cached_fx = (attr & 0x0040) != 0;
+                    let fy = (attr & 0x0080) != 0;
+                    let py = if fy { 15 - fine_y } else { fine_y };
+                    cached_row_off = code * 256 + py * 16;
+                }
                 let fine_x = src_x & 15;
-                let tile_idx = tile_row * 64 + tile_col;
-                let code =
-                    usize::from(self.ram[bg_code_base + tile_idx] & 0x7FFF) % self.tile_count;
-                let attr = self.ram[bg_attr_base + tile_idx];
-                let color = attr & 0x001F;
-                let fx = (attr & 0x0040) != 0;
-                let fy = (attr & 0x0080) != 0;
-                let px = if fx { 15 - fine_x } else { fine_x };
-                let py = if fy { 15 - fine_y } else { fine_y };
-                let pen = self.gfx[code * 256 + py * 16 + px];
+                let px = if cached_fx { 15 - fine_x } else { fine_x };
+                let pen = self.gfx[cached_row_off + px];
                 if pen != 0 || opaque {
-                    let idx = dst_row + sx;
-                    dest[idx] = (self.colbase + (color << 4) + u16::from(pen)) & 0x0FFF;
-                    pri_buf[idx] = (pri_buf[idx] & pmask) | priority;
+                    dest_line[sx] = (cached_color_base + u16::from(pen)) & 0x0FFF;
+                    pri_line[sx] = (pri_line[sx] & pmask) | priority;
                 }
                 x_index = x_index.wrapping_add(zoomx);
             }
@@ -2686,6 +2883,7 @@ impl Tc0180Vcu {
             (self.fg_rambank[0], self.fg_rambank[1], self.fg_color_base)
         };
 
+        let tile_count = self.tile_count;
         for sy in 0..height {
             let raw_y = vis_y + sy as i32;
             let block = (raw_y.clamp(0, 255)) / lines_per_block;
@@ -2696,24 +2894,50 @@ impl Tc0180Vcu {
             let tile_row = (ty_px as usize) >> 4;
             let fine_y = (ty_px as usize) & 15;
             let dst_row = sy * width;
+            let dest_line = &mut dest[dst_row..dst_row + width];
+            let x_const = if flip { width as i32 - 1 + scrollx } else { scrollx };
+            let map_row = tile_row * 64;
 
-            for sx in 0..width {
-                let raw_x = if flip { width as i32 - 1 - sx as i32 } else { sx as i32 };
-                let tx_px = (raw_x + scrollx) & 0x3FF;
-                let tile_col = (tx_px as usize) >> 4;
-                let fine_x = (tx_px as usize) & 15;
-                let tidx = tile_row * 64 + tile_col;
-                let code = usize::from(self.vram[(code_bank + tidx) & 0x7FFF]) % self.tile_count;
+            let mut sx = 0usize;
+            while sx < width {
+                let tx_px = if flip {
+                    (x_const - sx as i32) & 0x3FF
+                } else {
+                    (x_const + sx as i32) & 0x3FF
+                } as usize;
+                let fine_x0 = tx_px & 15;
+                let span = if flip {
+                    (fine_x0 + 1).min(width - sx)
+                } else {
+                    (16 - fine_x0).min(width - sx)
+                };
+                let tidx = map_row + (tx_px >> 4);
+                let code =
+                    wrap_mod(usize::from(self.vram[(code_bank + tidx) & 0x7FFF]), tile_count);
                 let attr = self.vram[(attr_bank + tidx) & 0x7FFF];
-                let color = color_base + (attr & 0x003F);
+                let color_hi = ((color_base + (attr & 0x003F)) << 4) & 0x0FF0;
                 let fx = (attr & 0x0040) != 0;
                 let fy = (attr & 0x0080) != 0;
-                let px = if fx { 15 - fine_x } else { fine_x };
                 let py = if fy { 15 - fine_y } else { fine_y };
-                let pen = self.gfx_tile[code * 256 + py * 16 + px];
-                if pen != 0 || opaque {
-                    dest[dst_row + sx] = ((color << 4) | u16::from(pen)) & 0x0FFF;
+                let tile_slice = &self.gfx_tile[code * 256 + py * 16..code * 256 + py * 16 + 16];
+                let px0 = if fx { 15 - fine_x0 } else { fine_x0 };
+                let step_rev = flip ^ fx;
+
+                if opaque {
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        dest_line[sx + k] = color_hi | u16::from(tile_slice[px]);
+                    }
+                } else {
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        let pen = tile_slice[px];
+                        if pen != 0 {
+                            dest_line[sx + k] = color_hi | u16::from(pen);
+                        }
+                    }
                 }
+                sx += span;
             }
         }
     }
@@ -2721,24 +2945,40 @@ impl Tc0180Vcu {
     fn draw_tx_layer(&self, dest: &mut [u16], width: usize, height: usize, vis_y: i32, flip: bool) {
         let bank0 = usize::from((self.ctrl[4] >> 8) & 0x3F) << 11;
         let bank1 = usize::from((self.ctrl[5] >> 8) & 0x3F) << 11;
+        let char_count = self.char_count;
         for sy in 0..height {
             let raw_y = (if flip { 255 - (vis_y + sy as i32) } else { vis_y + sy as i32 }) & 0xFF;
             let tile_row = (raw_y as usize) >> 3;
             let fine_y = (raw_y as usize) & 7;
             let dst_row = sy * width;
-            for sx in 0..width {
-                let raw_x = (if flip { width as i32 - 1 - sx as i32 } else { sx as i32 }) & 0x1FF;
-                let tile_col = (raw_x as usize) >> 3;
-                let fine_x = (raw_x as usize) & 7;
-                let tidx = tile_row * 64 + tile_col;
+            let dest_line = &mut dest[dst_row..dst_row + width];
+            let map_row = tile_row * 64;
+
+            let mut sx = 0usize;
+            while sx < width {
+                let raw_x =
+                    if flip { (width as i32 - 1 - sx as i32) & 0x1FF } else { (sx as i32) & 0x1FF }
+                        as usize;
+                let fine_x0 = raw_x & 7;
+                let span = if flip {
+                    (fine_x0 + 1).min(width - sx)
+                } else {
+                    (8 - fine_x0).min(width - sx)
+                };
+                let tidx = map_row + (raw_x >> 3);
                 let entry = self.vram[(self.tx_rambank + tidx) & 0x7FFF];
                 let bank = if (entry & 0x0800) != 0 { bank1 } else { bank0 };
-                let ch = ((usize::from(entry & 0x07FF)) | bank) % self.char_count;
-                let color = self.tx_color_base + ((entry >> 12) & 0x0F);
-                let pen = self.gfx_char[ch * 64 + fine_y * 8 + fine_x];
-                if pen != 0 {
-                    dest[dst_row + sx] = ((color << 4) | u16::from(pen)) & 0x0FFF;
+                let ch = wrap_mod((usize::from(entry & 0x07FF)) | bank, char_count);
+                let color_hi = ((self.tx_color_base + ((entry >> 12) & 0x0F)) << 4) & 0x0FF0;
+                let tile_slice = &self.gfx_char[ch * 64 + fine_y * 8..ch * 64 + fine_y * 8 + 8];
+                for k in 0..span {
+                    let px = if flip { fine_x0 - k } else { fine_x0 + k };
+                    let pen = tile_slice[px];
+                    if pen != 0 {
+                        dest_line[sx + k] = color_hi | u16::from(pen);
+                    }
                 }
+                sx += span;
             }
         }
     }
