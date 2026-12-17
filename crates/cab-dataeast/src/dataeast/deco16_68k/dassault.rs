@@ -1399,7 +1399,8 @@ impl ArcadeDriver for DassaultDriver {
                 self.board.sub_vbl_irq = true;
                 self.main_cpu.invalidate_irq_cache();
                 self.sub_cpu.invalidate_irq_cache();
-            } else if line == 0 {
+            } else if line == VIS_Y_TOP as u32 {
+                // VBLANK covers the 8 lines above the visible area too (MAME set_raw 274, 8, 248).
                 self.board.in_vblank = false;
             }
 
@@ -1407,20 +1408,28 @@ impl ArcadeDriver for DassaultDriver {
                 let idx = u64::from(line * SUB_SLICES_PER_LINE + sub_slice + 1);
                 let delta = (total_cycles * idx) / total_slices;
 
-                {
-                    let mut main_bus = DassaultMainBus(&mut self.board);
-                    self.main_cpu.run(&mut main_bus, main_start + delta);
-                }
-                if self.board.shared.intr {
-                    self.sub_cpu.invalidate_irq_cache();
-                }
-
-                {
-                    let mut sub_bus = DassaultSubBus(&mut self.board);
-                    self.sub_cpu.run(&mut sub_bus, sub_start + delta);
-                }
-                if self.board.shared.intl {
-                    self.main_cpu.invalidate_irq_cache();
+                // The two 68000s step in time order: their mailbox handshakes through the
+                // MB8421 lose time when one runs a slice ahead of the other.
+                loop {
+                    let main_at = self.main_cpu.cycles() - main_start;
+                    let sub_at = self.sub_cpu.cycles() - sub_start;
+                    if main_at >= delta && sub_at >= delta {
+                        break;
+                    }
+                    let mailbox = (self.board.shared.intl, self.board.shared.intr);
+                    if main_at < delta && main_at <= sub_at {
+                        let mut main_bus = DassaultMainBus(&mut self.board);
+                        let until = self.main_cpu.cycles() + 1;
+                        crate::trace::run_m68k(&mut self.main_cpu, &mut main_bus, until, |_| true);
+                    } else {
+                        let mut sub_bus = DassaultSubBus(&mut self.board);
+                        let until = self.sub_cpu.cycles() + 1;
+                        self.sub_cpu.run(&mut sub_bus, until);
+                    }
+                    if mailbox != (self.board.shared.intl, self.board.shared.intr) {
+                        self.main_cpu.invalidate_irq_cache();
+                        self.sub_cpu.invalidate_irq_cache();
+                    }
                 }
             }
         }
