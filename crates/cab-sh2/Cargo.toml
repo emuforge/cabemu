@@ -1,0 +1,28 @@
+[package]
+name = "cab-sh2"
+description = "cabemu's Wave 4 SH-2 arcade boards (CPS-3, Kaneko SuperNova, Psikyo SH-2/PS4)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cab-board.workspace = true
+cab-rom.workspace = true
+cab-sched.workspace = true
+forge-eeprom.workspace = true
+forge-sh2.workspace = true
+forge-state.workspace = true
+forge-ymf278b.workspace = true
+forge-ymz280b.workspace = true
+
+[features]
+# Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
+# quicker builds. The same results, slower; never in a published or measured build.
+dyn-bus = ["forge-sh2/dyn-bus", "cab-board/dyn-bus"]
