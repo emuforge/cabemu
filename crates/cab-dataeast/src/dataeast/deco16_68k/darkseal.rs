@@ -160,7 +160,7 @@ impl DarksealBoard {
         config: &DriverConfig,
     ) -> Self {
         let sound_cfg = DecoHucSoundConfig {
-            huc_clock_hz: 32_220_000 / 4,
+            huc_clock_hz: 32_220_000 / 12,
             ym2151_clock_hz: 3_580_000,
             ym2203_clock_hz: 4_027_500,
             oki1_clock_hz: 1_006_875,
