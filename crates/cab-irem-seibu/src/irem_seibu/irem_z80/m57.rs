@@ -378,8 +378,9 @@ impl M57Driver {
                     | (usize::from(attr & 0xC0) << 2))
                     % tile_count;
                 let color = usize::from(attr & 0x0F);
-                let tx = if (attr & 0x10) != 0 { 7 - px_in_tile } else { px_in_tile };
-                let ty = if (attr & 0x20) != 0 { 7 - py_in_tile } else { py_in_tile };
+                // TILE_FLIPXY(attr >> 4): bit 5 flips X, bit 4 flips Y (`m57.cpp`).
+                let tx = if (attr & 0x20) != 0 { 7 - px_in_tile } else { px_in_tile };
+                let ty = if (attr & 0x10) != 0 { 7 - py_in_tile } else { py_in_tile };
                 let pen = usize::from(self.tiles[code][ty * 8 + tx]);
                 let px = self.palette.chars[color * 8 + pen];
                 let off = row_base + fb_x * 4;
