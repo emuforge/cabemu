@@ -79,6 +79,8 @@ pub struct K056832 {
     pub layer_assoc: bool,
     /// Active layer index when `layer_assoc` is `false`.
     pub active_layer: usize,
+    /// Keep the first layer that claims a page (`m_djmain_hack == 1` in MAME, used by `dbz`).
+    pub keep_first_page_owner: bool,
     /// Use external linescroll page (`lethalen`).
     pub use_ext_linescroll: bool,
     /// Asterix external tile bank enable + value.
@@ -118,6 +120,7 @@ impl K056832 {
             default_layer_assoc: true,
             layer_assoc: true,
             active_layer: 0,
+            keep_first_page_owner: false,
             use_ext_linescroll: false,
             uses_tile_banks: false,
             cur_tile_bank: 0,
@@ -220,7 +223,9 @@ impl K056832 {
             for r in 0..rspan {
                 for c in 0..cspan {
                     let page = (((rs + r) & 3) << 2) | ((cs + c) & 3);
-                    self.page_owner[page] = owner;
+                    if !self.keep_first_page_owner || self.page_owner[page] == -1 {
+                        self.page_owner[page] = owner;
+                    }
                 }
             }
         }

@@ -566,6 +566,7 @@ impl DbzDriver {
         let roz_gfx = [GfxBank::decode_k051316(roz0, 4), GfxBank::decode_k051316(roz1, 4)];
 
         let mut k056832 = K056832::new(tile_rom.len());
+        k056832.keep_first_page_owner = true;
         if variant == DbzVariant::Dbz {
             k056832.set_layer_offs(0, -34, -16);
         } else {
@@ -948,8 +949,8 @@ impl ArcadeDriver for DbzDriver {
             self.render_video();
         }
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.board.ym_buf, 192);
-            self.mixer.mix_resampled_mono(&self.board.oki_buf, 192);
+            self.mixer.mix_resampled_stereo(&self.board.ym_buf, 640);
+            self.mixer.mix_resampled_mono(&self.board.oki_buf, 640);
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {
