@@ -540,8 +540,13 @@ impl MainState {
     }
 
     fn ppi1_read(&self, reg: usize) -> u8 {
-        let in_c =
-            if self.profile.has_theend_prot { self.prot_result } else { self.read_in_port(3) };
+        let in_c = if self.profile.has_theend_prot {
+            self.prot_result
+        } else if self.profile.mem_map == MemMapKind::Scorpion {
+            self.scorpion_parity()
+        } else {
+            self.read_in_port(3)
+        };
         self.ppi[1].read(reg, 0xFF, 0xFF, in_c)
     }
 
@@ -561,8 +566,29 @@ impl MainState {
                 2 if self.profile.has_theend_prot => {
                     self.theend_protection_w(val);
                 }
+                2 if self.profile.mem_map == MemMapKind::Scorpion => {
+                    self.scorpion_protection_w(val);
+                }
                 _ => {}
             }
+        }
+    }
+
+    /// Scorpion's protection: the number of set bits of its shift register under 0xCE29, read
+    /// on port C of the second 8255 (`galaxian.cpp` zac_scorpion_state::protection_r).
+    fn scorpion_parity(&self) -> u8 {
+        (self.prot_state & 0xCE29).count_ones() as u8
+    }
+
+    /// Port C written: bit 5 low clears the register, bit 4 low shifts in the parity's inverse
+    /// (`protection_w`).
+    fn scorpion_protection_w(&mut self, data: u8) {
+        if data & 0x20 == 0 {
+            self.prot_state = 0;
+        }
+        if data & 0x10 == 0 {
+            let bit = u32::from(!self.scorpion_parity() & 1);
+            self.prot_state = ((self.prot_state << 1) | bit) & 0xFFFF;
         }
     }
 
