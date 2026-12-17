@@ -1131,9 +1131,9 @@ impl X1012 {
                 let attr = vram[tile_idx + 0x800];
 
                 let code = usize::from(tile_offset_cb(raw & 0x3FFF));
-                // MAME TILE_FLIPXY((raw & 0xC000) >> 14): bit 14 = flipx, bit 15 = flipy.
-                let flipx = (raw & 0x4000) != 0;
-                let flipy = (raw & 0x8000) != 0;
+                // MAME TILE_FLIPXY((raw & 0xC000) >> 14): bit 15 flips X, bit 14 flips Y.
+                let flipx = (raw & 0x8000) != 0;
+                let flipy = (raw & 0x4000) != 0;
                 let color = usize::from(attr & 0x1F) % gfx.colors.max(1);
 
                 let tile = gfx.tile(code);
