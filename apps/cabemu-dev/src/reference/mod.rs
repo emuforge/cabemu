@@ -6,6 +6,7 @@ mod cache;
 mod mame;
 mod pictures;
 mod schedule;
+mod smoke;
 mod sound;
 mod sync;
 
@@ -41,6 +42,10 @@ const USAGE: &str = "usage:
       [--mame-docker IMAGE | --mame PATH] [--attract N] [--play N] [--games-file FILE] [GAME...]
       each game against MAME 0.289 from power on: RAM frame by frame, pictures and sound;
       a folder for each game, reference.json, reference.tsv and families.tsv in DIR
+  cabemu-dev reference smoke --rom-dir DIR --out DIR [--jobs N] [--games-file FILE] [GAME...]
+      fast standalone cabemu input smoke test (no MAME): boots past POST, checks coin+start,
+      4 directions, btn1 tap vs hold vs double-tap, btn2/btn3, non-blank video and audio;
+      writes smoke.json and smoke.tsv in DIR (scans all *.zip in --rom-dir when no GAME given)
   cabemu-dev reference ports --out DIR --tags IN0,IN1,...
       each game's input ports with nothing pressed, as MAME has them (its DIP switch
       defaults), from the games' reports in DIR: a tab-separated line a game, hex, - if absent
@@ -75,6 +80,18 @@ const USAGE: &str = "usage:
 pub fn cmd(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("sweep") => sweep(parse(&args[1..])?, args[1..].to_vec()),
+        Some("smoke") => smoke_sweep(parse(&args[1..])?, args[1..].to_vec()),
+        Some("smoke-game") => {
+            let o = parse(&args[1..])?;
+            let g = o.games.first().ok_or(USAGE)?.clone();
+            let r = smoke_game(&o, &g);
+            fs::create_dir_all(o.out.join(&g)).map_err(|e| e.to_string())?;
+            fs::write(
+                o.out.join(&g).join("smoke.json"),
+                serde_json::to_string_pretty(&r).unwrap_or_default(),
+            )
+            .map_err(|e| e.to_string())
+        }
         Some("game") => {
             // One game, run by `sweep` in a child process so that a hang can be stopped.
             let o = parse(&args[1..])?;
@@ -382,6 +399,209 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
     report(&o.out)
 }
 
+/// Longest one standalone input smoke run may take before being reported as `TIMEOUT`.
+const SMOKE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn smoke_game(o: &Opts, g: &str) -> Value {
+    let zip = o.roms.join(format!("{g}.zip"));
+    match smoke::run(&zip) {
+        Ok(mut v) => {
+            v["game"] = json!(g);
+            v
+        }
+        Err(e) => json!({
+            "game": g,
+            "driver": driver_of(&zip),
+            "verdict": "ERROR",
+            "summary": "ERROR",
+            "error": e,
+        }),
+    }
+}
+
+fn smoke_in_child(o: &Opts, options: &[String], g: &str) -> Value {
+    let mut args: Vec<String> = vec!["reference".into(), "smoke-game".into()];
+    let mut it = options.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--games-file" | "--jobs" => {
+                it.next();
+            }
+            "--refresh-mame-cache" => {}
+            x if !x.starts_with("--") => {}
+            _ => {
+                args.push(a.clone());
+                if let Some(v) = it.next() {
+                    args.push(v.clone());
+                }
+            }
+        }
+    }
+    args.push(g.to_string());
+    let report_path = o.out.join(g).join("smoke.json");
+    let _ = fs::remove_file(&report_path);
+    let started = std::time::Instant::now();
+    let child =
+        std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(&args).spawn());
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            return json!({"game": g, "verdict": "ERROR", "summary": "ERROR", "error": e.to_string()});
+        }
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() > SMOKE_LIMIT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let r = json!({
+                    "game": g,
+                    "driver": driver_of(&o.roms.join(format!("{g}.zip"))),
+                    "verdict": "TIMEOUT",
+                    "summary": "TIMEOUT",
+                    "error": format!("stopped after {} s", SMOKE_LIMIT.as_secs()),
+                });
+                let _ = fs::create_dir_all(o.out.join(g));
+                let _ =
+                    fs::write(&report_path, serde_json::to_string_pretty(&r).unwrap_or_default());
+                return r;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => {
+                return json!({"game": g, "verdict": "ERROR", "summary": "ERROR", "error": e.to_string()});
+            }
+        }
+    }
+    fs::read_to_string(&report_path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| {
+            json!({"game": g, "verdict": "ERROR", "summary": "ERROR", "error": "smoke run ended without a report"})
+        })
+}
+
+fn discover_smoke_games(o: &Opts) -> Result<Vec<String>, String> {
+    if !o.games.is_empty() {
+        return Ok(o
+            .games
+            .iter()
+            .filter(|g| o.roms.join(format!("{g}.zip")).exists())
+            .cloned()
+            .collect());
+    }
+    let mut found = Vec::new();
+    for entry in fs::read_dir(&o.roms).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+            && cabemu_core::identify_file(&path).is_ok()
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            found.push(stem.to_string());
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn smoke_sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
+    fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
+    let games = discover_smoke_games(&o)?;
+    println!("smoke: {} games, {} at a time", games.len(), o.jobs);
+    let queue = Arc::new(Mutex::new(games.iter().cloned().collect::<VecDeque<_>>()));
+    let (tx, rx) = mpsc::channel();
+    let o = Arc::new(o);
+    let mut workers = Vec::new();
+    for _ in 0..o.jobs.min(games.len().max(1)) {
+        let (queue, tx, o, options) =
+            (Arc::clone(&queue), tx.clone(), Arc::clone(&o), options.clone());
+        workers.push(std::thread::spawn(move || {
+            while let Some(g) = next(&queue) {
+                let r = smoke_in_child(&o, &options, &g);
+                if tx.send(r).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    drop(tx);
+    let mut results = Vec::new();
+    for (n, r) in rx.iter().enumerate() {
+        println!(
+            "[{}/{}] {:<10} {:<18} {:<8} {}",
+            n + 1,
+            games.len(),
+            r["game"].as_str().unwrap_or(""),
+            r["driver"].as_str().unwrap_or(""),
+            r["verdict"].as_str().unwrap_or("-"),
+            r["summary"].as_str().unwrap_or("-"),
+        );
+        results.push(r);
+    }
+    for w in workers {
+        let _ = w.join();
+    }
+    results.sort_by(|a, b| {
+        (a["driver"].as_str(), a["game"].as_str()).cmp(&(b["driver"].as_str(), b["game"].as_str()))
+    });
+    fs::write(
+        o.out.join("smoke.json"),
+        serde_json::to_string_pretty(&json!({"games": results})).unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
+    write_smoke_tsv(&o.out.join("smoke.tsv"), &results)?;
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut silent = 0usize;
+    for r in &results {
+        *counts.entry(r["verdict"].as_str().unwrap_or("ERROR").to_string()).or_default() += 1;
+        if r["audio_peak"].as_u64() == Some(0) {
+            silent += 1;
+        }
+    }
+    let breakdown = counts.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ");
+    println!("smoke summary ({} games): {breakdown}, silent {silent}", results.len());
+    Ok(())
+}
+
+fn write_smoke_tsv(path: &Path, results: &[Value]) -> Result<(), String> {
+    let mut t = String::from(
+        "game\tdriver\tverdict\tsummary\tnon_black\taudio_peak\tsavestate_ok\tcoin_start\tdirs\tbtn1\tbtn1_hold_differs\tbtn1_dtap_differs\tbtn2\tbtn3\terror\n",
+    );
+    for r in results {
+        let dirs = r["dirs"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))
+            .unwrap_or_default();
+        let cell = |v: &Value| match v {
+            Value::Null => String::new(),
+            Value::String(s) => s.replace(['\t', '\n'], " "),
+            other => other.to_string(),
+        };
+        t.push_str(
+            &[
+                cell(&r["game"]),
+                cell(&r["driver"]),
+                cell(&r["verdict"]),
+                cell(&r["summary"]),
+                cell(&r["non_black"]),
+                cell(&r["audio_peak"]),
+                cell(&r["savestate_ok"]),
+                cell(&r["coin_start_reacted"]),
+                dirs,
+                cell(&r["btn1_reacted"]),
+                cell(&r["btn1_hold_differs"]),
+                cell(&r["btn1_double_tap_differs"]),
+                cell(&r["btn2_reacted"]),
+                cell(&r["btn3_reacted"]),
+                cell(&r["error"]),
+            ]
+            .join("\t"),
+        );
+        t.push('\n');
+    }
+    fs::write(path, t).map_err(|e| e.to_string())
+}
+
 fn next(queue: &Mutex<VecDeque<String>>) -> Option<String> {
     queue.lock().ok()?.pop_front()
 }
@@ -549,6 +769,17 @@ fn game(o: &Opts, g: &str) -> Value {
 
 fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Result<(), String> {
     let zip = o.roms.join(format!("{g}.zip"));
+    match smoke::run(&zip) {
+        Ok(sm) => {
+            if let Some(d) = sm["driver"].as_str() {
+                r["driver"] = json!(d);
+            }
+            r["input_smoke"] = sm;
+        }
+        Err(e) => {
+            r["input_smoke"] = json!({"verdict": "ERROR", "error": e});
+        }
+    }
     let total = o.attract + o.play;
     let spans = schedule::build(total, o.attract);
     let cps = checkpoints(total);
@@ -560,8 +791,9 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
         Err(e) => {
             r["sync"] = json!({"verdict": "MAME_FAILED", "error": e});
             r["pictures"] = json!({"verdict": "MAME_FAILED"});
-            // cabemu still runs, for its driver name.
-            if let Ok(q) = cab::run(&zip, 1, &[], &BTreeSet::new()) {
+            if r["driver"].is_null()
+                && let Ok(q) = cab::run(&zip, 1, &[], &BTreeSet::new())
+            {
                 r["driver"] = json!(q.driver);
             }
             return Ok(());
@@ -703,6 +935,11 @@ fn ram_sync(
         }
     }
     let (_, lead, play, run) = best.ok_or("no run")?;
+    // Check whether the play-phase inputs altered cabemu's work RAM relative to idle attract.
+    let start_byte = ((o.attract + offset).max(0) as usize).saturating_mul(quiet.size);
+    let cmp_len = quiet.ram.len().min(run.ram.len());
+    let cabemu_input_reacted =
+        start_byte < cmp_len && quiet.ram[start_byte..cmp_len] != run.ram[start_byte..cmp_len];
     let parts = play["spread"]["mame_frame"].as_i64();
     s["verdict"] = json!(match (play["first"].is_null(), parts) {
         (true, _) => "LOCKSTEP",
@@ -711,6 +948,7 @@ fn ram_sync(
         _ => "PLAY_DIVERGES",
     });
     s["input_lead"] = json!(lead);
+    s["cabemu_input_reacted"] = json!(cabemu_input_reacted);
     s["play"] = play;
     r["sync"] = s;
     Ok((offset, lead, run))
@@ -718,7 +956,7 @@ fn ram_sync(
 
 fn write_tsv(path: &Path, results: &[Value]) -> Result<(), String> {
     let mut t = String::from(
-        "game\tdriver\tram\tsync\toffset\tlead\tparts\tparts_sample\tpictures\tsame\tattract_same\tplay_same\tpalette_off\tsound\terror\tvisible\n",
+        "game\tdriver\tram\tsync\toffset\tlead\tparts\tparts_sample\tpictures\tsame\tattract_same\tplay_same\tpalette_off\tsound\terror\tvisible\tinput\n",
     );
     for r in results {
         let s = &r["sync"];
@@ -767,6 +1005,7 @@ fn write_tsv(path: &Path, results: &[Value]) -> Result<(), String> {
                 sym,
                 cell(&r["error"]),
                 visible(r).join("+"),
+                cell(&r["input_smoke"]["summary"]),
             ]
             .join("\t"),
         );
@@ -847,6 +1086,27 @@ fn visible(r: &Value) -> Vec<&'static str> {
     if r["pictures"]["palette_off"].as_bool() == Some(true) {
         v.push("colours");
     }
+    let attract_same = r["pictures"]["attract_same"].as_f64();
+    let play_same = r["pictures"]["play_same"].as_f64();
+    if attract_same.is_some_and(|a| a >= 0.95)
+        && (play_same.is_some_and(|p| p < 0.92)
+            || (r["sync"]["verdict"] == "PLAY_DIVERGES" && play_same.is_some_and(|p| p < 0.95)))
+    {
+        v.push("input-diverges");
+    }
+    let smoke_verdict = r["input_smoke"]["verdict"].as_str().unwrap_or("");
+    if pictures == "MAME_FAILED" {
+        match smoke_verdict {
+            "BLANK" => v.push("blank"),
+            "NO_CS" | "NO_PLAY" => v.push("no-input"),
+            _ => {}
+        }
+        if r["input_smoke"]["audio_peak"].as_u64() == Some(0) && !v.contains(&"silent") {
+            v.push("silent");
+        }
+    } else if matches!(smoke_verdict, "NO_CS" | "NO_PLAY") {
+        v.push("no-input");
+    }
     let symptoms: Vec<&str> = r["sound"]["symptoms"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
@@ -869,10 +1129,12 @@ fn visible(r: &Value) -> Vec<&'static str> {
 }
 
 /// What fixing each kind of damage a player sees is worth in families.tsv's ranking.
-const VISIBLE_WEIGHT: [(&str, i64); 7] = [
+const VISIBLE_WEIGHT: [(&str, i64); 9] = [
     ("blank", 5),
     ("hang", 4),
     ("garbled", 3),
+    ("input-diverges", 2),
+    ("no-input", 2),
     ("partly-garbled", 2),
     ("silent", 2),
     ("sound", 1),
@@ -973,6 +1235,8 @@ fn report(out: &Path) -> Result<(), String> {
         "blank",
         "garbled",
         "partly-garbled",
+        "input-diverges",
+        "no-input",
         "rotated",
         "colours",
         "silent",
