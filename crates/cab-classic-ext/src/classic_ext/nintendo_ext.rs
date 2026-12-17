@@ -3230,81 +3230,187 @@ impl PopeyeBoard {
     }
 
     fn render_frame(&mut self) {
-        self.fb.clear([0, 0, 0, 255]);
         self.rebuild_palettes();
+        let mut bg_colors = [[0u8; 4]; 16];
+        let mut txt_colors = [[0u8; 4]; 16];
+        let mut spr_colors = [[0u8; 4]; 32];
+        for i in 0..16 {
+            bg_colors[i] = self.bg_pal.get(i);
+            txt_colors[i] = self.txt_pal.get(i);
+        }
+        for (i, slot) in spr_colors.iter_mut().enumerate() {
+            *slot = self.spr_pal.get(i);
+        }
+
         let is_tpp2 =
             matches!(self.variant, NintendoVariant::PopeyeTpp2 | NintendoVariant::PopeyeTpp2NoAlu);
         let is_tnx1 = self.variant == NintendoVariant::SkySkipr;
+        let rgba = self.fb.rgba_mut();
 
         // 1. Background layer (512x448 covering y = 32..480 of 512x512).
-        for fy in 0..448usize {
-            let y = fy + 32;
-            let rovi = ((y / 2) as u16).wrapping_add(u16::from(self.background_scroll[1]));
+        // Each pair of scanlines (fy = 2*r, 2*r + 1) shares the same y/2 and identical pixels,
+        // and each (roh >> 2) span shares the same color for up to 8 horizontal pixels.
+        let scroll0 = self.background_scroll[0];
+        let scroll1 = u16::from(self.background_scroll[1]);
+        let scroll2_hi = u16::from(self.background_scroll[2] & 1) << 8;
+        for r in 0..224usize {
+            let fy0 = r * 2;
+            let rovi = ((r + 16) as u16).wrapping_add(scroll1);
             let rovi_vis = (rovi & 0x100) != 0;
-            for x in 0..512usize {
-                let pen = if is_tpp2 {
-                    let roh = (0x38u8)
-                        .wrapping_add((x / 2) as u8)
-                        .wrapping_add(self.background_scroll[0]);
-                    let shift = if (rovi & 0x80) != 0 { 4 } else { 0 };
-                    let idx = if rovi_vis {
-                        (((usize::from(rovi) >> 1) & 0x3F) << 6) | ((usize::from(roh) >> 2) & 0x3F)
-                    } else {
-                        0
-                    };
-                    (self.background_ram[idx] >> shift) & 0x0F
+            let row0_off = fy0 * 512 * 4;
+            let row0 = &mut rgba[row0_off..row0_off + 512 * 4];
+
+            if is_tpp2 {
+                let shift = if (rovi & 0x80) != 0 { 4 } else { 0 };
+                if !rovi_vis {
+                    let pen = usize::from((self.background_ram[0] >> shift) & 0x0F);
+                    let c = bg_colors[pen];
+                    for px in row0.as_chunks_mut::<4>().0 {
+                        *px = c;
+                    }
                 } else {
-                    let roh = 0x38u16
-                        .wrapping_add((x / 2) as u16)
-                        .wrapping_add(u16::from(self.background_scroll[0]))
-                        .wrapping_add(u16::from(self.background_scroll[2] & 1) << 8);
+                    let row_base = ((usize::from(rovi) >> 1) & 0x3F) << 6;
+                    let roh_base = 0x38u8.wrapping_add(scroll0);
+                    let mut hx = 0usize;
+                    while hx < 256 {
+                        let roh = roh_base.wrapping_add(hx as u8);
+                        let run = (4 - usize::from(roh & 3)).min(256 - hx);
+                        let idx = row_base | ((usize::from(roh) >> 2) & 0x3F);
+                        let pen = usize::from((self.background_ram[idx] >> shift) & 0x0F);
+                        let c = bg_colors[pen];
+                        let px_slice = &mut row0[hx * 8..(hx + run) * 8];
+                        for px in px_slice.as_chunks_mut::<4>().0 {
+                            *px = c;
+                        }
+                        hx += run;
+                    }
+                }
+            } else if !is_tnx1 && !rovi_vis {
+                let shift = if (rovi & 0x02) != 0 { 4 } else { 0 };
+                let pen = usize::from((self.background_ram[0] >> shift) & 0x0F);
+                let c = bg_colors[pen];
+                for px in row0.as_chunks_mut::<4>().0 {
+                    *px = c;
+                }
+            } else {
+                let row_base = ((usize::from(rovi) >> 2) & 0x3F) << 6;
+                let roh_base = 0x38u16.wrapping_add(u16::from(scroll0)).wrapping_add(scroll2_hi);
+                let non_tnx_shift = if (rovi & 0x02) != 0 { 4 } else { 0 };
+                let mut hx = 0usize;
+                while hx < 256 {
+                    let roh = roh_base.wrapping_add(hx as u16);
+                    let run = (4 - usize::from(roh & 3)).min(256 - hx);
                     let shift = if is_tnx1 {
                         if (roh & 0x100) != 0 { 4 } else { 0 }
-                    } else if (rovi & 0x02) != 0 {
-                        4
                     } else {
-                        0
+                        non_tnx_shift
                     };
-                    let idx = if rovi_vis {
-                        (((usize::from(rovi) >> 2) & 0x3F) << 6) | ((usize::from(roh) >> 2) & 0x3F)
-                    } else {
-                        0
-                    };
-                    (self.background_ram[idx] >> shift) & 0x0F
-                };
-                self.fb.put_pixel_prio(x as i32, fy as i32, self.bg_pal.get(usize::from(pen)), 0);
+                    let idx =
+                        if rovi_vis { row_base | ((usize::from(roh) >> 2) & 0x3F) } else { 0 };
+                    let pen = usize::from((self.background_ram[idx] >> shift) & 0x0F);
+                    let c = bg_colors[pen];
+                    let px_slice = &mut row0[hx * 8..(hx + run) * 8];
+                    for px in px_slice.as_chunks_mut::<4>().0 {
+                        *px = c;
+                    }
+                    hx += run;
+                }
             }
+            rgba.copy_within(row0_off..row0_off + 512 * 4, row0_off + 512 * 4);
         }
 
         // 2. Sprites (16x16 2bpp, drawn per scanline via 64-slot hardware attribute memory).
         let quarter = self.gfx2.len() / 4;
         let num_sprites = (quarter / 16).max(1);
-        for fy in 0..448usize {
-            let y = (fy + 32) as i32;
-            let mut slots = [(0i32, 0usize, 0usize, 0u8, false, false); 64];
-            for offs in (4..self.dmasource.len()).step_by(4) {
-                let sy = 0x200 - i32::from(self.sprite_ram[offs + 1]) * 2;
-                let row = y - sy;
-                if (0..16).contains(&row) {
-                    let slot = usize::from(self.sprite_ram[offs] >> 2);
-                    let sx = i32::from(self.sprite_ram[offs]) * 2;
-                    let b2 = self.sprite_ram[offs + 2];
-                    let b3 = self.sprite_ram[offs + 3];
-                    let code = (usize::from(b2 & 0x7F)
-                        + (usize::from(b3 & 0x10) << 3)
-                        + (usize::from(b3 & 0x04) << 6))
-                        ^ 0x1FF;
-                    let color = b3 & 0x07;
-                    let flipx = (b2 & 0x80) != 0;
-                    let flipy = (b3 & 0x08) != 0;
-                    slots[slot] = (sx, row as usize, code, color, flipx, flipy);
+        let num_sprites_pow2 = num_sprites.is_power_of_two();
+        let num_sprites_mask = num_sprites.wrapping_sub(1);
+
+        // Pre-filter sprite entries that overlap visible lines [32..480).
+        // Preserve zero-color entries because they overwrite and clear earlier entries in the same slot.
+        #[derive(Clone, Copy)]
+        struct ActiveSprite {
+            sy: i32,
+            sx: i32,
+            slot: u8,
+            sp: u16,
+            color: u8,
+            flipx: bool,
+            flipy: bool,
+        }
+        let mut active =
+            [ActiveSprite { sy: 0, sx: 0, slot: 0, sp: 0, color: 0, flipx: false, flipy: false };
+                160];
+        let mut active_len = 0usize;
+        let mut y_has_sprite = [false; 448];
+
+        for offs in (4..self.dmasource.len()).step_by(4) {
+            let sy = 0x200 - i32::from(self.sprite_ram[offs + 1]) * 2;
+            if sy + 16 <= 32 || sy >= 480 {
+                continue;
+            }
+            let b0 = self.sprite_ram[offs];
+            let b2 = self.sprite_ram[offs + 2];
+            let b3 = self.sprite_ram[offs + 3];
+            let code = (usize::from(b2 & 0x7F)
+                + (usize::from(b3 & 0x10) << 3)
+                + (usize::from(b3 & 0x04) << 6))
+                ^ 0x1FF;
+            let sp = if num_sprites_pow2 { code & num_sprites_mask } else { code % num_sprites };
+            let color = b3 & 0x07;
+            active[active_len] = ActiveSprite {
+                sy,
+                sx: i32::from(b0) * 2,
+                slot: b0 >> 2,
+                sp: sp as u16,
+                color,
+                flipx: (b2 & 0x80) != 0,
+                flipy: (b3 & 0x08) != 0,
+            };
+            active_len += 1;
+            if color != 0 {
+                let fy_lo = (sy - 32).max(0) as usize;
+                let fy_hi = (sy + 16 - 32).min(448) as usize;
+                for flag in &mut y_has_sprite[fy_lo..fy_hi] {
+                    *flag = true;
                 }
             }
-            for &(sx, row, code, color, flipx, flipy) in &slots {
-                if color == 0 {
-                    continue;
+        }
+
+        let active = &active[..active_len];
+        let mut slots = [(0i32, 0usize, 0usize, 0u8, false, false); 64];
+        for (fy, &has_spr) in y_has_sprite.iter().enumerate() {
+            if !has_spr {
+                continue;
+            }
+            let y = (fy + 32) as i32;
+            let mut used_mask = 0u64;
+            for spr in active {
+                let row = y - spr.sy;
+                if (0..16).contains(&row) {
+                    let slot = usize::from(spr.slot);
+                    if spr.color == 0 {
+                        used_mask &= !(1u64 << slot);
+                    } else {
+                        slots[slot] = (
+                            spr.sx,
+                            row as usize,
+                            usize::from(spr.sp),
+                            spr.color,
+                            spr.flipx,
+                            spr.flipy,
+                        );
+                        used_mask |= 1u64 << slot;
+                    }
                 }
-                let sp = code % num_sprites;
+            }
+            if used_mask == 0 {
+                continue;
+            }
+            let row_rgba = &mut rgba[fy * 512 * 4..(fy + 1) * 512 * 4];
+            while used_mask != 0 {
+                let slot = used_mask.trailing_zeros() as usize;
+                used_mask &= used_mask - 1;
+                let (sx, row, sp, color, flipx, flipy) = slots[slot];
                 let r = if flipy { 15 - row } else { row };
                 // spritelayout has inverted Y rows (`15*8 .. 0*8`) and right-half at +0, left-half at +quarter.
                 let y_off = (15 - r) + sp * 16;
@@ -3312,20 +3418,25 @@ impl PopeyeBoard {
                 let p0_r = self.gfx2.get(y_off).copied().unwrap_or(0);
                 let p1_l = self.gfx2.get(3 * quarter + y_off).copied().unwrap_or(0);
                 let p1_r = self.gfx2.get(2 * quarter + y_off).copied().unwrap_or(0);
-                for px in 0..16usize {
+                if (p0_l | p0_r | p1_l | p1_r) == 0 {
+                    continue;
+                }
+                let x0 = sx - 6;
+                let px_start = (-x0).max(0) as usize;
+                let px_end = (512 - x0).clamp(0, 16) as usize;
+                let color_base = usize::from(color) * 4;
+                for px in px_start..px_end {
                     let col = if flipx { 15 - px } else { px };
                     let (b0, b1, bit) =
                         if col < 8 { (p0_l, p1_l, col) } else { (p0_r, p1_r, col - 8) };
                     // `popeye_v.cpp` spritelayout has `planes = { 0, RGN_FRAC(1,2) }`:
                     // first half (b0) is MSB (bit 1), second half (b1) is LSB (bit 0).
                     let pix = ((b1 >> bit) & 1) | (((b0 >> bit) & 1) << 1);
-                    if pix == 0 {
-                        continue;
-                    }
-                    let dx = sx + px as i32 - 6;
-                    if (0..512).contains(&dx) {
-                        let pen = (usize::from(color) * 4 + usize::from(pix)) & 31;
-                        self.fb.put_pixel_prio(dx, fy as i32, self.spr_pal.get(pen), 1);
+                    if pix != 0 {
+                        let dx = (x0 + px as i32) as usize;
+                        let pen = (color_base + usize::from(pix)) & 31;
+                        let off = dx * 4;
+                        row_rgba[off..off + 4].copy_from_slice(&spr_colors[pen]);
                     }
                 }
             }
@@ -3333,41 +3444,40 @@ impl PopeyeBoard {
 
         // 3. Foreground 32x32 1bpp chars scaled 2x2 (16x16 on 512x448 screen).
         for ty in 2..30usize {
+            let fy_base = (ty - 2) * 16;
             for tx in 0..32usize {
                 let idx = ty * 32 + tx;
                 let code = usize::from(self.video_ram[idx]);
                 let color = usize::from(self.color_ram[idx] & 0x0F);
-                let rgba = self.txt_pal.get(color);
+                let c = txt_colors[color];
+                let fx_base = tx * 16;
+                let glyph_base = code * 8;
                 for py in 0..8usize {
-                    let bits = self.gfx1.get(code * 8 + py).copied().unwrap_or(0);
+                    let bits = self.gfx1.get(glyph_base + py).copied().unwrap_or(0);
                     if bits == 0 {
                         continue;
                     }
-                    let fy0 = ((ty - 2) * 16 + py * 2) as i32;
-                    for px in 0..8usize {
+                    let row0_off = (fy_base + py * 2) * 512 * 4;
+                    let row1_off = row0_off + 512 * 4;
+                    let mut m = bits;
+                    while m != 0 {
+                        let px = m.trailing_zeros() as usize;
+                        m &= m - 1;
                         // charlayout X offsets: { 7, 6, 5, 4, 3, 2, 1, 0 } (LSB first!).
-                        if ((bits >> px) & 1) != 0 {
-                            let fx0 = (tx * 16 + px * 2) as i32;
-                            self.fb.put_pixel_prio(fx0, fy0, rgba, 2);
-                            self.fb.put_pixel_prio(fx0 + 1, fy0, rgba, 2);
-                            self.fb.put_pixel_prio(fx0, fy0 + 1, rgba, 2);
-                            self.fb.put_pixel_prio(fx0 + 1, fy0 + 1, rgba, 2);
-                        }
+                        let off0 = row0_off + (fx_base + px * 2) * 4;
+                        let off1 = row1_off + (fx_base + px * 2) * 4;
+                        rgba[off0..off0 + 4].copy_from_slice(&c);
+                        rgba[off0 + 4..off0 + 8].copy_from_slice(&c);
+                        rgba[off1..off1 + 4].copy_from_slice(&c);
+                        rgba[off1 + 4..off1 + 8].copy_from_slice(&c);
                     }
                 }
             }
         }
 
         if self.flip_screen {
-            let rgba = self.fb.rgba_mut();
-            let pixels = rgba.len() / 4;
-            for i in 0..(pixels / 2) {
-                let a = i * 4;
-                let b = (pixels - 1 - i) * 4;
-                for c in 0..4 {
-                    rgba.swap(a + c, b + c);
-                }
-            }
+            let chunks = rgba.as_chunks_mut::<4>().0;
+            chunks.reverse();
         }
     }
 }
