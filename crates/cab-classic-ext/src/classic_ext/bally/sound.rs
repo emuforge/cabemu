@@ -1121,7 +1121,14 @@ impl M6809Bus for TcsBus<'_> {
         match addr {
             0x0000..=0x3FFF => self.ram[usize::from(addr & 0x7FF)],
             0x4000..=0x7FFF => self.pia.read_alt((addr & 3) as u8),
-            0x8000..=0xFFFF => self.rom.get(usize::from(addr - 0x8000)).copied().unwrap_or(0xFF),
+            0x8000..=0xFFFF => {
+                let off = if self.rom.len() >= 0x10000 {
+                    usize::from(addr)
+                } else {
+                    usize::from(addr - 0x8000)
+                };
+                self.rom.get(off).copied().unwrap_or(0xFF)
+            }
         }
     }
 
@@ -1454,7 +1461,11 @@ impl M6800Bus for SntBus<'_> {
                 }
             }
             0x8000..=0xFFFF => {
-                let off = usize::from(addr & 0x3FFF);
+                let off = if self.rom.len() >= 0x10000 {
+                    usize::from(0x8000 | (addr & 0x3FFF))
+                } else {
+                    usize::from(addr & 0x3FFF)
+                };
                 self.rom.get(off).copied().unwrap_or(0xFF)
             }
             _ => 0xFF,
