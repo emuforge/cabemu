@@ -263,7 +263,7 @@ impl GameConfig {
             InputProfile::Hayaosi1 => (0xFF, 0xFF), // DSW2 bit 1 = 1 (Demo Sounds ON)
             InputProfile::Street64 => (0xFF, 0xFD), // DSW2 bit 1 = 0 (Demo Sounds ON)
             InputProfile::Bigstrik => (0xFF, 0xFF), // DSW2 bit 5 = 1 (Demo Sounds ON)
-            InputProfile::Chimerab => (0xFD, 0xFF), // DSW1 bit 1 = 0 (Demo Sounds ON)
+            InputProfile::Chimerab => (0xBD, 0xFF), // DSW1: Demo Sounds ON (bit 1 = 0), 3 Lives (0x20)
             InputProfile::Cybattlr => (0xFF, 0xBF), // DSW2 bit 6 = 0 (Demo Sounds ON)
         };
 
