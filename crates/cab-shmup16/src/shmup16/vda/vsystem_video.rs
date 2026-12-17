@@ -103,7 +103,8 @@ pub fn decode_single_16x16_4bpp_msb(src: &[u8], dst: &mut [u8]) {
     }
 }
 
-/// Decodes `gfx_16x16x4_planar` (`spikes91` sprites, 4 bitplanes split across 4 quarters).
+/// Decodes `gfx_16x16x4_planar` (`spikes91` sprites, 4 bitplanes split across 4 quarters,
+/// plane 3 MSB, active-low pixels inverted to match the `pspikes` pen-15 transparency palette).
 #[must_use]
 pub fn decode_16x16_4bpp_planar_quarters(rom: &[u8]) -> Vec<u8> {
     let q = rom.len() / 4;
@@ -120,10 +121,11 @@ pub fn decode_16x16_4bpp_planar_quarters(rom: &[u8]) -> Vec<u8> {
                 let dst = t * 256 + y * 16 + col_byte * 8;
                 for x in 0..8 {
                     let s = 7 - x;
-                    out[dst + x] = (((p0 >> s) & 1) << 3)
-                        | (((p1 >> s) & 1) << 2)
-                        | (((p2 >> s) & 1) << 1)
-                        | ((p3 >> s) & 1);
+                    out[dst + x] = ((((p3 >> s) & 1) << 3)
+                        | (((p2 >> s) & 1) << 2)
+                        | (((p1 >> s) & 1) << 1)
+                        | ((p0 >> s) & 1))
+                        ^ 0x0F;
                 }
             }
         }
@@ -157,7 +159,8 @@ pub fn decode_pspikesb_8x8(rom: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Decodes `pspikesb_spritelayout` (16x16 4bpp across 4 ROM quarters, left half at +0, right at +16).
+/// Decodes `pspikesb_spritelayout` (16x16 4bpp across 4 ROM quarters, left half at +0, right at +16,
+/// plane 0 MSB, active-low pixels inverted to match pen-15 transparency).
 #[must_use]
 pub fn decode_pspikesb_16x16(rom: &[u8]) -> Vec<u8> {
     let q = rom.len() / 4;
@@ -174,10 +177,11 @@ pub fn decode_pspikesb_16x16(rom: &[u8]) -> Vec<u8> {
                 let dst = t * 256 + y * 16 + half * 8;
                 for x in 0..8 {
                     let s = 7 - x;
-                    out[dst + x] = (((p0 >> s) & 1) << 3)
+                    out[dst + x] = ((((p0 >> s) & 1) << 3)
                         | (((p1 >> s) & 1) << 2)
                         | (((p2 >> s) & 1) << 1)
-                        | ((p3 >> s) & 1);
+                        | ((p3 >> s) & 1))
+                        ^ 0x0F;
                 }
             }
         }
