@@ -211,7 +211,13 @@ impl DcBlocker {
     /// Processes one sample at 44.1 kHz (`R = 0.996`, cutoff ~28 Hz).
     #[inline]
     pub fn step(&mut self, x: f32) -> f32 {
-        let y = x - self.prev_in + 0.996 * self.prev_out;
+        self.step_with_r(x, 0.996)
+    }
+
+    /// Processes one sample with an explicit pole `r` (e.g. `0.9992` for ~28 Hz at ~224 kHz).
+    #[inline]
+    pub fn step_with_r(&mut self, x: f32, r: f32) -> f32 {
+        let y = x - self.prev_in + r * self.prev_out;
         self.prev_in = x;
         // Flush subnormals to zero for strict determinism and zero idle floor.
         self.prev_out = if y.abs() < 1e-12 { 0.0 } else { y };
@@ -262,6 +268,11 @@ impl RcFilter3R {
     /// Sets the Konami 2-bit filter capacitor select (`bit 0 = 0.220 uF`, `bit 1 = 0.047 uF`,
     /// `R1 = 1000 ohm`, `R2 = 5100 ohm` from `timeplt_a.cpp`).
     pub fn set_konami_caps(&mut self, bits: u8) {
+        self.set_konami_caps_at_rate(bits, f64::from(DEFAULT_SAMPLE_RATE));
+    }
+
+    /// Sets the Konami 2-bit filter capacitor select at a custom `sample_rate` Hz.
+    pub fn set_konami_caps_at_rate(&mut self, bits: u8, sample_rate: f64) {
         let bits = bits & 3;
         self.cap_bits = bits;
         let mut c_pf = 0.0f64;
@@ -277,11 +288,18 @@ impl RcFilter3R {
         self.gain = (r2 / (r1 + r2)) as f32;
         if c_pf > 0.0 {
             let c_f = c_pf * 1e-12;
-            let dt = 1.0 / f64::from(DEFAULT_SAMPLE_RATE);
+            let dt = 1.0 / sample_rate;
             self.k = (1.0 - (-dt / (r_eff * c_f)).exp()) as f32;
         } else {
             self.k = 1.0;
         }
+    }
+
+    /// Returns the currently selected 2-bit capacitor mask.
+    #[inline]
+    #[must_use]
+    pub const fn cap_bits(&self) -> u8 {
+        self.cap_bits
     }
 
     /// Processes one 44.1 kHz input sample.
