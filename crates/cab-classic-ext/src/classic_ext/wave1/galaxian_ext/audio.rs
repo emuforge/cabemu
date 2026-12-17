@@ -677,6 +677,8 @@ pub enum KonamiSoundKind {
     HustlerBootlegSingleAy,
     /// Hot Shock 2x AY-3-8910 (`0x40` = ay2 data, `0x80` = ay2 addr).
     HotshockDualAy,
+    /// A.D. 2083 2x AY-3-8910 (`0x10/0x20` = ay1 with timer on port A, `0x80/0x40` = ay2 with latch on port A).
+    Ad2083DualAy,
     /// Harem 3x AY-3-8910 (`0x04`/`0x08` ay3, `0x10`/`0x20` ay1, `0x40`/`0x80` ay2).
     HaremTripleAy,
     /// Zaccaria Scorpion 3x AY-3-8910 (`konami_sound_map`, port `0x04/0x08/0x10/0x20/0x40/0x80`).
@@ -734,6 +736,7 @@ impl KonamiSoundBus {
             KonamiSoundKind::HaremTripleAy | KonamiSoundKind::ScorpionTripleAy => 3,
             KonamiSoundKind::DualAy
             | KonamiSoundKind::HotshockDualAy
+            | KonamiSoundKind::Ad2083DualAy
             | KonamiSoundKind::MonsterzDualAy => 2,
         };
         Self {
@@ -783,7 +786,7 @@ impl KonamiSoundBus {
         self.irq_pending = true;
     }
 
-    fn read_ay_data(&self, chip_idx: usize, at: u64) -> u8 {
+    fn read_ay_data(&mut self, chip_idx: usize, at: u64) -> u8 {
         let reg = self.ay_addr[chip_idx] & 0x0F;
         match (self.kind, chip_idx, reg) {
             (
@@ -796,6 +799,11 @@ impl KonamiSoundBus {
             )
             | (KonamiSoundKind::FroggerSingleAy | KonamiSoundKind::HustlerBootlegSingleAy, 0, 14)
             | (KonamiSoundKind::HaremTripleAy, 1, 14) => self.soundlatch,
+            (KonamiSoundKind::Ad2083DualAy, 1, 14) => konami_sound_timer(at),
+            (KonamiSoundKind::Ad2083DualAy, 0, 14) => {
+                self.irq_pending = false;
+                self.soundlatch
+            }
             (
                 KonamiSoundKind::DualAy
                 | KonamiSoundKind::HotshockDualAy
@@ -907,7 +915,7 @@ impl Bus for KonamiSoundBus {
                 }
                 res
             }
-            KonamiSoundKind::HotshockDualAy => {
+            KonamiSoundKind::HotshockDualAy | KonamiSoundKind::Ad2083DualAy => {
                 let mut res = 0xFF;
                 if (p & 0x20) != 0 {
                     res &= self.read_ay_data(1, at);
@@ -974,7 +982,7 @@ impl Bus for KonamiSoundBus {
                     self.ay_data_w(0, value);
                 }
             }
-            KonamiSoundKind::HotshockDualAy => {
+            KonamiSoundKind::HotshockDualAy | KonamiSoundKind::Ad2083DualAy => {
                 if (p & 0x10) != 0 {
                     self.ay_addr_w(1, value);
                 }
@@ -1043,7 +1051,9 @@ impl Bus for KonamiSoundBus {
     }
 
     fn acknowledge(&mut self, _at: u64) -> u8 {
-        self.irq_pending = false;
+        if self.kind != KonamiSoundKind::Ad2083DualAy {
+            self.irq_pending = false;
+        }
         0xFF
     }
 

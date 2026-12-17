@@ -232,9 +232,9 @@ impl BoardProfile {
             | MemMapKind::Mars
             | MemMapKind::Newsin7
             | MemMapKind::Mrkougar
-            | MemMapKind::Ad2083
             | MemMapKind::Cavelon
             | MemMapKind::Hunchbks => SoundMode::Konami(KonamiSoundKind::DualAy),
+            MemMapKind::Ad2083 => SoundMode::Konami(KonamiSoundKind::Ad2083DualAy),
             MemMapKind::Monsterz => SoundMode::Konami(KonamiSoundKind::MonsterzDualAy),
             MemMapKind::Scorpion => SoundMode::Konami(KonamiSoundKind::ScorpionTripleAy),
             MemMapKind::Harem => SoundMode::Konami(KonamiSoundKind::HaremTripleAy),
@@ -298,6 +298,8 @@ impl BoardProfile {
             _ => {
                 if mem_map == MemMapKind::Hotshock {
                     ExtendMode::Pisces
+                } else if mem_map == MemMapKind::Ad2083 {
+                    ExtendMode::Ad2083
                 } else {
                     ExtendMode::None
                 }
@@ -1335,6 +1337,9 @@ impl MainState {
                 }
                 0xB001 if self.profile.mem_map != MemMapKind::Ckongg => {
                     self.irq_enable = (value & 1) != 0;
+                    if !self.irq_enable && self.profile.mem_map == MemMapKind::Bagmanmc {
+                        self.irq0_pending = false;
+                    }
                 }
                 0xB002 if self.profile.mem_map == MemMapKind::Bagmanmc => {
                     self.gfxbank[0] = value & 1;
@@ -1427,7 +1432,12 @@ impl MainState {
                 0x8000..=0x83FF => self.work_ram[a & 0x03FF] = value,
                 0x9000..=0x97FF => self.vram[a & 0x03FF] = value,
                 0x9800..=0x9FFF => self.objram[a & 0x00FF] = value,
-                0xA000 => self.irq_enable = (value & 1) != 0,
+                0xA000 => {
+                    self.irq_enable = (value & 1) != 0;
+                    if !self.irq_enable {
+                        self.irq0_pending = false;
+                    }
+                }
                 0xA001 => self.stars_enabled = (value & 1) != 0,
                 0xA002 => {
                     self.flip_x = (value & 1) != 0;
@@ -2159,7 +2169,7 @@ impl GalaxianExtDriver {
             if pens8 { decrypt::decode_newsin7_gfx(&gfx1) } else { decode_galaxian_gfx(&gfx1) };
         let palette = if meta.init == "init_darkplnt" {
             decode_darkplnt_palette(&proms)
-        } else if rom_set.desc.driver_id == "scobra_ext" {
+        } else if rom_set.desc.driver_id == "scobra_ext" || meta.machine == "ad2083" {
             decode_galaxold_palette(&proms)
         } else {
             decode_extended_palette(&proms)
@@ -2260,11 +2270,15 @@ impl GalaxianExtDriver {
         let right = p1.has(ArcadePad::RIGHT) || input.axes[0][0] > 10_000;
         let up = p1.has(ArcadePad::UP) || input.axes[0][1] > 10_000;
         let down = p1.has(ArcadePad::DOWN) || input.axes[0][1] < -10_000;
-        let dial = matches!(
-            self.main.profile.input_style,
-            InputStyle::DarkplntDial | InputStyle::MoonwarDial
-        );
-        if let (Some(l), false) = (&self.layout, dial) {
+        // Spinner / dial update for Dark Planet / Moon War
+        let dial_delta = (input.pointer.dx * 2.0) as i32
+            + (i32::from(input.axes[0][0]) / 4096)
+            + if right { 3 } else { 0 }
+            - if left { 3 } else { 0 };
+        self.dial_pos = self.dial_pos.wrapping_add(dial_delta as u8);
+
+        let darkplnt_dial = self.main.profile.input_style == InputStyle::DarkplntDial;
+        if let (Some(l), false) = (&self.layout, darkplnt_dial) {
             let held = |tok: &str| match tok {
                 "P1_JOYSTICK_UP" | "P1_JOYSTICKLEFT_UP" => up,
                 "P1_JOYSTICK_DOWN" | "P1_JOYSTICKLEFT_DOWN" => down,
@@ -2296,19 +2310,17 @@ impl GalaxianExtDriver {
                     }
                 }
             }
+            if self.main.profile.input_style == InputStyle::MoonwarDial && dial_delta != 0 {
+                let dir = if dial_delta < 0 { 0x00u8 } else { 0x10u8 };
+                let cnt = (self.dial_pos & 0x0F) | dir;
+                ports[0] = (ports[0] & 0xE0) | cnt;
+            }
             self.main.in0 = ports[0];
             self.main.in1 = ports[1];
             self.main.in2 = ports[2];
             self.main.in3 = ports[3];
             return;
         }
-
-        // Spinner / dial update for Dark Planet / Moon War
-        let dial_delta = (input.pointer.dx * 2.0) as i32
-            + (i32::from(input.axes[0][0]) / 4096)
-            + if right { 3 } else { 0 }
-            - if left { 3 } else { 0 };
-        self.dial_pos = self.dial_pos.wrapping_add(dial_delta as u8);
 
         match self.main.profile.input_style {
             InputStyle::GalaxianActiveHigh
@@ -2735,10 +2747,16 @@ impl ArcadeDriver for GalaxianExtDriver {
             self.main.s2650_vblank = false;
         } else {
             let (start, end) = crate::frame::bounds(self.z80.cycles(), GALAXIAN_CYCLES_PER_FRAME);
-            // New Sinbad 7 takes an IRQ every VBLANK instead of the NMI (`scramble.cpp` newsin7:
-            // irq0_line_hold, its NMI enable unmapped).
+            // New Sinbad 7 takes an unconditional IRQ every VBLANK (`scramble.cpp` newsin7);
+            // Bagman MC and Moon Shuttle use INT gated by `irq_enable` (`galaxian.cpp` set_irq_line(0)).
             if start >= 0 && self.main.profile.mem_map == MemMapKind::Newsin7 {
                 self.main.irq0_pending = true;
+            } else if start >= 0
+                && matches!(self.main.profile.mem_map, MemMapKind::Bagmanmc | MemMapKind::Mshuttle)
+            {
+                if self.main.irq_enable {
+                    self.main.irq0_pending = true;
+                }
             } else if start >= 0 && self.main.irq_enable && !self.main.nmi_line {
                 self.main.nmi_line = true;
                 self.z80.nmi();
