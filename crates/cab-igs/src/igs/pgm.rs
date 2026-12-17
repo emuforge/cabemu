@@ -1283,7 +1283,7 @@ fn build_protection(
             let mut igs025 = Igs025::new(Igs025SourceTable::Killbld);
             let dip = match config_region {
                 Region::Japan => 0x19,
-                _ => 0x16, // Taiwan / default
+                _ => 0x21, // World, MAME killbld port default
             };
             igs025.configure_killbld(dip);
             let mut igs022 = Igs022::new();
@@ -1333,10 +1333,11 @@ fn build_protection(
             )))
         }
         PgmProtKind::ArmType1Sim { sub, cave_mem } => {
+            // default_region: the "Region" port default of each game's MAME input ports.
             let (kind, latch_base, has_protram, default_region) = match sub {
                 Type1SimSub::Kov => (Type1SimKind::Kov, 0x50_0000, true, 5),
                 Type1SimSub::KovBoot => (Type1SimKind::Kov, 0x50_0000, true, 0),
-                Type1SimSub::Oldsplus => (Type1SimKind::Oldsplus, 0x50_0000, true, 5),
+                Type1SimSub::Oldsplus => (Type1SimKind::Oldsplus, 0x50_0000, true, 1),
                 Type1SimSub::Pstar => (Type1SimKind::Pstar, 0x50_0000, true, 5),
                 Type1SimSub::Puzzli2 => {
                     let k = if meta.shortname == "puzzli2s" {
@@ -1346,8 +1347,8 @@ fn build_protection(
                     };
                     (k, 0x50_0000, true, 5)
                 }
-                Type1SimSub::Py2k2 => (Type1SimKind::Py2k2, 0x50_0000, true, 5),
-                Type1SimSub::Pgm3in1 => (Type1SimKind::Pgm3in1, 0x50_0000, true, 5),
+                Type1SimSub::Py2k2 => (Type1SimKind::Py2k2, 0x50_0000, true, 3),
+                Type1SimSub::Pgm3in1 => (Type1SimKind::Pgm3in1, 0x50_0000, true, 3),
                 Type1SimSub::Ddp3 => (Type1SimKind::Ddp3, 0x50_0000, false, 5),
                 Type1SimSub::Ket | Type1SimSub::Espgal => (Type1SimKind::Ddp3, 0x40_0000, false, 5),
             };
