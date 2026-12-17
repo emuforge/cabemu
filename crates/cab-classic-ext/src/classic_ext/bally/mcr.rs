@@ -290,6 +290,7 @@ pub struct McrDriver {
     steer_pos: [f32; 2],
     gas_pos: [f32; 2],
     dpoker_coin_status: u8,
+    dpoker_coin_timer: u8,
     dpoker_prev_coin: bool,
     frame_counter: u64,
     config: DriverConfig,
@@ -435,6 +436,7 @@ pub fn create_driver(
         steer_pos: [0.0; 2],
         gas_pos: [0.0; 2],
         dpoker_coin_status: 0,
+        dpoker_coin_timer: 0,
         dpoker_prev_coin: false,
         frame_counter: 0,
         config: *config,
@@ -555,9 +557,15 @@ impl McrDriver {
             McrGameProfile::DrawPoker => {
                 let coin = input.pads[0].has(ArcadePad::COIN);
                 if coin && !self.dpoker_prev_coin {
+                    // MAME coin_in_hit: assert Coin-in Release (bit 1) for 100 ms (~3 frames at 30 Hz),
+                    // then release so Coin-in Hit (bit 0) registers even while the coin input stays held.
                     self.dpoker_coin_status |= 0x02;
-                } else if !coin {
-                    self.dpoker_coin_status &= !0x02;
+                    self.dpoker_coin_timer = 3;
+                } else if self.dpoker_coin_timer > 0 {
+                    self.dpoker_coin_timer -= 1;
+                    if self.dpoker_coin_timer == 0 {
+                        self.dpoker_coin_status &= !0x02;
+                    }
                 }
                 self.dpoker_prev_coin = coin;
             }
@@ -683,24 +691,24 @@ impl McrDriver {
                 ip[0] |= (self.dpoker_coin_status >> 1) & 1;
                 ip[0] ^= ((ip[0] << 1) & 0x80) | self.dpoker_coin_status;
                 if p1.has(ArcadePad::BTN1) || start1 {
-                    ip[1] &= !0x02;
+                    ip[1] &= !0x20;
                 } // Deal
                 if p1.has(ArcadePad::BTN2) {
-                    ip[1] &= !0x08;
+                    ip[1] &= !0x80;
                 } // Stand
                 if p1.has(ArcadePad::BTN3) {
                     ip[1] &= !0x01;
                 } // Hold 1
                 if p1.has(ArcadePad::BTN4) {
-                    ip[1] &= !0x10;
+                    ip[1] &= !0x02;
                 } // Hold 2
                 if p1.has(ArcadePad::BTN5) {
-                    ip[1] &= !0x20;
+                    ip[1] &= !0x04;
                 } // Hold 3
                 if p1.has(ArcadePad::BTN6) {
-                    ip[1] &= !0x40;
+                    ip[1] &= !0x08;
                 } // Hold 4
-                ip[3] = 0xFF;
+                ip[3] = 0x67;
             }
             McrGameProfile::SatansHollow => {
                 if coin1 {
@@ -2578,6 +2586,7 @@ impl ArcadeDriver for McrDriver {
         self.steer_pos = [0.0; 2];
         self.gas_pos = [0.0; 2];
         self.dpoker_coin_status = 0;
+        self.dpoker_coin_timer = 0;
         self.dpoker_prev_coin = false;
         self.frame_counter = 0;
         self.mixer.reset();
@@ -2601,7 +2610,7 @@ impl ArcadeDriver for McrDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"BMCR", 1, |io, _| {
+        io.section(*b"BMCR", 2, |io, v| {
             self.main_cpu.state(io);
             self.nvram.state(io);
             self.extra_ram.state(io);
@@ -2648,6 +2657,9 @@ impl ArcadeDriver for McrDriver {
                 }
             }
             self.dpoker_coin_status.state(io);
+            if v >= 2 {
+                self.dpoker_coin_timer.state(io);
+            }
             self.dpoker_prev_coin.state(io);
             self.frame_counter.state(io);
             self.mixer.state(io);
