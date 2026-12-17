@@ -191,18 +191,52 @@ struct DecodedGfx {
     width: usize,
     height: usize,
     count: usize,
+    count_pow2: bool,
+    count_mask: usize,
     pixels: Vec<u8>,
+    /// Per-tile bitmask: bit `y` is set if row `y` contains any pixel != 15.
+    row_has_non_pen15: Vec<u32>,
 }
 
 impl DecodedGfx {
+    fn from_pixels(width: usize, height: usize, count: usize, pixels: Vec<u8>) -> Self {
+        let mut row_has_non_pen15 = vec![0u32; count];
+        let tile_stride = width * height;
+        for (tile, mask_slot) in row_has_non_pen15.iter_mut().enumerate() {
+            let tbase = tile * tile_stride;
+            let mut mask = 0u32;
+            for y in 0..height {
+                let row = &pixels[tbase + y * width..tbase + (y + 1) * width];
+                if row.iter().any(|&p| p != 15) {
+                    mask |= 1u32 << y;
+                }
+            }
+            *mask_slot = mask;
+        }
+        Self {
+            width,
+            height,
+            count,
+            count_pow2: count.is_power_of_two(),
+            count_mask: count.wrapping_sub(1),
+            pixels,
+            row_has_non_pen15,
+        }
+    }
+
     fn empty(width: usize, height: usize) -> Self {
-        Self { width, height, count: 1, pixels: vec![0; width * height] }
+        Self::from_pixels(width, height, 1, vec![0; width * height])
     }
 
     #[inline]
-    fn pixel(&self, code: usize, x: usize, y: usize) -> u8 {
-        let tile = code % self.count;
-        self.pixels[(tile * self.height + y) * self.width + x]
+    fn wrap_tile(&self, code: usize) -> usize {
+        if self.count_pow2 { code & self.count_mask } else { code % self.count }
+    }
+
+    #[inline]
+    fn row_slice(&self, tile: usize, y: usize) -> &[u8] {
+        let start = (tile * self.height + y) * self.width;
+        &self.pixels[start..start + self.width]
     }
 }
 
@@ -232,7 +266,7 @@ fn decode_lastday_charlayout(rom: &[u8]) -> DecodedGfx {
             }
         }
     }
-    DecodedGfx { width: 8, height: 8, count, pixels }
+    DecodedGfx::from_pixels(8, 8, count, pixels)
 }
 
 /// Decodes MAME `gfx_8x8x4_packed_msb` (8x8, 4bpp high nibble first).
@@ -253,7 +287,7 @@ fn decode_8x8_packed_msb(rom: &[u8]) -> DecodedGfx {
             }
         }
     }
-    DecodedGfx { width: 8, height: 8, count, pixels }
+    DecodedGfx::from_pixels(8, 8, count, pixels)
 }
 
 /// Decodes MAME `tilelayout` (32x32, 4bpp Dooyong planar 4-strip layout).
@@ -286,7 +320,7 @@ fn decode_tilelayout_32x32(rom: &[u8]) -> DecodedGfx {
             }
         }
     }
-    DecodedGfx { width: 32, height: 32, count, pixels }
+    DecodedGfx::from_pixels(32, 32, count, pixels)
 }
 
 /// Decodes MAME `spritelayout` (16x16, 4bpp Dooyong planar 2-strip layout).
@@ -319,7 +353,7 @@ fn decode_spritelayout_16x16(rom: &[u8]) -> DecodedGfx {
             }
         }
     }
-    DecodedGfx { width: 16, height: 16, count, pixels }
+    DecodedGfx::from_pixels(16, 16, count, pixels)
 }
 
 /// Decodes MAME `gfx_8x8x4_col_2x2_group_packed_msb` (16x16, 4bpp column-major packed MSB).
@@ -346,7 +380,7 @@ fn decode_16x16_col_2x2_packed_msb(rom: &[u8]) -> DecodedGfx {
             }
         }
     }
-    DecodedGfx { width: 16, height: 16, count, pixels }
+    DecodedGfx::from_pixels(16, 16, count, pixels)
 }
 
 /// Extracts a slice of big-endian 16-bit words from a `ROM_REGION16_BE` byte buffer.
@@ -475,51 +509,118 @@ impl RomTilemap {
         }
         let tile_w = self.gfx.width;
         let tile_h = self.gfx.height;
+        let tile_w_shift = tile_w.trailing_zeros();
+        let tile_w_mask = tile_w - 1;
+        let tile_h_shift = tile_h.trailing_zeros();
+        let tile_h_mask = tile_h - 1;
         let rows = if matches!(self.kind, RomTilemapKind::RShark16) { 32 } else { 8 };
-        let map_h = rows * tile_h;
-        let scroll_x = ((usize::from(self.regs[1]) << 8) | usize::from(self.regs[0])) as isize;
-        let scroll_y = ((usize::from(self.regs[4]) << 8) | usize::from(self.regs[3])) as isize;
+        let map_h_mask = rows * tile_h - 1;
+        let scroll_x = (usize::from(self.regs[1]) << 8) | usize::from(self.regs[0]);
+        let scroll_y = (usize::from(self.regs[4]) << 8) | usize::from(self.regs[3]);
+        let x_base =
+            if flip_screen { SCREEN_FULL_W - 1 - VIS_X + scroll_x } else { VIS_X + scroll_x };
+        let transparent_pen = self.transparent_pen;
+        let row_masks = &self.gfx.row_has_non_pen15;
 
         for vy in 0..vis_h {
             let sy_raw = vis_y + vy;
             let sy = if flip_screen { SCREEN_FULL_H - 1 - sy_raw } else { sy_raw };
-            let world_y = (sy as isize + scroll_y).rem_euclid(map_h as isize) as usize;
-            let row = world_y / tile_h;
-            let py_base = world_y % tile_h;
+            let world_y = (sy + scroll_y) & map_h_mask;
+            let row = world_y >> tile_h_shift;
+            let py_base = world_y & tile_h_mask;
             let dst_row = vy * VIS_W;
+            let fb_line = &mut fb_idx[dst_row..dst_row + VIS_W];
+            let prio_line = &mut prio_buf[dst_row..dst_row + VIS_W];
 
-            let mut cached_col = usize::MAX;
-            let mut tile_code = 0usize;
-            let mut tile_pal_base = 0u16;
-            let mut tile_flipx = false;
-            let mut tile_py = 0usize;
+            let mut vx = 0usize;
+            while vx < VIS_W {
+                let world_x = if flip_screen { x_base - vx } else { x_base + vx };
+                let col = world_x >> tile_w_shift;
+                let px0 = world_x & tile_w_mask;
+                let span = if flip_screen {
+                    (px0 + 1).min(VIS_W - vx)
+                } else {
+                    (tile_w - px0).min(VIS_W - vx)
+                };
 
-            for vx in 0..VIS_W {
-                let sx_raw = VIS_X + vx;
-                let sx = if flip_screen { SCREEN_FULL_W - 1 - sx_raw } else { sx_raw };
-                let world_x = (sx as isize + scroll_x) as usize;
-                let col = world_x / tile_w;
-                let px_base = world_x % tile_w;
+                let (code, color, flipx, flipy) = self.decode_tile(col * rows + row);
+                let tile = self.gfx.wrap_tile(code);
+                let tile_py = if flipy { tile_h - 1 - py_base } else { py_base };
 
-                if col != cached_col {
-                    cached_col = col;
-                    let (code, color, flipx, flipy) = self.decode_tile(col * rows + row);
-                    tile_code = code;
-                    tile_pal_base = self.color_base + color * 16;
-                    tile_flipx = flipx;
-                    tile_py = if flipy { tile_h - 1 - py_base } else { py_base };
-                }
-
-                let px = if tile_flipx { tile_w - 1 - px_base } else { px_base };
-                let pen = self.gfx.pixel(tile_code, px, tile_py);
-                if self.transparent_pen == Some(pen) {
+                if transparent_pen == Some(15) && (row_masks[tile] & (1u32 << tile_py)) == 0 {
+                    vx += span;
                     continue;
                 }
-                let dst = dst_row + vx;
-                fb_idx[dst] = tile_pal_base + u16::from(pen);
-                if prio_val != 0 {
-                    prio_buf[dst] |= prio_val;
+
+                let tile_pal_base = self.color_base + color * 16;
+                let tile_row = self.gfx.row_slice(tile, tile_py);
+                let reverse = flip_screen ^ flipx;
+                let start_px = if flipx { tile_w - 1 - px0 } else { px0 };
+                let fb_span = &mut fb_line[vx..vx + span];
+
+                match transparent_pen {
+                    None => {
+                        if !reverse {
+                            let src = &tile_row[start_px..start_px + span];
+                            for (dst, &pen) in fb_span.iter_mut().zip(src.iter()) {
+                                *dst = tile_pal_base + u16::from(pen);
+                            }
+                        } else {
+                            let src = &tile_row[start_px + 1 - span..=start_px];
+                            for (dst, &pen) in fb_span.iter_mut().zip(src.iter().rev()) {
+                                *dst = tile_pal_base + u16::from(pen);
+                            }
+                        }
+                        if prio_val != 0 {
+                            for pri in &mut prio_line[vx..vx + span] {
+                                *pri |= prio_val;
+                            }
+                        }
+                    }
+                    Some(tp) => {
+                        if prio_val != 0 {
+                            let prio_span = &mut prio_line[vx..vx + span];
+                            if !reverse {
+                                let src = &tile_row[start_px..start_px + span];
+                                for ((dst, pri), &pen) in
+                                    fb_span.iter_mut().zip(prio_span.iter_mut()).zip(src.iter())
+                                {
+                                    if pen != tp {
+                                        *dst = tile_pal_base + u16::from(pen);
+                                        *pri |= prio_val;
+                                    }
+                                }
+                            } else {
+                                let src = &tile_row[start_px + 1 - span..=start_px];
+                                for ((dst, pri), &pen) in fb_span
+                                    .iter_mut()
+                                    .zip(prio_span.iter_mut())
+                                    .zip(src.iter().rev())
+                                {
+                                    if pen != tp {
+                                        *dst = tile_pal_base + u16::from(pen);
+                                        *pri |= prio_val;
+                                    }
+                                }
+                            }
+                        } else if !reverse {
+                            let src = &tile_row[start_px..start_px + span];
+                            for (dst, &pen) in fb_span.iter_mut().zip(src.iter()) {
+                                if pen != tp {
+                                    *dst = tile_pal_base + u16::from(pen);
+                                }
+                            }
+                        } else {
+                            let src = &tile_row[start_px + 1 - span..=start_px];
+                            for (dst, &pen) in fb_span.iter_mut().zip(src.iter().rev()) {
+                                if pen != tp {
+                                    *dst = tile_pal_base + u16::from(pen);
+                                }
+                            }
+                        }
+                    }
                 }
+                vx += span;
             }
         }
     }
@@ -532,41 +633,57 @@ impl RomTilemap {
         }
         let tile_w = self.gfx.width;
         let tile_h = self.gfx.height;
+        let tile_w_shift = tile_w.trailing_zeros();
+        let tile_w_mask = tile_w - 1;
+        let tile_h_shift = tile_h.trailing_zeros();
+        let tile_h_mask = tile_h - 1;
         let rows = 8usize;
-        let map_h = rows * tile_h;
-        let scroll_x = ((usize::from(self.regs[1]) << 8) | usize::from(self.regs[0])) as isize;
-        let scroll_y = ((usize::from(self.regs[4]) << 8) | usize::from(self.regs[3])) as isize;
+        let map_h_mask = rows * tile_h - 1;
+        let scroll_x = (usize::from(self.regs[1]) << 8) | usize::from(self.regs[0]);
+        let scroll_y = (usize::from(self.regs[4]) << 8) | usize::from(self.regs[3]);
+        let x_base =
+            if flip_screen { SCREEN_FULL_W - 1 - VIS_X + scroll_x } else { VIS_X + scroll_x };
 
         for vy in 0..vis_h {
             let sy_raw = vis_y + vy;
             let sy = if flip_screen { SCREEN_FULL_H - 1 - sy_raw } else { sy_raw };
-            let world_y = (sy as isize + scroll_y).rem_euclid(map_h as isize) as usize;
-            let row = world_y / tile_h;
-            let py_base = world_y % tile_h;
+            let world_y = (sy + scroll_y) & map_h_mask;
+            let row = world_y >> tile_h_shift;
+            let py_base = world_y & tile_h_mask;
             let dst_row = vy * VIS_W;
+            let out_line = &mut out_pens[dst_row..dst_row + VIS_W];
 
-            let mut cached_col = usize::MAX;
-            let mut tile_code = 0usize;
-            let mut tile_flipx = false;
-            let mut tile_py = 0usize;
+            let mut vx = 0usize;
+            while vx < VIS_W {
+                let world_x = if flip_screen { x_base - vx } else { x_base + vx };
+                let col = world_x >> tile_w_shift;
+                let px0 = world_x & tile_w_mask;
+                let span = if flip_screen {
+                    (px0 + 1).min(VIS_W - vx)
+                } else {
+                    (tile_w - px0).min(VIS_W - vx)
+                };
 
-            for vx in 0..VIS_W {
-                let sx_raw = VIS_X + vx;
-                let sx = if flip_screen { SCREEN_FULL_W - 1 - sx_raw } else { sx_raw };
-                let world_x = (sx as isize + scroll_x) as usize;
-                let col = world_x / tile_w;
-                let px_base = world_x % tile_w;
+                let (code, _color, flipx, flipy) = self.decode_tile(col * rows + row);
+                let tile = self.gfx.wrap_tile(code);
+                let tile_py = if flipy { tile_h - 1 - py_base } else { py_base };
+                let tile_row = self.gfx.row_slice(tile, tile_py);
+                let reverse = flip_screen ^ flipx;
+                let start_px = if flipx { tile_w - 1 - px0 } else { px0 };
+                let out_span = &mut out_line[vx..vx + span];
 
-                if col != cached_col {
-                    cached_col = col;
-                    let (code, _color, flipx, flipy) = self.decode_tile(col * rows + row);
-                    tile_code = code;
-                    tile_flipx = flipx;
-                    tile_py = if flipy { tile_h - 1 - py_base } else { py_base };
+                if !reverse {
+                    let src = &tile_row[start_px..start_px + span];
+                    for (dst, &pen) in out_span.iter_mut().zip(src.iter()) {
+                        *dst = pen & 0x0F;
+                    }
+                } else {
+                    let src = &tile_row[start_px + 1 - span..=start_px];
+                    for (dst, &pen) in out_span.iter_mut().zip(src.iter().rev()) {
+                        *dst = pen & 0x0F;
+                    }
                 }
-
-                let px = if tile_flipx { tile_w - 1 - px_base } else { px_base };
-                out_pens[dst_row + vx] = self.gfx.pixel(tile_code, px, tile_py) & 0x0F;
+                vx += span;
             }
         }
     }
@@ -643,30 +760,69 @@ impl RamTilemap {
         scrolly: i32,
         prio_val: u8,
     ) {
+        const VIS_COLS: usize = VIS_W / 8;
+        const FIRST_COL: usize = VIS_X / 8;
+        const FLIP_FIRST_COL: usize = (SCREEN_FULL_W - 1 - VIS_X) / 8;
+
+        let row_masks = &self.gfx.row_has_non_pen15;
+        let pal_bank = self.palette_bank;
+
         for vy in 0..vis_h {
             let sy_raw = vis_y + vy;
             let sy = if flip_screen { SCREEN_FULL_H - 1 - sy_raw } else { sy_raw };
-            let world_y = (sy as i32 + scrolly).rem_euclid(256) as usize;
+            let world_y = ((sy as i32).wrapping_add(scrolly) as usize) & 0xFF;
             let row = world_y >> 3;
             let py = world_y & 7;
+            let py_bit = 1u32 << py;
             let dst_row = vy * VIS_W;
+            let fb_line = &mut fb_idx[dst_row..dst_row + VIS_W];
+            let prio_line = &mut prio_buf[dst_row..dst_row + VIS_W];
 
-            for vx in 0..VIS_W {
-                let sx_raw = VIS_X + vx;
-                let sx = if flip_screen { SCREEN_FULL_W - 1 - sx_raw } else { sx_raw };
-                let col = sx >> 3;
-                let px = sx & 7;
+            for col_i in 0..VIS_COLS {
+                let col = if flip_screen { FLIP_FIRST_COL - col_i } else { FIRST_COL + col_i };
                 let attr = self.tileram[col * 32 + row];
-                let code = usize::from(attr & 0x0FFF);
-                let pen = self.gfx.pixel(code, px, py);
-                if pen == 15 {
+                let tile = self.gfx.wrap_tile(usize::from(attr & 0x0FFF));
+                if (row_masks[tile] & py_bit) == 0 {
                     continue;
                 }
-                let color = ((attr >> 12) & 0x0F) | self.palette_bank;
-                let dst = dst_row + vx;
-                fb_idx[dst] = color * 16 + u16::from(pen);
+                let pal_base = (((attr >> 12) & 0x0F) | pal_bank) * 16;
+                let tile_row = self.gfx.row_slice(tile, py);
+                let vx = col_i * 8;
+                let fb_span = &mut fb_line[vx..vx + 8];
+
                 if prio_val != 0 {
-                    prio_buf[dst] |= prio_val;
+                    let prio_span = &mut prio_line[vx..vx + 8];
+                    if !flip_screen {
+                        for ((dst, pri), &pen) in
+                            fb_span.iter_mut().zip(prio_span.iter_mut()).zip(tile_row.iter())
+                        {
+                            if pen != 15 {
+                                *dst = pal_base + u16::from(pen);
+                                *pri |= prio_val;
+                            }
+                        }
+                    } else {
+                        for ((dst, pri), &pen) in
+                            fb_span.iter_mut().zip(prio_span.iter_mut()).zip(tile_row.iter().rev())
+                        {
+                            if pen != 15 {
+                                *dst = pal_base + u16::from(pen);
+                                *pri |= prio_val;
+                            }
+                        }
+                    }
+                } else if !flip_screen {
+                    for (dst, &pen) in fb_span.iter_mut().zip(tile_row.iter()) {
+                        if pen != 15 {
+                            *dst = pal_base + u16::from(pen);
+                        }
+                    }
+                } else {
+                    for (dst, &pen) in fb_span.iter_mut().zip(tile_row.iter().rev()) {
+                        if pen != 15 {
+                            *dst = pal_base + u16::from(pen);
+                        }
+                    }
                 }
             }
         }
@@ -707,40 +863,60 @@ fn draw_sprite_tile(
         return;
     }
 
+    let tile = gfx.wrap_tile(code);
+    let row_mask = gfx.row_has_non_pen15[tile];
+    if row_mask == 0 {
+        return;
+    }
+
     let y_start = (min_y - sy).max(0) as usize;
     let y_end = (max_y - sy).min(16) as usize;
     let x_start = (min_x - sx).max(0) as usize;
     let x_end = (max_x - sx).min(16) as usize;
+    let x_span = x_end - x_start;
+    let dst_x0 = (sx + x_start as i32 - min_x) as usize;
 
     for ty in y_start..y_end {
         let py = if flipy { 15 - ty } else { ty };
+        if (row_mask & (1u32 << py)) == 0 {
+            continue;
+        }
+        let tile_row = gfx.row_slice(tile, py);
         let vy = (sy + ty as i32 - min_y) as usize;
-        let row = vy * VIS_W;
-        for tx in x_start..x_end {
-            let px = if flipx { 15 - tx } else { tx };
-            let pen = gfx.pixel(code, px, py);
-            if pen == 15 {
-                continue;
+        let dst_start = vy * VIS_W + dst_x0;
+        let fb_span = &mut fb_idx[dst_start..dst_start + x_span];
+        let prio_span = &mut prio_buf[dst_start..dst_start + x_span];
+
+        if !flipx {
+            let src = &tile_row[x_start..x_end];
+            for ((dst, pri), &pen) in fb_span.iter_mut().zip(prio_span.iter_mut()).zip(src.iter()) {
+                if pen != 15 {
+                    if ((1u32 << (*pri & 0x1F)) & pmask) == 0 {
+                        *dst = pal_base + u16::from(pen);
+                    }
+                    *pri = 31;
+                }
             }
-            let vx = (sx + tx as i32 - min_x) as usize;
-            let dst = row + vx;
-            if ((1u32 << (prio_buf[dst] & 0x1F)) & pmask) == 0 {
-                fb_idx[dst] = pal_base + u16::from(pen);
+        } else {
+            let src = &tile_row[16 - x_end..16 - x_start];
+            for ((dst, pri), &pen) in
+                fb_span.iter_mut().zip(prio_span.iter_mut()).zip(src.iter().rev())
+            {
+                if pen != 15 {
+                    if ((1u32 << (*pri & 0x1F)) & pmask) == 0 {
+                        *dst = pal_base + u16::from(pen);
+                    }
+                    *pri = 31;
+                }
             }
-            prio_buf[dst] = 31;
         }
     }
 }
 
 fn blit_palette_to_fb(fb_idx: &[u16], palette: &PaletteRam, fb: &mut Framebuffer) {
     let dst = fb.rgba_mut();
-    for (i, &pal_idx) in fb_idx.iter().enumerate() {
-        let c = palette.color(pal_idx);
-        let o = i * 4;
-        dst[o] = c[0];
-        dst[o + 1] = c[1];
-        dst[o + 2] = c[2];
-        dst[o + 3] = 255;
+    for (&pal_idx, dst_px) in fb_idx.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
+        *dst_px = palette.color(pal_idx);
     }
 }
 

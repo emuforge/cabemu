@@ -1881,33 +1881,81 @@ impl KanekoRleSprites {
         self.bitmap.fill(0);
     }
 
-    fn rle_decode(&mut self, mut romoffset: usize, mut size: i32) -> usize {
+    fn rle_skip(&self, mut romoffset: usize, mut size: i32) -> usize {
         if self.rom.is_empty() {
             return 0;
         }
         let rom_mask = self.rom.len() - 1;
-        let mut decode_off = 0usize;
+        let rom = &self.rom;
         while size > 0 {
-            let code = self.rom[romoffset & rom_mask];
+            let code = rom[romoffset & rom_mask];
             romoffset += 1;
             let count = usize::from(code & 0x7f) + 1;
             size -= count as i32;
             if (code & 0x80) != 0 {
-                for _ in 0..count {
-                    self.decode_buf[decode_off & 0xfff] = self.rom[romoffset & rom_mask];
-                    romoffset += 1;
-                    decode_off += 1;
-                }
+                romoffset += count;
             } else {
-                let val = self.rom[romoffset & rom_mask];
                 romoffset += 1;
-                for _ in 0..count {
-                    self.decode_buf[decode_off & 0xfff] = val;
-                    decode_off += 1;
-                }
             }
         }
         romoffset & rom_mask
+    }
+
+    fn rle_decode(&mut self, mut romoffset: usize, mut size: i32) -> (usize, bool) {
+        if self.rom.is_empty() {
+            return (0, false);
+        }
+        let rom_len = self.rom.len();
+        let rom_mask = rom_len - 1;
+        let rom_pow2 = rom_len.is_power_of_two();
+        let rom = &self.rom;
+        let buf = &mut self.decode_buf;
+        let mut decode_off = 0usize;
+        let mut has_nonzero = false;
+        while size > 0 {
+            let code = rom[romoffset & rom_mask];
+            romoffset += 1;
+            let count = usize::from(code & 0x7f) + 1;
+            size -= count as i32;
+            if (code & 0x80) != 0 {
+                let src_start = romoffset & rom_mask;
+                if rom_pow2 && decode_off + count <= 0x1000 && src_start + count <= rom_len {
+                    let src = &rom[src_start..src_start + count];
+                    buf[decode_off..decode_off + count].copy_from_slice(src);
+                    if !has_nonzero && src.iter().any(|&b| b != 0) {
+                        has_nonzero = true;
+                    }
+                    romoffset += count;
+                    decode_off += count;
+                } else {
+                    for _ in 0..count {
+                        let b = rom[romoffset & rom_mask];
+                        if b != 0 {
+                            has_nonzero = true;
+                        }
+                        buf[decode_off & 0xfff] = b;
+                        romoffset += 1;
+                        decode_off += 1;
+                    }
+                }
+            } else {
+                let val = rom[romoffset & rom_mask];
+                romoffset += 1;
+                if val != 0 {
+                    has_nonzero = true;
+                }
+                if decode_off + count <= 0x1000 {
+                    buf[decode_off..decode_off + count].fill(val);
+                    decode_off += count;
+                } else {
+                    for _ in 0..count {
+                        buf[decode_off & 0xfff] = val;
+                        decode_off += 1;
+                    }
+                }
+            }
+        }
+        (romoffset & rom_mask, has_nonzero)
     }
 
     /// Renders RLE sprites from `spriteram32` and `regs32` into the 512x512 sprite bitmap.
@@ -1920,10 +1968,12 @@ impl KanekoRleSprites {
     ) {
         let clear_bitmap = (regs32[1] & 0x04) == 0;
         let disabled = (regs32[1] & 0x08) != 0;
+        let w_clamped = width.min(512);
+        let h_clamped = height.min(512);
         if clear_bitmap {
-            for y in 0..height.min(512) {
+            for y in 0..h_clamped {
                 let row = y * 512;
-                self.bitmap[row..row + width.min(512)].fill(0);
+                self.bitmap[row..row + w_clamped].fill(0);
             }
         }
         if disabled || self.rom.is_empty() {
@@ -1952,7 +2002,11 @@ impl KanekoRleSprites {
         let mut xpos: i16 = 0;
         let mut ypos: i16 = 0;
 
-        for chunk in spriteram32.as_chunks::<4>().0 {
+        let w_i32 = width as i32;
+        let h_i32 = height as i32;
+        let chunks = spriteram32.as_chunks::<4>().0;
+
+        for (idx, chunk) in chunks.iter().enumerate() {
             let mut xflip = (chunk[0] & 0x200) != 0;
             let mut yflip = (chunk[0] & 0x100) != 0;
             let ysize = ((((chunk[0] >> 28) & 3) + 1) * 16) as usize;
@@ -1978,11 +2032,11 @@ impl KanekoRleSprites {
             let mut sy = i32::from(ypos);
             if (sprite_flip & 2) != 0 {
                 xflip = !xflip;
-                sx = ((width as i32) << 6) - sx;
+                sx = (w_i32 << 6) - sx;
             }
             if (sprite_flip & 1) != 0 {
                 yflip = !yflip;
-                sy = ((height as i32) << 6) - sy;
+                sy = (h_i32 << 6) - sy;
             }
 
             if (joint & 2) == 0 {
@@ -1995,27 +2049,58 @@ impl KanekoRleSprites {
                 endromoffs
             };
 
-            endromoffs = self.rle_decode(romoffset, (xsize * ysize) as i32);
-
-            let out_colour = (colour << 8) | (pri << 14);
             let draw_x0 = (sx >> 6) - if xflip { xsize as i32 } else { 0 };
             let draw_y0 = (sy >> 6) - if yflip { ysize as i32 } else { 0 };
+            let xs_i32 = xsize as i32;
+            let ys_i32 = ysize as i32;
+            let visible =
+                draw_x0 + xs_i32 > 0 && draw_x0 < w_i32 && draw_y0 + ys_i32 > 0 && draw_y0 < h_i32;
 
-            for yy in 0..ysize {
-                let dy = draw_y0 + if yflip { (ysize - 1 - yy) as i32 } else { yy as i32 };
-                if dy < 0 || dy >= height as i32 {
-                    continue;
+            if !visible {
+                let next_needs_offs =
+                    chunks.get(idx + 1).is_some_and(|next| ((next[0] >> 13) & 4) != 0);
+                if next_needs_offs {
+                    endromoffs = self.rle_skip(romoffset, (xsize * ysize) as i32);
                 }
-                let row = (dy as usize) * 512;
+                continue;
+            }
+
+            let (next_offs, has_nonzero) = self.rle_decode(romoffset, (xsize * ysize) as i32);
+            endromoffs = next_offs;
+            if !has_nonzero {
+                continue;
+            }
+
+            let out_colour = (colour << 8) | (pri << 14);
+            let dy_start = draw_y0.max(0);
+            let dy_end = (draw_y0 + ys_i32).min(h_i32);
+            let dx_start = draw_x0.max(0);
+            let dx_end = (draw_x0 + xs_i32).min(w_i32);
+            let x_span = (dx_end - dx_start) as usize;
+            let dst_x0 = dx_start as usize;
+            let rel_x0 = (dx_start - draw_x0) as usize;
+
+            for dy in dy_start..dy_end {
+                let rel_y = (dy - draw_y0) as usize;
+                let yy = if yflip { ysize - 1 - rel_y } else { rel_y };
                 let src_row = yy * xsize;
-                for xx in 0..xsize {
-                    let dx = draw_x0 + if xflip { (xsize - 1 - xx) as i32 } else { xx as i32 };
-                    if dx < 0 || dx >= width as i32 {
-                        continue;
+                let dst_start = (dy as usize) * 512 + dst_x0;
+                let dst_span = &mut self.bitmap[dst_start..dst_start + x_span];
+
+                if !xflip {
+                    let src = &self.decode_buf[src_row + rel_x0..src_row + rel_x0 + x_span];
+                    for (dst, &pix) in dst_span.iter_mut().zip(src.iter()) {
+                        if pix != 0 {
+                            *dst = u16::from(pix) + out_colour;
+                        }
                     }
-                    let pix = self.decode_buf[(src_row + xx) & 0xfff];
-                    if pix != 0 {
-                        self.bitmap[row + dx as usize] = u16::from(pix) + out_colour;
+                } else {
+                    let src = &self.decode_buf
+                        [src_row + xsize - rel_x0 - x_span..src_row + xsize - rel_x0];
+                    for (dst, &pix) in dst_span.iter_mut().zip(src.iter().rev()) {
+                        if pix != 0 {
+                            *dst = u16::from(pix) + out_colour;
+                        }
                     }
                 }
             }

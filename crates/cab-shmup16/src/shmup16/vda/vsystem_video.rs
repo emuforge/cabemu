@@ -463,6 +463,9 @@ impl K053936 {
         if num_tiles == 0 {
             return;
         }
+        let num_tiles_pow2 = num_tiles.is_power_of_two();
+        let num_tiles_mask = num_tiles.wrapping_sub(1);
+
         let mut startx = i32::from(self.ctrl[0] as i16).wrapping_mul(256);
         let mut starty = i32::from(self.ctrl[1] as i16).wrapping_mul(256);
         let mut incyx = i32::from(self.ctrl[2] as i16);
@@ -495,28 +498,197 @@ impl K053936 {
 
         let y_end = (vis_y + vis_h).min(256);
         let x_end = (vis_x + vis_w).min(512);
+        if vis_y >= y_end || vis_x >= x_end {
+            return;
+        }
+        let span_w = x_end - vis_x;
+        let pri_bit = 1u8 << pri_stamp;
 
+        // Fast path 1: axis-aligned 1:1 horizontal scanlines (tile-span loop).
+        if dxy == 0 && dxx == 0x1_0000 {
+            for sy in vis_y..y_end {
+                let row_x = sx0.wrapping_add((sy as i32).wrapping_mul(dyx));
+                let row_y = sy0.wrapping_add((sy as i32).wrapping_mul(dyy));
+                let py = ((row_y >> 16) & 0x3FF) as usize;
+                let ty = py >> 4;
+                let py_off = (py & 15) << 4;
+                let vram_row = &vram[ty << 6..(ty << 6) + 64];
+                let px_start =
+                    ((row_x.wrapping_add((vis_x as i32).wrapping_mul(dxx)) >> 16) & 0x3FF) as usize;
+                let row_dst = sy * 512 + vis_x;
+                let screen_line = &mut screen[row_dst..row_dst + span_w];
+                let pri_line = &mut pri_buf[row_dst..row_dst + span_w];
+
+                let mut k = 0usize;
+                while k < span_w {
+                    let px = (px_start + k) & 0x3FF;
+                    let tx = px >> 4;
+                    let fine_x = px & 15;
+                    let span = (16 - fine_x).min(span_w - k);
+
+                    let entry = vram_row[tx];
+                    let raw_code = (usize::from(entry) & tile_mask) + tile_bank_add;
+                    let code = if num_tiles_pow2 {
+                        raw_code & num_tiles_mask
+                    } else {
+                        raw_code % num_tiles
+                    };
+                    let color_base = pal_base + (((entry >> 12) & 0x0F) << 4);
+                    let tile_row =
+                        &gfx[code * 256 + py_off + fine_x..code * 256 + py_off + fine_x + span];
+                    let scr_span = &mut screen_line[k..k + span];
+                    let p_span = &mut pri_line[k..k + span];
+
+                    if let Some(tp) = transpen {
+                        for ((dst, pri), &pen) in
+                            scr_span.iter_mut().zip(p_span.iter_mut()).zip(tile_row.iter())
+                        {
+                            if pen != tp {
+                                *dst = color_base + u16::from(pen);
+                                *pri = pri_bit;
+                            }
+                        }
+                    } else {
+                        for (dst, &pen) in scr_span.iter_mut().zip(tile_row.iter()) {
+                            *dst = color_base + u16::from(pen);
+                        }
+                        p_span.fill(pri_bit);
+                    }
+                    k += span;
+                }
+            }
+            return;
+        }
+
+        // Fast path 2: horizontal scanlines with arbitrary X zoom (no rotation).
+        if dxy == 0 {
+            for sy in vis_y..y_end {
+                let row_x = sx0.wrapping_add((sy as i32).wrapping_mul(dyx));
+                let row_y = sy0.wrapping_add((sy as i32).wrapping_mul(dyy));
+                let py = ((row_y >> 16) & 0x3FF) as usize;
+                let ty = py >> 4;
+                let py_off = (py & 15) << 4;
+                let vram_row = &vram[ty << 6..(ty << 6) + 64];
+                let row_dst = sy * 512 + vis_x;
+                let screen_line = &mut screen[row_dst..row_dst + span_w];
+                let pri_line = &mut pri_buf[row_dst..row_dst + span_w];
+                let mut cx = row_x.wrapping_add((vis_x as i32).wrapping_mul(dxx));
+
+                let mut last_tx = usize::MAX;
+                let mut tile_row_base = 0usize;
+                let mut color_base = 0u16;
+
+                if let Some(tp) = transpen {
+                    for (dst, pri) in screen_line.iter_mut().zip(pri_line.iter_mut()) {
+                        let px = ((cx >> 16) & 0x3FF) as usize;
+                        let tx = px >> 4;
+                        if tx != last_tx {
+                            last_tx = tx;
+                            let entry = vram_row[tx];
+                            let raw_code = (usize::from(entry) & tile_mask) + tile_bank_add;
+                            let code = if num_tiles_pow2 {
+                                raw_code & num_tiles_mask
+                            } else {
+                                raw_code % num_tiles
+                            };
+                            tile_row_base = code * 256 + py_off;
+                            color_base = pal_base + (((entry >> 12) & 0x0F) << 4);
+                        }
+                        let pen = gfx[tile_row_base + (px & 15)];
+                        if pen != tp {
+                            *dst = color_base + u16::from(pen);
+                            *pri = pri_bit;
+                        }
+                        cx = cx.wrapping_add(dxx);
+                    }
+                } else {
+                    for dst in screen_line.iter_mut() {
+                        let px = ((cx >> 16) & 0x3FF) as usize;
+                        let tx = px >> 4;
+                        if tx != last_tx {
+                            last_tx = tx;
+                            let entry = vram_row[tx];
+                            let raw_code = (usize::from(entry) & tile_mask) + tile_bank_add;
+                            let code = if num_tiles_pow2 {
+                                raw_code & num_tiles_mask
+                            } else {
+                                raw_code % num_tiles
+                            };
+                            tile_row_base = code * 256 + py_off;
+                            color_base = pal_base + (((entry >> 12) & 0x0F) << 4);
+                        }
+                        let pen = gfx[tile_row_base + (px & 15)];
+                        *dst = color_base + u16::from(pen);
+                        cx = cx.wrapping_add(dxx);
+                    }
+                    pri_line.fill(pri_bit);
+                }
+            }
+            return;
+        }
+
+        // General rotated/zoomed ROZ path with per-tile caching.
         for sy in vis_y..y_end {
             let row_x = sx0.wrapping_add((sy as i32).wrapping_mul(dyx));
             let row_y = sy0.wrapping_add((sy as i32).wrapping_mul(dyy));
-            let row_dst = sy * 512;
+            let row_dst = sy * 512 + vis_x;
+            let screen_line = &mut screen[row_dst..row_dst + span_w];
+            let pri_line = &mut pri_buf[row_dst..row_dst + span_w];
             let mut cx = row_x.wrapping_add((vis_x as i32).wrapping_mul(dxx));
             let mut cy = row_y.wrapping_add((vis_x as i32).wrapping_mul(dxy));
-            for sx in vis_x..x_end {
-                let px = ((cx >> 16) & 0x3FF) as usize;
-                let py = ((cy >> 16) & 0x3FF) as usize;
-                let tx = px >> 4;
-                let ty = py >> 4;
-                let entry = vram[(ty << 6) | tx];
-                let code = ((usize::from(entry) & tile_mask) + tile_bank_add) % num_tiles;
-                let pen = gfx[code * 256 + ((py & 15) << 4) + (px & 15)];
-                if transpen.is_none_or(|tp| pen != tp) {
-                    let color = (entry >> 12) & 0x0F;
-                    screen[row_dst + sx] = pal_base + (color << 4) + u16::from(pen);
-                    pri_buf[row_dst + sx] = 1u8 << pri_stamp;
+
+            let mut last_vidx = usize::MAX;
+            let mut tile_base = 0usize;
+            let mut color_base = 0u16;
+
+            if let Some(tp) = transpen {
+                for (dst, pri) in screen_line.iter_mut().zip(pri_line.iter_mut()) {
+                    let px = ((cx >> 16) & 0x3FF) as usize;
+                    let py = ((cy >> 16) & 0x3FF) as usize;
+                    let vidx = ((py >> 4) << 6) | (px >> 4);
+                    if vidx != last_vidx {
+                        last_vidx = vidx;
+                        let entry = vram[vidx];
+                        let raw_code = (usize::from(entry) & tile_mask) + tile_bank_add;
+                        let code = if num_tiles_pow2 {
+                            raw_code & num_tiles_mask
+                        } else {
+                            raw_code % num_tiles
+                        };
+                        tile_base = code * 256;
+                        color_base = pal_base + (((entry >> 12) & 0x0F) << 4);
+                    }
+                    let pen = gfx[tile_base + ((py & 15) << 4) + (px & 15)];
+                    if pen != tp {
+                        *dst = color_base + u16::from(pen);
+                        *pri = pri_bit;
+                    }
+                    cx = cx.wrapping_add(dxx);
+                    cy = cy.wrapping_add(dxy);
                 }
-                cx = cx.wrapping_add(dxx);
-                cy = cy.wrapping_add(dxy);
+            } else {
+                for dst in screen_line.iter_mut() {
+                    let px = ((cx >> 16) & 0x3FF) as usize;
+                    let py = ((cy >> 16) & 0x3FF) as usize;
+                    let vidx = ((py >> 4) << 6) | (px >> 4);
+                    if vidx != last_vidx {
+                        last_vidx = vidx;
+                        let entry = vram[vidx];
+                        let raw_code = (usize::from(entry) & tile_mask) + tile_bank_add;
+                        let code = if num_tiles_pow2 {
+                            raw_code & num_tiles_mask
+                        } else {
+                            raw_code % num_tiles
+                        };
+                        tile_base = code * 256;
+                        color_base = pal_base + (((entry >> 12) & 0x0F) << 4);
+                    }
+                    let pen = gfx[tile_base + ((py & 15) << 4) + (px & 15)];
+                    *dst = color_base + u16::from(pen);
+                    cx = cx.wrapping_add(dxx);
+                    cy = cy.wrapping_add(dxy);
+                }
+                pri_line.fill(pri_bit);
             }
         }
     }
@@ -533,6 +705,159 @@ impl Stateful for K053936 {
 // ---------------------------------------------------------------------------
 // Zoomed 16x16 sprite blitter + VS9108 / VS8904 sprite engines
 // ---------------------------------------------------------------------------
+
+/// Inner helper for [`blit_16x16_zoom`] with precomputed tile base and zoom steps.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn blit_16x16_zoom_precomputed(
+    screen: &mut [u16],
+    pri_buf: &mut [u8],
+    gfx: &[u8],
+    tile_base: usize,
+    pal_offset: u16,
+    flipx: bool,
+    flipy: bool,
+    sx: i32,
+    sy: i32,
+    dst_w: i32,
+    dst_h: i32,
+    step_x: u32,
+    step_y: u32,
+    transpen: u8,
+    pri_mask: Option<u8>,
+) {
+    if sx + dst_w <= 0 || sx >= 512 || sy + dst_h <= 0 || sy >= 256 {
+        return;
+    }
+
+    let y0 = (-sy).max(0);
+    let y1 = (256 - sy).min(dst_h);
+    let x0 = (-sx).max(0);
+    let x1 = (512 - sx).min(dst_w);
+    let x_span = (x1 - x0) as usize;
+    let dst_x0 = (sx + x0) as usize;
+
+    // Fast path for unzoomed 16x16 sprites (step_x == 0x10000, step_y == 0x10000).
+    if dst_w == 16 && dst_h == 16 {
+        let ux0 = x0 as usize;
+        let ux1 = x1 as usize;
+        for dy in y0..y1 {
+            let src_y = if flipy { 15 - dy as usize } else { dy as usize };
+            let tile_row = &gfx[tile_base + src_y * 16..tile_base + src_y * 16 + 16];
+            let dst_start = ((sy + dy) as usize) * 512 + dst_x0;
+            let scr_span = &mut screen[dst_start..dst_start + x_span];
+
+            if let Some(mask) = pri_mask {
+                let block = mask | 0x80;
+                let pri_span = &mut pri_buf[dst_start..dst_start + x_span];
+                if !flipx {
+                    let src = &tile_row[ux0..ux1];
+                    for ((dst, pri), &pen) in
+                        scr_span.iter_mut().zip(pri_span.iter_mut()).zip(src.iter())
+                    {
+                        if pen != transpen {
+                            let p = *pri;
+                            if (p & block) == 0 {
+                                *dst = pal_offset + u16::from(pen);
+                            }
+                            *pri = p | 0x80;
+                        }
+                    }
+                } else {
+                    let src = &tile_row[16 - ux1..16 - ux0];
+                    for ((dst, pri), &pen) in
+                        scr_span.iter_mut().zip(pri_span.iter_mut()).zip(src.iter().rev())
+                    {
+                        if pen != transpen {
+                            let p = *pri;
+                            if (p & block) == 0 {
+                                *dst = pal_offset + u16::from(pen);
+                            }
+                            *pri = p | 0x80;
+                        }
+                    }
+                }
+            } else if !flipx {
+                let src = &tile_row[ux0..ux1];
+                for (dst, &pen) in scr_span.iter_mut().zip(src.iter()) {
+                    if pen != transpen {
+                        *dst = pal_offset + u16::from(pen);
+                    }
+                }
+            } else {
+                let src = &tile_row[16 - ux1..16 - ux0];
+                for (dst, &pen) in scr_span.iter_mut().zip(src.iter().rev()) {
+                    if pen != transpen {
+                        *dst = pal_offset + u16::from(pen);
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    let acc_x0 = (x0 as u32).wrapping_mul(step_x);
+    for dy in y0..y1 {
+        let mut src_y = (((dy as u32).wrapping_mul(step_y)) >> 16).min(15) as usize;
+        if flipy {
+            src_y = 15 - src_y;
+        }
+        let tile_row = &gfx[tile_base + src_y * 16..tile_base + src_y * 16 + 16];
+        let dst_start = ((sy + dy) as usize) * 512 + dst_x0;
+        let scr_span = &mut screen[dst_start..dst_start + x_span];
+        let mut acc_x = acc_x0;
+
+        if let Some(mask) = pri_mask {
+            let block = mask | 0x80;
+            let pri_span = &mut pri_buf[dst_start..dst_start + x_span];
+            if !flipx {
+                for (dst, pri) in scr_span.iter_mut().zip(pri_span.iter_mut()) {
+                    let src_x = (acc_x >> 16).min(15) as usize;
+                    acc_x = acc_x.wrapping_add(step_x);
+                    let pen = tile_row[src_x];
+                    if pen != transpen {
+                        let p = *pri;
+                        if (p & block) == 0 {
+                            *dst = pal_offset + u16::from(pen);
+                        }
+                        *pri = p | 0x80;
+                    }
+                }
+            } else {
+                for (dst, pri) in scr_span.iter_mut().zip(pri_span.iter_mut()) {
+                    let src_x = 15 - (acc_x >> 16).min(15) as usize;
+                    acc_x = acc_x.wrapping_add(step_x);
+                    let pen = tile_row[src_x];
+                    if pen != transpen {
+                        let p = *pri;
+                        if (p & block) == 0 {
+                            *dst = pal_offset + u16::from(pen);
+                        }
+                        *pri = p | 0x80;
+                    }
+                }
+            }
+        } else if !flipx {
+            for dst in scr_span.iter_mut() {
+                let src_x = (acc_x >> 16).min(15) as usize;
+                acc_x = acc_x.wrapping_add(step_x);
+                let pen = tile_row[src_x];
+                if pen != transpen {
+                    *dst = pal_offset + u16::from(pen);
+                }
+            }
+        } else {
+            for dst in scr_span.iter_mut() {
+                let src_x = 15 - (acc_x >> 16).min(15) as usize;
+                acc_x = acc_x.wrapping_add(step_x);
+                let pen = tile_row[src_x];
+                if pen != transpen {
+                    *dst = pal_offset + u16::from(pen);
+                }
+            }
+        }
+    }
+}
 
 /// Blits one zoomed 16x16 4bpp sprite tile onto the 512x256 indexed screen buffer.
 ///
@@ -558,60 +883,23 @@ pub fn blit_16x16_zoom(
     if num_tiles == 0 || zx == 0 || zy == 0 {
         return;
     }
-    let tile_base = (tile_idx % num_tiles) * 256;
     let dst_w = ((16 * zx) >> 16) as i32;
     let dst_h = ((16 * zy) >> 16) as i32;
     if dst_w <= 0 || dst_h <= 0 {
         return;
     }
-    // Quick screen-bounds reject (512x256 backing buffer).
     if sx + dst_w <= 0 || sx >= 512 || sy + dst_h <= 0 || sy >= 256 {
         return;
     }
-
+    let wrapped =
+        if num_tiles.is_power_of_two() { tile_idx & (num_tiles - 1) } else { tile_idx % num_tiles };
+    let tile_base = wrapped * 256;
     let step_x = (16u32 << 16) / (dst_w as u32);
     let step_y = (16u32 << 16) / (dst_h as u32);
-
-    let y0 = (-sy).max(0);
-    let y1 = (256 - sy).min(dst_h);
-    let x0 = (-sx).max(0);
-    let x1 = (512 - sx).min(dst_w);
-
-    for dy in y0..y1 {
-        let mut src_y = ((dy as u32 * step_y) >> 16) as usize;
-        if src_y >= 16 {
-            src_y = 15;
-        }
-        if flipy {
-            src_y = 15 - src_y;
-        }
-        let row_src = tile_base + src_y * 16;
-        let row_dst = ((sy + dy) as usize) * 512;
-
-        for dx in x0..x1 {
-            let mut src_x = ((dx as u32 * step_x) >> 16) as usize;
-            if src_x >= 16 {
-                src_x = 15;
-            }
-            if flipx {
-                src_x = 15 - src_x;
-            }
-            let pen = gfx[row_src + src_x];
-            if pen == transpen {
-                continue;
-            }
-            let idx = row_dst + (sx + dx) as usize;
-            if let Some(mask) = pri_mask {
-                let p = pri_buf[idx];
-                if (p & (mask | 0x80)) == 0 {
-                    screen[idx] = pal_offset + u16::from(pen);
-                }
-                pri_buf[idx] = p | 0x80;
-            } else {
-                screen[idx] = pal_offset + u16::from(pen);
-            }
-        }
-    }
+    blit_16x16_zoom_precomputed(
+        screen, pri_buf, gfx, tile_base, pal_offset, flipx, flipy, sx, sy, dst_w, dst_h, step_x,
+        step_y, transpen, pri_mask,
+    );
 }
 
 /// Blits a non-zoomed 16x16 or 16x32 4bpp sprite tile onto the 512x256 indexed screen buffer.
@@ -641,31 +929,67 @@ pub fn blit_tile_4bpp(
     if sx + w <= 0 || sx >= 512 || sy + h <= 0 || sy >= 256 {
         return;
     }
-    let tile_base = (tile_idx % num_tiles) * tile_bytes;
+    let wrapped =
+        if num_tiles.is_power_of_two() { tile_idx & (num_tiles - 1) } else { tile_idx % num_tiles };
+    let tile_base = wrapped * tile_bytes;
     let y0 = (-sy).max(0);
     let y1 = (256 - sy).min(h);
     let x0 = (-sx).max(0);
     let x1 = (512 - sx).min(w);
+    let ux0 = x0 as usize;
+    let ux1 = x1 as usize;
+    let x_span = ux1 - ux0;
+    let dst_x0 = (sx + x0) as usize;
 
     for dy in y0..y1 {
         let src_y = if flipy { tile_h - 1 - dy as usize } else { dy as usize };
-        let row_src = tile_base + src_y * tile_w;
-        let row_dst = ((sy + dy) as usize) * 512;
-        for dx in x0..x1 {
-            let src_x = if flipx { tile_w - 1 - dx as usize } else { dx as usize };
-            let pen = gfx[row_src + src_x];
-            if pen == transpen {
-                continue;
-            }
-            let idx = row_dst + (sx + dx) as usize;
-            if let Some(mask) = pri_mask {
-                let p = pri_buf[idx];
-                if (p & (mask | 0x80)) == 0 {
-                    screen[idx] = pal_offset + u16::from(pen);
+        let tile_row = &gfx[tile_base + src_y * tile_w..tile_base + (src_y + 1) * tile_w];
+        let dst_start = ((sy + dy) as usize) * 512 + dst_x0;
+        let scr_span = &mut screen[dst_start..dst_start + x_span];
+
+        if let Some(mask) = pri_mask {
+            let block = mask | 0x80;
+            let pri_span = &mut pri_buf[dst_start..dst_start + x_span];
+            if !flipx {
+                let src = &tile_row[ux0..ux1];
+                for ((dst, pri), &pen) in
+                    scr_span.iter_mut().zip(pri_span.iter_mut()).zip(src.iter())
+                {
+                    if pen != transpen {
+                        let p = *pri;
+                        if (p & block) == 0 {
+                            *dst = pal_offset + u16::from(pen);
+                        }
+                        *pri = p | 0x80;
+                    }
                 }
-                pri_buf[idx] = p | 0x80;
             } else {
-                screen[idx] = pal_offset + u16::from(pen);
+                let src = &tile_row[tile_w - ux1..tile_w - ux0];
+                for ((dst, pri), &pen) in
+                    scr_span.iter_mut().zip(pri_span.iter_mut()).zip(src.iter().rev())
+                {
+                    if pen != transpen {
+                        let p = *pri;
+                        if (p & block) == 0 {
+                            *dst = pal_offset + u16::from(pen);
+                        }
+                        *pri = p | 0x80;
+                    }
+                }
+            }
+        } else if !flipx {
+            let src = &tile_row[ux0..ux1];
+            for (dst, &pen) in scr_span.iter_mut().zip(src.iter()) {
+                if pen != transpen {
+                    *dst = pal_offset + u16::from(pen);
+                }
+            }
+        } else {
+            let src = &tile_row[tile_w - ux1..tile_w - ux0];
+            for (dst, &pen) in scr_span.iter_mut().zip(src.iter().rev()) {
+                if pen != transpen {
+                    *dst = pal_offset + u16::from(pen);
+                }
             }
         }
     }
@@ -702,6 +1026,13 @@ pub fn draw_vsystem_spr<FTile, FPri>(
     FTile: Fn(u32) -> usize,
     FPri: Fn(u16) -> u8,
 {
+    let num_tiles = gfx.len() / 256;
+    if num_tiles == 0 {
+        return;
+    }
+    let num_tiles_pow2 = num_tiles.is_power_of_two();
+    let num_tiles_mask = num_tiles.wrapping_sub(1);
+
     let list_len = spriteram.len() / 8;
     let mut end = 0usize;
     while end < list_len {
@@ -736,6 +1067,16 @@ pub fn draw_vsystem_spr<FTile, FPri>(
         let xsize = i32::from((w1 >> 9) & 0x07);
         let zoomx = 32 - i32::from((w1 >> 12) & 0x0F);
 
+        let zx = (zoomx as u32) << 11;
+        let zy = (zoomy as u32) << 11;
+        let dst_w = ((16 * zx) >> 16) as i32;
+        let dst_h = ((16 * zy) >> 16) as i32;
+        if dst_w <= 0 || dst_h <= 0 {
+            continue;
+        }
+        let step_x = (16u32 << 16) / (dst_w as u32);
+        let step_y = (16u32 << 16) / (dst_h as u32);
+
         let flipx = (w2 & 0x4000) != 0;
         let flipy = (w2 & 0x8000) != 0;
         let raw_color = (w2 >> 8) & 0x3F;
@@ -744,78 +1085,109 @@ pub fn draw_vsystem_spr<FTile, FPri>(
         let pal_offset = cfg.pal_base_entry + (color << 4);
         let mut map = ((u32::from(w2 & 0x0001)) << 16) | u32::from(w3);
 
-        let zx = (zoomx as u32) << 11;
-        let zy = (zoomy as u32) << 11;
-
         for yi in 0..=ysize {
             let ycnt = if flipy { ysize - yi } else { yi };
             let yoffs = oy + (ycnt * zoomy) / 2;
+            let y0_vis = yoffs + dst_h > 0 && yoffs < 256;
+            let y1_vis = yoffs - 512 + dst_h > 0 && yoffs - 512 < 256;
+            if !y0_vis && !y1_vis {
+                map = map.wrapping_add((xsize + 1) as u32);
+                continue;
+            }
             for xi in 0..=xsize {
                 let xcnt = if flipx { xsize - xi } else { xi };
                 let xoffs = ox + (xcnt * zoomx) / 2;
-                let tile = tile_cb(map);
+                let x0_vis = xoffs + dst_w > 0 && xoffs < 512;
+                let x1_vis = xoffs - 512 + dst_w > 0 && xoffs - 512 < 512;
+                let cur_map = map;
                 map = map.wrapping_add(1);
+                if !x0_vis && !x1_vis {
+                    continue;
+                }
+                let tile = tile_cb(cur_map);
+                let wrapped = if num_tiles_pow2 { tile & num_tiles_mask } else { tile % num_tiles };
+                let tile_base = wrapped * 256;
 
-                blit_16x16_zoom(
-                    screen,
-                    pri_buf,
-                    gfx,
-                    tile,
-                    pal_offset,
-                    flipx,
-                    flipy,
-                    xoffs,
-                    yoffs,
-                    zx,
-                    zy,
-                    cfg.transpen,
-                    pri_mask,
-                );
-                blit_16x16_zoom(
-                    screen,
-                    pri_buf,
-                    gfx,
-                    tile,
-                    pal_offset,
-                    flipx,
-                    flipy,
-                    xoffs - 512,
-                    yoffs,
-                    zx,
-                    zy,
-                    cfg.transpen,
-                    pri_mask,
-                );
-                blit_16x16_zoom(
-                    screen,
-                    pri_buf,
-                    gfx,
-                    tile,
-                    pal_offset,
-                    flipx,
-                    flipy,
-                    xoffs,
-                    yoffs - 512,
-                    zx,
-                    zy,
-                    cfg.transpen,
-                    pri_mask,
-                );
-                blit_16x16_zoom(
-                    screen,
-                    pri_buf,
-                    gfx,
-                    tile,
-                    pal_offset,
-                    flipx,
-                    flipy,
-                    xoffs - 512,
-                    yoffs - 512,
-                    zx,
-                    zy,
-                    cfg.transpen,
-                    pri_mask,
-                );
+                if y0_vis {
+                    if x0_vis {
+                        blit_16x16_zoom_precomputed(
+                            screen,
+                            pri_buf,
+                            gfx,
+                            tile_base,
+                            pal_offset,
+                            flipx,
+                            flipy,
+                            xoffs,
+                            yoffs,
+                            dst_w,
+                            dst_h,
+                            step_x,
+                            step_y,
+                            cfg.transpen,
+                            pri_mask,
+                        );
+                    }
+                    if x1_vis {
+                        blit_16x16_zoom_precomputed(
+                            screen,
+                            pri_buf,
+                            gfx,
+                            tile_base,
+                            pal_offset,
+                            flipx,
+                            flipy,
+                            xoffs - 512,
+                            yoffs,
+                            dst_w,
+                            dst_h,
+                            step_x,
+                            step_y,
+                            cfg.transpen,
+                            pri_mask,
+                        );
+                    }
+                }
+                if y1_vis {
+                    if x0_vis {
+                        blit_16x16_zoom_precomputed(
+                            screen,
+                            pri_buf,
+                            gfx,
+                            tile_base,
+                            pal_offset,
+                            flipx,
+                            flipy,
+                            xoffs,
+                            yoffs - 512,
+                            dst_w,
+                            dst_h,
+                            step_x,
+                            step_y,
+                            cfg.transpen,
+                            pri_mask,
+                        );
+                    }
+                    if x1_vis {
+                        blit_16x16_zoom_precomputed(
+                            screen,
+                            pri_buf,
+                            gfx,
+                            tile_base,
+                            pal_offset,
+                            flipx,
+                            flipy,
+                            xoffs - 512,
+                            yoffs - 512,
+                            dst_w,
+                            dst_h,
+                            step_x,
+                            step_y,
+                            cfg.transpen,
+                            pri_mask,
+                        );
+                    }
+                }
             }
         }
     }
@@ -849,9 +1221,13 @@ pub fn draw_vsystem_spr2<FTile>(
 ) where
     FTile: Fn(u32) -> usize,
 {
-    if spriteram.len() < 0x200 {
+    let num_tiles = gfx.len() / 256;
+    if spriteram.len() < 0x200 || num_tiles == 0 {
         return;
     }
+    let num_tiles_pow2 = num_tiles.is_power_of_two();
+    let num_tiles_mask = num_tiles.wrapping_sub(1);
+
     let first = (4 * usize::from(spriteram[0x1FE])) & 0x1FF;
     let first = first.min(0x200 - 4);
     let use_pdraw = matches!(cfg.pritype, 0..=2);
@@ -893,6 +1269,16 @@ pub fn draw_vsystem_spr2<FTile>(
         let mut ox = i32::from(w1 & 0x01FF) + cfg.xoffs;
         let zoomx = 32 - i32::from((w1 >> 12) & 0x0F);
 
+        let zx = (zoomx as u32) << 11;
+        let zy = (zoomy as u32) << 11;
+        let dst_w = ((16 * zx) >> 16) as i32;
+        let dst_h = ((16 * zy) >> 16) as i32;
+        if dst_w <= 0 || dst_h <= 0 {
+            continue;
+        }
+        let step_x = (16u32 << 16) / (dst_w as u32);
+        let step_y = (16u32 << 16) / (dst_h as u32);
+
         let xsize = i32::from((w2 >> 8) & 0x07);
         let flipx_raw = (w2 & 0x0800) != 0;
         let ysize = i32::from((w2 >> 12) & 0x07);
@@ -910,74 +1296,106 @@ pub fn draw_vsystem_spr2<FTile>(
             fy = !fy;
         }
 
-        let zx = (zoomx as u32) << 11;
-        let zy = (zoomy as u32) << 11;
+        let row_pad = match xsize {
+            2 | 6 => 1u32,
+            4 => 3,
+            5 => 2,
+            _ => 0,
+        };
 
         for y in 0..=ysize {
             let cy = if flipy_raw { ysize - y } else { y };
             let sy = ((oy + (zoomy * if flip_screen { -cy } else { cy }) / 2 + 16) & 0x1FF) - 16;
+            let y0_vis = sy + dst_h > 0 && sy < 256;
+            let y1_vis = sy - 512 + dst_h > 0 && sy - 512 < 256;
+            if !y0_vis && !y1_vis {
+                map = map.wrapping_add((xsize + 1) as u32 + row_pad);
+                continue;
+            }
             for x in 0..=xsize {
                 let cx = if flipx_raw { xsize - x } else { x };
                 let sx =
                     ((ox + (zoomx * if flip_screen { -cx } else { cx }) / 2 + 16) & 0x1FF) - 16;
-                let tile = tile_cb(map);
+                let x0_vis = sx + dst_w > 0 && sx < 512;
+                let x1_vis = sx - 512 + dst_w > 0 && sx - 512 < 512;
+                let cur_map = map;
                 map = map.wrapping_add(1);
+                if !x0_vis && !x1_vis {
+                    continue;
+                }
+                let tile = tile_cb(cur_map);
+                let wrapped = if num_tiles_pow2 { tile & num_tiles_mask } else { tile % num_tiles };
+                let tile_base = wrapped * 256;
 
-                blit_16x16_zoom(
-                    screen, pri_buf, gfx, tile, pal_offset, fx, fy, sx, sy, zx, zy, 15, pri_mask,
-                );
-                blit_16x16_zoom(
-                    screen,
-                    pri_buf,
-                    gfx,
-                    tile,
-                    pal_offset,
-                    fx,
-                    fy,
-                    sx - 512,
-                    sy,
-                    zx,
-                    zy,
-                    15,
-                    pri_mask,
-                );
-                blit_16x16_zoom(
-                    screen,
-                    pri_buf,
-                    gfx,
-                    tile,
-                    pal_offset,
-                    fx,
-                    fy,
-                    sx,
-                    sy - 512,
-                    zx,
-                    zy,
-                    15,
-                    pri_mask,
-                );
-                blit_16x16_zoom(
-                    screen,
-                    pri_buf,
-                    gfx,
-                    tile,
-                    pal_offset,
-                    fx,
-                    fy,
-                    sx - 512,
-                    sy - 512,
-                    zx,
-                    zy,
-                    15,
-                    pri_mask,
-                );
+                if y0_vis {
+                    if x0_vis {
+                        blit_16x16_zoom_precomputed(
+                            screen, pri_buf, gfx, tile_base, pal_offset, fx, fy, sx, sy, dst_w,
+                            dst_h, step_x, step_y, 15, pri_mask,
+                        );
+                    }
+                    if x1_vis {
+                        blit_16x16_zoom_precomputed(
+                            screen,
+                            pri_buf,
+                            gfx,
+                            tile_base,
+                            pal_offset,
+                            fx,
+                            fy,
+                            sx - 512,
+                            sy,
+                            dst_w,
+                            dst_h,
+                            step_x,
+                            step_y,
+                            15,
+                            pri_mask,
+                        );
+                    }
+                }
+                if y1_vis {
+                    if x0_vis {
+                        blit_16x16_zoom_precomputed(
+                            screen,
+                            pri_buf,
+                            gfx,
+                            tile_base,
+                            pal_offset,
+                            fx,
+                            fy,
+                            sx,
+                            sy - 512,
+                            dst_w,
+                            dst_h,
+                            step_x,
+                            step_y,
+                            15,
+                            pri_mask,
+                        );
+                    }
+                    if x1_vis {
+                        blit_16x16_zoom_precomputed(
+                            screen,
+                            pri_buf,
+                            gfx,
+                            tile_base,
+                            pal_offset,
+                            fx,
+                            fy,
+                            sx - 512,
+                            sy - 512,
+                            dst_w,
+                            dst_h,
+                            step_x,
+                            step_y,
+                            15,
+                            pri_mask,
+                        );
+                    }
+                }
             }
-            map = map.wrapping_add(match xsize {
-                2 | 6 => 1,
-                4 => 3,
-                5 => 2,
-                _ => 0,
-            });
+            map = map.wrapping_add(row_pad);
         }
     }
 }
@@ -995,17 +1413,23 @@ pub fn blit_visarea_to_fb(
     let h = fb.height() as usize;
     let pal_mask = palette_rgba.len().saturating_sub(1);
     let dst = fb.rgba_mut();
-    for y in 0..h {
-        let src_row = ((vis_y + y) & 0xFF) * 512;
-        let dst_row = y * w * 4;
-        for x in 0..w {
-            let pen = usize::from(screen[src_row + ((vis_x + x) & 0x1FF)]) & pal_mask;
-            let c = palette_rgba[pen];
-            let p = dst_row + x * 4;
-            dst[p] = c[0];
-            dst[p + 1] = c[1];
-            dst[p + 2] = c[2];
-            dst[p + 3] = c[3];
+    if vis_x + w <= 512 {
+        for y in 0..h {
+            let src_start = ((vis_y + y) & 0xFF) * 512 + vis_x;
+            let src_line = &screen[src_start..src_start + w];
+            let dst_line = &mut dst[y * w * 4..(y + 1) * w * 4];
+            for (&pen, dst_px) in src_line.iter().zip(dst_line.as_chunks_mut::<4>().0.iter_mut()) {
+                *dst_px = palette_rgba[usize::from(pen) & pal_mask];
+            }
+        }
+    } else {
+        for y in 0..h {
+            let src_row = ((vis_y + y) & 0xFF) * 512;
+            let dst_line = &mut dst[y * w * 4..(y + 1) * w * 4];
+            for (x, dst_px) in dst_line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let pen = usize::from(screen[src_row + ((vis_x + x) & 0x1FF)]) & pal_mask;
+                *dst_px = palette_rgba[pen];
+            }
         }
     }
 }

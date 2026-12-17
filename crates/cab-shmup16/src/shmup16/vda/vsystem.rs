@@ -3403,12 +3403,17 @@ impl VsHardware {
         if num_tiles == 0 {
             return;
         }
-        let pix_w = map_w * 8;
-        let pix_h = map_h * 8;
-        let mask_x = pix_w - 1;
-        let mask_y = pix_h - 1;
+        let num_tiles_pow2 = num_tiles.is_power_of_two();
+        let num_tiles_mask = num_tiles.wrapping_sub(1);
+        let mask_x = map_w * 8 - 1;
+        let mask_y = map_h * 8 - 1;
         let y_end = (vis_y + vis_h).min(256);
         let x_end = (vis_x + vis_w).min(512);
+        if vis_y >= y_end || vis_x >= x_end {
+            return;
+        }
+        let span_w = x_end - vis_x;
+        let pri_bit = 1u8 << pri_stamp;
 
         for sy in vis_y..y_end {
             let eff_y = if flip_screen { (255 - sy) as i32 } else { sy as i32 };
@@ -3416,20 +3421,75 @@ impl VsHardware {
             let row_scroll = row_scroll_x(map_y);
             let ty = map_y >> 3;
             let py = map_y & 7;
-            let dst_row = sy * 512;
+            let dst_start = sy * 512 + vis_x;
+            let scr_line = &mut screen[dst_start..dst_start + span_w];
+            let pri_line = &mut pri_buf[dst_start..dst_start + span_w];
+            let x_base = if flip_screen {
+                (511 - vis_x as i32).wrapping_add(row_scroll)
+            } else {
+                (vis_x as i32).wrapping_add(row_scroll)
+            };
 
-            for sx in vis_x..x_end {
-                let eff_x = if flip_screen { (511 - sx) as i32 } else { sx as i32 };
-                let map_x = (eff_x.wrapping_add(row_scroll) as usize) & mask_x;
+            let mut k = 0usize;
+            while k < span_w {
+                let map_x = if flip_screen {
+                    (x_base.wrapping_sub(k as i32) as usize) & mask_x
+                } else {
+                    (x_base.wrapping_add(k as i32) as usize) & mask_x
+                };
                 let tx = map_x >> 3;
-                let px = map_x & 7;
+                let fine_x = map_x & 7;
+                let span = if flip_screen {
+                    (fine_x + 1).min(span_w - k)
+                } else {
+                    (8 - fine_x).min(span_w - k)
+                };
+
                 let idx = if scan_cols { tx * map_h + ty } else { ty * map_w + tx };
                 let (tile, color) = tile_info(idx);
-                let pen = gfx[(tile % num_tiles) * 64 + py * 8 + px];
-                if transpen.is_none_or(|tp| pen != tp) {
-                    screen[dst_row + sx] = pal_base + (color << 4) + u16::from(pen);
-                    pri_buf[dst_row + sx] = 1u8 << pri_stamp;
+                let wrapped = if num_tiles_pow2 { tile & num_tiles_mask } else { tile % num_tiles };
+                let row_base = wrapped * 64 + py * 8;
+                let color_base = pal_base + (color << 4);
+                let scr_span = &mut scr_line[k..k + span];
+                let pri_span = &mut pri_line[k..k + span];
+
+                if let Some(tp) = transpen {
+                    if !flip_screen {
+                        let src = &gfx[row_base + fine_x..row_base + fine_x + span];
+                        for ((dst, pri), &pen) in
+                            scr_span.iter_mut().zip(pri_span.iter_mut()).zip(src.iter())
+                        {
+                            if pen != tp {
+                                *dst = color_base + u16::from(pen);
+                                *pri = pri_bit;
+                            }
+                        }
+                    } else {
+                        let src = &gfx[row_base + fine_x + 1 - span..=row_base + fine_x];
+                        for ((dst, pri), &pen) in
+                            scr_span.iter_mut().zip(pri_span.iter_mut()).zip(src.iter().rev())
+                        {
+                            if pen != tp {
+                                *dst = color_base + u16::from(pen);
+                                *pri = pri_bit;
+                            }
+                        }
+                    }
+                } else {
+                    if !flip_screen {
+                        let src = &gfx[row_base + fine_x..row_base + fine_x + span];
+                        for (dst, &pen) in scr_span.iter_mut().zip(src.iter()) {
+                            *dst = color_base + u16::from(pen);
+                        }
+                    } else {
+                        let src = &gfx[row_base + fine_x + 1 - span..=row_base + fine_x];
+                        for (dst, &pen) in scr_span.iter_mut().zip(src.iter().rev()) {
+                            *dst = color_base + u16::from(pen);
+                        }
+                    }
+                    pri_span.fill(pri_bit);
                 }
+                k += span;
             }
         }
     }
@@ -3456,29 +3516,60 @@ impl VsHardware {
         if num_tiles == 0 {
             return;
         }
+        let num_tiles_pow2 = num_tiles.is_power_of_two();
+        let num_tiles_mask = num_tiles.wrapping_sub(1);
         let mask_x = map_w * 8 - 1;
         let mask_y = map_h * 8 - 1;
         let y_end = (vis_y + vis_h).min(256);
         let x_end = (vis_x + vis_w).min(512);
+        if vis_y >= y_end || vis_x >= x_end {
+            return;
+        }
+        let span_w = x_end - vis_x;
+        let pri_bit = 1u8 << pri_stamp;
 
         for sy in vis_y..y_end {
             let map_y = ((sy as i32).wrapping_add(scroll_y) as usize) & mask_y;
             let row_scroll = row_scroll_x(map_y);
             let ty = map_y >> 3;
             let py = map_y & 7;
-            let dst_row = sy * 512;
+            let row_off = ty * map_w;
+            let dst_start = sy * 512 + vis_x;
+            let scr_line = &mut screen[dst_start..dst_start + span_w];
+            let pri_line = &mut pri_buf[dst_start..dst_start + span_w];
+            let x_base = (vis_x as i32).wrapping_add(row_scroll);
 
-            for sx in vis_x..x_end {
-                let map_x = ((sx as i32).wrapping_add(row_scroll) as usize) & mask_x;
+            let mut k = 0usize;
+            while k < span_w {
+                let map_x = (x_base.wrapping_add(k as i32) as usize) & mask_x;
                 let tx = map_x >> 3;
-                let px = map_x & 7;
-                let (tile, flipy) = tile_info(ty * map_w + tx);
+                let fine_x = map_x & 7;
+                let span = (8 - fine_x).min(span_w - k);
+
+                let (tile, flipy) = tile_info(row_off + tx);
+                let wrapped = if num_tiles_pow2 { tile & num_tiles_mask } else { tile % num_tiles };
                 let src_y = if flipy { 7 - py } else { py };
-                let pen = gfx[(tile % num_tiles) * 64 + src_y * 8 + px];
-                if transpen.is_none_or(|tp| pen != tp) {
-                    screen[dst_row + sx] = pal_base + u16::from(pen);
-                    pri_buf[dst_row + sx] = 1u8 << pri_stamp;
+                let src_start = wrapped * 64 + src_y * 8 + fine_x;
+                let src = &gfx[src_start..src_start + span];
+                let scr_span = &mut scr_line[k..k + span];
+                let pri_span = &mut pri_line[k..k + span];
+
+                if let Some(tp) = transpen {
+                    for ((dst, pri), &pen) in
+                        scr_span.iter_mut().zip(pri_span.iter_mut()).zip(src.iter())
+                    {
+                        if pen != tp {
+                            *dst = pal_base + u16::from(pen);
+                            *pri = pri_bit;
+                        }
+                    }
+                } else {
+                    for (dst, &pen) in scr_span.iter_mut().zip(src.iter()) {
+                        *dst = pal_base + u16::from(pen);
+                    }
+                    pri_span.fill(pri_bit);
                 }
+                k += span;
             }
         }
     }
@@ -3489,7 +3580,12 @@ impl VsHardware {
         let vis_w = fb.width() as usize;
         let vis_h = fb.height() as usize;
 
-        screen.fill(0);
+        let clear_pen = if self.machine == VSystemMachine::Crshrace && (self.gfxctrl & 0x04) == 0 {
+            0x1FF
+        } else {
+            0
+        };
+        screen.fill(clear_pen);
         pri_buf.fill(0);
 
         match self.machine {
@@ -4561,7 +4657,7 @@ impl VsHardware {
             }
             VSystemMachine::Crshrace => {
                 if (self.gfxctrl & 0x04) == 0 {
-                    screen.fill(0x1FF);
+                    let vram1_mask = self.vram1.len() - 1;
                     let draw_bg = |scr: &mut [u16], pb: &mut [u8]| {
                         Self::draw_tilemap_8x8_8bpp(
                             scr,
@@ -4578,7 +4674,7 @@ impl VsHardware {
                             0,
                             0,
                             |_| 0,
-                            |idx| (usize::from(self.vram1[idx % self.vram1.len()]), false),
+                            |idx| (usize::from(self.vram1[idx & vram1_mask]), false),
                         );
                     };
                     let draw_fg = |scr: &mut [u16], pb: &mut [u8]| {
@@ -4638,27 +4734,45 @@ impl VsHardware {
             VSystemMachine::Taotaido => {
                 // 128x64 16x16 tilemap with per-scanline scroll from raster_ram
                 let num_tiles = self.gfx_bg0.len() / 256;
-                if num_tiles > 0 {
-                    for sy in vis_y..(vis_y + vis_h).min(256) {
+                let y_end = (vis_y + vis_h).min(256);
+                let x_end = (vis_x + vis_w).min(512);
+                if num_tiles > 0 && vis_y < y_end && vis_x < x_end {
+                    let num_tiles_pow2 = num_tiles.is_power_of_two();
+                    let num_tiles_mask = num_tiles.wrapping_sub(1);
+                    let span_w = x_end - vis_x;
+                    for sy in vis_y..y_end {
                         let rx = i32::from(self.raster_ram[sy * 2] >> 4) + 30;
                         let ry = i32::from(self.raster_ram[sy * 2 + 1] >> 4);
                         let map_y = (ry as usize) & 0x3FF;
-                        let ty = map_y >> 4;
-                        let py = map_y & 15;
-                        let dst_row = sy * 512;
-                        for sx in vis_x..(vis_x + vis_w).min(512) {
-                            let map_x = ((sx as i32).wrapping_add(rx) as usize) & 0x7FF;
+                        let ty_shift = ((map_y >> 4) & 0x3F) << 6;
+                        let py_off = (map_y & 15) * 16;
+                        let dst_start = sy * 512 + vis_x;
+                        let scr_line = &mut screen[dst_start..dst_start + span_w];
+                        let x_base = (vis_x as i32).wrapping_add(rx);
+
+                        let mut k = 0usize;
+                        while k < span_w {
+                            let map_x = (x_base.wrapping_add(k as i32) as usize) & 0x7FF;
                             let tx = map_x >> 4;
-                            let px = map_x & 15;
-                            let vidx = (tx & 0x3F) | ((ty & 0x3F) << 6) | ((tx & 0x40) << 6);
+                            let fine_x = map_x & 15;
+                            let span = (16 - fine_x).min(span_w - k);
+                            let vidx = (tx & 0x3F) | ty_shift | ((tx & 0x40) << 6);
                             let w = self.vram0[vidx];
                             let bank = usize::from((w & 0x0E00) >> 9);
-                            let code = (usize::from(w & 0x01FF)
-                                | (usize::from(self.gfxbank[bank]) << 9))
-                                % num_tiles;
-                            let col = (w & 0xF000) >> 12;
-                            let pen = self.gfx_bg0[code * 256 + py * 16 + px];
-                            screen[dst_row + sx] = 0x300 + (col << 4) + u16::from(pen);
+                            let raw_code =
+                                usize::from(w & 0x01FF) | (usize::from(self.gfxbank[bank]) << 9);
+                            let code = if num_tiles_pow2 {
+                                raw_code & num_tiles_mask
+                            } else {
+                                raw_code % num_tiles
+                            };
+                            let color_base = 0x300 + (((w & 0xF000) >> 12) << 4);
+                            let src = &self.gfx_bg0
+                                [code * 256 + py_off + fine_x..code * 256 + py_off + fine_x + span];
+                            for (dst, &pen) in scr_line[k..k + span].iter_mut().zip(src.iter()) {
+                                *dst = color_base + u16::from(pen);
+                            }
+                            k += span;
                         }
                     }
                 }

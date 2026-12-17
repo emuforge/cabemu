@@ -112,12 +112,16 @@ const fn bg_rgb555_to_rgba(raw: u16) -> [u8; 4] {
 
 #[inline]
 fn alpha_blend_rgba(dst: [u8; 4], src: [u8; 4], alpha: u8) -> [u8; 4] {
-    let a = u16::from(alpha);
+    let a = u32::from(alpha);
     let inv = 255 - a;
+    let r = u32::from(dst[0]) * inv + u32::from(src[0]) * a;
+    let g = u32::from(dst[1]) * inv + u32::from(src[1]) * a;
+    let b = u32::from(dst[2]) * inv + u32::from(src[2]) * a;
+    // Exact division by 255 for all products in 0..=65025.
     [
-        ((u16::from(dst[0]) * inv + u16::from(src[0]) * a) / 255) as u8,
-        ((u16::from(dst[1]) * inv + u16::from(src[1]) * a) / 255) as u8,
-        ((u16::from(dst[2]) * inv + u16::from(src[2]) * a) / 255) as u8,
+        ((r + 1 + (r >> 8)) >> 8) as u8,
+        ((g + 1 + (g >> 8)) >> 8) as u8,
+        ((b + 1 + (b >> 8)) >> 8) as u8,
         0xFF,
     ]
 }
@@ -2129,118 +2133,322 @@ impl Galpani3Board {
     }
 
     fn render_video(&mut self) {
-        clear_fb(&mut self.fb);
         self.st.rlespr.draw_sprites(&self.st.spriteram32, &self.st.spc_regs, 320, 240);
 
-        let fb_draw = |dst: &mut [u8; 4], grap: &KanekoGrap2, pix: usize| {
-            let raw_pal = grap.pal_raw[pix];
-            let alpha = if (raw_pal & 0x8000) != 0 {
-                (grap.bright2 & 0xFF) as u8
-            } else {
-                (grap.bright1 & 0xFF) as u8
-            };
-            if alpha != 0 {
-                let col = grap.pal_rgba[pix];
-                *dst = if alpha == 0xFF { col } else { alpha_blend_rgba(*dst, col, alpha) };
-            }
-        };
+        let g0 = &self.st.grap2[0];
+        let g1 = &self.st.grap2[1];
+        let g2 = &self.st.grap2[2];
+        let b0_1 = (g0.bright1 & 0xFF) as u8;
+        let b0_2 = (g0.bright2 & 0xFF) as u8;
+        let b1_1 = (g1.bright1 & 0xFF) as u8;
+        let b1_2 = (g1.bright2 & 0xFF) as u8;
+        let b2_1 = (g2.bright1 & 0xFF) as u8;
+        let b2_2 = (g2.bright2 & 0xFF) as u8;
 
-        let spr_draw = |dst: &mut [u8; 4], sprdat: u16, pri: u16, pal: &[[u8; 4]]| {
-            if (sprdat & 0xC000) == pri && (sprdat & 0xFF) != 0 {
-                *dst = pal[usize::from(sprdat & 0x3FFF)];
-            }
-        };
+        let en0 = (g0.enable & 1) == 0 && (b0_1 != 0 || b0_2 != 0);
+        let en1 = (g1.enable & 1) == 0 && (b1_1 != 0 || b1_2 != 0);
+        let en2 = (g2.enable & 1) == 0 && (b2_1 != 0 || b2_2 != 0);
+        let all_opaque = (!en0 || (b0_1 == 0xFF && b0_2 == 0xFF))
+            && (!en1 || (b1_1 == 0xFF && b1_2 == 0xFF))
+            && (!en2 || (b2_1 == 0xFF && b2_2 == 0xFF));
+
+        let pal = &self.st.palette_rgba;
+        let pal0 = &g0.pal_rgba;
+        let pal1 = &g1.pal_rgba;
+        let pal2 = &g2.pal_rgba;
+        let sx0 = usize::from(g0.scroll_x) + 67;
+        let sy0_base = usize::from(g0.scroll_y) + 11;
+        let sx1 = usize::from(g1.scroll_x) + 67;
+        let sy1_base = usize::from(g1.scroll_y) + 11;
+        let sx2 = usize::from(g2.scroll_x) + 67;
+        let sy2_base = usize::from(g2.scroll_y) + 11;
+        let sxp = usize::from(self.st.priority_scrollx) + 66;
+        let syp_base = usize::from(self.st.priority_scrolly) + 11;
 
         let rgba = self.fb.rgba_mut();
-        let en0 = (self.st.grap2[0].enable & 1) == 0;
-        let en1 = (self.st.grap2[1].enable & 1) == 0;
-        let en2 = (self.st.grap2[2].enable & 1) == 0;
+
+        if all_opaque {
+            for y in 0..240usize {
+                let y0 = ((y + sy0_base) & 0x1FF) * 512;
+                let y1 = ((y + sy1_base) & 0x1FF) * 512;
+                let y2 = ((y + sy2_base) & 0x1FF) * 512;
+                let yp = ((y + syp_base) & 0x1FF) * 512;
+                let row0 = &g0.fb[y0..y0 + 512];
+                let row1 = &g1.fb[y1..y1 + 512];
+                let row2 = &g2.fb[y2..y2 + 512];
+                let rowp = &self.st.priority_buffer[yp..yp + 512];
+                let spr_line = &self.st.rlespr.bitmap[y * 512..y * 512 + 320];
+                let dst_line = &mut rgba[y * 320 * 4..(y + 1) * 320 * 4];
+
+                for (x, (dst_px, &sprdat)) in
+                    dst_line.as_chunks_mut::<4>().0.iter_mut().zip(spr_line.iter()).enumerate()
+                {
+                    let spr_has = (sprdat & 0xFF) != 0;
+                    let spr_pri = sprdat & 0xC000;
+                    let px = if spr_has && spr_pri == 0xC000 {
+                        pal[usize::from(sprdat & 0x3FFF)]
+                    } else {
+                        match (rowp[(x + sxp) & 0x1FF] & 0xFF) as u8 {
+                            0x0F => {
+                                let dat2 = if en1 {
+                                    usize::from((row1[(x + sx1) & 0x1FF] & 0xFF) as u8)
+                                } else {
+                                    0
+                                };
+                                if dat2 != 0 {
+                                    pal1[dat2]
+                                } else if spr_has && spr_pri == 0x8000 {
+                                    pal[usize::from(sprdat & 0x3FFF)]
+                                } else {
+                                    let dat1 = if en0 {
+                                        usize::from((row0[(x + sx0) & 0x1FF] & 0xFF) as u8)
+                                    } else {
+                                        0
+                                    };
+                                    if dat1 != 0 {
+                                        pal0[dat1]
+                                    } else if spr_has && spr_pri == 0x4000 {
+                                        pal[usize::from(sprdat & 0x3FFF)]
+                                    } else if en2 {
+                                        pal2[usize::from((row2[(x + sx2) & 0x1FF] & 0xFF) as u8)]
+                                    } else if spr_has && spr_pri == 0x0000 {
+                                        pal[usize::from(sprdat & 0x3FFF)]
+                                    } else {
+                                        [0, 0, 0, 0xFF]
+                                    }
+                                }
+                            }
+                            0xCF => {
+                                let dat3 = if en2 {
+                                    usize::from((row2[(x + sx2) & 0x1FF] & 0xFF) as u8)
+                                } else {
+                                    0
+                                };
+                                if dat3 != 0 {
+                                    pal2[dat3]
+                                } else if spr_has && spr_pri == 0x8000 {
+                                    pal[usize::from(sprdat & 0x3FFF)]
+                                } else if en1 {
+                                    pal1[0x100]
+                                } else if spr_has && spr_pri == 0x4000 {
+                                    pal[usize::from(sprdat & 0x3FFF)]
+                                } else if en0 {
+                                    pal0[0x100]
+                                } else if spr_has && spr_pri == 0x0000 {
+                                    pal[usize::from(sprdat & 0x3FFF)]
+                                } else {
+                                    [0, 0, 0, 0xFF]
+                                }
+                            }
+                            0x30 => {
+                                let dat3 = if en2 {
+                                    usize::from((row2[(x + sx2) & 0x1FF] & 0xFF) as u8)
+                                } else {
+                                    0
+                                };
+                                if dat3 != 0 {
+                                    pal2[dat3]
+                                } else if spr_has && spr_pri == 0x8000 {
+                                    pal[usize::from(sprdat & 0x3FFF)]
+                                } else {
+                                    let dat1 = if en0 {
+                                        usize::from((row0[(x + sx0) & 0x1FF] & 0xFF) as u8)
+                                    } else {
+                                        0
+                                    };
+                                    if dat1 != 0 {
+                                        pal0[dat1]
+                                    } else if spr_has && spr_pri == 0x4000 {
+                                        pal[usize::from(sprdat & 0x3FFF)]
+                                    } else if en1 {
+                                        pal1[usize::from((row1[(x + sx1) & 0x1FF] & 0xFF) as u8)]
+                                    } else if spr_has && spr_pri == 0x0000 {
+                                        pal[usize::from(sprdat & 0x3FFF)]
+                                    } else {
+                                        [0, 0, 0, 0xFF]
+                                    }
+                                }
+                            }
+                            _ => {
+                                let dat3 = if en2 {
+                                    usize::from((row2[(x + sx2) & 0x1FF] & 0xFF) as u8)
+                                } else {
+                                    0
+                                };
+                                if dat3 != 0 {
+                                    pal2[dat3]
+                                } else if spr_has && spr_pri == 0x8000 {
+                                    pal[usize::from(sprdat & 0x3FFF)]
+                                } else {
+                                    let dat2 = if en1 {
+                                        usize::from((row1[(x + sx1) & 0x1FF] & 0xFF) as u8)
+                                    } else {
+                                        0
+                                    };
+                                    if dat2 != 0 {
+                                        pal1[dat2]
+                                    } else if spr_has && spr_pri == 0x4000 {
+                                        pal[usize::from(sprdat & 0x3FFF)]
+                                    } else if en0 {
+                                        pal0[usize::from((row0[(x + sx0) & 0x1FF] & 0xFF) as u8)]
+                                    } else if spr_has && spr_pri == 0x0000 {
+                                        pal[usize::from(sprdat & 0x3FFF)]
+                                    } else {
+                                        [0, 0, 0, 0xFF]
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    dst_px.copy_from_slice(&px);
+                }
+            }
+            return;
+        }
+
+        let build_alpha = |grap: &KanekoGrap2, b1: u8, b2: u8| -> [u8; 257] {
+            let mut out = [0u8; 257];
+            for (slot, &raw_pal) in out.iter_mut().zip(grap.pal_raw.iter()) {
+                *slot = if (raw_pal & 0x8000) != 0 { b2 } else { b1 };
+            }
+            out
+        };
+        let alpha0 = build_alpha(g0, b0_1, b0_2);
+        let alpha1 = build_alpha(g1, b1_1, b1_2);
+        let alpha2 = build_alpha(g2, b2_1, b2_2);
+
+        let blend_layer =
+            |dst: &mut [u8; 4], layer_pal: &[[u8; 4]; 257], alphas: &[u8; 257], pix: usize| {
+                let a = alphas[pix];
+                if a != 0 {
+                    let col = layer_pal[pix];
+                    *dst = if a == 0xFF { col } else { alpha_blend_rgba(*dst, col, a) };
+                }
+            };
 
         for y in 0..240usize {
-            let y0 = ((y + usize::from(self.st.grap2[0].scroll_y) + 11) & 0x1FF) * 512;
-            let y1 = ((y + usize::from(self.st.grap2[1].scroll_y) + 11) & 0x1FF) * 512;
-            let y2 = ((y + usize::from(self.st.grap2[2].scroll_y) + 11) & 0x1FF) * 512;
-            let yp = ((y + usize::from(self.st.priority_scrolly) + 11) & 0x1FF) * 512;
-            let spr_row = y * 512;
-            let dst_row = y * 320;
+            let y0 = ((y + sy0_base) & 0x1FF) * 512;
+            let y1 = ((y + sy1_base) & 0x1FF) * 512;
+            let y2 = ((y + sy2_base) & 0x1FF) * 512;
+            let yp = ((y + syp_base) & 0x1FF) * 512;
+            let row0 = &g0.fb[y0..y0 + 512];
+            let row1 = &g1.fb[y1..y1 + 512];
+            let row2 = &g2.fb[y2..y2 + 512];
+            let rowp = &self.st.priority_buffer[yp..yp + 512];
+            let spr_line = &self.st.rlespr.bitmap[y * 512..y * 512 + 320];
+            let dst_line = &mut rgba[y * 320 * 4..(y + 1) * 320 * 4];
 
-            for x in 0..320usize {
-                let x0 = (x + usize::from(self.st.grap2[0].scroll_x) + 67) & 0x1FF;
-                let x1 = (x + usize::from(self.st.grap2[1].scroll_x) + 67) & 0x1FF;
-                let x2 = (x + usize::from(self.st.grap2[2].scroll_x) + 67) & 0x1FF;
-                let xp = (x + usize::from(self.st.priority_scrollx) + 66) & 0x1FF;
+            for (x, (dst_px, &sprdat)) in
+                dst_line.as_chunks_mut::<4>().0.iter_mut().zip(spr_line.iter()).enumerate()
+            {
+                let spr_has = (sprdat & 0xFF) != 0;
+                let spr_pri = sprdat & 0xC000;
+                if spr_has && spr_pri == 0xC000 {
+                    dst_px.copy_from_slice(&pal[usize::from(sprdat & 0x3FFF)]);
+                    continue;
+                }
 
-                let sprdat = self.st.rlespr.bitmap[spr_row + x];
-                let dat1 = usize::from((self.st.grap2[0].fb[y0 + x0] & 0xFF) as u8);
-                let dat2 = usize::from((self.st.grap2[1].fb[y1 + x1] & 0xFF) as u8);
-                let dat3 = usize::from((self.st.grap2[2].fb[y2 + x2] & 0xFF) as u8);
-                let pridat = (self.st.priority_buffer[yp + xp] & 0xFF) as u8;
-                let mut px = [0u8, 0, 0, 0xFF];
+                let mut px = if spr_has && spr_pri == 0x0000 {
+                    pal[usize::from(sprdat & 0x3FFF)]
+                } else {
+                    [0u8, 0, 0, 0xFF]
+                };
 
-                match pridat {
+                match (rowp[(x + sxp) & 0x1FF] & 0xFF) as u8 {
                     0x0F => {
-                        spr_draw(&mut px, sprdat, 0x0000, &self.st.palette_rgba);
                         if en2 {
-                            fb_draw(&mut px, &self.st.grap2[2], dat3);
+                            let dat3 = usize::from((row2[(x + sx2) & 0x1FF] & 0xFF) as u8);
+                            blend_layer(&mut px, pal2, &alpha2, dat3);
                         }
-                        spr_draw(&mut px, sprdat, 0x4000, &self.st.palette_rgba);
-                        if dat1 != 0 && en0 {
-                            fb_draw(&mut px, &self.st.grap2[0], dat1);
+                        if spr_has && spr_pri == 0x4000 {
+                            px = pal[usize::from(sprdat & 0x3FFF)];
                         }
-                        spr_draw(&mut px, sprdat, 0x8000, &self.st.palette_rgba);
-                        if dat2 != 0 && en1 {
-                            fb_draw(&mut px, &self.st.grap2[1], dat2);
+                        if en0 {
+                            let dat1 = usize::from((row0[(x + sx0) & 0x1FF] & 0xFF) as u8);
+                            if dat1 != 0 {
+                                blend_layer(&mut px, pal0, &alpha0, dat1);
+                            }
                         }
-                        spr_draw(&mut px, sprdat, 0xC000, &self.st.palette_rgba);
+                        if spr_has && spr_pri == 0x8000 {
+                            px = pal[usize::from(sprdat & 0x3FFF)];
+                        }
+                        if en1 {
+                            let dat2 = usize::from((row1[(x + sx1) & 0x1FF] & 0xFF) as u8);
+                            if dat2 != 0 {
+                                blend_layer(&mut px, pal1, &alpha1, dat2);
+                            }
+                        }
                     }
                     0xCF => {
-                        spr_draw(&mut px, sprdat, 0x0000, &self.st.palette_rgba);
                         if en0 {
-                            fb_draw(&mut px, &self.st.grap2[0], 0x100);
+                            blend_layer(&mut px, pal0, &alpha0, 0x100);
                         }
-                        spr_draw(&mut px, sprdat, 0x4000, &self.st.palette_rgba);
+                        if spr_has && spr_pri == 0x4000 {
+                            px = pal[usize::from(sprdat & 0x3FFF)];
+                        }
                         if en1 {
-                            fb_draw(&mut px, &self.st.grap2[1], 0x100);
+                            blend_layer(&mut px, pal1, &alpha1, 0x100);
                         }
-                        spr_draw(&mut px, sprdat, 0x8000, &self.st.palette_rgba);
-                        if dat3 != 0 && en2 {
-                            fb_draw(&mut px, &self.st.grap2[2], dat3);
+                        if spr_has && spr_pri == 0x8000 {
+                            px = pal[usize::from(sprdat & 0x3FFF)];
                         }
-                        spr_draw(&mut px, sprdat, 0xC000, &self.st.palette_rgba);
+                        if en2 {
+                            let dat3 = usize::from((row2[(x + sx2) & 0x1FF] & 0xFF) as u8);
+                            if dat3 != 0 {
+                                blend_layer(&mut px, pal2, &alpha2, dat3);
+                            }
+                        }
                     }
                     0x30 => {
-                        spr_draw(&mut px, sprdat, 0x0000, &self.st.palette_rgba);
                         if en1 {
-                            fb_draw(&mut px, &self.st.grap2[1], dat2);
+                            let dat2 = usize::from((row1[(x + sx1) & 0x1FF] & 0xFF) as u8);
+                            blend_layer(&mut px, pal1, &alpha1, dat2);
                         }
-                        spr_draw(&mut px, sprdat, 0x4000, &self.st.palette_rgba);
-                        if dat1 != 0 && en0 {
-                            fb_draw(&mut px, &self.st.grap2[0], dat1);
+                        if spr_has && spr_pri == 0x4000 {
+                            px = pal[usize::from(sprdat & 0x3FFF)];
                         }
-                        spr_draw(&mut px, sprdat, 0x8000, &self.st.palette_rgba);
-                        if dat3 != 0 && en2 {
-                            fb_draw(&mut px, &self.st.grap2[2], dat3);
+                        if en0 {
+                            let dat1 = usize::from((row0[(x + sx0) & 0x1FF] & 0xFF) as u8);
+                            if dat1 != 0 {
+                                blend_layer(&mut px, pal0, &alpha0, dat1);
+                            }
                         }
-                        spr_draw(&mut px, sprdat, 0xC000, &self.st.palette_rgba);
+                        if spr_has && spr_pri == 0x8000 {
+                            px = pal[usize::from(sprdat & 0x3FFF)];
+                        }
+                        if en2 {
+                            let dat3 = usize::from((row2[(x + sx2) & 0x1FF] & 0xFF) as u8);
+                            if dat3 != 0 {
+                                blend_layer(&mut px, pal2, &alpha2, dat3);
+                            }
+                        }
                     }
                     _ => {
-                        spr_draw(&mut px, sprdat, 0x0000, &self.st.palette_rgba);
                         if en0 {
-                            fb_draw(&mut px, &self.st.grap2[0], dat1);
+                            let dat1 = usize::from((row0[(x + sx0) & 0x1FF] & 0xFF) as u8);
+                            blend_layer(&mut px, pal0, &alpha0, dat1);
                         }
-                        spr_draw(&mut px, sprdat, 0x4000, &self.st.palette_rgba);
-                        if dat2 != 0 && en1 {
-                            fb_draw(&mut px, &self.st.grap2[1], dat2);
+                        if spr_has && spr_pri == 0x4000 {
+                            px = pal[usize::from(sprdat & 0x3FFF)];
                         }
-                        spr_draw(&mut px, sprdat, 0x8000, &self.st.palette_rgba);
-                        if dat3 != 0 && en2 {
-                            fb_draw(&mut px, &self.st.grap2[2], dat3);
+                        if en1 {
+                            let dat2 = usize::from((row1[(x + sx1) & 0x1FF] & 0xFF) as u8);
+                            if dat2 != 0 {
+                                blend_layer(&mut px, pal1, &alpha1, dat2);
+                            }
                         }
-                        spr_draw(&mut px, sprdat, 0xC000, &self.st.palette_rgba);
+                        if spr_has && spr_pri == 0x8000 {
+                            px = pal[usize::from(sprdat & 0x3FFF)];
+                        }
+                        if en2 {
+                            let dat3 = usize::from((row2[(x + sx2) & 0x1FF] & 0xFF) as u8);
+                            if dat3 != 0 {
+                                blend_layer(&mut px, pal2, &alpha2, dat3);
+                            }
+                        }
                     }
                 }
-                let off = (dst_row + x) * 4;
-                rgba[off..off + 4].copy_from_slice(&px);
+                dst_px.copy_from_slice(&px);
             }
         }
     }
