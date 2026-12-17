@@ -535,7 +535,6 @@ dependencies = [
  "cab-rom",
  "cab-sched",
  "forge-eeprom",
- "forge-m6800",
  "forge-m68000",
  "forge-m6805",
  "forge-mcs48",

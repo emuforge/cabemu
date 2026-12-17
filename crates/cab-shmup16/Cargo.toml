@@ -18,7 +18,6 @@ cab-capcom.workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
 forge-eeprom.workspace = true
-forge-m6800.workspace = true
 forge-m68000.workspace = true
 forge-m6805.workspace = true
 forge-mcs48.workspace = true
