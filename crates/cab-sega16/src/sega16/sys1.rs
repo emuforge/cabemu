@@ -1305,7 +1305,9 @@ impl Sys1Driver {
         self.state.pio_mode = [1; 2];
         self.state.pio_ardy = false;
         self.state.mcu_control = 0xFF;
-        self.state.z80_busreq = false;
+        // The i8751's port 1 comes out of reset high: on the bus-master boards bit 6 holds the
+        // Z80's /BUSREQ from power on until the MCU lets it go (MAME system1.cpp `mcu_control_w`).
+        self.state.z80_busreq = self.state.profile.mcu_kind == McuKind::Sys2BusMaster;
         self.state.mcu_z80_int = false;
         self.state.mcu_vblank_int0 = false;
         self.state.mcu_t0_pulses = 0;
@@ -1392,7 +1394,9 @@ impl ArcadeDriver for Sys1Driver {
             let main_target =
                 if last { main_end } else { crate::frame::at(main_start, part(main_frame)) };
             if let Some(mcu) = &mut self.mcu_cpu {
-                const SLICES: u64 = 8;
+                // The i8751 pulses the Z80's /INT for 5 machine cycles (30 Z80 cycles) and the Z80 must
+                // see it, so the two run in turns of 16 Z80 cycles (a line in 16).
+                const SLICES: u64 = 16;
                 let line_from = if i == 0 { main_start.max(0) as u64 } else { self.main_cpu.cycles() };
                 let mcu_line_end = if last {
                     mcu_end
@@ -1403,9 +1407,12 @@ impl ArcadeDriver for Sys1Driver {
                 for k in 1..=SLICES {
                     let main_slice =
                         line_from + main_target.saturating_sub(line_from) * k / SLICES;
-                    if !self.state.z80_busreq {
+                    if self.state.z80_busreq {
+                        // Held off the bus by the i8751, the Z80's clock still runs.
+                        self.main_cpu.set_cycles(self.main_cpu.cycles().max(main_slice));
+                    } else {
                         let mut bus = MainZ80Bus(&mut self.state);
-                        self.main_cpu.run(&mut bus, main_slice);
+                        crate::trace::run_z80(&mut self.main_cpu, &mut bus, main_slice);
                     }
                     let mcu_target = mcu_from + mcu_line_end.saturating_sub(mcu_from) * k / SLICES;
                     let mut mbus = McuBus(&mut self.state);
@@ -1413,7 +1420,7 @@ impl ArcadeDriver for Sys1Driver {
                 }
             } else {
                 let mut bus = MainZ80Bus(&mut self.state);
-                self.main_cpu.run(&mut bus, main_target);
+                crate::trace::run_z80(&mut self.main_cpu, &mut bus, main_target);
             }
 
             // Sound Z80 for this line; the SN76489s follow its clock.
@@ -1811,7 +1818,7 @@ fn create_sys1_from_regions(
         pio_mode: [1; 2],
         pio_ardy: false,
         mcu_control: 0xFF,
-        z80_busreq: false,
+        z80_busreq: profile.mcu_kind == McuKind::Sys2BusMaster,
         mcu_z80_int: false,
         mcu_vblank_int0: false,
         mcu_t0_pulses: 0,
