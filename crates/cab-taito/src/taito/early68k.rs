@@ -43,12 +43,17 @@ use crate::taito::chips::{
     decode_16x16_4bpp_packed_lsb, decode_16x16_4bpp_packed_msb, decode_16x16_4bpp_tc0080vco,
     decode_taito_color, pal5bit, state_u16_slice,
 };
+use crate::taito::ports::Ports;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for *Rastan* hardware.
 pub const RASTAN_DRIVER_ID: &str = "taito_rastan";
 /// Board driver identifier for Taito X-System hardware.
 pub const TAITO_X_DRIVER_ID: &str = "taito_x";
+
+/// The input ports `early68k_input_ports.tsv` lists, in its column order.
+const E68K_PORT_TAGS: [&str; 5] = ["DSWA", "DSWB", "IN0", "IN1", "IN2"];
+const E68K_PORTS: &str = include_str!("early68k_input_ports.tsv");
 /// Board driver identifier for Taito H-System hardware.
 pub const TAITO_H_DRIVER_ID: &str = "taito_h";
 /// Board driver identifier for *Rainbow Islands* hardware.
@@ -305,6 +310,8 @@ struct Early68kState {
 
     // Live inputs.
     input: FrameInput,
+    /// The game's input ports as MAME defines them (`early68k_input_ports.tsv`), when listed.
+    ports: Option<Ports>,
     dsw_a: u8,
     dsw_b: u8,
 }
@@ -648,6 +655,8 @@ impl Early68kState {
             last_z80_cycle: 0,
             render_audio: false,
             stereo_buf: Vec::with_capacity(2048),
+            ports: Ports::find(E68K_PORTS, &E68K_PORT_TAGS, rom_set.desc.shortname)
+                .or_else(|| Ports::find(E68K_PORTS, &E68K_PORT_TAGS, rom_set.desc.parent?)),
             input: FrameInput::default(),
             dsw_a: 0xFF,
             dsw_b: 0xFF,
@@ -659,8 +668,11 @@ impl Early68kState {
     }
 
     fn apply_config(&mut self, config: &DriverConfig) {
-        self.dsw_a = if config.dip_a != 0 { config.dip_a } else { 0xFF };
-        self.dsw_b = if config.dip_b != 0 { config.dip_b } else { 0xFF };
+        let idle = FrameInput::default();
+        let def =
+            |p: usize| self.ports.as_ref().filter(|t| t.has(p)).map_or(0xFF, |t| t.read(p, &idle));
+        self.dsw_a = if config.dip_a != 0 { config.dip_a } else { def(0) };
+        self.dsw_b = if config.dip_b != 0 { config.dip_b } else { def(1) };
         if config.free_play {
             self.dsw_a &= !0x30;
         }
@@ -883,6 +895,9 @@ impl Early68kState {
     }
 
     fn player_byte(&self, player: usize) -> u8 {
+        if let Some(p) = self.ports.as_ref().filter(|p| player < 2 && p.has(2 + player)) {
+            return p.read(2 + player, &self.input);
+        }
         let p = self.input.pads[player];
         let mut v = 0xFFu8;
         if p.has(ArcadePad::UP) {
@@ -913,6 +928,9 @@ impl Early68kState {
     }
 
     fn coin_sys_byte(&self) -> u8 {
+        if let Some(p) = self.ports.as_ref().filter(|p| p.has(4)) {
+            return p.read(4, &self.input);
+        }
         let p1 = self.input.pads[0];
         let p2 = self.input.pads[1];
         let mut v = 0xFFu8;
@@ -2554,9 +2572,6 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                 0xE000..=0xE001 => {
                     self.0.catch_up_audio(at);
                     self.0.ym2151.write_port((address & 1) as u8, value);
-                    if (address & 1) == 1 && self.0.ym2151.addr == 0x1B {
-                        self.0.z80_bank = self.0.ym2151.ct & 0x03;
-                    }
                 }
                 0xE200 => self.0.syt.slave_port_w(value),
                 0xE201 => {
@@ -2565,7 +2580,8 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                         self.0.syt_prev_nmi = false;
                     }
                 }
-                0xF200 => self.0.z80_bank = value & 0x0F,
+                // `taitox_state::sound_bankswitch_w`; the YM2151 has no port wired here.
+                0xF200 => self.0.z80_bank = value & 0x03,
                 _ => {}
             },
             SoundKind::Ym2151Early => match address {
@@ -3766,7 +3782,7 @@ impl ArcadeDriver for Early68kBoard {
                 a_start + (m68k_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
             if self.cpua.cycles() < a_target {
                 let mut bus = EarlyCpuABus(&mut self.state);
-                self.cpua.run(&mut bus, a_target);
+                crate::trace::run_m68k(&mut self.cpua, &mut bus, a_target, |_| true);
             }
 
             if has_sub_68k {

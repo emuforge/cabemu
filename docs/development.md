@@ -225,7 +225,8 @@ cabemu-dev reference trace --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR \
 MAME's trace starts from its first boot (no NVRAM), and the 68000's `pc` in it
 is ahead by the prefetch, so the address of its disassembly is used. A 68000
 board resets its CPU with `cab_drivers::m68k::reset` (MAME's first instruction
-is at cycle 34) and keeps its interrupt lines in `cab_drivers::m68k::Irqs`,
+is at cycle 34) and keeps its interrupt lines in `cab_drivers::m68k::Irqs`, raising them with
+`Irqs::raise_on` so the CPU looks at them again,
 which MAME's 68000 sees only from the instruction whose latch comes after the
 line was raised. `cabemu-dev probe ... --trace PATH --trace-frames A-B` writes
 cabemu's trace alone, and `--ram-dump PATH` the board's work RAM after every

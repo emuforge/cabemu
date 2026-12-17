@@ -435,6 +435,9 @@ pub struct Tc0100Scn {
     pub flip_text_yoffs: i32,
     /// Multi-screen X offset for subsidiary chips.
     pub multiscrn_xoffs: i32,
+    /// Thunder Fox's second chip: its single-width layers sit 2 pixels left and 7 lines higher
+    /// (`tc0100scn.cpp` `m_multiscrn_hack`).
+    pub multiscrn_hack: bool,
     /// Optional bank high-bit for BG tile codes (used by `mjnquest`).
     pub tile_bank_hi: u32,
 }
@@ -457,6 +460,7 @@ impl Tc0100Scn {
             flip_text_xoffs: 0,
             flip_text_yoffs: 0,
             multiscrn_xoffs: 0,
+            multiscrn_hack: false,
             tile_bank_hi: 0,
         }
     }
@@ -549,8 +553,16 @@ impl Tc0100Scn {
 
         let dbl = self.dblwidth();
         let flip = self.flipscreen();
-        let xd = -self.x_offset - if dbl { self.multiscrn_xoffs } else { 0 };
-        let yd = 8 - self.y_offset;
+        let hack = self.multiscrn_hack && !dbl;
+        let xd = -self.x_offset
+            - if dbl {
+                self.multiscrn_xoffs
+            } else if hack {
+                2
+            } else {
+                0
+            };
+        let yd = if hack { 1 } else { 8 } - self.y_offset;
         let scrolldx = xd - 16;
         let scrolldy = yd;
 
@@ -2202,8 +2214,9 @@ pub struct Tc0180Vcu {
     pub scrollram: Vec<u16>,
     /// 16 control words (`0x18000..0x1801F`).
     pub ctrl: [u16; 16],
-    /// Two 512x256 8-bit sprite framebuffers (`0x40000..0x7FFFF`).
-    pub fb: [Vec<u8>; 2],
+    /// Two 512x256 sprite framebuffers (`0x40000..0x7FFFF`). Sprites write their colour (0-63)
+    /// times 16 plus the pen, so a pixel holds more than 8 bits (`tc0180vcu.cpp`).
+    pub fb: [Vec<u16>; 2],
     /// Active displayed framebuffer page (`0` or `1`).
     pub fb_page: u8,
     /// Video control byte (`ctrl[7] >> 8`).
@@ -2295,7 +2308,7 @@ impl Tc0180Vcu {
                 let sx = (off & 0xFF) * 2;
                 let page = (sy >> 8) & 1;
                 let idx = (sy & 0xFF) * 512 + sx;
-                u16::from_be_bytes([self.fb[page][idx], self.fb[page][idx + 1]])
+                (self.fb[page][idx] << 8) | self.fb[page][idx + 1]
             }
             _ => 0,
         }
@@ -2355,10 +2368,10 @@ impl Tc0180Vcu {
                 let page = (sy >> 8) & 1;
                 let idx = (sy & 0xFF) * 512 + sx;
                 if (mask & 0xFF00) != 0 {
-                    self.fb[page][idx] = (data >> 8) as u8;
+                    self.fb[page][idx] = data >> 8;
                 }
                 if (mask & 0x00FF) != 0 {
-                    self.fb[page][idx + 1] = data as u8;
+                    self.fb[page][idx + 1] = data & 0x00FF;
                 }
             }
             _ => {}
@@ -2399,7 +2412,7 @@ impl Tc0180Vcu {
             let col_w = self.spriteram[o + 1];
             let flipx = (col_w & 0x4000) != 0;
             let flipy = (col_w & 0x8000) != 0;
-            let color = ((col_w & 0x003F) << 4) as u8;
+            let color = (col_w & 0x003F) << 4;
 
             let mut x = i32::from(self.spriteram[o + 2] & 0x03FF);
             let mut y = i32::from(self.spriteram[o + 3] & 0x03FF);
@@ -2468,7 +2481,7 @@ impl Tc0180Vcu {
                                 let src_x = ((sx_fp >> 16) & 15) as usize;
                                 let pen = self.gfx_tile[code * 256 + src_y * 16 + src_x];
                                 if pen != 0 {
-                                    self.fb[page][dst_row + (sx as usize)] = color | pen;
+                                    self.fb[page][dst_row + (sx as usize)] = color | u16::from(pen);
                                 }
                             }
                             sx_fp += dx_fp;
@@ -2596,9 +2609,9 @@ impl Tc0180Vcu {
             let src_row = src_y * 512;
             for sx in 0..width {
                 let c = fb[src_row + sx];
-                if c != 0 && pri_bit.is_none_or(|want| (c & 0x10) == want) {
+                if c != 0 && pri_bit.is_none_or(|want| (c & 0x10) == u16::from(want)) {
                     let dst_x = if flip { width - 1 - sx } else { sx };
-                    dest[dst_row + dst_x] = (self.fb_color_base + u16::from(c)) & 0x0FFF;
+                    dest[dst_row + dst_x] = (self.fb_color_base + c) & 0x0FFF;
                 }
             }
         }
@@ -2607,14 +2620,23 @@ impl Tc0180Vcu {
 
 impl Stateful for Tc0180Vcu {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"T180", 1, |io, _| {
+        io.section(*b"T180", 2, |io, v| {
             state_u16_slice(io, &mut self.vram);
             state_u16_slice(io, &mut self.spriteram);
             state_u16_slice(io, &mut self.extra_ram);
             state_u16_slice(io, &mut self.scrollram);
             state_u16_slice(io, &mut self.ctrl);
-            io.bytes(&mut self.fb[0]);
-            io.bytes(&mut self.fb[1]);
+            for page in &mut self.fb {
+                if v >= 2 {
+                    state_u16_slice(io, page);
+                } else {
+                    let mut old = vec![0u8; page.len()];
+                    io.bytes(&mut old);
+                    for (p, b) in page.iter_mut().zip(old) {
+                        *p = u16::from(b);
+                    }
+                }
+            }
             self.fb_page.state(io);
             self.video_control.state(io);
             if io.loading() {
