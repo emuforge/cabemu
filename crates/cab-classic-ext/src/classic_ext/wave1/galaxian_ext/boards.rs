@@ -21,8 +21,8 @@ use super::meta::{GameMeta, load_patched_region};
 use super::roms_galaxian::find_meta as find_galaxian_meta;
 use super::roms_scramble::find_meta as find_scramble_meta;
 use super::video::{
-    BackgroundMode, ExtBulletMode, ExtendMode, VideoRenderParams, decode_extended_palette,
-    render_extended_galaxian_frame,
+    BackgroundMode, ExtBulletMode, ExtendMode, VideoRenderParams, decode_darkplnt_palette,
+    decode_extended_palette, decode_galaxold_palette, render_extended_galaxian_frame,
 };
 use crate::golden::galaxian::{
     GALAXIAN_CYCLES_PER_FRAME, GALAXIAN_SAMPLES_PER_FRAME, GalaxianStarTable, STAR_RNG_PERIOD,
@@ -312,11 +312,14 @@ impl BoardProfile {
             "init_frogg" | "init_frogger" | "init_froggers" | "init_froggermc" | "init_froggrs"
             | "init_quaak" => BackgroundMode::FroggerRiver,
             "init_explorer" => BackgroundMode::Black,
-            "init_scobra" | "init_scobrae" | "init_losttomb" | "init_rescue" | "init_minefld"
-            | "init_scramble" | "init_atlantis" | "init_scorpion" | "init_ckongs"
-            | "init_calipso" | "init_superbon" | "init_mimonkey" | "init_mimonkeyb"
-            | "init_tazmani2" | "init_tazmaniet" | "init_jungsub" | "init_mandinga"
-            | "init_mandingaeg" => BackgroundMode::ScrambleBlueStars,
+            "init_minefld" => BackgroundMode::MinefldGradient,
+            "init_rescue" => BackgroundMode::RescueGradient,
+            "init_scobra" | "init_scobrae" | "init_losttomb" | "init_scramble"
+            | "init_atlantis" | "init_scorpion" | "init_ckongs" | "init_calipso"
+            | "init_superbon" | "init_mimonkey" | "init_mimonkeyb" | "init_tazmani2"
+            | "init_tazmaniet" | "init_jungsub" | "init_mandinga" | "init_mandingaeg" => {
+                BackgroundMode::ScrambleBlueStars
+            }
             _ => match mem_map {
                 MemMapKind::Turtles
                 | MemMapKind::Turpinnv
@@ -338,13 +341,15 @@ impl BoardProfile {
             "init_darkplnt" => ExtBulletMode::Darkplnt,
             "init_turtles" | "init_zigzag" | "init_frogger" | "init_froggers"
             | "init_froggermc" | "init_froggrs" | "init_quaak" => ExtBulletMode::None,
-            "init_scobra" | "init_scobrae" | "init_losttomb" | "init_rescue" | "init_minefld"
-            | "init_scramble" | "init_atlantis" | "init_azurian" | "init_jumpbug"
-            | "init_jumpbugbc" | "init_anteater" | "init_anteateruk" | "init_calipso"
-            | "init_superbon" | "init_mimonkey" | "init_mimonkeyb" | "init_scorpion"
-            | "init_ckongs" | "init_explorer" | "init_stratgyx" | "init_tazmani2"
-            | "init_tazmaniet" | "init_namenayo" | "init_jungsub" | "init_mandinga"
-            | "init_mandingaeg" => ExtBulletMode::Scramble,
+            "init_rescue" | "init_minefld" => ExtBulletMode::Rescue,
+            "init_scobra" | "init_scobrae" | "init_losttomb" | "init_scramble"
+            | "init_atlantis" | "init_azurian" | "init_jumpbug" | "init_jumpbugbc"
+            | "init_anteater" | "init_anteateruk" | "init_calipso" | "init_superbon"
+            | "init_mimonkey" | "init_mimonkeyb" | "init_scorpion" | "init_ckongs"
+            | "init_explorer" | "init_stratgyx" | "init_tazmani2" | "init_tazmaniet"
+            | "init_namenayo" | "init_jungsub" | "init_mandinga" | "init_mandingaeg" => {
+                ExtBulletMode::Scramble
+            }
             _ => match mem_map {
                 MemMapKind::Turtles
                 | MemMapKind::Frogger
@@ -2152,7 +2157,13 @@ impl GalaxianExtDriver {
         let pens8 = meta.machine == "newsin7";
         let (tiles, sprites) =
             if pens8 { decrypt::decode_newsin7_gfx(&gfx1) } else { decode_galaxian_gfx(&gfx1) };
-        let palette = decode_extended_palette(&proms);
+        let palette = if meta.init == "init_darkplnt" {
+            decode_darkplnt_palette(&proms)
+        } else if rom_set.desc.driver_id == "scobra_ext" {
+            decode_galaxold_palette(&proms)
+        } else {
+            decode_extended_palette(&proms)
+        };
 
         let speech = profile.kingball.then(|| KingballSpeech::new(sound_rom.clone()));
         let sound_board = match profile.sound_mode {

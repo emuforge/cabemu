@@ -69,6 +69,10 @@ pub enum BackgroundMode {
     SfxRgbStars,
     /// Frogger horizontal river color split (`0x000047`, x < 128).
     FroggerRiver,
+    /// Stern Minefield graduated blue sky (x < 128) + brown ground (128 <= x < 248) + top-half stars.
+    MinefldGradient,
+    /// Stern Rescue graduated blue sky (x < 128) + blue sea (128 <= x < 248) + top-half stars.
+    RescueGradient,
 }
 
 /// Bullet rendering mode.
@@ -80,6 +84,8 @@ pub enum ExtBulletMode {
     Galaxian,
     /// Scramble / Super Cobra: 2-pixel-wide yellow shells.
     Scramble,
+    /// Stern Rescue / Minefield: 2x2-pixel yellow bullets at `x - 6`.
+    Rescue,
     /// The End: 4-pixel-wide shells/missile with green and blue swapped.
     TheEnd,
     /// Moon Shuttle: 4-pixel-wide color-cycled / purple bullets.
@@ -88,6 +94,37 @@ pub enum ExtBulletMode {
     Sfx,
     /// Dark Planet: 2-pixel-wide bullets colored by `darkplnt_bullet_color` (red or cyan).
     Darkplnt,
+}
+
+/// Decodes a 32-byte or 64-byte Galaxold/Scobra resistor-weighted color PROM (`0x21/0x47/0x97` R/G,
+/// `0x52/0xAD` B, matching MAME `galaxold_palette`).
+#[must_use]
+pub fn decode_galaxold_palette(prom: &[u8]) -> [[u8; 4]; 64] {
+    let mut out = [[0, 0, 0, 0xFF]; 64];
+    let len = prom.len().max(1);
+    for (i, slot) in out.iter_mut().enumerate() {
+        let byte = prom.get(i % len).copied().unwrap_or(0);
+        let r = 0x21 * (byte & 1) + 0x47 * ((byte >> 1) & 1) + 0x97 * ((byte >> 2) & 1);
+        let g = 0x21 * ((byte >> 3) & 1) + 0x47 * ((byte >> 4) & 1) + 0x97 * ((byte >> 5) & 1);
+        let b = 0x52 * ((byte >> 6) & 1) + 0xAD * ((byte >> 7) & 1);
+        *slot = [r, g, b, 0xFF];
+    }
+    out
+}
+
+/// Decodes Dark Planet's red/blue-only 32-byte color PROM (`galaxold_v.cpp` `darkplnt_palette`:
+/// bits 0..2 = R, G = 0, bits 3..5 = B).
+#[must_use]
+pub fn decode_darkplnt_palette(prom: &[u8]) -> [[u8; 4]; 64] {
+    let mut out = [[0, 0, 0, 0xFF]; 64];
+    let len = prom.len().max(1);
+    for (i, slot) in out.iter_mut().enumerate() {
+        let byte = prom.get(i % len).copied().unwrap_or(0);
+        let r = 0x21 * (byte & 1) + 0x47 * ((byte >> 1) & 1) + 0x97 * ((byte >> 2) & 1);
+        let b = 0x21 * ((byte >> 3) & 1) + 0x47 * ((byte >> 4) & 1) + 0x97 * ((byte >> 5) & 1);
+        *slot = [r, 0, b, 0xFF];
+    }
+    out
 }
 
 /// Decodes a 32-byte or 64-byte Galaxian-family resistor-weighted color PROM (`1000/470/220` ohm
@@ -324,6 +361,44 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                 }
             }
         }
+        BackgroundMode::MinefldGradient | BackgroundMode::RescueGradient => {
+            let is_minefld = p.bg_mode == BackgroundMode::MinefldGradient;
+            if p.bg_enable {
+                let mut row_colors = [[0u8, 0, 0, 0xFF]; 256];
+                for (x, slot) in row_colors.iter_mut().enumerate().take(128) {
+                    *slot = [0, x as u8, (x * 2) as u8, 0xFF];
+                }
+                for i in 0..120usize {
+                    row_colors[128 + i] = if is_minefld {
+                        [((i * 3) / 2) as u8, ((i * 3) / 4) as u8, (i / 2) as u8, 0xFF]
+                    } else {
+                        let idx = i + 8;
+                        [0, idx as u8, (idx * 2) as u8, 0xFF]
+                    };
+                }
+                for y in 0..224usize {
+                    let row_off = y * 256 * 4;
+                    for (x, c) in row_colors.iter().enumerate() {
+                        let off = row_off + x * 4;
+                        pixels[off..off + 4].copy_from_slice(c);
+                    }
+                }
+            } else {
+                for px in pixels.as_chunks_mut::<4>().0 {
+                    *px = [0, 0, 0, 0xFF];
+                }
+            }
+            if p.stars_enabled {
+                const MASKS: [u8; 4] = [0x20, 0x08, 0xFF, 0xFF];
+                let bs = (p.star_blink & 3) as usize;
+                for y in 0..224usize {
+                    if bs != 2 || ((y + 16) & 2) != 0 {
+                        let so = (((y + 16) as u32) * 512) % STAR_RNG_PERIOD;
+                        draw_star_row(pixels, p.stars, y, 128, so, MASKS[bs]);
+                    }
+                }
+            }
+        }
     }
 
     // 2. Column-scrolled 32x32 tilemap
@@ -503,6 +578,16 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                         put_pixel(pixels, x - 5, sy, c);
                         put_pixel(pixels, x - 6, sy, c);
                     }
+                    ExtBulletMode::Rescue => {
+                        let c = [0xEF, 0xEF, 0x00, 0xFF];
+                        let bx = if p.flip_x { x - 5 } else { x - 6 };
+                        put_pixel(pixels, bx, sy, c);
+                        put_pixel(pixels, bx + 1, sy, c);
+                        if sy + 1 < 224 {
+                            put_pixel(pixels, bx, sy + 1, c);
+                            put_pixel(pixels, bx + 1, sy + 1, c);
+                        }
+                    }
                     ExtBulletMode::Sfx => {
                         let c = [0xFF, 0xFF, 0x00, 0xFF];
                         put_pixel(pixels, x + 11, sy, c);
@@ -510,9 +595,9 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                     }
                     ExtBulletMode::Darkplnt => {
                         let c = if p.darkplnt_bullet_color {
-                            [0xFF, 0x00, 0x00, 0xFF]
+                            [0xEF, 0x00, 0x00, 0xFF]
                         } else {
-                            [0x00, 0xFF, 0xFF, 0xFF]
+                            [0x00, 0x00, 0xEF, 0xFF]
                         };
                         put_pixel(pixels, x - 5, sy, c);
                         put_pixel(pixels, x - 6, sy, c);
