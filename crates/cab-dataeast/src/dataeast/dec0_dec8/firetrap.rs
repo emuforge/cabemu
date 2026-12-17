@@ -927,6 +927,7 @@ struct FiretrapHw {
     opl: Opl,
     msm: Msm5205,
     opl_clock_accum: u32,
+    msm_clock_accum: u32,
     opl_buf: Vec<i16>,
     msm_buf: Vec<i16>,
 
@@ -960,9 +961,13 @@ impl FiretrapHw {
     }
 
     fn step_sound_subslice(&mut self, render_audio: bool) {
-        // Step MSM5205 at 375 kHz (3 clocks per 48-pixel sub-slice, divider 48 -> VCK every 16 sub-slices).
-        let edges = self.msm.step_clocks(MSM_CLOCKS_PER_SUBSLICE);
-        for _ in 0..edges {
+        // Step MSM5205 prescaler at 375 kHz (divider 48 -> 7.8125 kHz VCK).
+        // On real MSM5205 hardware, VCK continues clocking even while RESET is high
+        // (Fire Trap uses VCK IRQs as its YM3526 music tempo clock while ADPCM is in reset).
+        self.msm_clock_accum += MSM_CLOCKS_PER_SUBSLICE;
+        while self.msm_clock_accum >= 48 {
+            self.msm_clock_accum -= 48;
+            let _ = self.msm.step_vck();
             self.on_adpcm_vck();
         }
 
@@ -1211,6 +1216,7 @@ impl FiretrapHw {
         let a = usize::from(addr);
         match addr {
             0x0000..=0x07FF => self.audio_ram[a],
+            0x1000..=0x1001 => self.opl.read_port((addr & 1) as u8),
             0x3400 => {
                 self.sound_latch_pending = false;
                 self.sound_latch
@@ -1629,6 +1635,7 @@ impl FiretrapDriver {
             opl: Opl::ym3526(),
             msm,
             opl_clock_accum: 0,
+            msm_clock_accum: 0,
             opl_buf: Vec::with_capacity(1024),
             msm_buf: Vec::with_capacity(1024),
             vblank: false,
@@ -1797,6 +1804,7 @@ impl ArcadeDriver for FiretrapDriver {
         self.hw.msm.set_reset(false);
         self.hw.msm.reset();
         self.hw.opl_clock_accum = 0;
+        self.hw.msm_clock_accum = 0;
         self.hw.opl_buf.clear();
         self.hw.msm_buf.clear();
         self.hw.vblank = false;
@@ -1841,7 +1849,7 @@ impl ArcadeDriver for FiretrapDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"FTRP", 1, |io, _| {
+        io.section(*b"FTRP", 2, |io, ver| {
             self.main_cpu.state(io);
             self.audio_cpu.state(io);
             self.mcu_cpu.state(io);
@@ -1877,6 +1885,9 @@ impl ArcadeDriver for FiretrapDriver {
             self.hw.coin_command_pending.state(io);
             self.hw.last_instr_end_pc.state(io);
             self.hw.opl_clock_accum.state(io);
+            if ver >= 2 {
+                self.hw.msm_clock_accum.state(io);
+            }
             self.hw.vblank.state(io);
             self.main_cycle_rem.state(io);
             self.mcu_pixel_accum.state(io);
