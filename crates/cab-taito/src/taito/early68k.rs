@@ -276,6 +276,7 @@ struct Early68kState {
     syt: Tc0140Syt,
     ioc: Tc0220Ioc,
     cchip: CChipHle,
+    cchip_eprom: Vec<u8>,
     eeprom: Eeprom93c46,
 
     // Misc latches.
@@ -381,6 +382,7 @@ impl Early68kState {
             _ => CChipGame::Generic,
         };
 
+        let cchip_eprom = rom_set.region("cchip:cchip_eprom").unwrap_or(&[]).to_vec();
         let sub_rom = if kind == BoardKind::Darius {
             rom_set.region("cpub").unwrap_or(&[]).to_vec()
         } else {
@@ -628,6 +630,7 @@ impl Early68kState {
             syt: Tc0140Syt::new(),
             ioc: Tc0220Ioc::new(),
             cchip: CChipHle::new(cchip_game),
+            cchip_eprom,
             eeprom,
             cpua_ctrl: 0xFF,
             sub_in_reset: false,
@@ -1657,11 +1660,21 @@ impl Early68kState {
                     let off = ((a - 0x90_0000) >> 1) as usize;
                     let b = data as u8;
                     self.cchip.mem68_w(off, b);
-                    // Superman boot handshake in C-Chip bank 2: responds "GWK" when 68000 writes 0x34 at offset 2.
+                    // Superman boot handshake in C-Chip bank 2: responds "GWK" when 68000 writes 0x34 at offset 2,
+                    // and populates bank 1 with the 256-byte 68000 sound-queue routine from cchip_eprom.
                     if self.cchip.bank == 2 && off == 2 && b == 0x34 {
                         self.cchip.sram[0x800] = b'G';
                         self.cchip.sram[0x801] = b'W';
                         self.cchip.sram[0x802] = b'K';
+                        const PROLOGUE: [u8; 8] = [0x4E, 0x56, 0x00, 0x00, 0x48, 0xE7, 0x01, 0x00];
+                        if let Some(pos) =
+                            self.cchip_eprom.windows(PROLOGUE.len()).position(|w| w == PROLOGUE)
+                        {
+                            let end = (pos + 0x100).min(self.cchip_eprom.len());
+                            let len = end - pos;
+                            self.cchip.sram[0x400..0x400 + len]
+                                .copy_from_slice(&self.cchip_eprom[pos..end]);
+                        }
                     }
                 }
                 0x90_0800..=0x90_0FFE if self.has_cchip && (mask & 0x00FF) != 0 => {
@@ -2812,6 +2825,7 @@ impl Early68kBoard {
 
         let ctrl = self.state.x1_ctrl[0];
         let ctrl2 = self.state.x1_ctrl[1];
+        let flip = (ctrl & 0x40) != 0;
         let bank = if ((ctrl2 ^ (!ctrl2 << 1)) & 0x40) != 0 { 0x1000usize } else { 0 };
         let mut numcol = usize::from(ctrl2 & 0x0F);
         if numcol == 1 {
@@ -2827,6 +2841,8 @@ impl Early68kBoard {
         let upper = u32::from(self.state.x1_ctrl[2]) | (u32::from(self.state.x1_ctrl[3]) << 8);
 
         // Background columns (with 512x256 wrap matching X1-001).
+        // MAME set_bg_yoffsets(flip = +1, noflip = -1).
+        let bg_yoffs: i32 = if flip { 1 } else { -1 };
         for col in 0..numcol {
             let sx_scroll = i32::from(self.state.x1_ylow[0x200 + col * 16 + 4]);
             let sy_scroll = i32::from(self.state.x1_ylow[0x200 + col * 16]);
@@ -2835,14 +2851,19 @@ impl Early68kBoard {
                 let code_w = self.state.x1_code[(i + 0x400 + bank) & 0x1FFF];
                 let col_w = self.state.x1_code[(i + 0x600 + bank) & 0x1FFF];
                 let code = usize::from(code_w & 0x3FFF);
-                let flipx = (code_w & 0x8000) != 0;
-                let flipy = (code_w & 0x4000) != 0;
+                let mut flipx = (code_w & 0x8000) != 0;
+                let mut flipy = (code_w & 0x4000) != 0;
                 let color = (col_w >> 11) & 0x1F;
                 let mut sx = sx_scroll + ((offs & 1) as i32) * 16;
                 if (upper & (1 << col)) != 0 {
                     sx -= 256;
                 }
-                let sy = -(sy_scroll + 1) + ((offs / 2) as i32) * 16;
+                let mut sy = -(sy_scroll + bg_yoffs) + ((offs / 2) as i32) * 16;
+                if flip {
+                    sy = 0xF0 - sy;
+                    flipx = !flipx;
+                    flipy = !flipy;
+                }
                 let dx = sx & 0x1FF;
                 let dy = (sy & 0xFF) - vis_y;
                 for &ox in &[dx, dx - 512] {
@@ -2875,7 +2896,8 @@ impl Early68kBoard {
         }
 
         // Foreground sprites (512 entries, back-to-front).
-        let fg_yoffs: i32 = if self.state.shortname.starts_with("superman")
+        // MAME set_fg_yoffsets(flip, noflip): (-0x12, 0x0e) for superman/twinhawk, (-0x0a, 0x0e) for others.
+        let fg_flip_yoffs: i32 = if self.state.shortname.starts_with("superman")
             || self.state.shortname.starts_with("twinhawk")
             || self.state.shortname.starts_with("daisenpu")
         {
@@ -2883,16 +2905,25 @@ impl Early68kBoard {
         } else {
             -0x0A
         };
+        let fg_yoffs: i32 = if flip { fg_flip_yoffs } else { 0x0E };
+        let screen_total_h: i32 = 256;
+        let vis_max_y_plus_1: i32 = vis_y + h as i32;
         for i in (0..512usize).rev() {
             let code_w = self.state.x1_code[(bank + i) & 0x1FFF];
             let x_w = self.state.x1_code[(bank + 0x200 + i) & 0x1FFF];
             let code = usize::from(code_w & 0x3FFF);
             let color = (x_w >> 11) & 0x1F;
-            let flipx = (code_w & 0x8000) != 0;
-            let flipy = (code_w & 0x4000) != 0;
+            let mut flipx = (code_w & 0x8000) != 0;
+            let mut flipy = (code_w & 0x4000) != 0;
             let sx = i32::from(x_w & 0xFF) - i32::from(x_w & 0x100);
-            let sy_raw = (i32::from(self.state.x1_ylow[i]) + fg_yoffs) & 0xFF;
-            let dy = 256 - sy_raw - vis_y;
+            let mut sy = i32::from(self.state.x1_ylow[i]);
+            if flip {
+                sy = screen_total_h - sy + (screen_total_h - vis_max_y_plus_1);
+                flipx = !flipx;
+                flipy = !flipy;
+            }
+            let sy_raw = (sy + fg_yoffs) & 0xFF;
+            let dy = screen_total_h - sy_raw - vis_y;
             let dx = sx & 0x1FF;
             for &ox in &[dx, dx - 512] {
                 if ox <= -16 || ox >= w as i32 {
@@ -4271,5 +4302,62 @@ mod tests {
             gameplay_non_black > 5000,
             "expected active Round 1 gameplay screen, got non_black={gameplay_non_black}"
         );
+    }
+
+    #[test]
+    fn taito_x_superman_cchip_bank1_and_x1_001_yoffsets() {
+        let desc = early68k_roms::ROM_SETS
+            .iter()
+            .copied()
+            .find(|d| d.shortname == "superman")
+            .expect("superman descriptor missing");
+        let mut eprom = vec![0u8; 0x2000];
+        let prologue = [0x4E, 0x56, 0x00, 0x00, 0x48, 0xE7, 0x01, 0x00];
+        eprom[0x80..0x88].copy_from_slice(&prologue);
+        eprom[0x17F] = 0x75;
+        let main_rom = vec![0u8; 0x8_0000];
+        let audio_rom = vec![0u8; 0x1_0000];
+        let gfx1 = vec![0xFFu8; 0x20_0000];
+        let adpcm = vec![0u8; 0x8_0000];
+        let mut files: Vec<(&str, &[u8])> = Vec::new();
+        for reg in desc.regions {
+            let src = match reg.name {
+                "maincpu" => &main_rom[..],
+                "audiocpu" => &audio_rom[..],
+                "gfx1" => &gfx1[..],
+                "ymsnd:adpcma" => &adpcm[..],
+                "cchip:cchip_eprom" => &eprom[..],
+                _ => continue,
+            };
+            for e in reg.entries {
+                files.push((e.name, &src[e.offset..e.offset + e.size]));
+            }
+        }
+        let zip = build_stored_zip(&files);
+        let rom_set = load_rom_set(desc, &zip, &EmptyRomSource).unwrap();
+        let mut drv =
+            Early68kBoard::new(BoardKind::TaitoX, &rom_set, &DriverConfig::default()).unwrap();
+
+        // Trigger bank 2 offset 2 handshake (0x34) and verify bank 1 receives the 256-byte routine.
+        drv.state.write_cpua_word(0x90_0C00, 2, 0x00FF);
+        drv.state.write_cpua_word(0x90_0004, 0x34, 0x00FF);
+        assert_eq!(&drv.state.cchip.sram[0x800..0x803], b"GWK");
+        assert_eq!(&drv.state.cchip.sram[0x400..0x408], &prologue);
+        assert_eq!(drv.state.cchip.sram[0x4FF], 0x75);
+
+        // Verify X1-001 noflip FG sprite uses +0x0E offset (not -0x12).
+        // Palette entry 15 (color 0, pixel 15) = bright white.
+        drv.state.pal[0].direct_w(15, 0x7FFF, 0xFFFF);
+        drv.state.x1_ctrl[0] = 0x00; // flip = false
+        drv.state.x1_ctrl[1] = 0x40; // numcol = 0, bank = 0
+        drv.state.x1_code[0] = 0x0000; // tile 0
+        drv.state.x1_code[0x200] = 16; // sx = 16, color = 0
+        drv.state.x1_ylow[0] = 0xD2; // sy_raw = (0xD2 + 0x0E) & 0xFF = 0xE0 -> dy = 256 - 224 - 8 = 24
+        drv.render_taito_x();
+        let w = drv.fb.width() as usize;
+        let px_at_24 = drv.fb.rgba()[(24 * w + 16) * 4];
+        let px_at_0 = drv.fb.rgba()[16 * 4];
+        assert!(px_at_24 > 200, "expected FG sprite at y=24 with noflip +0x0E offset");
+        assert_eq!(px_at_0, 0, "sprite must not land at wrong y=0 offset");
     }
 }

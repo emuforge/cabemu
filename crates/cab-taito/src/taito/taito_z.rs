@@ -61,7 +61,13 @@ struct ZBoardSpec {
     pal_format: PaletteFormat,
     vis_y: i32,
     scn_xoffs: i32,
+    scp_xoffs: i32,
+    scp_yoffs: i32,
     has_eeprom: bool,
+    default_dsw_a: u8,
+    default_dsw_b: u8,
+    pan_gain: i32,
+    sub_slices: u32,
 }
 
 fn spec_for(shortname: &str) -> ZBoardSpec {
@@ -79,7 +85,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xrgb555,
             vis_y: 24,
             scn_xoffs: 0,
+            scp_xoffs: 0,
+            scp_yoffs: 0,
             has_eeprom: false,
+            default_dsw_a: 0xFF,
+            default_dsw_b: if shortname == "contcircj" { 0xEF } else { 0xCF },
+            pan_gain: 1,
+            sub_slices: 1,
         },
         "enforce" | "enforcej" | "enforceja" => ZBoardSpec {
             variant: ZVariant::Enforce,
@@ -94,7 +106,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xrgb555,
             vis_y: 24,
             scn_xoffs: 0,
+            scp_xoffs: 0,
+            scp_yoffs: 0,
             has_eeprom: false,
+            default_dsw_a: 0xFF,
+            default_dsw_b: if shortname == "enforceja" { 0xFF } else { 0xEF },
+            pan_gain: 20,
+            sub_slices: 1,
         },
         "chasehq" | "chasehqj" | "chasehqju" | "chasehqu" => ZBoardSpec {
             variant: ZVariant::Chasehq,
@@ -109,7 +127,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xbgr555,
             vis_y: 16,
             scn_xoffs: 0,
+            scp_xoffs: 0,
+            scp_yoffs: 0,
             has_eeprom: false,
+            default_dsw_a: 0xFF,
+            default_dsw_b: 0xFF,
+            pan_gain: 1,
+            sub_slices: 1,
         },
         "bshark" | "bsharku" | "bsharkuo" | "bsharkj" | "bsharkjjs" => ZBoardSpec {
             variant: ZVariant::Bshark,
@@ -124,7 +148,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xbgr555,
             vis_y: 16,
             scn_xoffs: 0,
+            scp_xoffs: 0,
+            scp_yoffs: 0,
             has_eeprom: false,
+            default_dsw_a: 0xFF,
+            default_dsw_b: 0xF7,
+            pan_gain: 28,
+            sub_slices: 1,
         },
         "sci" | "scia" | "scij" | "sciu" | "scin" => ZBoardSpec {
             variant: ZVariant::Sci,
@@ -139,7 +169,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xbgr555,
             vis_y: 16,
             scn_xoffs: 0,
+            scp_xoffs: 0,
+            scp_yoffs: 0,
             has_eeprom: false,
+            default_dsw_a: 0xFE,
+            default_dsw_b: 0xFF,
+            pan_gain: 2,
+            sub_slices: 1,
         },
         "nightstr" | "nightstrj" | "nightstru" => ZBoardSpec {
             variant: ZVariant::Nightstr,
@@ -154,7 +190,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xbgr555,
             vis_y: 16,
             scn_xoffs: 0,
+            scp_xoffs: 0,
+            scp_yoffs: 0,
             has_eeprom: false,
+            default_dsw_a: 0xFE,
+            default_dsw_b: 0xFF,
+            pan_gain: 2,
+            sub_slices: 1,
         },
         "aquajack" | "aquajacku" | "aquajackj" => ZBoardSpec {
             variant: ZVariant::Aquajack,
@@ -169,7 +211,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xbgr555,
             vis_y: 16,
             scn_xoffs: 0,
+            scp_xoffs: 0,
+            scp_yoffs: 0,
             has_eeprom: false,
+            default_dsw_a: 0x7F,
+            default_dsw_b: 0xFF,
+            pan_gain: 2,
+            sub_slices: 4,
         },
         "spacegun" | "spacegunj" | "spacegunu" => ZBoardSpec {
             variant: ZVariant::Spacegun,
@@ -181,10 +229,16 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             vblank_irq_a: 4,
             vblank_irq_b: 4,
             sci_alt_irq6: false,
-            pal_format: PaletteFormat::Xbgr555,
+            pal_format: PaletteFormat::Xrgb555,
             vis_y: 16,
             scn_xoffs: 4,
+            scp_xoffs: 0,
+            scp_yoffs: 0,
             has_eeprom: true,
+            default_dsw_a: 0xFF,
+            default_dsw_b: 0xFF,
+            pan_gain: 8,
+            sub_slices: 1,
         },
         "dblaxle" | "dblaxleua" | "dblaxleu" | "dblaxleul" | "pwheelsj" => ZBoardSpec {
             variant: ZVariant::Dblaxle,
@@ -199,7 +253,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xbgr555,
             vis_y: 16,
             scn_xoffs: 0,
+            scp_xoffs: 0x1F,
+            scp_yoffs: 0x08,
             has_eeprom: false,
+            default_dsw_a: 0xFF,
+            default_dsw_b: if shortname == "pwheelsj" { 0xFB } else { 0x7B },
+            pan_gain: 8,
+            sub_slices: 2,
         },
         _ => ZBoardSpec {
             variant: ZVariant::Racingb,
@@ -214,7 +274,13 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             pal_format: PaletteFormat::Xbgr555,
             vis_y: 16,
             scn_xoffs: 0,
+            scp_xoffs: 0x1F,
+            scp_yoffs: 0x08,
             has_eeprom: false,
+            default_dsw_a: 0xFF,
+            default_dsw_b: 0xFF,
+            pan_gain: 8,
+            sub_slices: 1,
         },
     }
 }
@@ -308,6 +374,8 @@ struct TaitoZState {
     z80_ram: Vec<u8>,
     z80_bank: u8,
     ym2610: Ym2610,
+    ym_busy_until: u64,
+    pan: [u8; 4],
     adpcm_a: Vec<u8>,
     adpcm_b: Vec<u8>,
     synth_cycle_rem: u64,
@@ -320,6 +388,7 @@ struct TaitoZState {
     irq_a_vbl: bool,
     irq_a_int6: bool,
     irq_b_vbl: bool,
+    sub_reset_requested: bool,
     z80_reset_requested: bool,
     syt_prev_nmi: bool,
     gear_high: bool,
@@ -362,7 +431,10 @@ impl TaitoZState {
         };
         let scp = if spec.uses_tc0480scp {
             let raw = rom_set.region("tc0480scp").unwrap_or(&[]);
-            Some(Tc0480Scp::new(decode_16x16_4bpp_packed_lsb(raw)))
+            let mut s = Tc0480Scp::new(decode_16x16_4bpp_packed_lsb(raw));
+            s.x_offset = spec.scp_xoffs;
+            s.y_offset = spec.scp_yoffs;
+            Some(s)
         } else {
             None
         };
@@ -413,6 +485,8 @@ impl TaitoZState {
             z80_ram: vec![0u8; 0x2000],
             z80_bank: 0,
             ym2610: Ym2610::new(),
+            ym_busy_until: 0,
+            pan: [0xFF; 4],
             adpcm_a,
             adpcm_b,
             synth_cycle_rem: 0,
@@ -423,21 +497,22 @@ impl TaitoZState {
             irq_a_vbl: false,
             irq_a_int6: false,
             irq_b_vbl: false,
+            sub_reset_requested: false,
             z80_reset_requested: false,
             syt_prev_nmi: false,
             gear_high: false,
             prev_gear_btn: false,
             input: FrameInput::default(),
-            dsw_a: 0xFF,
-            dsw_b: 0xFF,
+            dsw_a: spec.default_dsw_a,
+            dsw_b: spec.default_dsw_b,
         };
         st.apply_config(config);
         Ok(st)
     }
 
     fn apply_config(&mut self, config: &DriverConfig) {
-        self.dsw_a = if config.dip_a != 0 { config.dip_a } else { 0xFF };
-        self.dsw_b = if config.dip_b != 0 { config.dip_b } else { 0xFF };
+        self.dsw_a = if config.dip_a != 0 { config.dip_a } else { self.spec.default_dsw_a };
+        self.dsw_b = if config.dip_b != 0 { config.dip_b } else { self.spec.default_dsw_b };
         if config.free_play {
             self.dsw_a &= !0x30;
         }
@@ -475,12 +550,15 @@ impl TaitoZState {
         self.z80_ram.fill(0);
         self.z80_bank = 0;
         self.ym2610.reset();
+        self.ym_busy_until = 0;
+        self.pan = [0xFF; 4];
         self.synth_cycle_rem = 0;
         self.last_audio_cycle = 0;
         self.stereo_buf.clear();
         self.irq_a_vbl = false;
         self.irq_a_int6 = false;
         self.irq_b_vbl = false;
+        self.sub_reset_requested = false;
         self.z80_reset_requested = false;
         self.syt_prev_nmi = false;
         self.gear_high = false;
@@ -550,11 +628,15 @@ impl TaitoZState {
         let p2 = self.input.pads[1];
         let trig = self.input.triggers[0];
         let ry = self.input.axes[0][3];
+        let gas_held =
+            p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) || trig[1] > 32 || ry > 8000;
+        let brake_held =
+            p1.has(ArcadePad::BTN2) || p1.has(ArcadePad::DOWN) || trig[0] > 32 || ry < -8000;
         match self.spec.variant {
             ZVariant::Chasehq => {
                 // TC0040IOC port 2: bits 2,3 = COIN1/COIN2 (ACTIVE_HIGH), bit 4 = SERVICE1 (LOW),
                 // bit 5 = Brake switch (LOW when DSWA bit 1 == 1, default Upright cabinet).
-                let mut v = 0xF3u8;
+                let mut v = 0x33u8;
                 if p1.has(ArcadePad::COIN) {
                     v |= 0x04;
                 }
@@ -564,14 +646,39 @@ impl TaitoZState {
                 if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
                     v &= !0x10;
                 }
-                if p1.has(ArcadePad::BTN2) || p1.has(ArcadePad::DOWN) || trig[0] > 32 || ry < -8000
-                {
+                if brake_held {
                     v &= !0x20;
                 }
                 v
             }
-            ZVariant::Contcirc | ZVariant::Enforce => {
-                // TC0040IOC port 2: bits 2,3 = COIN2/COIN1 (ACTIVE_HIGH), bit 4 = SERVICE1 (LOW).
+            ZVariant::Contcirc => {
+                // TC0040IOC port 2: bits 2,3 = COIN2/COIN1 (ACTIVE_HIGH), bit 4 = SERVICE1 (LOW),
+                // bits 5..7 = analog gas pedal (ACTIVE_HIGH, 0 at rest) when DSWA bit 0 == 1.
+                let mut v = 0x13u8;
+                if p2.has(ArcadePad::COIN) {
+                    v |= 0x04;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    v |= 0x08;
+                }
+                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                    v &= !0x10;
+                }
+                if (self.dsw_a & 0x01) != 0 {
+                    if gas_held {
+                        v |= 0x80; // Gray code 4 (max pedal)
+                    }
+                } else {
+                    v |= 0xE0;
+                    if gas_held {
+                        v &= !0xE0;
+                    }
+                }
+                v
+            }
+            ZVariant::Enforce => {
+                // TC0040IOC port 2: bits 2,3 = COIN2/COIN1 (HIGH), bit 4 = SERVICE1 (LOW),
+                // bits 5..7 = P1 UP/DOWN/LEFT (LOW).
                 let mut v = 0xF3u8;
                 if p2.has(ArcadePad::COIN) {
                     v |= 0x04;
@@ -582,43 +689,129 @@ impl TaitoZState {
                 if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
                     v &= !0x10;
                 }
-                let gas_held =
-                    p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) || trig[1] > 32 || ry > 8000;
-                if self.spec.variant == ZVariant::Contcirc && (self.dsw_a & 0x01) != 0 {
-                    // Cockpit mode analog gas pedal (bits 5..7 ACTIVE_HIGH).
-                    v &= 0x1F;
-                    if gas_held {
-                        v |= 0xE0;
-                    }
-                } else if gas_held {
-                    v &= !0xE0;
-                }
-                v
-            }
-            _ => {
-                let mut v = 0xFFu8;
                 if p1.has(ArcadePad::UP) {
-                    v &= !0x01;
+                    v &= !0x20;
                 }
                 if p1.has(ArcadePad::DOWN) {
-                    v &= !0x02;
-                }
-                if p1.has(ArcadePad::LEFT) {
-                    v &= !0x04;
-                }
-                if p1.has(ArcadePad::RIGHT) {
-                    v &= !0x08;
-                }
-                if p1.has(ArcadePad::BTN1) || self.input.pointer.left || trig[1] > 32 {
-                    v &= !0x10;
-                }
-                if p1.has(ArcadePad::BTN2) || self.input.pointer.right || trig[0] > 32 {
-                    v &= !0x20;
-                }
-                if p1.has(ArcadePad::BTN3) {
                     v &= !0x40;
                 }
+                if p1.has(ArcadePad::LEFT) {
+                    v &= !0x80;
+                }
+                v
+            }
+            ZVariant::Bshark => {
+                // TC0220IOC port 2: bit 0 = COIN2, bit 1 = COIN1, bit 2 = SERVICE1, bit 3 = TILT.
+                let mut v = 0xFFu8;
+                if p2.has(ArcadePad::COIN) {
+                    v &= !0x01;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                    v &= !0x04;
+                }
+                v
+            }
+            ZVariant::Sci => {
+                // bit 1 = Gun Trigger, bit 2 = COIN1, bit 3 = COIN2, bit 4 = SERVICE1, bit 5 = Brake.
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::BTN5) {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    v &= !0x04;
+                }
+                if p2.has(ArcadePad::COIN) {
+                    v &= !0x08;
+                }
+                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                    v &= !0x10;
+                }
+                if brake_held {
+                    v &= !0x20;
+                }
+                v
+            }
+            ZVariant::Nightstr => {
+                // bit 4 = COIN2, bit 5 = COIN1, bit 6 = SERVICE1, bit 7 = TILT (all ACTIVE_LOW).
+                let mut v = 0xFFu8;
+                if p2.has(ArcadePad::COIN) {
+                    v &= !0x10;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    v &= !0x20;
+                }
+                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                    v &= !0x40;
+                }
+                v
+            }
+            ZVariant::Aquajack => {
+                // bit 1 = P1 BTN4, bit 2 = COIN1, bit 3 = COIN2, bit 4 = SERVICE1, bit 5 = TILT.
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::BTN4) || p1.has(ArcadePad::START) {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    v &= !0x04;
+                }
+                if p2.has(ArcadePad::COIN) {
+                    v &= !0x08;
+                }
+                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                    v &= !0x10;
+                }
+                v
+            }
+            ZVariant::Spacegun => {
+                // bit 0/1 = P1/P2 BTN3, bit 2 = COIN2, bit 3 = COIN1, bit 4 = SERVICE1,
+                // bit 6 = START1, bit 7 = START2.
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::BTN3) {
+                    v &= !0x01;
+                }
+                if p2.has(ArcadePad::BTN3) {
+                    v &= !0x02;
+                }
+                if p2.has(ArcadePad::COIN) {
+                    v &= !0x04;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    v &= !0x08;
+                }
+                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                    v &= !0x10;
+                }
                 if p1.has(ArcadePad::START) {
+                    v &= !0x40;
+                }
+                if p2.has(ArcadePad::START) {
+                    v &= !0x80;
+                }
+                v
+            }
+            ZVariant::Dblaxle | ZVariant::Racingb => {
+                // bit 1 = Shifter, bit 2 = COIN1, bit 3 = COIN2, bit 4 = SERVICE1,
+                // bit 5 = Brake, bit 7 = Reverse (dblaxle).
+                let mut v = 0xFFu8;
+                if self.gear_high {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    v &= !0x04;
+                }
+                if p2.has(ArcadePad::COIN) {
+                    v &= !0x08;
+                }
+                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                    v &= !0x10;
+                }
+                if brake_held {
+                    v &= !0x20;
+                }
+                if self.spec.variant == ZVariant::Dblaxle && p1.has(ArcadePad::BTN5) {
                     v &= !0x80;
                 }
                 v
@@ -628,81 +821,213 @@ impl TaitoZState {
 
     fn in1_byte(&self) -> u8 {
         let p1 = self.input.pads[0];
-        let p2 = self.input.pads[1];
         let trig = self.input.triggers[0];
         let ry = self.input.axes[0][3];
-        if self.spec.variant == ZVariant::Chasehq {
-            // TC0040IOC port 3: bit 0 = Turbo, bit 1 = Tilt, bit 2 = Calibrate, bit 3 = START1,
-            // bit 4 = Shifter (Low/High toggle), bit 5 = Gas switch (all ACTIVE_LOW).
-            let mut v = 0xFFu8;
-            if p1.has(ArcadePad::BTN4) {
-                v &= !0x01;
+        let gas_held =
+            p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) || trig[1] > 32 || ry > 8000;
+        let brake_held =
+            p1.has(ArcadePad::BTN2) || p1.has(ArcadePad::DOWN) || trig[0] > 32 || ry < -8000;
+        match self.spec.variant {
+            ZVariant::Chasehq => {
+                // TC0040IOC port 3: bit 0 = Turbo, bit 1 = Tilt, bit 2 = Calibrate, bit 3 = START1,
+                // bit 4 = Shifter (Low/High toggle), bit 5 = Gas switch (all ACTIVE_LOW).
+                let mut v = 0x3Fu8;
+                if p1.has(ArcadePad::BTN3) || p1.has(ArcadePad::BTN4) {
+                    v &= !0x01;
+                }
+                if p1.has(ArcadePad::START) {
+                    v &= !0x08;
+                }
+                if self.gear_high {
+                    v &= !0x10;
+                }
+                if gas_held {
+                    v &= !0x20;
+                }
+                v
             }
-            if p1.has(ArcadePad::START) {
-                v &= !0x08;
+            ZVariant::Contcirc => {
+                // bit 2 = TILT, bit 3 = START1, bit 4 = Shifter, bits 5..7 = analog brake pedal (0 at rest).
+                let mut v = 0x1Fu8;
+                if p1.has(ArcadePad::START) {
+                    v &= !0x08;
+                }
+                if self.gear_high {
+                    v &= !0x10;
+                }
+                if (self.dsw_a & 0x01) != 0 {
+                    if brake_held {
+                        v |= 0x80;
+                    }
+                } else {
+                    v |= 0xE0;
+                    if brake_held {
+                        v &= !0xE0;
+                    }
+                }
+                v
             }
-            if self.gear_high {
-                v &= !0x10;
+            ZVariant::Enforce => {
+                // bit 0 = BTN2, bit 1 = BTN1, bit 2 = TILT, bit 3 = START1, bit 7 = RIGHT.
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::BTN2) {
+                    v &= !0x01;
+                }
+                if p1.has(ArcadePad::BTN1) {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::START) {
+                    v &= !0x08;
+                }
+                if p1.has(ArcadePad::RIGHT) {
+                    v &= !0x80;
+                }
+                v
             }
-            if p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) || trig[1] > 32 || ry > 8000 {
-                v &= !0x20;
+            ZVariant::Sci => {
+                // bit 0 = Turbo (BTN3), bit 3 = START1, bit 4 = Shifter, bit 5 = Gas (BTN1).
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::BTN3) {
+                    v &= !0x01;
+                }
+                if p1.has(ArcadePad::START) {
+                    v &= !0x08;
+                }
+                if self.gear_high {
+                    v &= !0x10;
+                }
+                if gas_held {
+                    v &= !0x20;
+                }
+                v
             }
-            return v;
+            ZVariant::Dblaxle | ZVariant::Racingb => {
+                // bit 0 = Nitro / Pit In (BTN3), bit 3 = START1, bit 5 = Gas (BTN1).
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::BTN3) {
+                    v &= !0x01;
+                }
+                if p1.has(ArcadePad::START) {
+                    v &= !0x08;
+                }
+                if gas_held {
+                    v &= !0x20;
+                }
+                v
+            }
+            ZVariant::Aquajack => {
+                // bit 0 = UP, bit 1 = LEFT, bit 2 = RIGHT, bit 3 = DOWN,
+                // bit 4 = BTN3, bit 5 = BTN2, bit 6 = BTN1.
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::UP) {
+                    v &= !0x01;
+                }
+                if p1.has(ArcadePad::LEFT) {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::RIGHT) {
+                    v &= !0x04;
+                }
+                if p1.has(ArcadePad::DOWN) {
+                    v &= !0x08;
+                }
+                if p1.has(ArcadePad::BTN3) {
+                    v &= !0x10;
+                }
+                if p1.has(ArcadePad::BTN2) || self.input.pointer.right {
+                    v &= !0x20;
+                }
+                if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
+                    v &= !0x40;
+                }
+                v
+            }
+            ZVariant::Bshark | ZVariant::Nightstr | ZVariant::Spacegun => 0xFF,
         }
-        let mut v = 0xFFu8;
-        if p2.has(ArcadePad::UP) {
-            v &= !0x01;
-        }
-        if p2.has(ArcadePad::DOWN) {
-            v &= !0x02;
-        }
-        if p2.has(ArcadePad::LEFT) {
-            v &= !0x04;
-        }
-        if p2.has(ArcadePad::RIGHT) {
-            v &= !0x08;
-        }
-        if p2.has(ArcadePad::BTN1) {
-            v &= !0x10;
-        }
-        if p2.has(ArcadePad::BTN2) {
-            v &= !0x20;
-        }
-        if p2.has(ArcadePad::BTN3) {
-            v &= !0x40;
-        }
-        if p2.has(ArcadePad::START) {
-            v &= !0x80;
-        }
-        v
     }
 
     fn in2_byte(&self) -> u8 {
         let p1 = self.input.pads[0];
         let p2 = self.input.pads[1];
-        let mut v = 0xFFu8;
-        if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
-            v &= !0x02;
+        match self.spec.variant {
+            ZVariant::Bshark => {
+                // bit 0 = START1, bit 1 = START2, bit 2 = BTN2, bit 3 = BTN3, bit 6 = Fire (BTN1).
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::START) {
+                    v &= !0x01;
+                }
+                if p2.has(ArcadePad::START) {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::BTN2) || self.input.pointer.right {
+                    v &= !0x04;
+                }
+                if p1.has(ArcadePad::BTN3) {
+                    v &= !0x08;
+                }
+                if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
+                    v &= !0x40;
+                }
+                v
+            }
+            ZVariant::Nightstr => {
+                // bit 0 = START1, bit 1 = START2, bits 2..5 = U/D/L/R, bit 6 = BTN1, bit 7 = BTN2.
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::START) {
+                    v &= !0x01;
+                }
+                if p2.has(ArcadePad::START) {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::UP) {
+                    v &= !0x04;
+                }
+                if p1.has(ArcadePad::DOWN) {
+                    v &= !0x08;
+                }
+                if p1.has(ArcadePad::LEFT) {
+                    v &= !0x10;
+                }
+                if p1.has(ArcadePad::RIGHT) {
+                    v &= !0x20;
+                }
+                if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
+                    v &= !0x40;
+                }
+                if p1.has(ArcadePad::BTN2) || self.input.pointer.right {
+                    v &= !0x80;
+                }
+                v
+            }
+            ZVariant::Spacegun => {
+                // bit 0/1 = P1/P2 BTN1, bit 2/3 = P1/P2 BTN2.
+                let mut v = 0xFFu8;
+                if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
+                    v &= !0x01;
+                }
+                if p2.has(ArcadePad::BTN1) {
+                    v &= !0x02;
+                }
+                if p1.has(ArcadePad::BTN2) || self.input.pointer.right {
+                    v &= !0x04;
+                }
+                if p2.has(ArcadePad::BTN2) {
+                    v &= !0x08;
+                }
+                v
+            }
+            _ => 0xFF,
         }
-        if p1.has(ArcadePad::COIN) {
-            v &= !0x04;
-        }
-        if p2.has(ArcadePad::COIN) {
-            v &= !0x08;
-        }
-        if p1.has(ArcadePad::START) {
-            v &= !0x10;
-        }
-        if p2.has(ArcadePad::START) {
-            v &= !0x20;
-        }
-        v
     }
 
     fn read_ioc(&self, offset: usize) -> u8 {
         let mut dswa = self.dsw_a;
         if self.input.service_active || self.input.pads[0].has(ArcadePad::TEST) {
-            dswa &= !0x04;
+            if self.spec.variant == ZVariant::Aquajack {
+                dswa &= !0x20;
+            } else {
+                dswa &= !0x04;
+            }
         }
         let p2_or_eep = if self.spec.variant == ZVariant::Spacegun {
             if self.eeprom.output() { 0x80 } else { 0x00 }
@@ -733,8 +1058,40 @@ impl TaitoZState {
 
     fn write_cpua_ctrl(&mut self, data: u16, mask: u16) {
         let b = if mask == 0xFF00 { (data >> 8) as u8 } else { (data & 0xFF) as u8 };
+        let was_reset = self.sub_in_reset;
         self.cpua_ctrl = b;
         self.sub_in_reset = (b & 0x01) == 0;
+        if was_reset && !self.sub_in_reset {
+            self.sub_reset_requested = true;
+        }
+    }
+
+    #[inline]
+    fn ym_read_port(&mut self, port: u8, at: u64) -> u8 {
+        self.catch_up_audio(at);
+        let mut v = self.ym2610.read_port(port & 3);
+        if (port & 3) == 0 && at < self.ym_busy_until {
+            v |= 0x80;
+        }
+        v
+    }
+
+    #[inline]
+    fn ym_write_port(&mut self, port: u8, val: u8, at: u64) {
+        self.catch_up_audio(at);
+        let p = port & 3;
+        self.ym2610.write_port(p, val);
+        if (p & 1) == 1 {
+            // YM2610 (8 MHz, prescaler 6, 32 FM clocks = 192 master clocks).
+            let busy_cycles = (192u64 * self.audio_clock_hz) / 8_000_000;
+            self.ym_busy_until = at.saturating_add(busy_cycles);
+        }
+    }
+
+    #[inline]
+    fn pancontrol_w(&mut self, offset: usize, val: u8, at: u64) {
+        self.catch_up_audio(at);
+        self.pan[offset & 3] = val;
     }
 
     fn write_contcirc_out(&mut self, data: u8) {
@@ -1372,8 +1729,7 @@ impl TaitoZState {
                 0x10_8000..=0x10_BFFE => Self::read_be(&self.sub_ram, (a - 0x10_8000) as usize),
                 0x11_0000..=0x11_3FFE => Self::read_be(&self.shared_ram, (a - 0x11_0000) as usize),
                 0x60_0000..=0x60_0006 => {
-                    self.catch_up_audio(at);
-                    u16::from(self.ym2610.read_port(((a - 0x60_0000) >> 1) as u8 & 3))
+                    u16::from(self.ym_read_port(((a - 0x60_0000) >> 1) as u8, at))
                 }
                 0x80_0000..=0x80_1FFE => {
                     self.rod.as_ref().map_or(0, |r| r.word_r(((a - 0x80_0000) >> 1) as usize))
@@ -1409,8 +1765,7 @@ impl TaitoZState {
                 0x21_0000..=0x21_FFFE => Self::read_be(&self.shared_ram, (a - 0x21_0000) as usize),
                 0x80_0000..=0x80_000E => u16::from(self.read_ioc(((a - 0x80_0000) >> 1) as usize)),
                 0xC0_0000..=0xC0_0006 => {
-                    self.catch_up_audio(at);
-                    u16::from(self.ym2610.read_port(((a - 0xC0_0000) >> 1) as u8 & 3))
+                    u16::from(self.ym_read_port(((a - 0xC0_0000) >> 1) as u8, at))
                 }
                 0xF0_0000..=0xF0_000E => {
                     self.adc_irq_b = false;
@@ -1489,9 +1844,11 @@ impl TaitoZState {
                 0x11_0000..=0x11_3FFE => {
                     Self::write_be(&mut self.shared_ram, (a - 0x11_0000) as usize, data, mask);
                 }
+                0x40_0000..=0x40_0006 if (mask & 0x00FF) != 0 => {
+                    self.pancontrol_w(((a - 0x40_0000) >> 1) as usize, data as u8, at);
+                }
                 0x60_0000..=0x60_0006 if (mask & 0x00FF) != 0 => {
-                    self.catch_up_audio(at);
-                    self.ym2610.write_port(((a - 0x60_0000) >> 1) as u8 & 3, data as u8);
+                    self.ym_write_port(((a - 0x60_0000) >> 1) as u8, data as u8, at);
                 }
                 0x80_0000..=0x80_1FFE => {
                     if let Some(ref mut r) = self.rod {
@@ -1560,8 +1917,10 @@ impl TaitoZState {
                     }
                 }
                 0xC0_0000..=0xC0_0006 if (mask & 0x00FF) != 0 => {
-                    self.catch_up_audio(at);
-                    self.ym2610.write_port(((a - 0xC0_0000) >> 1) as u8 & 3, data as u8);
+                    self.ym_write_port(((a - 0xC0_0000) >> 1) as u8, data as u8, at);
+                }
+                0xC2_0000..=0xC2_0006 if (mask & 0x00FF) != 0 => {
+                    self.pancontrol_w(((a - 0xC2_0000) >> 1) as usize, data as u8, at);
                 }
                 0xF0_0000..=0xF0_000E if (mask & 0x00FF) != 0 => {
                     self.adc_channel = ((a - 0xF0_0000) >> 1) as u8 & 7;
@@ -1625,10 +1984,22 @@ impl TaitoZState {
             return;
         }
         let b_rom = if self.adpcm_b.is_empty() { &self.adpcm_a } else { &self.adpcm_b };
+        // Taito Z 4-VCA pan matrix:
+        // pan[0] = 2610.1.r (L -> R), pan[1] = 2610.1.l (L -> L),
+        // pan[2] = 2610.2.r (R -> R), pan[3] = 2610.2.l (R -> L).
+        let gain = self.spec.pan_gain;
+        let p0 = i32::from(self.pan[0]);
+        let p1 = i32::from(self.pan[1]);
+        let p2 = i32::from(self.pan[2]);
+        let p3 = i32::from(self.pan[3]);
         for _ in 0..samples {
             let (l, r) = self.ym2610.step_sample(&self.adpcm_a, b_rom);
-            self.stereo_buf.push(l);
-            self.stereo_buf.push(r);
+            let li = i32::from(l);
+            let ri = i32::from(r);
+            let out_l = ((li * p1 + ri * p3) * gain / 255).clamp(-32768, 32767) as i16;
+            let out_r = ((li * p0 + ri * p2) * gain / 255).clamp(-32768, 32767) as i16;
+            self.stereo_buf.push(out_l);
+            self.stereo_buf.push(out_r);
         }
     }
 
@@ -2060,10 +2431,7 @@ impl Z80Bus for TaitoZZ80Bus<'_> {
         }
         match address {
             0xC000..=0xDFFF => self.0.z80_ram[usize::from(address - 0xC000)],
-            0xE000..=0xE003 => {
-                self.0.catch_up_audio(at);
-                self.0.ym2610.read_port((address & 3) as u8)
-            }
+            0xE000..=0xE003 => self.0.ym_read_port((address & 3) as u8, at),
             0xE201 => {
                 let v = self.0.syt.slave_comm_r();
                 if !self.0.syt.nmi_asserted() {
@@ -2078,12 +2446,10 @@ impl Z80Bus for TaitoZZ80Bus<'_> {
     fn write(&mut self, address: u16, value: u8, at: u64) {
         match address {
             0xC000..=0xDFFF => self.0.z80_ram[usize::from(address - 0xC000)] = value,
-            0xE000..=0xE003 => {
-                self.0.catch_up_audio(at);
-                self.0.ym2610.write_port((address & 3) as u8, value);
-            }
+            0xE000..=0xE003 => self.0.ym_write_port((address & 3) as u8, value, at),
             0xE200 => self.0.syt.slave_port_w(value),
             0xE201 => self.0.syt.slave_comm_w(value),
+            0xE400..=0xE403 => self.0.pancontrol_w((address & 3) as usize, value, at),
             0xF200 => self.0.z80_bank = value & 0x0F,
             _ => {}
         }
@@ -2200,7 +2566,14 @@ impl TaitoZBoard {
                     ZVariant::Bshark => (-1, 0xC0, true),
                     _ => (-1, 0xC0, false),
                 };
-                rod.draw(&mut self.indexed, SCREEN_WIDTH, SCREEN_HEIGHT, y_offs, pal_offs, trans);
+                rod.draw(
+                    &mut self.indexed,
+                    SCREEN_WIDTH,
+                    SCREEN_HEIGHT,
+                    vis_y + y_offs,
+                    pal_offs,
+                    trans,
+                );
             }
             scn.draw_layer(
                 &mut self.indexed,
@@ -2241,34 +2614,79 @@ impl TaitoZBoard {
                 0,
                 0xFF,
             );
-            scp.draw_layer(
-                &mut self.indexed,
-                &mut self.pri_buf,
-                SCREEN_WIDTH,
-                SCREEN_HEIGHT,
-                0,
-                vis_y,
-                order[2],
-                false,
-                1,
-                0xFF,
-            );
-            if let Some(ref rod) = self.state.rod {
-                rod.draw(&mut self.indexed, SCREEN_WIDTH, SCREEN_HEIGHT, -1, 0xC0, false);
+            if self.state.spec.variant == ZVariant::Racingb {
+                scp.draw_layer(
+                    &mut self.indexed,
+                    &mut self.pri_buf,
+                    SCREEN_WIDTH,
+                    SCREEN_HEIGHT,
+                    0,
+                    vis_y,
+                    order[2],
+                    false,
+                    2,
+                    0xFF,
+                );
+                scp.draw_layer(
+                    &mut self.indexed,
+                    &mut self.pri_buf,
+                    SCREEN_WIDTH,
+                    SCREEN_HEIGHT,
+                    0,
+                    vis_y,
+                    order[3],
+                    false,
+                    2,
+                    0xFF,
+                );
+                if let Some(ref rod) = self.state.rod {
+                    rod.draw(
+                        &mut self.indexed,
+                        SCREEN_WIDTH,
+                        SCREEN_HEIGHT,
+                        vis_y - 1,
+                        0xC0,
+                        false,
+                    );
+                }
+                self.state.draw_sprites(&mut self.indexed, &mut self.pri_buf);
+            } else {
+                scp.draw_layer(
+                    &mut self.indexed,
+                    &mut self.pri_buf,
+                    SCREEN_WIDTH,
+                    SCREEN_HEIGHT,
+                    0,
+                    vis_y,
+                    order[2],
+                    false,
+                    1,
+                    0xFF,
+                );
+                if let Some(ref rod) = self.state.rod {
+                    rod.draw(
+                        &mut self.indexed,
+                        SCREEN_WIDTH,
+                        SCREEN_HEIGHT,
+                        vis_y - 1,
+                        0xC0,
+                        false,
+                    );
+                }
+                self.state.draw_sprites(&mut self.indexed, &mut self.pri_buf);
+                scp.draw_layer(
+                    &mut self.indexed,
+                    &mut self.pri_buf,
+                    SCREEN_WIDTH,
+                    SCREEN_HEIGHT,
+                    0,
+                    vis_y,
+                    order[3],
+                    false,
+                    4,
+                    0xFF,
+                );
             }
-            self.state.draw_sprites(&mut self.indexed, &mut self.pri_buf);
-            scp.draw_layer(
-                &mut self.indexed,
-                &mut self.pri_buf,
-                SCREEN_WIDTH,
-                SCREEN_HEIGHT,
-                0,
-                vis_y,
-                order[3],
-                false,
-                4,
-                0xFF,
-            );
             scp.draw_layer(
                 &mut self.indexed,
                 &mut self.pri_buf,
@@ -2322,7 +2740,8 @@ impl ArcadeDriver for TaitoZBoard {
         let a_start = self.cpua.cycles();
         let mut b_acc = 0u64;
         let mut z_acc = 0u64;
-        let mut prev_sub_reset = self.state.sub_in_reset;
+        let sub_slices = self.state.spec.sub_slices.max(1);
+        let total_slices = u64::from(SCANLINES_PER_FRAME) * u64::from(sub_slices);
 
         for line in 0..SCANLINES_PER_FRAME {
             if line == VBLANK_LINE {
@@ -2341,49 +2760,53 @@ impl ArcadeDriver for TaitoZBoard {
                 self.cpua.invalidate_irq_cache();
             }
 
-            let a_target =
-                a_start + (m68k_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
-            if self.cpua.cycles() < a_target {
-                let mut bus = TaitoZCpuABus(&mut self.state);
-                self.cpua.run(&mut bus, a_target);
-            }
+            for sub in 0..sub_slices {
+                let slice_idx = u64::from(line) * u64::from(sub_slices) + u64::from(sub) + 1;
+                let a_target = a_start + (m68k_per_frame * slice_idx) / total_slices;
+                if self.cpua.cycles() < a_target {
+                    let mut bus = TaitoZCpuABus(&mut self.state);
+                    crate::trace::run_m68k(&mut self.cpua, &mut bus, a_target, |_| true);
+                }
 
-            let b_next = (m68k_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
-            let b_delta = b_next - b_acc;
-            b_acc = b_next;
-            if prev_sub_reset && !self.state.sub_in_reset && has_sub {
-                let mut bus = TaitoZCpuBBus(&mut self.state);
-                self.cpub.reset(&mut bus);
-                self.cpub.set_cycles(0);
-                if !self.state.spec.has_z80 {
+                let b_next = (m68k_per_frame * slice_idx) / total_slices;
+                let b_delta = b_next - b_acc;
+                b_acc = b_next;
+                if self.state.sub_reset_requested && !self.state.sub_in_reset && has_sub {
+                    self.state.sub_reset_requested = false;
+                    let mut bus = TaitoZCpuBBus(&mut self.state);
+                    self.cpub.reset(&mut bus);
+                    self.cpub.set_cycles(0);
+                    if !self.state.spec.has_z80 {
+                        self.state.last_audio_cycle = 0;
+                        self.state.synth_cycle_rem = 0;
+                        self.state.ym_busy_until = 0;
+                    }
+                }
+
+                if has_sub && !self.state.sub_in_reset {
+                    let b_target = self.cpub.cycles() + b_delta;
+                    let mut bus = TaitoZCpuBBus(&mut self.state);
+                    crate::trace::run_m68k_as("sub", &mut self.cpub, &mut bus, b_target, |_| true);
+                }
+
+                if self.state.z80_reset_requested {
+                    self.state.z80_reset_requested = false;
+                    self.z80.reset();
+                    self.state.z80_bank = 0;
                     self.state.last_audio_cycle = 0;
                     self.state.synth_cycle_rem = 0;
+                    self.state.ym_busy_until = 0;
+                    self.state.syt_prev_nmi = false;
                 }
-            }
-            prev_sub_reset = self.state.sub_in_reset;
 
-            if has_sub && !self.state.sub_in_reset {
-                let b_target = self.cpub.cycles() + b_delta;
-                let mut bus = TaitoZCpuBBus(&mut self.state);
-                self.cpub.run(&mut bus, b_target);
-            }
-
-            if self.state.z80_reset_requested {
-                self.state.z80_reset_requested = false;
-                self.z80.reset();
-                self.state.z80_bank = 0;
-                self.state.last_audio_cycle = 0;
-                self.state.synth_cycle_rem = 0;
-                self.state.syt_prev_nmi = false;
-            }
-
-            let z_next = (z80_per_frame * u64::from(line + 1)) / u64::from(SCANLINES_PER_FRAME);
-            let z_delta = z_next - z_acc;
-            z_acc = z_next;
-            if has_z80 && !self.state.z80_in_reset && !self.state.syt.sound_reset {
-                let z_target = self.z80.cycles() + z_delta;
-                let mut zbus = TaitoZZ80Bus(&mut self.state);
-                self.z80.run(&mut zbus, z_target);
+                let z_next = (z80_per_frame * slice_idx) / total_slices;
+                let z_delta = z_next - z_acc;
+                z_acc = z_next;
+                if has_z80 && !self.state.z80_in_reset && !self.state.syt.sound_reset {
+                    let z_target = self.z80.cycles() + z_delta;
+                    let mut zbus = TaitoZZ80Bus(&mut self.state);
+                    crate::trace::run_z80_as("audiocpu", &mut self.z80, &mut zbus, z_target);
+                }
             }
         }
 
@@ -2441,7 +2864,7 @@ impl ArcadeDriver for TaitoZBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TAIZ", 2, |io, ver| {
+        io.section(*b"TAIZ", 3, |io, ver| {
             self.cpua.state(io);
             self.cpub.state(io);
             self.z80.state(io);
@@ -2489,6 +2912,15 @@ impl ArcadeDriver for TaitoZBoard {
             } else if io.loading() {
                 self.state.gear_high = false;
                 self.state.prev_gear_btn = false;
+            }
+            if ver >= 3 {
+                io.bytes(&mut self.state.pan);
+                self.state.ym_busy_until.state(io);
+                self.state.sub_reset_requested.state(io);
+            } else if io.loading() {
+                self.state.pan = [0xFF; 4];
+                self.state.ym_busy_until = 0;
+                self.state.sub_reset_requested = false;
             }
             self.audio_sample_rem.state(io);
             self.mixer.state(io);

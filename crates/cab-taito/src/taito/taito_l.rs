@@ -674,6 +674,7 @@ impl BoardState {
         self.audio_irq_line = false;
         self.audio_nmi_pending = false;
         self.audio_prev_nmi = false;
+        self.ym_busy_until = 0;
         self.audio_reset_requested = false;
 
         self.ioc.reset();
@@ -790,6 +791,21 @@ impl BoardState {
             let ym_clocks = f64::from(self.ym2203.prescaler.clocks_per_sample()) * 32.0 / 12.0;
             let z80 = ym_clocks * SUB_CLOCK_HZ / self.variant.ym2203_clock_hz();
             self.ym_busy_until = at + z80.round() as u64;
+        }
+    }
+
+    /// The YM2610 status or data as the audio Z80 reads it at cycle `at` (`raimais`).
+    fn ym2610_read_at(&self, at: u64, port: u8) -> u8 {
+        let v = self.ym2610.read_port(port);
+        if port == 0 && at < self.ym_busy_until { v | 0x80 } else { v }
+    }
+
+    /// A YM2610 write from the audio Z80 at cycle `at` (`raimais`).
+    fn ym2610_write_at(&mut self, at: u64, port: u8, val: u8) {
+        self.ym2610.write_port(port, val);
+        if port & 1 == 1 {
+            // YM2610 (OPNB): 32 * 6 = 192 master clocks at 8 MHz = 96 Z80 cycles at 4 MHz.
+            self.ym_busy_until = at + 96;
         }
     }
 
@@ -1607,7 +1623,7 @@ impl Z80Bus for MainBus<'_> {
                         self.st.in1,
                         self.st.in2,
                     ),
-                    0x8C00 => 0xFF,
+                    0x8C00 => 0x00,
                     0x8C01 => self.st.syt.master_comm_r(),
                     0xA000..=0xBFFF => self.st.main_ram[usize::from(address - 0xA000)],
                     _ => 0xFF,
@@ -1860,7 +1876,7 @@ impl Z80Bus for SlaveBus<'_> {
                         | usize::from(address & 0x3FFF);
                     self.st.slave_rom[off % self.st.slave_rom.len()]
                 }
-                0xC800 => 0xFF,
+                0xC800 => 0x00,
                 0xC801 => self.st.syt.master_comm_r(),
                 0xD000..=0xD007 => self.st.ioc.read(
                     usize::from(address & 7),
@@ -1891,7 +1907,7 @@ impl Z80Bus for SlaveBus<'_> {
                     self.st.in1,
                     self.st.in2,
                 ),
-                0xE008..=0xE00F | 0xE800 => 0xFF,
+                0xE008..=0xE00F | 0xE800 => 0x00,
                 0xE801 => self.st.syt.master_comm_r(),
                 0xF000 => self.st.slave_rombank,
                 _ => 0xFF,
@@ -1995,8 +2011,8 @@ impl Z80Bus for AudioBus<'_> {
                     self.st.audio_rom[off % rom_len]
                 }
                 0xC000..=0xDFFF => self.st.audio_ram[usize::from(address - 0xC000)],
-                0xE000..=0xE003 => self.st.ym2610.read_port((address & 3) as u8),
-                0xE200 => 0xFF,
+                0xE000..=0xE003 => self.st.ym2610_read_at(at, (address & 3) as u8),
+                0xE200 => 0x00,
                 0xE201 => {
                     let v = self.st.syt.slave_comm_r();
                     self.st.update_syt_nmi();
@@ -2012,7 +2028,7 @@ impl Z80Bus for AudioBus<'_> {
                     self.st.audio_rom[off % rom_len]
                 }
                 0x8000..=0x9FFF => self.st.audio_ram[usize::from(address - 0x8000)],
-                0xE000 => 0xFF,
+                0xE000 => 0x00,
                 0xE001 => {
                     let v = self.st.syt.slave_comm_r();
                     self.st.update_syt_nmi();
@@ -2030,7 +2046,7 @@ impl Z80Bus for AudioBus<'_> {
                 }
                 0x8000..=0x8FFF => self.st.audio_ram[usize::from(address - 0x8000)],
                 0x9000..=0x9001 => self.st.ym2203_read_at(at, (address & 1) as u8),
-                0xA000 => 0xFF,
+                0xA000 => 0x00,
                 0xA001 => {
                     let v = self.st.syt.slave_comm_r();
                     self.st.update_syt_nmi();
@@ -2058,7 +2074,7 @@ impl Z80Bus for AudioBus<'_> {
             },
             BoardVariant::Raimais => match address {
                 0xC000..=0xDFFF => self.st.audio_ram[usize::from(address - 0xC000)] = value,
-                0xE000..=0xE003 => self.st.ym2610.write_port((address & 3) as u8, value),
+                0xE000..=0xE003 => self.st.ym2610_write_at(at, (address & 3) as u8, value),
                 0xE200 => self.st.syt.slave_port_w(value),
                 0xE201 => {
                     self.st.syt.slave_comm_w(value);
@@ -2302,17 +2318,15 @@ impl TaitoLDriver {
             self.ym_sample_rem += native_hz / line_hz;
             let count = self.ym_sample_rem.floor() as usize;
             self.ym_sample_rem -= count as f64;
-            for _ in 0..count {
-                let (l, r) = self.state.ym2610.step_sample_opts(
-                    &self.state.adpcm_rom,
-                    &[],
-                    render_audio,
-                    36,
-                );
-                if render_audio {
+            if render_audio {
+                for _ in 0..count {
+                    let (l, r) =
+                        self.state.ym2610.step_sample(&self.state.adpcm_rom, &self.state.adpcm_rom);
                     self.ym2610_buf_stereo.push(l);
                     self.ym2610_buf_stereo.push(r);
                 }
+            } else {
+                self.state.ym2610.step_timers_only(count as u32);
             }
         } else {
             let clk = self.state.variant.ym2203_clock_hz();
@@ -2458,6 +2472,7 @@ impl ArcadeDriver for TaitoLDriver {
                             self.state.audio_reset_requested = false;
                             self.audio_cpu.reset();
                             self.state.audio_nmi_pending = false;
+                            self.state.ym_busy_until = 0;
                         }
                         if !self.state.syt.sound_reset {
                             let target = self.audio_cpu.cycles().saturating_add(sub_ticks);
@@ -2743,5 +2758,25 @@ mod tests {
         drv.step_frame(&input, true, true);
         assert_eq!(drv.video_frame().rgba, expected_video.as_slice());
         assert_eq!(drv.audio_samples(), expected_audio.as_slice());
+    }
+
+    #[test]
+    fn syt_nopr_returns_zero_and_ym2610_busy_window_works() {
+        let rom_set = make_synthetic_plotting_set();
+        let mut drv = TaitoLDriver::new(&rom_set, &DriverConfig::default()).unwrap();
+
+        // Fhawk slave reads $C800 before sending PC060HA commands (checks (val & 0x0F) == 0).
+        drv.state.variant = BoardVariant::Fhawk;
+        assert_eq!(SlaveBus { st: &mut drv.state }.read(0xC800, 0), 0x00);
+        assert_eq!(AudioBus { st: &mut drv.state }.read(0xE000, 0), 0x00);
+
+        // Raimais main reads $8C00 and audio reads $E200; YM2610 reports busy after data write.
+        drv.state.variant = BoardVariant::Raimais;
+        assert_eq!(MainBus { st: &mut drv.state }.read(0x8C00, 0), 0x00);
+        assert_eq!(AudioBus { st: &mut drv.state }.read(0xE200, 0), 0x00);
+        drv.state.ym2610_write_at(100, 0, 0x27);
+        drv.state.ym2610_write_at(110, 1, 0x00);
+        assert_ne!(drv.state.ym2610_read_at(150, 0) & 0x80, 0);
+        assert_eq!(drv.state.ym2610_read_at(210, 0) & 0x80, 0);
     }
 }
