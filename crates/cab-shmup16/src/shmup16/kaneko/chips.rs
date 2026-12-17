@@ -57,6 +57,11 @@ pub const fn xrgb444_to_rgba(raw: u16) -> [u8; 4] {
     [(r << 4) | r, (g << 4) | g, (b << 4) | b, 0xff]
 }
 
+#[inline(always)]
+const fn wrap_mod(idx: usize, count: usize) -> usize {
+    if count.is_power_of_two() { idx & (count - 1) } else { idx % count }
+}
+
 /// Decodes a pixel from a 16x16 4bpp 2x2-block packed-MSB tile (`gfx_8x8x4_row_2x2_group_packed_msb`).
 #[inline]
 #[must_use]
@@ -65,7 +70,7 @@ pub fn decode_16x16x4_msb(rom: &[u8], code: usize, x: usize, y: usize) -> u8 {
     if num_tiles == 0 {
         return 0;
     }
-    let tile = code % num_tiles;
+    let tile = wrap_mod(code, num_tiles);
     let block = ((y >> 3) << 1) | (x >> 3);
     let idx = (tile << 7) + (block << 5) + ((y & 7) << 2) + ((x & 7) >> 1);
     let byte = rom[idx];
@@ -80,7 +85,7 @@ pub fn decode_16x16x4_lsb(rom: &[u8], code: usize, x: usize, y: usize) -> u8 {
     if num_tiles == 0 {
         return 0;
     }
-    let tile = code % num_tiles;
+    let tile = wrap_mod(code, num_tiles);
     let block = ((y >> 3) << 1) | (x >> 3);
     let idx = (tile << 7) + (block << 5) + ((y & 7) << 2) + ((x & 7) >> 1);
     let byte = rom[idx];
@@ -95,7 +100,7 @@ pub fn decode_16x16x8_kc002(rom: &[u8], code: usize, x: usize, y: usize) -> u8 {
     if num_tiles == 0 {
         return 0;
     }
-    let tile = code % num_tiles;
+    let tile = wrap_mod(code, num_tiles);
     let block = ((y >> 3) << 1) | (x >> 3);
     let idx = (tile << 8) + (block << 6) + ((y & 7) << 3) + (x & 7);
     rom[idx]
@@ -291,53 +296,95 @@ impl KanekoView2 {
             (self.regs[0], (self.regs[1] >> 6) as i32, self.dx + 2)
         };
 
+        let num_tiles = self.rom.len() >> 7;
+        if num_tiles == 0 {
+            return;
+        }
         let pal_mask = palette.len().saturating_sub(1);
+        let vram = &self.vram[layer];
+        let tile_code_add = self.tile_code_add[layer] as usize;
 
         for sy in 0..height {
             let screen_y = (vis_y + sy) as i32;
             let map_y = if flip_y {
-                (self.ydim + self.dy - 1 - screen_y - scroll_y_reg).rem_euclid(512) as usize
+                ((self.ydim + self.dy - 1 - screen_y - scroll_y_reg) & 511) as usize
             } else {
-                (screen_y + scroll_y_reg + self.dy).rem_euclid(512) as usize
+                ((screen_y + scroll_y_reg + self.dy) & 511) as usize
             };
             let line_add = if line_scroll_en { self.vscroll[layer][map_y & 0x1ff] } else { 0 };
             let scroll_x = (scroll_x_raw.wrapping_add(line_add) >> 6) as i32;
             let tile_y = map_y >> 4;
             let fine_y = map_y & 15;
             let row_idx = sy * width;
+            let fb_row = &mut fb[row_idx * 4..(row_idx + width) * 4];
+            let pri_row = &mut primap[row_idx..row_idx + width];
+            let x_const = if flip_x {
+                self.xdim + layer_dx - 1 - vis_x as i32 - scroll_x
+            } else {
+                vis_x as i32 + scroll_x + layer_dx
+            };
 
-            for sx in 0..width {
-                let screen_x = (vis_x + sx) as i32;
+            let mut sx = 0usize;
+            while sx < width {
                 let map_x = if flip_x {
-                    (self.xdim + layer_dx - 1 - screen_x - scroll_x).rem_euclid(512) as usize
+                    ((x_const - sx as i32) & 511) as usize
                 } else {
-                    (screen_x + scroll_x + layer_dx).rem_euclid(512) as usize
+                    ((x_const + sx as i32) & 511) as usize
                 };
-                let tile_x = map_x >> 4;
-                let fine_x = map_x & 15;
-
-                let cell = (tile_y << 5) | tile_x;
-                let attr = self.vram[layer][cell * 2];
+                let fine_x0 = map_x & 15;
+                let span = if flip_x {
+                    (fine_x0 + 1).min(width - sx)
+                } else {
+                    (16 - fine_x0).min(width - sx)
+                };
+                let cell = (tile_y << 5) | (map_x >> 4);
+                let attr = vram[cell * 2];
                 let cat = ((attr >> 8) & 0x07) as u8;
                 if cat != category {
+                    sx += span;
                     continue;
                 }
-                let code = (self.vram[layer][cell * 2 + 1] as usize)
-                    .wrapping_add(self.tile_code_add[layer] as usize);
+                let code = (vram[cell * 2 + 1] as usize).wrapping_add(tile_code_add);
+                let tile = wrap_mod(code, num_tiles);
                 let t_flip_x = (attr & 0x0002) != 0;
                 let t_flip_y = (attr & 0x0001) != 0;
-                let color = ((attr >> 2) & 0x3f) as usize;
-
-                let px = if t_flip_x { 15 - fine_x } else { fine_x };
                 let py = if t_flip_y { 15 - fine_y } else { fine_y };
-                let pen = decode_16x16x4_lsb(&self.rom, code, px, py);
-                if pen == 0 {
+                let base_l = (tile << 7) + ((py >> 3) << 6) + ((py & 7) << 2);
+                let base_r = base_l + 32;
+                let rl = [
+                    self.rom[base_l],
+                    self.rom[base_l + 1],
+                    self.rom[base_l + 2],
+                    self.rom[base_l + 3],
+                ];
+                let rr = [
+                    self.rom[base_r],
+                    self.rom[base_r + 1],
+                    self.rom[base_r + 2],
+                    self.rom[base_r + 3],
+                ];
+                if (rl[0] | rl[1] | rl[2] | rl[3] | rr[0] | rr[1] | rr[2] | rr[3]) == 0 {
+                    sx += span;
                     continue;
                 }
-                let pal_idx = (self.colbase + color * 16 + pen as usize) & pal_mask;
-                let dst = (row_idx + sx) * 4;
-                fb[dst..dst + 4].copy_from_slice(&palette[pal_idx]);
-                primap[row_idx + sx] = pri_stamp;
+
+                let color = ((attr >> 2) & 0x3f) as usize;
+                let color_base = self.colbase + color * 16;
+                let px0 = if t_flip_x { 15 - fine_x0 } else { fine_x0 };
+                let step_rev = flip_x ^ t_flip_x;
+
+                for k in 0..span {
+                    let px = if step_rev { px0 - k } else { px0 + k };
+                    let byte = if px < 8 { rl[px >> 1] } else { rr[(px - 8) >> 1] };
+                    let pen = if (px & 1) == 0 { byte & 0x0f } else { (byte >> 4) & 0x0f };
+                    if pen != 0 {
+                        let pal_idx = (color_base + pen as usize) & pal_mask;
+                        let dst = (sx + k) * 4;
+                        fb_row[dst..dst + 4].copy_from_slice(&palette[pal_idx]);
+                        pri_row[sx + k] = pri_stamp;
+                    }
+                }
+                sx += span;
             }
         }
     }

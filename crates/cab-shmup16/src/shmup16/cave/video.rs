@@ -478,8 +478,12 @@ impl Tilemap038 {
         let row_offs = if flipy { row_offs_f } else { row_offs_n };
         let pri_write = req_pri + 1;
         let num_tiles = self.num_tiles;
+        let num_tiles_pow2 = num_tiles.is_power_of_two();
+        let num_tiles_mask = num_tiles.wrapping_sub(1);
         let color_base = self.color_base;
         let num_colors = self.num_colors;
+        let num_colors_pow2 = num_colors.is_power_of_two();
+        let num_colors_mask = num_colors.wrapping_sub(1);
         let granularity = self.granularity;
 
         for dy in 0..vis_h {
@@ -500,28 +504,38 @@ impl Tilemap038 {
             let tile_row = (map_y as usize) >> 3;
             let py = (map_y as usize) & 7;
             let dst_row = dy * vis_w;
+            let dest_line = &mut dest[dst_row..dst_row + vis_w];
+            let pri_line = &mut primap[dst_row..dst_row + vis_w];
+            let x_const = if flipx { vis_x + vis_w as i32 - 1 + line_sx } else { vis_x + line_sx };
 
-            for dx in 0..vis_w {
-                let screen_x = vis_x + dx as i32;
-                let eff_x = if flipx { vis_x + (vis_w as i32 - 1 - dx as i32) } else { screen_x };
-                let map_x = (eff_x + line_sx) & 511;
-                let tile_col = (map_x as usize) >> 3;
-                let px = (map_x as usize) & 7;
+            let mut dx = 0usize;
+            while dx < vis_w {
+                let map_x =
+                    if flipx { (x_const - dx as i32) & 511 } else { (x_const + dx as i32) & 511 }
+                        as usize;
+                let fine_x0 = map_x & 7;
+                let span = if flipx {
+                    (fine_x0 + 1).min(vis_w - dx)
+                } else {
+                    (8 - fine_x0).min(vis_w - dx)
+                };
+                let tile_col = map_x >> 3;
 
-                let (code, color, pri) = if is_16 {
+                let (code, color) = if is_16 {
                     let t16 = (tile_col >> 1) + (tile_row >> 1) * 32;
                     let hi = u32::from(self.vram_16x16[t16 * 2]);
                     let lo = u32::from(self.vram_16x16[t16 * 2 + 1]);
                     let word = (hi << 16) | lo;
                     let pri = ((word >> 30) & 3) as u8;
                     if pri != req_pri {
+                        dx += span;
                         continue;
                     }
                     let color = ((word >> 24) & 0x3F) as u16;
                     let mut code = ((word & 0xFFFF) * 4) as usize;
                     code ^= tile_col & 1;
                     code ^= (tile_row & 1) * 2;
-                    (code, color, pri)
+                    (code, color)
                 } else {
                     let tidx = tile_row * 64 + tile_col;
                     let hi = u32::from(self.vram_8x8[tidx * 2]);
@@ -529,6 +543,7 @@ impl Tilemap038 {
                     let word = (hi << 16) | lo;
                     let pri = ((word >> 30) & 3) as u8;
                     if pri != req_pri {
+                        dx += span;
                         continue;
                     }
                     let color = ((word >> 24) & 0x3F) as u16;
@@ -536,18 +551,35 @@ impl Tilemap038 {
                     if sailormn_bank != 0 && code < 0x1_0000 {
                         code += 0x4_0000;
                     }
-                    (code, color, pri)
+                    (code, color)
                 };
-                let _ = pri;
 
-                let pen = self.gfx[(code % num_tiles) * 64 + py * 8 + px];
-                if pen != 0 {
-                    let pal_idx = color_base
-                        .wrapping_add((color % num_colors).wrapping_mul(granularity))
-                        .wrapping_add(u16::from(pen));
-                    dest[dst_row + dx] = pal_idx;
-                    primap[dst_row + dx] = pri_write;
+                let wrapped_tile =
+                    if num_tiles_pow2 { code & num_tiles_mask } else { code % num_tiles };
+                let tile_row_px =
+                    &self.gfx[wrapped_tile * 64 + py * 8..wrapped_tile * 64 + py * 8 + 8];
+                let wrapped_color =
+                    if num_colors_pow2 { color & num_colors_mask } else { color % num_colors };
+                let pal_base = color_base.wrapping_add(wrapped_color.wrapping_mul(granularity));
+
+                if !flipx {
+                    for k in 0..span {
+                        let pen = tile_row_px[fine_x0 + k];
+                        if pen != 0 {
+                            dest_line[dx + k] = pal_base.wrapping_add(u16::from(pen));
+                            pri_line[dx + k] = pri_write;
+                        }
+                    }
+                } else {
+                    for k in 0..span {
+                        let pen = tile_row_px[fine_x0 - k];
+                        if pen != 0 {
+                            dest_line[dx + k] = pal_base.wrapping_add(u16::from(pen));
+                            pri_line[dx + k] = pri_write;
+                        }
+                    }
                 }
+                dx += span;
             }
         }
     }
@@ -978,6 +1010,9 @@ impl Sprite013 {
         vis_w: usize,
         vis_h: usize,
     ) {
+        let num_colors = self.num_colors;
+        let num_colors_pow2 = num_colors.is_power_of_two();
+        let num_colors_mask = num_colors.wrapping_sub(1);
         for dy in 0..vis_h {
             let sy = (vis_y + dy as i32) as usize;
             if sy >= 512 {
@@ -985,18 +1020,19 @@ impl Sprite013 {
             }
             let src_row = sy * 512;
             let dst_row = dy * vis_w;
-            for dx in 0..vis_w {
-                let sx = (vis_x + dx as i32) as usize;
-                if sx >= 512 {
-                    continue;
-                }
-                let pixel = self.bitmap[src_row + sx];
+            let dest_line = &mut dest[dst_row..dst_row + vis_w];
+            let pri_line = &mut primap[dst_row..dst_row + vis_w];
+            let sx_start = vis_x as usize;
+            let max_dx = vis_w.min(512usize.saturating_sub(sx_start));
+            let bmp_line = &self.bitmap[src_row + sx_start..src_row + sx_start + max_dx];
+            for dx in 0..max_dx {
+                let pixel = bmp_line[dx];
                 if pixel == 0 {
                     continue;
                 }
                 let pen = pixel & 0x00FF;
                 let colpri = (pixel >> 8) & 0x00FF;
-                let dst_pri = &mut primap[dst_row + dx];
+                let dst_pri = &mut pri_line[dx];
                 let (pass, color) = if self.pwrinst2_colpri {
                     let pri = (((colpri >> 6) & 1) + 2) as u8;
                     if *dst_pri <= pri {
@@ -1016,9 +1052,11 @@ impl Sprite013 {
                     }
                 };
                 if pass {
-                    dest[dst_row + dx] = self
+                    let wrapped =
+                        if num_colors_pow2 { color & num_colors_mask } else { color % num_colors };
+                    dest_line[dx] = self
                         .color_base
-                        .wrapping_add((color % self.num_colors).wrapping_mul(self.granularity))
+                        .wrapping_add(wrapped.wrapping_mul(self.granularity))
                         .wrapping_add(pen);
                 }
             }
