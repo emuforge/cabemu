@@ -1649,6 +1649,9 @@ impl McrDriver {
         let w = self.width;
         let h = self.height;
 
+        let bg_mask = if self.bg_tile_count.is_power_of_two() { self.bg_tile_count - 1 } else { 0 };
+        let has_bg = !self.bg_tiles.is_empty() && self.bg_tile_count > 0;
+
         // 1. Background 32x30 tilemap (8x8 tiles scaled 2x2 -> 16x16).
         for row in 0..30usize {
             for col in 0..32usize {
@@ -1687,34 +1690,70 @@ impl McrDriver {
                 let fy = flipy ^ flip;
                 let pri_val = category << 4;
                 let pal_base = color * 16;
-                let tile_base =
-                    if self.bg_tile_count > 0 { (code % self.bg_tile_count) * 64 } else { 0 };
+                let tile_base = if has_bg {
+                    let t = if bg_mask != 0 { code & bg_mask } else { code % self.bg_tile_count };
+                    t * 64
+                } else {
+                    0
+                };
+                let bx = dst_col * 16;
+                let by = dst_row * 16;
 
-                for ty in 0..8usize {
-                    let sy = if fy { 7 - ty } else { ty };
-                    for tx in 0..8usize {
-                        let sx = if fx { 7 - tx } else { tx };
-                        let pen = if !self.bg_tiles.is_empty() {
-                            usize::from(self.bg_tiles[tile_base + sy * 8 + sx])
-                        } else {
-                            0
-                        };
-                        let rgba = self.palette_rgba[(pal_base + pen) & 0x7F];
-                        let px = dst_col * 16 + tx * 2;
-                        let py = dst_row * 16 + ty * 2;
-                        for dy in 0..2usize {
-                            let y = py + dy;
-                            if y >= h {
-                                continue;
+                if bx + 16 <= w && by + 16 <= h {
+                    for ty in 0..8usize {
+                        let sy = if fy { 7 - ty } else { ty };
+                        let y0 = by + ty * 2;
+                        let p0 = y0 * w + bx;
+                        let p1 = p0 + w;
+                        self.pri_buf[p0..p0 + 16].fill(pri_val);
+                        self.pri_buf[p1..p1 + 16].fill(pri_val);
+                        let row_off = p0 * 4;
+                        if has_bg {
+                            let trow = &self.bg_tiles[tile_base + sy * 8..tile_base + sy * 8 + 8];
+                            for tx in 0..8usize {
+                                let pen = usize::from(trow[if fx { 7 - tx } else { tx }]);
+                                let rgba = self.palette_rgba[(pal_base + pen) & 0x7F];
+                                let o = row_off + tx * 8;
+                                self.frame_rgba[o..o + 4].copy_from_slice(&rgba);
+                                self.frame_rgba[o + 4..o + 8].copy_from_slice(&rgba);
                             }
-                            for dx in 0..2usize {
-                                let x = px + dx;
-                                if x >= w {
+                        } else {
+                            let rgba = self.palette_rgba[pal_base & 0x7F];
+                            for tx in 0..16usize {
+                                let o = row_off + tx * 4;
+                                self.frame_rgba[o..o + 4].copy_from_slice(&rgba);
+                            }
+                        }
+                        self.frame_rgba.copy_within(row_off..row_off + 64, p1 * 4);
+                    }
+                } else {
+                    for ty in 0..8usize {
+                        let sy = if fy { 7 - ty } else { ty };
+                        for tx in 0..8usize {
+                            let sx = if fx { 7 - tx } else { tx };
+                            let pen = if has_bg {
+                                usize::from(self.bg_tiles[tile_base + sy * 8 + sx])
+                            } else {
+                                0
+                            };
+                            let rgba = self.palette_rgba[(pal_base + pen) & 0x7F];
+                            let px = bx + tx * 2;
+                            let py = by + ty * 2;
+                            for dy in 0..2usize {
+                                let y = py + dy;
+                                if y >= h {
                                     continue;
                                 }
-                                let p_idx = y * w + x;
-                                self.pri_buf[p_idx] = pri_val;
-                                self.frame_rgba[p_idx * 4..p_idx * 4 + 4].copy_from_slice(&rgba);
+                                for dx in 0..2usize {
+                                    let x = px + dx;
+                                    if x >= w {
+                                        continue;
+                                    }
+                                    let p_idx = y * w + x;
+                                    self.pri_buf[p_idx] = pri_val;
+                                    self.frame_rgba[p_idx * 4..p_idx * 4 + 4]
+                                        .copy_from_slice(&rgba);
+                                }
                             }
                         }
                     }
@@ -1725,13 +1764,19 @@ impl McrDriver {
         if self.sprite_count == 0 {
             return;
         }
+        let spr_mask = if self.sprite_count.is_power_of_two() { self.sprite_count - 1 } else { 0 };
 
         // 2. Sprites: 91399 (MCR-I/II) or 91464 (MCR-III / Journey).
         match self.board {
             McrBoard::Mcr90009 | McrBoard::Mcr90010 => {
                 // 91399 renderer: forward pass, ORing sprite pixels with pri_buf.
                 for offs in (0..0x200).step_by(4) {
-                    let code = usize::from(self.spriteram[offs + 1] & 0x3F) % self.sprite_count;
+                    let raw_code = usize::from(self.spriteram[offs + 1] & 0x3F);
+                    let code = if spr_mask != 0 {
+                        raw_code & spr_mask
+                    } else {
+                        raw_code % self.sprite_count
+                    };
                     let mut hflip = if (self.spriteram[offs + 1] & 0x40) != 0 { 31 } else { 0 };
                     let mut vflip = if (self.spriteram[offs + 1] & 0x80) != 0 { 31 } else { 0 };
                     let mut sx = (i32::from(self.spriteram[offs + 2]) - 4) * 2;
@@ -1751,12 +1796,17 @@ impl McrDriver {
                         let py = ((sy + y as i32) & 0x1FF) as usize;
                         if py < h {
                             let row_off = spr_base + (y ^ vflip) * 32;
+                            let row_pix = &self.sprites[row_off..row_off + 32];
+                            let row_base = py * w;
                             for x in 0..32usize {
+                                let sp = row_pix[x ^ hflip];
+                                if sp == 0 {
+                                    continue;
+                                }
                                 let px = ((sx + x as i32) & 0x1FF) as usize;
                                 if px < w {
-                                    let p_idx = py * w + px;
-                                    let pix =
-                                        self.pri_buf[p_idx] | self.sprites[row_off + (x ^ hflip)];
+                                    let p_idx = row_base + px;
+                                    let pix = self.pri_buf[p_idx] | sp;
                                     self.pri_buf[p_idx] = pix;
                                     if (pix & 0x07) != 0 {
                                         let rgba = self.palette_rgba[usize::from(pix & 0x7F)];
@@ -1774,9 +1824,13 @@ impl McrDriver {
                 let colormask = if self.board == McrBoard::Mcr91475 { 0x40u8 } else { 0x00u8 };
                 for offs in (0..0x200).step_by(4).rev() {
                     let flags = self.spriteram[offs + 1];
-                    let code = (usize::from(self.spriteram[offs + 2])
-                        + 256 * usize::from((flags >> 3) & 1))
-                        % self.sprite_count;
+                    let raw_code =
+                        usize::from(self.spriteram[offs + 2]) + 256 * usize::from((flags >> 3) & 1);
+                    let code = if spr_mask != 0 {
+                        raw_code & spr_mask
+                    } else {
+                        raw_code % self.sprite_count
+                    };
                     let color = (((!flags & 3) << 4) & 0x30) | colormask;
                     let mut hflip = if (flags & 0x10) != 0 { 31 } else { 0 };
                     let mut vflip = if (flags & 0x20) != 0 { 31 } else { 0 };
@@ -1795,12 +1849,17 @@ impl McrDriver {
                         let py = ((sy + y as i32) & 0x1FF) as usize;
                         if (2..h).contains(&py) {
                             let row_off = spr_base + (y ^ vflip) * 32;
+                            let row_pix = &self.sprites[row_off..row_off + 32];
+                            let row_base = py * w;
                             for x in 0..32usize {
+                                let pen = row_pix[x ^ hflip];
+                                if pen == 0 {
+                                    continue;
+                                }
                                 let px = ((sx + x as i32) & 0x1FF) as usize;
                                 if px < w {
-                                    let p_idx = py * w + px;
+                                    let p_idx = row_base + px;
                                     if self.pri_buf[p_idx] != 0xFF {
-                                        let pen = self.sprites[row_off + (x ^ hflip)];
                                         let pix = color | pen;
                                         if (pix & 0x0F) != 0 {
                                             self.pri_buf[p_idx] = 0xFF;
@@ -1881,33 +1940,51 @@ impl McrDriver {
         let h = self.height;
         let scrollx = i32::from(self.spyhunt_scrollx) * 2 + self.spyhunt_scroll_offset;
         let scrolly = i32::from(self.spyhunt_scrolly) * 2;
+        let bg_mask = if self.bg_tile_count.is_power_of_two() { self.bg_tile_count - 1 } else { 0 };
+        let has_bg = self.bg_tile_count > 0;
+        let bg_pal = &self.palette_rgba[48..64];
 
-        // 1. 64x32 scrolling background (tiles are 64x32 pixels -> 4096x1024 map).
+        // 1. 64x32 scrolling background (tiles are 64x32 pixels -> 4096x1024 map, 2x2 doubled).
         for y in 0..h {
-            let map_y = (y as i32 + scrolly).rem_euclid(1024) as usize;
+            let map_y = (y as i32).wrapping_add(scrolly) as usize & 1023;
+            let row_off = y * w * 4;
+            if y > 0 && (map_y & 1) == 1 {
+                let prev_off = (y - 1) * w * 4;
+                self.frame_rgba.copy_within(prev_off..prev_off + w * 4, row_off);
+                continue;
+            }
             let tile_row = map_y >> 5;
             let in_ty = (map_y & 31) >> 1;
-            for x in 0..w {
-                let map_x = (x as i32 + scrollx).rem_euclid(4096) as usize;
+            let vram_row_bits = (tile_row & 0x0F) | ((tile_row & 0x10) << 6);
+
+            let mut x = 0usize;
+            while x < w {
+                let map_x = (x as i32).wrapping_add(scrollx) as usize & 4095;
                 let tile_col = map_x >> 6;
-                let in_tx = (map_x & 63) >> 1;
-                // spyhunt_bg_scan: (row & 0x0f) | ((col & 0x3f) << 4) | ((row & 0x10) << 6)
-                let vram_off =
-                    (tile_row & 0x0F) | ((tile_col & 0x3F) << 4) | ((tile_row & 0x10) << 6);
-                let data = self.videoram[vram_off & 0x7FF];
-                let code = usize::from((data & 0x3F) | ((data >> 1) & 0x40));
-                let flipy = (data & 0x40) != 0;
-                let sy = if flipy { 15 - in_ty } else { in_ty };
-                let pen = if self.bg_tile_count > 0 {
-                    let base = (code % self.bg_tile_count) * 512;
-                    usize::from(self.bg_tiles[base + sy * 32 + in_tx])
+                let fine_x = map_x & 63;
+                let run = (64 - fine_x).min(w - x);
+
+                if has_bg {
+                    let vram_off = (vram_row_bits | ((tile_col & 0x3F) << 4)) & 0x7FF;
+                    let data = self.videoram[vram_off];
+                    let code = usize::from((data & 0x3F) | ((data >> 1) & 0x40));
+                    let flipy = (data & 0x40) != 0;
+                    let sy = if flipy { 15 - in_ty } else { in_ty };
+                    let t = if bg_mask != 0 { code & bg_mask } else { code % self.bg_tile_count };
+                    let trow = &self.bg_tiles[t * 512 + sy * 32..t * 512 + sy * 32 + 32];
+                    for k in 0..run {
+                        let pen = usize::from(trow[(fine_x + k) >> 1]);
+                        let dst = row_off + (x + k) * 4;
+                        self.frame_rgba[dst..dst + 4].copy_from_slice(&bg_pal[pen]);
+                    }
                 } else {
-                    0
-                };
-                // Spy Hunter BG uses palette bank 3 (entries 48..=63).
-                let rgba = self.palette_rgba[48 + pen];
-                let p_idx = y * w + x;
-                self.frame_rgba[p_idx * 4..p_idx * 4 + 4].copy_from_slice(&rgba);
+                    let rgba = bg_pal[0];
+                    for k in 0..run {
+                        let dst = row_off + (x + k) * 4;
+                        self.frame_rgba[dst..dst + 4].copy_from_slice(&rgba);
+                    }
+                }
+                x += run;
             }
         }
 
@@ -1916,22 +1993,35 @@ impl McrDriver {
 
         // 3. 32x32 column-major 16x16 alpha overlay (scrollx = 16, transparent pen 0).
         if self.alpha_tile_count > 0 {
+            let alpha_mask =
+                if self.alpha_tile_count.is_power_of_two() { self.alpha_tile_count - 1 } else { 0 };
+            let alpha_pal = &self.palette_rgba[64..80];
             for y in 0..h {
                 let tile_row = (y >> 4) & 31;
                 let in_ty = (y & 15) >> 1;
-                for x in 0..w {
+                let row_off = y * w * 4;
+                let mut x = 0usize;
+                while x < w {
                     let ax = (x + 16) & 511;
                     let tile_col = (ax >> 4) & 31;
-                    let in_tx = (ax & 15) >> 1;
-                    // TILEMAP_SCAN_COLS: col * 32 + row
+                    let fine_x = ax & 15;
+                    let run = (16 - fine_x).min(w - x);
                     let a_off = (tile_col * 32 + tile_row) & 0x3FF;
-                    let code = usize::from(self.alpharam[a_off]) % self.alpha_tile_count;
-                    let pen = usize::from(self.alpha_tiles[code * 64 + in_ty * 8 + in_tx]);
-                    if pen != 0 {
-                        let rgba = self.palette_rgba[64 + pen];
-                        let p_idx = y * w + x;
-                        self.frame_rgba[p_idx * 4..p_idx * 4 + 4].copy_from_slice(&rgba);
+                    let raw = usize::from(self.alpharam[a_off]);
+                    let code = if alpha_mask != 0 {
+                        raw & alpha_mask
+                    } else {
+                        raw % self.alpha_tile_count
+                    };
+                    let trow = &self.alpha_tiles[code * 64 + in_ty * 8..code * 64 + in_ty * 8 + 8];
+                    for k in 0..run {
+                        let pen = usize::from(trow[(fine_x + k) >> 1]);
+                        if pen != 0 {
+                            let dst = row_off + (x + k) * 4;
+                            self.frame_rgba[dst..dst + 4].copy_from_slice(&alpha_pal[pen]);
+                        }
                     }
+                    x += run;
                 }
             }
         }
