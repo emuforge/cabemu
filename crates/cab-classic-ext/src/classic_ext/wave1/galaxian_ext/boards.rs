@@ -14,7 +14,7 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 use super::audio::{
     GalaxianDiscreteAudio, KINGBALL_SPEECH_CYCLES_PER_FRAME, KONAMI_AY_NATIVE_RATE_HZ,
     KONAMI_SOUND_CYCLES_PER_FRAME, KingballSpeech, KonamiSoundBoard, KonamiSoundKind, Ppi8255,
-    state_f64,
+    SfxSampleBoard, state_f64,
 };
 use super::decrypt;
 use super::meta::{GameMeta, load_patched_region};
@@ -232,9 +232,9 @@ impl BoardProfile {
             | MemMapKind::Mars
             | MemMapKind::Newsin7
             | MemMapKind::Mrkougar
-            | MemMapKind::Ad2083
             | MemMapKind::Cavelon
             | MemMapKind::Hunchbks => SoundMode::Konami(KonamiSoundKind::DualAy),
+            MemMapKind::Ad2083 => SoundMode::Konami(KonamiSoundKind::Ad2083DualAy),
             MemMapKind::Monsterz => SoundMode::Konami(KonamiSoundKind::MonsterzDualAy),
             MemMapKind::Scorpion => SoundMode::Konami(KonamiSoundKind::ScorpionTripleAy),
             MemMapKind::Harem => SoundMode::Konami(KonamiSoundKind::HaremTripleAy),
@@ -298,6 +298,8 @@ impl BoardProfile {
             _ => {
                 if mem_map == MemMapKind::Hotshock {
                     ExtendMode::Pisces
+                } else if mem_map == MemMapKind::Ad2083 {
+                    ExtendMode::Ad2083
                 } else {
                     ExtendMode::None
                 }
@@ -1335,6 +1337,9 @@ impl MainState {
                 }
                 0xB001 if self.profile.mem_map != MemMapKind::Ckongg => {
                     self.irq_enable = (value & 1) != 0;
+                    if !self.irq_enable && self.profile.mem_map == MemMapKind::Bagmanmc {
+                        self.irq0_pending = false;
+                    }
                 }
                 0xB002 if self.profile.mem_map == MemMapKind::Bagmanmc => {
                     self.gfxbank[0] = value & 1;
@@ -1427,7 +1432,12 @@ impl MainState {
                 0x8000..=0x83FF => self.work_ram[a & 0x03FF] = value,
                 0x9000..=0x97FF => self.vram[a & 0x03FF] = value,
                 0x9800..=0x9FFF => self.objram[a & 0x00FF] = value,
-                0xA000 => self.irq_enable = (value & 1) != 0,
+                0xA000 => {
+                    self.irq_enable = (value & 1) != 0;
+                    if !self.irq_enable {
+                        self.irq0_pending = false;
+                    }
+                }
                 0xA001 => self.stars_enabled = (value & 1) != 0,
                 0xA002 => {
                     self.flip_x = (value & 1) != 0;
@@ -2039,6 +2049,8 @@ pub struct GalaxianExtDriver {
     s2650: S2650Cpu,
     main: MainState,
     sound_board: Option<KonamiSoundBoard>,
+    /// 3rd Z80 sample/protection board for Nihon `sfx` and `monsterz`.
+    audio2: Option<SfxSampleBoard>,
     /// King & Balloon's speech board, and its samples for the frame.
     speech: Option<KingballSpeech>,
     speech_audio: Vec<i16>,
@@ -2159,13 +2171,17 @@ impl GalaxianExtDriver {
             if pens8 { decrypt::decode_newsin7_gfx(&gfx1) } else { decode_galaxian_gfx(&gfx1) };
         let palette = if meta.init == "init_darkplnt" {
             decode_darkplnt_palette(&proms)
-        } else if rom_set.desc.driver_id == "scobra_ext" {
+        } else if rom_set.desc.driver_id == "scobra_ext" || meta.machine == "ad2083" {
             decode_galaxold_palette(&proms)
         } else {
             decode_extended_palette(&proms)
         };
 
         let speech = profile.kingball.then(|| KingballSpeech::new(sound_rom.clone()));
+        let audio2 = matches!(profile.mem_map, MemMapKind::Sfx | MemMapKind::Monsterz).then(|| {
+            let rom2 = load_patched_region(rom_set, meta.patches, "audio2");
+            SfxSampleBoard::new(rom2, profile.mem_map == MemMapKind::Monsterz)
+        });
         let sound_board = match profile.sound_mode {
             SoundMode::Konami(kind) => Some(KonamiSoundBoard::new(kind, sound_rom)),
             _ => None,
@@ -2231,6 +2247,7 @@ impl GalaxianExtDriver {
                 is_hncholms: meta.machine == "hncholms",
             },
             sound_board,
+            audio2,
             speech,
             speech_audio: vec![0; GALAXIAN_SAMPLES_PER_FRAME],
             tiles,
@@ -2260,11 +2277,15 @@ impl GalaxianExtDriver {
         let right = p1.has(ArcadePad::RIGHT) || input.axes[0][0] > 10_000;
         let up = p1.has(ArcadePad::UP) || input.axes[0][1] > 10_000;
         let down = p1.has(ArcadePad::DOWN) || input.axes[0][1] < -10_000;
-        let dial = matches!(
-            self.main.profile.input_style,
-            InputStyle::DarkplntDial | InputStyle::MoonwarDial
-        );
-        if let (Some(l), false) = (&self.layout, dial) {
+        // Spinner / dial update for Dark Planet / Moon War
+        let dial_delta = (input.pointer.dx * 2.0) as i32
+            + (i32::from(input.axes[0][0]) / 4096)
+            + if right { 3 } else { 0 }
+            - if left { 3 } else { 0 };
+        self.dial_pos = self.dial_pos.wrapping_add(dial_delta as u8);
+
+        let darkplnt_dial = self.main.profile.input_style == InputStyle::DarkplntDial;
+        if let (Some(l), false) = (&self.layout, darkplnt_dial) {
             let held = |tok: &str| match tok {
                 "P1_JOYSTICK_UP" | "P1_JOYSTICKLEFT_UP" => up,
                 "P1_JOYSTICK_DOWN" | "P1_JOYSTICKLEFT_DOWN" => down,
@@ -2296,19 +2317,17 @@ impl GalaxianExtDriver {
                     }
                 }
             }
+            if self.main.profile.input_style == InputStyle::MoonwarDial && dial_delta != 0 {
+                let dir = if dial_delta < 0 { 0x00u8 } else { 0x10u8 };
+                let cnt = (self.dial_pos & 0x0F) | dir;
+                ports[0] = (ports[0] & 0xE0) | cnt;
+            }
             self.main.in0 = ports[0];
             self.main.in1 = ports[1];
             self.main.in2 = ports[2];
             self.main.in3 = ports[3];
             return;
         }
-
-        // Spinner / dial update for Dark Planet / Moon War
-        let dial_delta = (input.pointer.dx * 2.0) as i32
-            + (i32::from(input.axes[0][0]) / 4096)
-            + if right { 3 } else { 0 }
-            - if left { 3 } else { 0 };
-        self.dial_pos = self.dial_pos.wrapping_add(dial_delta as u8);
 
         match self.main.profile.input_style {
             InputStyle::GalaxianActiveHigh
@@ -2681,6 +2700,9 @@ impl ArcadeDriver for GalaxianExtDriver {
         if let Some(sb) = &mut self.sound_board {
             sb.reset();
         }
+        if let Some(a2) = &mut self.audio2 {
+            a2.reset();
+        }
         self.star_origin = 0;
         self.star_blink = 0;
         self.star_blink_accum = 0;
@@ -2693,12 +2715,12 @@ impl ArcadeDriver for GalaxianExtDriver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.update_inputs(input);
 
-        const SLICES: u64 = 64;
+        let slices: u64 = if self.audio2.is_some() { 256 } else { 64 };
         let native_per_frame = (KONAMI_AY_NATIVE_RATE_HZ / 60.606_061).round() as usize; // 3691
-        let ay_base = native_per_frame / (SLICES as usize);
-        let ay_rem = native_per_frame % (SLICES as usize);
-        let snd_base = KONAMI_SOUND_CYCLES_PER_FRAME / SLICES;
-        let snd_rem = KONAMI_SOUND_CYCLES_PER_FRAME % SLICES;
+        let ay_base = native_per_frame / (slices as usize);
+        let ay_rem = native_per_frame % (slices as usize);
+        let snd_base = KONAMI_SOUND_CYCLES_PER_FRAME / slices;
+        let snd_rem = KONAMI_SOUND_CYCLES_PER_FRAME % slices;
 
         self.native_audio.clear();
         self.speech_audio.fill(0);
@@ -2711,8 +2733,8 @@ impl ArcadeDriver for GalaxianExtDriver {
             let vblank_at = start + S2650_VBLANK_CYCLES / div;
             let mut vblank_fired = false;
 
-            for slice in 0..SLICES {
-                let target = start + S2650_CYCLES_PER_FRAME / div * (slice + 1) / SLICES;
+            for slice in 0..slices {
+                let target = start + S2650_CYCLES_PER_FRAME / div * (slice + 1) / slices;
                 if !vblank_fired && target >= vblank_at {
                     self.s2650.run(&mut self.main, vblank_at);
                     self.main.s2650_vblank = true;
@@ -2735,20 +2757,26 @@ impl ArcadeDriver for GalaxianExtDriver {
             self.main.s2650_vblank = false;
         } else {
             let (start, end) = crate::frame::bounds(self.z80.cycles(), GALAXIAN_CYCLES_PER_FRAME);
-            // New Sinbad 7 takes an IRQ every VBLANK instead of the NMI (`scramble.cpp` newsin7:
-            // irq0_line_hold, its NMI enable unmapped).
+            // New Sinbad 7 takes an unconditional IRQ every VBLANK (`scramble.cpp` newsin7);
+            // Bagman MC and Moon Shuttle use INT gated by `irq_enable` (`galaxian.cpp` set_irq_line(0)).
             if start >= 0 && self.main.profile.mem_map == MemMapKind::Newsin7 {
                 self.main.irq0_pending = true;
+            } else if start >= 0
+                && matches!(self.main.profile.mem_map, MemMapKind::Bagmanmc | MemMapKind::Mshuttle)
+            {
+                if self.main.irq_enable {
+                    self.main.irq0_pending = true;
+                }
             } else if start >= 0 && self.main.irq_enable && !self.main.nmi_line {
                 self.main.nmi_line = true;
                 self.z80.nmi();
             }
 
-            for slice in 0..SLICES {
-                let target = if slice + 1 == SLICES {
+            for slice in 0..slices {
+                let target = if slice + 1 == slices {
                     end
                 } else {
-                    crate::frame::at(start, GALAXIAN_CYCLES_PER_FRAME * (slice + 1) / SLICES)
+                    crate::frame::at(start, GALAXIAN_CYCLES_PER_FRAME * (slice + 1) / slices)
                 };
                 crate::trace::run_z80(&mut self.z80, &mut self.main, target);
 
@@ -2772,7 +2800,7 @@ impl ArcadeDriver for GalaxianExtDriver {
                                 // the AY's port A, and an IRQ every 8 lines (checkmaj_irq0_gen).
                                 KonamiSoundKind::CheckmajSingleAy => {
                                     sb.bus.nmi_pending |= pulse;
-                                    let lines = |s: u64| s * 264 / SLICES;
+                                    let lines = |s: u64| s * 264 / slices;
                                     if (lines(slice)..lines(slice + 1)).any(|l| l % 8 == 0) {
                                         sb.bus.trigger_irq();
                                     }
@@ -2781,8 +2809,23 @@ impl ArcadeDriver for GalaxianExtDriver {
                                 _ => {}
                             }
                             let snd_cyc = snd_base + u64::from(slice < snd_rem);
+                            let out_start = self.native_audio.len();
                             sb.step_slice(snd_cyc, ticks, &mut self.native_audio);
                             self.main.monsterz_shift_in = sb.bus.monsterz_shift;
+                            if std::mem::take(&mut sb.bus.monsterz_main_irq_pulse) {
+                                self.main.irq0_pending = true;
+                            }
+                            if let Some(a2) = &mut self.audio2 {
+                                a2.bus.soundlatch2 = sb.bus.soundlatch2;
+                                if std::mem::take(&mut sb.bus.audio2_irq_pulse) {
+                                    a2.bus.irq_pending = true;
+                                }
+                                a2.step_slice(snd_cyc, &mut self.native_audio[out_start..]);
+                                sb.bus.monsterz_shift2 = a2.bus.monsterz_shift2;
+                                if std::mem::take(&mut a2.bus.audiocpu_irq_pulse) {
+                                    sb.bus.trigger_irq();
+                                }
+                            }
                         }
                     }
                     SoundMode::MainAy => {
@@ -2810,9 +2853,9 @@ impl ArcadeDriver for GalaxianExtDriver {
                     sp.bus.latch = self.main.sound_latch_out;
                     let n = GALAXIAN_SAMPLES_PER_FRAME as u64;
                     let (a, b) =
-                        ((n * slice / SLICES) as usize, (n * (slice + 1) / SLICES) as usize);
-                    let cyc = KINGBALL_SPEECH_CYCLES_PER_FRAME * (slice + 1) / SLICES
-                        - KINGBALL_SPEECH_CYCLES_PER_FRAME * slice / SLICES;
+                        ((n * slice / slices) as usize, (n * (slice + 1) / slices) as usize);
+                    let cyc = KINGBALL_SPEECH_CYCLES_PER_FRAME * (slice + 1) / slices
+                        - KINGBALL_SPEECH_CYCLES_PER_FRAME * slice / slices;
                     sp.step_slice(cyc, &mut self.speech_audio[a..b]);
                 }
             }
@@ -2960,6 +3003,11 @@ impl Stateful for GalaxianExtDriver {
         }
         if io.has_more() {
             self.main.nmi_line.state(io);
+        }
+        if let Some(a2) = &mut self.audio2
+            && io.has_more()
+        {
+            a2.state(io);
         }
         if io.loading() {
             self.render_frame();

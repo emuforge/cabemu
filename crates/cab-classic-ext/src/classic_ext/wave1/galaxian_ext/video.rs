@@ -48,6 +48,8 @@ pub enum ExtendMode {
     Bmxstunts,
     /// Harem (`racknrol_tbank` per 4 columns, `gfxbank[0]` for sprites).
     Harem,
+    /// A.D. 2083 (`drivfrcg_get_tile_info` + `ad2083_modify_spritecode`).
+    Ad2083,
 }
 
 /// Background fill and starfield rendering mode.
@@ -463,7 +465,7 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                         );
                     }
                 }
-                ExtendMode::Mshuttle => {
+                ExtendMode::Mshuttle | ExtendMode::Ad2083 => {
                     code |= u16::from(attrib & 0x30) << 4;
                 }
                 ExtendMode::Mimonkey => {
@@ -715,6 +717,10 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                 if (base[2] & 0x10) != 0 {
                     code = code.wrapping_add(0x40);
                 }
+            }
+            ExtendMode::Ad2083 => {
+                code = u16::from(base[1] & 0x7F) | (u16::from(base[2] & 0x30) << 2);
+                flipx = false;
             }
         }
 

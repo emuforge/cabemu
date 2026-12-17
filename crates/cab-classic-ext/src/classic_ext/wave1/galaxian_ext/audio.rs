@@ -677,6 +677,8 @@ pub enum KonamiSoundKind {
     HustlerBootlegSingleAy,
     /// Hot Shock 2x AY-3-8910 (`0x40` = ay2 data, `0x80` = ay2 addr).
     HotshockDualAy,
+    /// A.D. 2083 2x AY-3-8910 (`0x10/0x20` = ay1 with timer on port A, `0x80/0x40` = ay2 with latch on port A).
+    Ad2083DualAy,
     /// Harem 3x AY-3-8910 (`0x04`/`0x08` ay3, `0x10`/`0x20` ay1, `0x40`/`0x80` ay2).
     HaremTripleAy,
     /// Zaccaria Scorpion 3x AY-3-8910 (`konami_sound_map`, port `0x04/0x08/0x10/0x20/0x40/0x80`).
@@ -716,6 +718,22 @@ pub struct KonamiSoundBus {
     pub sound_cycles: u64,
     /// Monster Zero shift register (read by main CPU at `0xD800`).
     pub monsterz_shift: u32,
+    /// Monster Zero shift register 2 (written by `audio2` at `0x4000`, read here at `0xD000`).
+    pub monsterz_shift2: u32,
+    /// Previous AY0 Port B value (falling edge on bit 0 triggers main CPU INT on `monsterz`).
+    pub monsterz_audio_portb: u8,
+    /// Pending main CPU INT pulse from AY0 Port B on `monsterz`.
+    pub monsterz_main_irq_pulse: bool,
+    /// Latch from AY1 Port A to `audio2` PPI2 Port A (`sfx` / `monsterz`).
+    pub soundlatch2: u8,
+    /// Previous AY1 Port B value (falling edge on bit 0 triggers `audio2` INT).
+    pub sample_control: u8,
+    /// Pending `audio2` INT pulse from AY1 Port B.
+    pub audio2_irq_pulse: bool,
+    /// 8-bit DAC written on port bit 2 (`monsterz_ay8910_w`).
+    pub dac2: u8,
+    /// Whether `dac2` has been written since reset.
+    pub dac2_active: bool,
     /// Simple 1-pole DC blocker state for crisp AC-coupled AY output.
     pub dc_prev_in: f64,
     /// Previous DC blocker output.
@@ -734,6 +752,7 @@ impl KonamiSoundBus {
             KonamiSoundKind::HaremTripleAy | KonamiSoundKind::ScorpionTripleAy => 3,
             KonamiSoundKind::DualAy
             | KonamiSoundKind::HotshockDualAy
+            | KonamiSoundKind::Ad2083DualAy
             | KonamiSoundKind::MonsterzDualAy => 2,
         };
         Self {
@@ -749,6 +768,14 @@ impl KonamiSoundBus {
             ay_count,
             sound_cycles: 0,
             monsterz_shift: 0,
+            monsterz_shift2: 0,
+            monsterz_audio_portb: 0xFF,
+            monsterz_main_irq_pulse: false,
+            soundlatch2: 0,
+            sample_control: 0xFF,
+            audio2_irq_pulse: false,
+            dac2: 0x80,
+            dac2_active: false,
             dc_prev_in: 0.0,
             dc_prev_out: 0.0,
         }
@@ -766,6 +793,14 @@ impl KonamiSoundBus {
         self.ay_addr = [0; 3];
         self.sound_cycles = 0;
         self.monsterz_shift = 0;
+        self.monsterz_shift2 = 0;
+        self.monsterz_audio_portb = 0xFF;
+        self.monsterz_main_irq_pulse = false;
+        self.soundlatch2 = 0;
+        self.sample_control = 0xFF;
+        self.audio2_irq_pulse = false;
+        self.dac2 = 0x80;
+        self.dac2_active = false;
         self.dc_prev_in = 0.0;
         self.dc_prev_out = 0.0;
     }
@@ -783,7 +818,7 @@ impl KonamiSoundBus {
         self.irq_pending = true;
     }
 
-    fn read_ay_data(&self, chip_idx: usize, at: u64) -> u8 {
+    fn read_ay_data(&mut self, chip_idx: usize, at: u64) -> u8 {
         let reg = self.ay_addr[chip_idx] & 0x0F;
         match (self.kind, chip_idx, reg) {
             (
@@ -796,6 +831,11 @@ impl KonamiSoundBus {
             )
             | (KonamiSoundKind::FroggerSingleAy | KonamiSoundKind::HustlerBootlegSingleAy, 0, 14)
             | (KonamiSoundKind::HaremTripleAy, 1, 14) => self.soundlatch,
+            (KonamiSoundKind::Ad2083DualAy, 1, 14) => konami_sound_timer(at),
+            (KonamiSoundKind::Ad2083DualAy, 0, 14) => {
+                self.irq_pending = false;
+                self.soundlatch
+            }
             (
                 KonamiSoundKind::DualAy
                 | KonamiSoundKind::HotshockDualAy
@@ -821,6 +861,19 @@ impl KonamiSoundBus {
     fn ay_data_w(&mut self, idx: usize, val: u8) {
         let reg = self.ay_addr[idx] & 0x0F;
         self.ay[idx].write(reg, val);
+        if idx == 1 && reg == 14 {
+            self.soundlatch2 = val;
+        } else if idx == 1 && reg == 15 {
+            if (self.sample_control & 1) != 0 && (val & 1) == 0 {
+                self.audio2_irq_pulse = true;
+            }
+            self.sample_control = val;
+        } else if self.kind == KonamiSoundKind::MonsterzDualAy && idx == 0 && reg == 15 {
+            if (self.monsterz_audio_portb & 1) != 0 && (val & 1) == 0 {
+                self.monsterz_main_irq_pulse = true;
+            }
+            self.monsterz_audio_portb = val;
+        }
     }
 }
 
@@ -849,7 +902,18 @@ impl Bus for KonamiSoundBus {
             KonamiSoundKind::MonsterzDualAy => match address {
                 0x0000..=0x4FFF => self.rom.get(usize::from(address)).copied().unwrap_or(0xFF),
                 0x8000..=0x8FFF => self.ram[usize::from(address & 0x03FF)],
-                0xD000 => 0x00,
+                0xD000 => {
+                    let s = self.monsterz_shift2 ^ 0x188;
+                    let bit = |k: u32| ((s >> k) & 1) as u8;
+                    (bit(14) << 7)
+                        | (bit(5) << 6)
+                        | (bit(8) << 5)
+                        | (bit(3) << 4)
+                        | (bit(7) << 3)
+                        | (bit(4) << 2)
+                        | (bit(2) << 1)
+                        | bit(1)
+                }
                 _ => 0xFF,
             },
             _ => match address {
@@ -907,7 +971,7 @@ impl Bus for KonamiSoundBus {
                 }
                 res
             }
-            KonamiSoundKind::HotshockDualAy => {
+            KonamiSoundKind::HotshockDualAy | KonamiSoundKind::Ad2083DualAy => {
                 let mut res = 0xFF;
                 if (p & 0x20) != 0 {
                     res &= self.read_ay_data(1, at);
@@ -963,6 +1027,10 @@ impl Bus for KonamiSoundBus {
         let p = (port & 0xFF) as u8;
         match self.kind {
             KonamiSoundKind::DualAy | KonamiSoundKind::MonsterzDualAy => {
+                if self.kind == KonamiSoundKind::MonsterzDualAy && (p & 0x04) != 0 {
+                    self.dac2 = value;
+                    self.dac2_active = true;
+                }
                 if (p & 0x10) != 0 {
                     self.ay_addr_w(1, value);
                 } else if (p & 0x20) != 0 {
@@ -974,7 +1042,7 @@ impl Bus for KonamiSoundBus {
                     self.ay_data_w(0, value);
                 }
             }
-            KonamiSoundKind::HotshockDualAy => {
+            KonamiSoundKind::HotshockDualAy | KonamiSoundKind::Ad2083DualAy => {
                 if (p & 0x10) != 0 {
                     self.ay_addr_w(1, value);
                 }
@@ -1043,7 +1111,9 @@ impl Bus for KonamiSoundBus {
     }
 
     fn acknowledge(&mut self, _at: u64) -> u8 {
-        self.irq_pending = false;
+        if self.kind != KonamiSoundKind::Ad2083DualAy {
+            self.irq_pending = false;
+        }
         0xFF
     }
 
@@ -1080,13 +1150,15 @@ impl KonamiSoundBoard {
         self.bus.sound_cycles = self.cpu.cycles();
 
         let n = self.bus.ay_count.max(1) as f64;
+        let dac2_val =
+            if self.bus.dac2_active { (f64::from(self.bus.dac2) - 128.0) * 180.0 } else { 0.0 };
         for _ in 0..ay_ticks {
             let mut sum = 0.0f64;
             for i in 0..self.bus.ay_count {
                 self.bus.ay[i].clock_many(8);
                 sum += f64::from(self.bus.ay[i].output());
             }
-            let x = (sum / n) * 28_000.0;
+            let x = (sum / n) * 28_000.0 + dac2_val;
             let y = x - self.bus.dc_prev_in + 0.9992 * self.bus.dc_prev_out;
             self.bus.dc_prev_in = x;
             self.bus.dc_prev_out = y;
@@ -1109,8 +1181,203 @@ impl Stateful for KonamiSoundBoard {
         self.bus.ay_addr.state(io);
         self.bus.sound_cycles.state(io);
         self.bus.monsterz_shift.state(io);
+        self.bus.monsterz_shift2.state(io);
+        self.bus.monsterz_audio_portb.state(io);
+        self.bus.monsterz_main_irq_pulse.state(io);
+        self.bus.soundlatch2.state(io);
+        self.bus.sample_control.state(io);
+        self.bus.audio2_irq_pulse.state(io);
+        self.bus.dac2.state(io);
+        self.bus.dac2_active.state(io);
         state_f64(&mut self.bus.dc_prev_in, io);
         state_f64(&mut self.bus.dc_prev_out, io);
+    }
+}
+
+/// 3rd Z80 sample/protection CPU bus for Nihon `sfx` and `monsterz` (`galaxian.cpp`).
+pub struct SfxSampleBus {
+    rom: Vec<u8>,
+    ram: [u8; 0x0400],
+    is_monsterz: bool,
+    /// Latch written by `audiocpu` AY1 Port A, read on PPI2 Port A.
+    pub soundlatch2: u8,
+    ppi_pc: u8,
+    ppi_ctrl: u8,
+    /// Pending `/INT` for `audio2`.
+    pub irq_pending: bool,
+    /// Monster Zero shift register 2 written at `0x4000`, read by `audiocpu` at `0xD000`.
+    pub monsterz_shift2: u32,
+    /// Pending `/INT` pulse back to `audiocpu` from PPI2 Port C bit 0 falling edge (`monsterz`).
+    pub audiocpu_irq_pulse: bool,
+    /// 8-bit sample DAC (`offset & 0x10`).
+    pub dac: u8,
+    /// Whether the DAC has been written since reset.
+    pub dac_active: bool,
+}
+
+impl Bus for SfxSampleBus {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        let rom_end = if self.is_monsterz { 0x3FFF } else { 0x5FFF };
+        if address <= rom_end {
+            self.rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+        } else if (address & 0x9000) == 0x8000 {
+            self.ram[usize::from(address & 0x03FF)]
+        } else {
+            0xFF
+        }
+    }
+
+    fn write(&mut self, address: u16, value: u8, _at: u64) {
+        if self.is_monsterz && address == 0x4000 {
+            self.monsterz_shift2 = (self.monsterz_shift2 << 8) | u32::from(value);
+        } else if (address & 0x9000) == 0x8000 {
+            self.ram[usize::from(address & 0x03FF)] = value;
+        }
+    }
+
+    fn input(&mut self, port: u16, _at: u64) -> u8 {
+        if (port & 0x04) != 0 {
+            match port & 3 {
+                0 => self.soundlatch2,
+                2 => self.ppi_pc,
+                _ => 0xFF,
+            }
+        } else {
+            0xFF
+        }
+    }
+
+    fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
+        if (port & 0x04) != 0 {
+            let old_pc = self.ppi_pc;
+            let mut pc_updated = false;
+            match port & 3 {
+                2 => {
+                    self.ppi_pc = value;
+                    pc_updated = true;
+                }
+                3 => {
+                    if (value & 0x80) != 0 {
+                        self.ppi_ctrl = value;
+                    } else {
+                        let bit = (value >> 1) & 7;
+                        if (value & 1) != 0 {
+                            self.ppi_pc |= 1 << bit;
+                        } else {
+                            self.ppi_pc &= !(1 << bit);
+                        }
+                        pc_updated = true;
+                    }
+                }
+                _ => {}
+            }
+            if pc_updated && self.is_monsterz && (old_pc & 1) != 0 && (self.ppi_pc & 1) == 0 {
+                self.audiocpu_irq_pulse = true;
+            }
+        }
+        if (port & 0x10) != 0 {
+            self.dac = value;
+            self.dac_active = true;
+        }
+        0
+    }
+
+    fn int(&mut self, _at: u64) -> bool {
+        self.irq_pending
+    }
+
+    fn acknowledge(&mut self, _at: u64) -> u8 {
+        self.irq_pending = false;
+        0xFF
+    }
+}
+
+/// 3rd Z80 sample/protection board for Nihon `sfx` and `monsterz`.
+pub struct SfxSampleBoard {
+    /// Sample Z80 CPU (`KONAMI_SOUND_CLOCK / 8`).
+    pub cpu: Cpu,
+    /// Sample bus.
+    pub bus: SfxSampleBus,
+    dc_in: f64,
+    dc_out: f64,
+}
+
+impl SfxSampleBoard {
+    /// Creates a new `sfx` / `monsterz` sample board.
+    #[must_use]
+    pub fn new(rom: Vec<u8>, is_monsterz: bool) -> Self {
+        Self {
+            cpu: crate::z80::power_on(),
+            bus: SfxSampleBus {
+                rom,
+                ram: [0; 0x0400],
+                is_monsterz,
+                soundlatch2: 0,
+                ppi_pc: 0xFF,
+                ppi_ctrl: 0,
+                irq_pending: false,
+                monsterz_shift2: 0,
+                audiocpu_irq_pulse: false,
+                dac: 0x80,
+                dac_active: false,
+            },
+            dc_in: 0.0,
+            dc_out: 0.0,
+        }
+    }
+
+    /// Resets the sample CPU and bus.
+    pub fn reset(&mut self) {
+        self.cpu = crate::z80::power_on();
+        self.bus.ram.fill(0);
+        self.bus.soundlatch2 = 0;
+        self.bus.ppi_pc = 0xFF;
+        self.bus.ppi_ctrl = 0;
+        self.bus.irq_pending = false;
+        self.bus.monsterz_shift2 = 0;
+        self.bus.audiocpu_irq_pulse = false;
+        self.bus.dac = 0x80;
+        self.bus.dac_active = false;
+        self.dc_in = 0.0;
+        self.dc_out = 0.0;
+    }
+
+    /// Runs `cycles` and adds `out.len()` DC-blocked 8-bit DAC samples into `out`.
+    pub fn step_slice(&mut self, cycles: u64, out: &mut [i16]) {
+        let start = self.cpu.cycles();
+        let n = out.len() as u64;
+        for (i, s) in out.iter_mut().enumerate() {
+            let target = start + cycles * (i as u64 + 1) / n.max(1);
+            self.cpu.run(&mut self.bus, target);
+            if self.bus.dac_active {
+                let x = (f64::from(self.bus.dac) - 128.0) * 180.0;
+                let y = x - self.dc_in + 0.9992 * self.dc_out;
+                self.dc_in = x;
+                self.dc_out = y;
+                *s = (i32::from(*s) + (y as i32)).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                    as i16;
+            }
+        }
+        if n == 0 {
+            self.cpu.run(&mut self.bus, start + cycles);
+        }
+    }
+}
+
+impl Stateful for SfxSampleBoard {
+    fn state(&mut self, io: &mut StateIo) {
+        self.cpu.state(io);
+        self.bus.ram.state(io);
+        self.bus.soundlatch2.state(io);
+        self.bus.ppi_pc.state(io);
+        self.bus.ppi_ctrl.state(io);
+        self.bus.irq_pending.state(io);
+        self.bus.monsterz_shift2.state(io);
+        self.bus.audiocpu_irq_pulse.state(io);
+        self.bus.dac.state(io);
+        self.bus.dac_active.state(io);
+        state_f64(&mut self.dc_in, io);
+        state_f64(&mut self.dc_out, io);
     }
 }
 
