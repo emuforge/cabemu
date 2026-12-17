@@ -615,6 +615,8 @@ struct BoardState {
     audio_irq_line: bool,
     audio_nmi_pending: bool,
     audio_prev_nmi: bool,
+    /// Audio Z80 cycle until which the YM2203 reports busy after a data write.
+    ym_busy_until: u64,
     audio_reset_requested: bool,
 
     // I/O & protection devices
@@ -771,6 +773,23 @@ impl BoardState {
                 self.audio_nmi_pending = true;
             }
             self.audio_prev_nmi = now;
+        }
+    }
+
+    /// The YM2203 status or data as the audio Z80 reads it at cycle `at`: bit 7 of the status is
+    /// busy for 32 prescaled clocks after a data write (MAME's ymfm `set_busy_end`).
+    fn ym2203_read_at(&self, at: u64, port: u8) -> u8 {
+        let v = self.ym2203.read_port(port);
+        if port & 1 == 0 && at < self.ym_busy_until { v | 0x80 } else { v }
+    }
+
+    /// A write from the audio Z80 at cycle `at`; a data write makes the chip busy.
+    fn ym2203_write_at(&mut self, at: u64, port: u8, val: u8) {
+        self.ym2203_write_with_side_effects(port, val);
+        if port & 1 == 1 {
+            let ym_clocks = f64::from(self.ym2203.prescaler.clocks_per_sample()) * 32.0 / 12.0;
+            let z80 = ym_clocks * SUB_CLOCK_HZ / self.variant.ym2203_clock_hz();
+            self.ym_busy_until = at + z80.round() as u64;
         }
     }
 
@@ -1942,14 +1961,14 @@ struct AudioBus<'a> {
 }
 
 impl Z80Bus for AudioBus<'_> {
-    fn read(&mut self, address: u16, _at: u64) -> u8 {
+    fn read(&mut self, address: u16, at: u64) -> u8 {
         let rom_len = self.st.audio_rom.len().max(1);
         match self.st.variant {
             BoardVariant::Kurikint => match address {
                 0x0000..=0x7FFF => self.st.audio_rom[usize::from(address) % rom_len],
                 0xC000..=0xDFFF => self.st.audio_ram[usize::from(address - 0xC000)],
                 0xE000..=0xE7FF => self.st.dpram.left_r(usize::from(address - 0xE000)),
-                0xE800..=0xE801 => self.st.ym2203.read_port((address & 1) as u8),
+                0xE800..=0xE801 => self.st.ym2203_read_at(at, (address & 1) as u8),
                 _ => 0xFF,
             },
             BoardVariant::Evilston => match address {
@@ -1960,7 +1979,7 @@ impl Z80Bus for AudioBus<'_> {
                     self.st.update_dpram_nmi();
                     v
                 }
-                0xE800..=0xE801 => self.st.ym2203.read_port((address & 1) as u8),
+                0xE800..=0xE801 => self.st.ym2203_read_at(at, (address & 1) as u8),
                 0xF000..=0xF7FF => {
                     let off =
                         (usize::from(self.st.audio_rombank) << 14) | usize::from(address - 0xF000);
@@ -1999,7 +2018,7 @@ impl Z80Bus for AudioBus<'_> {
                     self.st.update_syt_nmi();
                     v
                 }
-                0xF000..=0xF001 => self.st.ym2203.read_port((address & 1) as u8),
+                0xF000..=0xF001 => self.st.ym2203_read_at(at, (address & 1) as u8),
                 _ => 0xFF,
             },
             BoardVariant::Champwr => match address {
@@ -2010,7 +2029,7 @@ impl Z80Bus for AudioBus<'_> {
                     self.st.audio_rom[off % rom_len]
                 }
                 0x8000..=0x8FFF => self.st.audio_ram[usize::from(address - 0x8000)],
-                0x9000..=0x9001 => self.st.ym2203.read_port((address & 1) as u8),
+                0x9000..=0x9001 => self.st.ym2203_read_at(at, (address & 1) as u8),
                 0xA000 => 0xFF,
                 0xA001 => {
                     let v = self.st.syt.slave_comm_r();
@@ -2023,18 +2042,18 @@ impl Z80Bus for AudioBus<'_> {
         }
     }
 
-    fn write(&mut self, address: u16, value: u8, _at: u64) {
+    fn write(&mut self, address: u16, value: u8, at: u64) {
         match self.st.variant {
             BoardVariant::Kurikint => match address {
                 0xC000..=0xDFFF => self.st.audio_ram[usize::from(address - 0xC000)] = value,
                 0xE000..=0xE7FF => self.st.dpram.left_w(usize::from(address - 0xE000), value),
-                0xE800..=0xE801 => self.st.ym2203.write_port((address & 1) as u8, value),
+                0xE800..=0xE801 => self.st.ym2203_write_at(at, (address & 1) as u8, value),
                 _ => {}
             },
             BoardVariant::Evilston => match address {
                 0xC000..=0xDFFF => self.st.audio_ram[usize::from(address - 0xC000)] = value,
                 0xE000..=0xE7FF => self.st.dpram.left_w(usize::from(address - 0xE000), value),
-                0xE800..=0xE801 => self.st.ym2203.write_port((address & 1) as u8, value),
+                0xE800..=0xE801 => self.st.ym2203_write_at(at, (address & 1) as u8, value),
                 _ => {}
             },
             BoardVariant::Raimais => match address {
@@ -2055,16 +2074,12 @@ impl Z80Bus for AudioBus<'_> {
                     self.st.syt.slave_comm_w(value);
                     self.st.update_syt_nmi();
                 }
-                0xF000..=0xF001 => {
-                    self.st.ym2203_write_with_side_effects((address & 1) as u8, value)
-                }
+                0xF000..=0xF001 => self.st.ym2203_write_at(at, (address & 1) as u8, value),
                 _ => {}
             },
             BoardVariant::Champwr => match address {
                 0x8000..=0x8FFF => self.st.audio_ram[usize::from(address - 0x8000)] = value,
-                0x9000..=0x9001 => {
-                    self.st.ym2203_write_with_side_effects((address & 1) as u8, value)
-                }
+                0x9000..=0x9001 => self.st.ym2203_write_at(at, (address & 1) as u8, value),
                 0xA000 => self.st.syt.slave_port_w(value),
                 0xA001 => {
                     self.st.syt.slave_comm_w(value);
@@ -2236,6 +2251,7 @@ impl TaitoLDriver {
             audio_irq_line: false,
             audio_nmi_pending: false,
             audio_prev_nmi: false,
+            ym_busy_until: 0,
             audio_reset_requested: false,
             ioc: Tc0220Ioc::new(),
             syt: Tc0140Syt::new(),
