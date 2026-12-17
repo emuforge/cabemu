@@ -1223,10 +1223,7 @@ fn decode_palette(proms: &[u8], is_namco: bool) -> ([[u8; 4]; 96], [u8; 256]) {
         255.0 * (1.0 / 220.0) / rg_g_tot,
     ];
     let b_g_tot = 1.0 / 470.0 + 1.0 / 220.0 + 1.0 / 1000.0;
-    let b_w = [
-        255.0 * (1.0 / 470.0) / b_g_tot,
-        255.0 * (1.0 / 220.0) / b_g_tot,
-    ];
+    let b_w = [255.0 * (1.0 / 470.0) / b_g_tot, 255.0 * (1.0 / 220.0) / b_g_tot];
     let combine3 = |w: [f64; 3], b0: u8, b1: u8, b2: u8| -> u8 {
         let v = w[0] * f64::from(b0) + w[1] * f64::from(b1) + w[2] * f64::from(b2);
         (v + 0.5) as u8

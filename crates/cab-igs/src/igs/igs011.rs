@@ -24,11 +24,11 @@
 //! - `vbowl` (+ 2 clones: `vbowlj`, `vbowlhk`): 68000, IGS011 (unpacked 4bpp +
 //!   inverted `gfx_hi`), IGS003, IGS012, ICS2115 WaveFront, trackball/joystick.
 
+use crate::igs::pgm_ics2115::PgmIcs2115;
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
-use crate::igs::pgm_ics2115::PgmIcs2115;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
 use forge_opl::Opl;
