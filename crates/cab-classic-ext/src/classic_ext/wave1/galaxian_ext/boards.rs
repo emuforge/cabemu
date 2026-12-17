@@ -270,6 +270,9 @@ impl BoardProfile {
         };
 
         let extend = match init {
+            // Hunchback Olympic draws only the upper 64 sprites (`galaxold_v.cpp` scorpion video,
+            // batman2_modify_spritecode).
+            _ if m == "hncholms" => ExtendMode::UpperSprites,
             "init_mooncrst" | "init_mooncrsu" | "init_mooncrgx" | "init_checkman"
             | "init_dingoe" => ExtendMode::Mooncrst,
             "init_moonqsr" => ExtendMode::Moonqsr,
@@ -1992,7 +1995,9 @@ impl S2650Bus for MainState {
     }
 
     fn read_ext(&mut self, port: u8, _at: u64) -> u8 {
-        if port == 0 && self.is_hncholms && matches!(self.last_code_pc, 0x002B | 0x0A27) {
+        // The protection answers 1 to the REDE at 0x0029 and 0x0A25 (`scramble.cpp`
+        // hncholms_prot_r, which sees the address after the instruction).
+        if port == 0 && self.is_hncholms && matches!(self.last_code_pc, 0x0029 | 0x0A25) {
             1
         } else {
             0
@@ -2667,12 +2672,15 @@ impl ArcadeDriver for GalaxianExtDriver {
         self.speech_audio.fill(0);
 
         if self.main.profile.is_s2650 {
+            // Hunchback Olympic's 2650 runs at a quarter of Hunchback's clock (`scramble.cpp`
+            // hncholms: 18432000/6/2/2).
+            let div = if self.main.is_hncholms { 4 } else { 1 };
             let start = self.s2650.cycles();
-            let vblank_at = start + S2650_VBLANK_CYCLES;
+            let vblank_at = start + S2650_VBLANK_CYCLES / div;
             let mut vblank_fired = false;
 
             for slice in 0..SLICES {
-                let target = start + S2650_CYCLES_PER_FRAME * (slice + 1) / SLICES;
+                let target = start + S2650_CYCLES_PER_FRAME / div * (slice + 1) / SLICES;
                 if !vblank_fired && target >= vblank_at {
                     self.s2650.run(&mut self.main, vblank_at);
                     self.main.s2650_vblank = true;
