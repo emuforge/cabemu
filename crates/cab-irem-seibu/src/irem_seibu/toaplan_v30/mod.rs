@@ -1234,8 +1234,20 @@ impl ToaplanState {
     // V25 bus helpers
     // ------------------------------------------------------------------------
 
+    #[inline]
     fn v25_read_mem(&mut self, addr: u32) -> u8 {
         let a = addr & 0xF_FFFF;
+        if (a & 0x80000) != 0 {
+            let idx = (a & 0x7FFF) as usize;
+            return match self.variant() {
+                BoardVariant::Dogyuun
+                | BoardVariant::Batsugun
+                | BoardVariant::Vfive
+                | BoardVariant::Fixeight => self.shared_ram[idx],
+                BoardVariant::Kbash => self.audio_rom.get(idx).copied().unwrap_or(0xFF),
+                _ => 0xFF,
+            };
+        }
         match self.variant() {
             BoardVariant::Dogyuun | BoardVariant::Batsugun => match a {
                 0x00000 | 0x00001 => {
@@ -1246,7 +1258,6 @@ impl ToaplanState {
                     self.catch_up_oki1();
                     self.oki1.read_status()
                 }
-                0x80000..=0xFFFFF => self.shared_ram[(a & 0x7FFF) as usize],
                 _ => 0xFF,
             },
             BoardVariant::Vfive => match a {
@@ -1254,7 +1265,6 @@ impl ToaplanState {
                     self.catch_up_ym();
                     self.ym2151.read_port((a & 1) as u8)
                 }
-                0x80000..=0xFFFFF => self.shared_ram[(a & 0x7FFF) as usize],
                 _ => 0xFF,
             },
             BoardVariant::Fixeight => match a {
@@ -1269,7 +1279,6 @@ impl ToaplanState {
                     self.catch_up_oki1();
                     self.oki1.read_status()
                 }
-                0x80000..=0xFFFFF => self.shared_ram[(a & 0x7FFF) as usize],
                 _ => 0xFF,
             },
             BoardVariant::Kbash => match a {
@@ -1282,18 +1291,27 @@ impl ToaplanState {
                     self.catch_up_oki1();
                     self.oki1.read_status()
                 }
-                0x80000..=0xFFFFF => {
-                    let idx = (a & 0x7FFF) as usize;
-                    self.audio_rom.get(idx).copied().unwrap_or(0xFF)
-                }
                 _ => 0xFF,
             },
             _ => 0xFF,
         }
     }
 
+    #[inline]
     fn v25_write_mem(&mut self, addr: u32, val: u8) {
         let a = addr & 0xF_FFFF;
+        if (a & 0x80000) != 0 {
+            if matches!(
+                self.variant(),
+                BoardVariant::Dogyuun
+                    | BoardVariant::Batsugun
+                    | BoardVariant::Vfive
+                    | BoardVariant::Fixeight
+            ) {
+                self.shared_ram[(a & 0x7FFF) as usize] = val;
+            }
+            return;
+        }
         match self.variant() {
             BoardVariant::Dogyuun | BoardVariant::Batsugun => match a {
                 0x00000..=0x00001 => {
@@ -1305,17 +1323,14 @@ impl ToaplanState {
                     let rom = self.oki1_slice().to_vec();
                     self.oki1.write(val, &rom);
                 }
-                0x80000..=0xFFFFF => self.shared_ram[(a & 0x7FFF) as usize] = val,
                 _ => {}
             },
-            BoardVariant::Vfive => match a {
-                0x00000..=0x00001 => {
+            BoardVariant::Vfive => {
+                if a <= 0x00001 {
                     self.catch_up_ym();
                     self.ym2151.write_port((a & 1) as u8, val);
                 }
-                0x80000..=0xFFFFF => self.shared_ram[(a & 0x7FFF) as usize] = val,
-                _ => {}
-            },
+            }
             BoardVariant::Fixeight => match a {
                 0x0000A..=0x0000B => {
                     self.catch_up_ym();
@@ -1326,7 +1341,6 @@ impl ToaplanState {
                     let rom = self.oki1_slice().to_vec();
                     self.oki1.write(val, &rom);
                 }
-                0x80000..=0xFFFFF => self.shared_ram[(a & 0x7FFF) as usize] = val,
                 _ => {}
             },
             BoardVariant::Kbash => match a {
@@ -1545,14 +1559,77 @@ impl M68kBus for Main68kBus<'_> {
 struct SoundV25Bus<'a>(&'a mut ToaplanState);
 
 impl V30Bus for SoundV25Bus<'_> {
+    #[inline(always)]
     fn read_u8(&mut self, addr: u32) -> u8 {
         self.0.v25_read_mem(addr)
     }
 
+    #[inline(always)]
+    fn read_u16(&mut self, addr: u32) -> u16 {
+        let a = addr & 0xF_FFFF;
+        if (a & 0x80000) != 0 {
+            let idx = (a & 0x7FFF) as usize;
+            if idx < 0x7FFF {
+                match self.0.variant() {
+                    BoardVariant::Dogyuun
+                    | BoardVariant::Batsugun
+                    | BoardVariant::Vfive
+                    | BoardVariant::Fixeight => {
+                        return u16::from_le_bytes([
+                            self.0.shared_ram[idx],
+                            self.0.shared_ram[idx + 1],
+                        ]);
+                    }
+                    BoardVariant::Kbash if idx + 1 < self.0.audio_rom.len() => {
+                        return u16::from_le_bytes([
+                            self.0.audio_rom[idx],
+                            self.0.audio_rom[idx + 1],
+                        ]);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let lo = self.0.v25_read_mem(a);
+        let hi = self.0.v25_read_mem((a + 1) & 0xF_FFFF);
+        u16::from_le_bytes([lo, hi])
+    }
+
+    #[inline(always)]
     fn write_u8(&mut self, addr: u32, val: u8) {
         self.0.v25_write_mem(addr, val);
     }
 
+    #[inline(always)]
+    fn write_u16(&mut self, addr: u32, val: u16) {
+        let a = addr & 0xF_FFFF;
+        let [lo, hi] = val.to_le_bytes();
+        if (a & 0x80000) != 0 {
+            let idx = (a & 0x7FFF) as usize;
+            if idx < 0x7FFF
+                && matches!(
+                    self.0.variant(),
+                    BoardVariant::Dogyuun
+                        | BoardVariant::Batsugun
+                        | BoardVariant::Vfive
+                        | BoardVariant::Fixeight
+                )
+            {
+                self.0.shared_ram[idx] = lo;
+                self.0.shared_ram[idx + 1] = hi;
+                return;
+            }
+        }
+        self.0.v25_write_mem(a, lo);
+        self.0.v25_write_mem((a + 1) & 0xF_FFFF, hi);
+    }
+
+    #[inline(always)]
+    fn fetch_u16(&mut self, addr: u32) -> u16 {
+        self.read_u16(addr)
+    }
+
+    #[inline(always)]
     fn fetch_op_u8(&mut self, addr: u32) -> u8 {
         let raw = self.0.v25_read_mem(addr);
         if let Some(table) = self.0.v25_decrypt_table() { table[usize::from(raw)] } else { raw }

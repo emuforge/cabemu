@@ -438,8 +438,12 @@ impl M90State {
         u16::from_le_bytes([self.vram[b], self.vram[b + 1]])
     }
 
+    #[inline]
     fn main_read_u8(&mut self, addr: u32) -> u8 {
         let a = addr & 0xF_FFFF;
+        if a < 0x40000 {
+            return self.main_rom[a as usize];
+        }
         if a >= 0xFFFF0 {
             return self.main_rom[a as usize];
         }
@@ -473,6 +477,7 @@ impl M90State {
         }
     }
 
+    #[inline]
     fn main_write_u8(&mut self, addr: u32, val: u8) {
         let a = addr & 0xF_FFFF;
         match a {
@@ -897,14 +902,52 @@ impl M90State {
 struct M90MainBus<'a>(&'a mut M90State);
 
 impl V30Bus for M90MainBus<'_> {
+    #[inline(always)]
     fn read_u8(&mut self, addr: u32) -> u8 {
         self.0.main_read_u8(addr)
     }
 
+    #[inline(always)]
+    fn read_u16(&mut self, addr: u32) -> u16 {
+        let a = addr & 0xF_FFFF;
+        if a < 0x3FFFF {
+            let i = a as usize;
+            return u16::from_le_bytes([self.0.main_rom[i], self.0.main_rom[i + 1]]);
+        }
+        if (0xA0000..0xA3FFF).contains(&a) {
+            let i = (a - 0xA0000) as usize;
+            return u16::from_le_bytes([self.0.work_ram[i], self.0.work_ram[i + 1]]);
+        }
+        let lo = self.0.main_read_u8(a);
+        let hi = self.0.main_read_u8((a + 1) & 0xF_FFFF);
+        u16::from_le_bytes([lo, hi])
+    }
+
+    #[inline(always)]
     fn write_u8(&mut self, addr: u32, val: u8) {
         self.0.main_write_u8(addr, val);
     }
 
+    #[inline(always)]
+    fn write_u16(&mut self, addr: u32, val: u16) {
+        let a = addr & 0xF_FFFF;
+        let [lo, hi] = val.to_le_bytes();
+        if (0xA0000..0xA3FFF).contains(&a) {
+            let i = (a - 0xA0000) as usize;
+            self.0.work_ram[i] = lo;
+            self.0.work_ram[i + 1] = hi;
+            return;
+        }
+        self.0.main_write_u8(a, lo);
+        self.0.main_write_u8((a + 1) & 0xF_FFFF, hi);
+    }
+
+    #[inline(always)]
+    fn fetch_u16(&mut self, addr: u32) -> u16 {
+        self.read_u16(addr)
+    }
+
+    #[inline(always)]
     fn fetch_op_u8(&mut self, addr: u32) -> u8 {
         let raw = self.0.main_read_u8(addr);
         if let Some(table) = self.0.profile.decrypt { table[usize::from(raw)] } else { raw }

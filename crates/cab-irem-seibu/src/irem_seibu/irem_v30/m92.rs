@@ -664,8 +664,12 @@ impl M92State {
         }
     }
 
+    #[inline]
     fn main_read_u8(&mut self, addr: u32) -> u8 {
         let a = addr & 0xF_FFFF;
+        if a < 0x80000 {
+            return self.main_rom[a as usize];
+        }
         if a >= 0xFFFF0 {
             let off = 0x7FFF0 + (a - 0xFFFF0) as usize;
             return self.main_rom.get(off).copied().unwrap_or(0xFF);
@@ -713,6 +717,7 @@ impl M92State {
         }
     }
 
+    #[inline]
     fn main_write_u8(&mut self, addr: u32, val: u8) {
         let a = addr & 0xF_FFFF;
         match a {
@@ -843,6 +848,7 @@ impl M92State {
         }
     }
 
+    #[inline]
     fn sound_read_u8(&mut self, addr: u32) -> u8 {
         let a = addr & 0xF_FFFF;
         match a {
@@ -871,6 +877,7 @@ impl M92State {
         }
     }
 
+    #[inline]
     fn sound_write_u8(&mut self, addr: u32, val: u8) {
         let a = addr & 0xF_FFFF;
         match a {
@@ -1119,12 +1126,49 @@ impl M92State {
 struct M92MainBus<'a>(&'a mut M92State);
 
 impl V30Bus for M92MainBus<'_> {
+    #[inline(always)]
     fn read_u8(&mut self, addr: u32) -> u8 {
         self.0.main_read_u8(addr)
     }
 
+    #[inline(always)]
+    fn read_u16(&mut self, addr: u32) -> u16 {
+        let a = addr & 0xF_FFFF;
+        if a < 0x7FFFF {
+            let i = a as usize;
+            return u16::from_le_bytes([self.0.main_rom[i], self.0.main_rom[i + 1]]);
+        }
+        if (0xE0000..0xEFFFF).contains(&a) {
+            let i = (a - 0xE0000) as usize;
+            return u16::from_le_bytes([self.0.work_ram[i], self.0.work_ram[i + 1]]);
+        }
+        let lo = self.0.main_read_u8(a);
+        let hi = self.0.main_read_u8((a + 1) & 0xF_FFFF);
+        u16::from_le_bytes([lo, hi])
+    }
+
+    #[inline(always)]
     fn write_u8(&mut self, addr: u32, val: u8) {
         self.0.main_write_u8(addr, val);
+    }
+
+    #[inline(always)]
+    fn write_u16(&mut self, addr: u32, val: u16) {
+        let a = addr & 0xF_FFFF;
+        let [lo, hi] = val.to_le_bytes();
+        if (0xE0000..0xEFFFF).contains(&a) {
+            let i = (a - 0xE0000) as usize;
+            self.0.work_ram[i] = lo;
+            self.0.work_ram[i + 1] = hi;
+            return;
+        }
+        self.0.main_write_u8(a, lo);
+        self.0.main_write_u8((a + 1) & 0xF_FFFF, hi);
+    }
+
+    #[inline(always)]
+    fn fetch_u16(&mut self, addr: u32) -> u16 {
+        self.read_u16(addr)
     }
 
     fn in_u8(&mut self, port: u16) -> u8 {
@@ -1158,14 +1202,52 @@ impl V30Bus for M92MainBus<'_> {
 struct M92SoundBus<'a>(&'a mut M92State);
 
 impl V30Bus for M92SoundBus<'_> {
+    #[inline(always)]
     fn read_u8(&mut self, addr: u32) -> u8 {
         self.0.sound_read_u8(addr)
     }
 
+    #[inline(always)]
+    fn read_u16(&mut self, addr: u32) -> u16 {
+        let a = addr & 0xF_FFFF;
+        if a < 0x1FFFF && (a as usize + 1) < self.0.sound_rom.len() {
+            let i = a as usize;
+            return u16::from_le_bytes([self.0.sound_rom[i], self.0.sound_rom[i + 1]]);
+        }
+        if (0xA0000..0xA3FFF).contains(&a) {
+            let i = (a - 0xA0000) as usize;
+            return u16::from_le_bytes([self.0.sound_ram[i], self.0.sound_ram[i + 1]]);
+        }
+        let lo = self.0.sound_read_u8(a);
+        let hi = self.0.sound_read_u8((a + 1) & 0xF_FFFF);
+        u16::from_le_bytes([lo, hi])
+    }
+
+    #[inline(always)]
     fn write_u8(&mut self, addr: u32, val: u8) {
         self.0.sound_write_u8(addr, val);
     }
 
+    #[inline(always)]
+    fn write_u16(&mut self, addr: u32, val: u16) {
+        let a = addr & 0xF_FFFF;
+        let [lo, hi] = val.to_le_bytes();
+        if (0xA0000..0xA3FFF).contains(&a) {
+            let i = (a - 0xA0000) as usize;
+            self.0.sound_ram[i] = lo;
+            self.0.sound_ram[i + 1] = hi;
+            return;
+        }
+        self.0.sound_write_u8(a, lo);
+        self.0.sound_write_u8((a + 1) & 0xF_FFFF, hi);
+    }
+
+    #[inline(always)]
+    fn fetch_u16(&mut self, addr: u32) -> u16 {
+        self.read_u16(addr)
+    }
+
+    #[inline(always)]
     fn fetch_op_u8(&mut self, addr: u32) -> u8 {
         let raw = self.0.sound_read_u8(addr);
         if let Some(table) = self.0.profile.sound_decrypt { table[usize::from(raw)] } else { raw }
