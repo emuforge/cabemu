@@ -1,0 +1,33 @@
+[package]
+name = "cab-v60"
+description = "cabemu's Wave 4 V60/V70 and OPNA arcade boards (Sega System 32, Seta SSV, Jaleco MS32/BnStars, Pipe Dream, Tail to Nose, Mechanized Attack)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cab-board.workspace = true
+cab-rom.workspace = true
+cab-sched.workspace = true
+forge-es5505.workspace = true
+forge-m68000.workspace = true
+forge-multipcm.workspace = true
+forge-state.workspace = true
+forge-upd7725.workspace = true
+forge-v60.workspace = true
+forge-ym2608.workspace = true
+forge-ym2612.workspace = true
+forge-ymf271.workspace = true
+forge-z80.workspace = true
+
+[features]
+# Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
+# quicker builds. The same results, slower; never in a published or measured build.
+dyn-bus = ["forge-v60/dyn-bus", "forge-z80/dyn-bus", "forge-m68000/dyn-bus", "cab-board/dyn-bus"]
