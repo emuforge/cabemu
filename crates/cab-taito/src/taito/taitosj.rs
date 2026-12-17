@@ -272,6 +272,7 @@ pub struct TaitoSjBoard {
     sound_semaphore2: bool,
     sound_nmi_enable: bool,
     sound_nmi_prev: bool,
+    sound_nmi_pending: bool,
     input_port_4_f0: u8,
 
     /// DAC output byte (AY #1 Port A) and inverted ladder volume (AY #1 Port B).
@@ -372,6 +373,7 @@ impl TaitoSjBoard {
             sound_semaphore2: false,
             sound_nmi_enable: false,
             sound_nmi_prev: false,
+            sound_nmi_pending: false,
             input_port_4_f0: 0,
             dac_data: 0x80,
             dac_vol: 0,
@@ -422,7 +424,7 @@ impl TaitoSjBoard {
     fn update_sound_nmi(&mut self) {
         let level = (self.sound_latch_flag && self.sound_nmi_enable) || self.sound_semaphore2;
         if level && !self.sound_nmi_prev {
-            self.audio_cpu.nmi();
+            self.sound_nmi_pending = true;
         }
         self.sound_nmi_prev = level;
     }
@@ -1456,6 +1458,19 @@ impl Z80Bus for SjAudioBus<'_> {
         self.board.audio_irq_pending = false;
         0xFF
     }
+
+    fn nmi(&mut self, _at: u64) -> bool {
+        if self.board.sound_nmi_pending {
+            self.board.sound_nmi_pending = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn next_nmi(&mut self, at: u64) -> u64 {
+        if self.board.sound_nmi_pending { at } else { u64::MAX }
+    }
 }
 
 struct SjMcuBus<'a> {
@@ -1594,6 +1609,7 @@ impl ArcadeDriver for TaitoSjBoard {
         self.sound_semaphore2 = false;
         self.sound_nmi_enable = false;
         self.sound_nmi_prev = false;
+        self.sound_nmi_pending = false;
         self.input_port_4_f0 = 0;
         self.dac_data = 0x80;
         self.dac_vol = 0;
@@ -1717,7 +1733,7 @@ impl ArcadeDriver for TaitoSjBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TTSJ", 1, |io, _| {
+        io.section(*b"TTSJ", 2, |io, ver| {
             self.main_cpu.state(io);
             self.audio_cpu.state(io);
             self.mcu.state(io);
@@ -1749,6 +1765,11 @@ impl ArcadeDriver for TaitoSjBoard {
             self.sound_semaphore2.state(io);
             self.sound_nmi_enable.state(io);
             self.sound_nmi_prev.state(io);
+            if ver >= 2 {
+                self.sound_nmi_pending.state(io);
+            } else if io.loading() {
+                self.sound_nmi_pending = false;
+            }
             self.input_port_4_f0.state(io);
             self.dac_data.state(io);
             self.dac_vol.state(io);
