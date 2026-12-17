@@ -245,6 +245,16 @@ impl Default for VicDualDiscreteSfx {
 }
 
 impl VicDualDiscreteSfx {
+    fn for_board(is_carnival: bool) -> Self {
+        let mut s = Self::default();
+        if !is_carnival {
+            // Non-Carnival discrete audio ports are active-high; start silent.
+            s.port1 = 0x00;
+            s.port2 = 0x00;
+        }
+        s
+    }
+
     fn write_carnival_1(&mut self, data: u8) {
         let gone_low = (self.port1 ^ data) & !data;
         self.port1 = data;
@@ -328,8 +338,8 @@ impl VicDualDiscreteSfx {
                 out += (if self.car_phase < 0.5 { 1.0 } else { -1.0 }) * 0.22;
             }
             if (self.port1 & 0x12) != 0 {
-                self.clang_phase = (self.clang_phase + 1480.0 * AUDIO_DT) % 1.0;
-                out += (if self.clang_phase < 0.5 { 1.0 } else { -1.0 }) * 0.18;
+                self.clang_phase = (self.clang_phase + 260.0 * AUDIO_DT) % 1.0;
+                out += (if self.clang_phase < 0.5 { 1.0 } else { -1.0 }) * 0.16;
             }
             if self.crash_env > 0.002 {
                 out += noise * self.crash_env * 0.35;
@@ -370,6 +380,7 @@ struct VicDualBoard {
     mcu: Mcs48Cpu,
     ay: Ym2149,
     ay_addr: u8,
+    ay_dc: f32,
     pit: Pit8253,
     sfx: VicDualDiscreteSfx,
     main_rom: Vec<u8>,
@@ -417,10 +428,12 @@ impl VicDualBoard {
         let variant = variant_for(rom_set.desc.shortname);
         let main_rom = load_unpacked_region(rom_set, "maincpu", 0x4000);
         let audio_rom = load_unpacked_region(rom_set, "audiocpu", 0x400);
-        let proms = rom_set.region("proms").unwrap_or(&[]).to_vec();
+        let proms = load_unpacked_region(rom_set, "proms", 0);
         let (machine_name, ports) =
             vicdual_io::game(rom_set.desc.shortname).unwrap_or(("vicdual", "vicdual"));
         let machine = vicdual_io::machine(machine_name);
+        let is_carnival =
+            matches!(variant, SegaClassicVariant::CarnivalAy | SegaClassicVariant::CarnivalPit);
 
         let mut board = Self {
             desc: rom_set.desc,
@@ -429,8 +442,9 @@ impl VicDualBoard {
             mcu: Mcs48Cpu::new(Mcs48Model::I8048),
             ay: Ym2149::ay38910(),
             ay_addr: 0,
+            ay_dc: 0.0,
             pit: Pit8253::default(),
-            sfx: VicDualDiscreteSfx::default(),
+            sfx: VicDualDiscreteSfx::for_board(is_carnival),
             main_rom,
             audio_rom,
             proms,
@@ -553,14 +567,16 @@ impl VicDualBoard {
     }
 
     fn render_frame(&mut self) {
+        // Vic Dual color PROM bit order (`vicdual_v.cpp`):
+        // bg = bits 1(G), 2(B), 3(R); fg = bits 5(G), 6(B), 7(R).
         static PROM_COLORS: [[u8; 4]; 8] = [
             [0, 0, 0, 255],
-            [255, 0, 0, 255],
             [0, 255, 0, 255],
-            [255, 255, 0, 255],
             [0, 0, 255, 255],
-            [255, 0, 255, 255],
             [0, 255, 255, 255],
+            [255, 0, 0, 255],
+            [255, 255, 0, 255],
+            [255, 0, 255, 255],
             [255, 255, 255, 255],
         ];
         self.fb.clear([0, 0, 0, 255]);
@@ -892,7 +908,11 @@ impl ArcadeDriver for VicDualBoard {
                             self.ay.clock_many(8);
                             sum += self.ay.output();
                         }
-                        self.ay_buf.push(((sum / 3.0) * 20000.0).clamp(-32768.0, 32767.0) as i16);
+                        let raw = sum / 3.0;
+                        // AC-couple unipolar AY-3-8910 output to remove DC bias.
+                        self.ay_dc += (raw - self.ay_dc) * 0.005;
+                        let ac = raw - self.ay_dc;
+                        self.ay_buf.push((ac * 12000.0).clamp(-32768.0, 32767.0) as i16);
                     }
                 }
                 let s_start = (line * out_samples) / 262;
@@ -926,12 +946,17 @@ impl ArcadeDriver for VicDualBoard {
         self.ay = Ym2149::ay38910();
         self.i8080 = self.machine.i8080.then(I8080Cpu::new);
         self.ay_addr = 0;
+        self.ay_dc = 0.0;
         self.pit = Pit8253::default();
-        self.sfx = VicDualDiscreteSfx::default();
+        let is_carnival = matches!(
+            self.variant,
+            SegaClassicVariant::CarnivalAy | SegaClassicVariant::CarnivalPit
+        );
+        self.sfx = VicDualDiscreteSfx::for_board(is_carnival);
         self.vram.fill(0);
         self.ram.fill(0);
         self.char_ram.fill(0);
-        self.palette_bank = 0;
+        self.palette_bank = self.machine.palette.1;
         self.music_data = 0;
         self.music_bus = 0;
         self.mcu_in_reset = false;
@@ -955,11 +980,14 @@ impl ArcadeDriver for VicDualBoard {
         self.config = *config;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"VICD", 3, |io, v| {
+        io.section(*b"VICD", 4, |io, v| {
             self.z80.state(io);
             self.mcu.state(io);
             self.ay.state(io);
             self.ay_addr.state(io);
+            if v >= 4 {
+                self.ay_dc.state(io);
+            }
             self.pit.state(io);
             self.sfx.state(io);
             self.vram.state(io);

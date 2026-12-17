@@ -77,7 +77,7 @@ pub(super) fn machine(name: &str) -> Machine {
     let gates = |reads, io_mask| Machine { io_mask, reads, coin: 0x01, palette: (0, 0), ..BASE };
     match name {
         "depthch" => Machine { i8080: true, ..gates(GATES2, 0x0F) },
-        "frogs" => gates(GATES2, 0x0F),
+        "frogs" => Machine { headon_audio: 0x02, ..gates(GATES2, 0x0F) },
         "safari" => {
             Machine { rom_top: 0x4000, ram_base: 0xC000, safari_ram: true, ..gates(GATES2, 0x0F) }
         }
@@ -85,9 +85,11 @@ pub(super) fn machine(name: &str) -> Machine {
             Machine { headon_audio: 0x02, ..headon_map_gates(headon_map, GATES2, 0x0F) }
         }
         "sspaceat" => Machine { headon_audio: 0x02, ..headon_map_gates(headon_map, GATES3, 0x0F) },
-        "headon2" | "headon2bw" => {
-            Machine { headon_audio: 0x02, ..headon_map_gates(headon_map, GATES3, 0x1F) }
-        }
+        "headon2" | "headon2bw" => Machine {
+            headon_audio: 0x02,
+            palette: (0, 3),
+            ..headon_map_gates(headon_map, GATES3, 0x1F)
+        },
         "digger" => Machine { palette: (0x04, 0), ..headon_map_gates(headon_map, GATES3, 0x1F) },
         "invinco" => Machine { ram_base: 0xC000, palette: (0x04, 0), ..gates(GATES3, 0x0F) },
         "nsub" => Machine { ram_base: 0xC000, palette: (0x04, 0), ..gates(GATES2, 0x0F) },
@@ -102,9 +104,10 @@ pub(super) fn machine(name: &str) -> Machine {
             tranqgun_prot: true,
             io_mask: 0x0F,
             palette: (0x02, 0),
+            headon_audio: 0x01,
             ..BASE
         },
-        "brdrline" => Machine { io_mask: 0x0F, palette: (0x02, 0), ..BASE },
+        "brdrline" => Machine { io_mask: 0x0F, palette: (0x02, 0), headon_audio: 0x01, ..BASE },
         "heiankyo" => Machine { io_mask: 0x0F, palette: (0, 0), ..BASE },
         "samurai" => Machine { samurai_prot: true, palette: (0x02, 0), ..BASE },
         // invds, spacetrk, pulsar, alphaho and the dual-game boards.
