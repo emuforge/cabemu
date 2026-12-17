@@ -36,6 +36,7 @@ const SCREEN_H: u32 = 240;
 const MAIN_CLOCK_HZ: u64 = 8_000_000;
 const OKI_CLOCK_HZ: u64 = 1_000_000;
 const MSTWORLD_AUDIO_CLOCK_HZ: u64 = 6_000_000;
+const MSTWORLD_MAIN_CLOCK_HZ: u64 = 24_000_000;
 
 /// Hardware variant within the Mitchell family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,7 +181,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             input_mode: InputMode::Joystick,
             kabuki: None,
             bootleg_split: true,
-            refresh_hz: 57.42,
+            refresh_hz: 60.0,
             has_nvram: false,
         },
         "qtono1" => GameProfile {
@@ -405,6 +406,9 @@ struct MstworldAudioBus<'a> {
     oki_rom: &'a [u8],
     oki_bank: &'a mut u8,
     soundlatch: u8,
+    /// The latch holds a byte the sound CPU has not read: its IRQ line (MAME `mitchell.cpp`
+    /// `mstworld`, `data_pending_callback` to `INPUT_LINE_IRQ0`).
+    latch_pending: &'a mut bool,
 }
 
 impl MstworldAudioBus<'_> {
@@ -425,7 +429,10 @@ impl Z80Bus for MstworldAudioBus<'_> {
             0x0000..=0x7FFF => self.rom.get(usize::from(addr)).copied().unwrap_or(0xFF),
             0x8000..=0x87FF => self.ram[usize::from(addr & 0x7FF)],
             0x9800 => self.oki.read_status(),
-            0xA000 => self.soundlatch,
+            0xA000 => {
+                *self.latch_pending = false;
+                self.soundlatch
+            }
             _ => 0xFF,
         }
     }
@@ -451,7 +458,7 @@ impl Z80Bus for MstworldAudioBus<'_> {
     }
 
     fn int(&mut self, _at: u64) -> bool {
-        false
+        *self.latch_pending
     }
 }
 
@@ -1052,7 +1059,7 @@ impl ArcadeDriver for MitchellDriver {
 
     fn hardware_summary(&self) -> String {
         if self.profile.variant == MitchellVariant::Mstworld {
-            "Z80 8MHz + Z80 6MHz Audio + OKI6295 (Mitchell / Monsters World)".to_owned()
+            "Z80 24MHz + Z80 6MHz Audio + OKI6295 (Mitchell / Monsters World)".to_owned()
         } else if self.profile.kabuki.is_some() {
             "Kabuki Z80 8MHz + YM2413 4MHz + OKI6295 1MHz + 93C46 EEPROM".to_owned()
         } else {
@@ -1061,9 +1068,21 @@ impl ArcadeDriver for MitchellDriver {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
-        let base_cycles = ((MAIN_CLOCK_HZ as f64) / self.profile.refresh_hz).round() as u64;
+        // Monsters World's main Z80 runs at 24 MHz in MAME (`mitchell.cpp` `mstworld`: the
+        // screen is built up in pieces at the 6 MHz the board's parts suggest).
+        let clock = if self.profile.variant == MitchellVariant::Mstworld {
+            MSTWORLD_MAIN_CLOCK_HZ
+        } else {
+            MAIN_CLOCK_HZ
+        };
+        let base_cycles = ((clock as f64) / self.profile.refresh_hz).round() as u64;
         let frame_cycles = scale_cycles(base_cycles, self.cpu_speed_percent);
-        let active_cycles = (frame_cycles * 240) / 256;
+        // Monsters World's VBLANK lasts 2.5 ms (MAME `mstworld` `set_vblank_time`).
+        let active_cycles = if self.profile.variant == MitchellVariant::Mstworld {
+            frame_cycles - scale_cycles(clock / 400, self.cpu_speed_percent)
+        } else {
+            (frame_cycles * 240) / 256
+        };
         let vblank_cycles = frame_cycles - active_cycles;
 
         // Scanline 0 IRQ (irq_source = 0)
@@ -1096,10 +1115,6 @@ impl ArcadeDriver for MitchellDriver {
         if self.profile.variant == MitchellVariant::Mstworld && !self.audio_rom.is_empty() {
             let acycles =
                 ((MSTWORLD_AUDIO_CLOCK_HZ as f64) / self.profile.refresh_hz).round() as u64;
-            if self.sound_irq_pending {
-                self.audio_cpu.nmi();
-                self.sound_irq_pending = false;
-            }
             let atarget = self.audio_cpu.cycles().saturating_add(acycles);
             let mut acpu = std::mem::replace(&mut self.audio_cpu, crate::z80::power_on());
             let mut abus = MstworldAudioBus {
@@ -1109,6 +1124,7 @@ impl ArcadeDriver for MitchellDriver {
                 oki_rom: &self.oki_rom,
                 oki_bank: &mut self.oki_bank,
                 soundlatch: self.soundlatch,
+                latch_pending: &mut self.sound_irq_pending,
             };
             acpu.run(&mut abus, atarget);
             self.audio_cpu = acpu;
