@@ -38,10 +38,10 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 use super::taito_z::{assemble_64bit_words_region, decode_taito_z_sprites};
 use crate::cps1::eeprom::Eeprom93c46;
 use crate::taito::chips::{
-    CChipGame, CChipHle, PaletteFormat, Pc080Sn, Pc090Oj, Tc0080Vco, Tc0100Scn, Tc0110Pcr,
-    Tc0140Syt, Tc0220Ioc, blit_indexed_to_fb, combine_64bit_bytes, decode_8x8_4bpp_packed_msb,
-    decode_16x16_4bpp_packed_lsb, decode_16x16_4bpp_packed_msb, decode_16x16_4bpp_tc0080vco,
-    decode_taito_color, pal5bit, state_u16_slice,
+    CChipGame, CChipHle, PaletteFormat, Pc080Sn, Pc090Oj, Tc0080SpritePriority, Tc0080Vco,
+    Tc0100Scn, Tc0110Pcr, Tc0140Syt, Tc0220Ioc, blit_indexed_to_fb, combine_64bit_bytes,
+    decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_lsb, decode_16x16_4bpp_packed_msb,
+    decode_16x16_4bpp_tc0080vco, decode_taito_color, pal5bit, state_u16_slice,
 };
 use crate::taito::ports::Ports;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
@@ -204,7 +204,16 @@ fn assemble_64bit_bytes_region(rom_set: &LoadedRomSet, prefix: &str) -> Vec<u8> 
     let b5 = rom_set.region(&format!("{prefix}_b5")).unwrap_or(&[]);
     let b6 = rom_set.region(&format!("{prefix}_b6")).unwrap_or(&[]);
     let b7 = rom_set.region(&format!("{prefix}_b7")).unwrap_or(&[]);
-    if b0.is_empty() && b1.is_empty() && b2.is_empty() && b3.is_empty() {
+    let has_bytes = !b0.is_empty() || !b1.is_empty() || !b2.is_empty() || !b3.is_empty();
+    let has_words = rom_set.region(&format!("{prefix}_w0")).is_some_and(|r| !r.is_empty());
+    if has_words && has_bytes {
+        // Hybrid TC0080VCO layout (e.g. dleague): lower bank is 4x16-bit word lanes,
+        // upper bank is 8x8-bit byte lanes.
+        let mut out = assemble_64bit_words_region(rom_set, prefix);
+        out.extend_from_slice(&combine_64bit_bytes([b0, b1, b2, b3, b4, b5, b6, b7]));
+        return out;
+    }
+    if !has_bytes {
         return assemble_64bit_words_region(rom_set, prefix);
     }
     combine_64bit_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
@@ -1071,6 +1080,65 @@ impl Early68kState {
                 }
                 self.ioc.read(offset, self.effective_dswa(), self.dsw_b, in0, in1, in2)
             }
+            BoardKind::TaitoH if self.is_dleague => {
+                // dleague uses TC0220IOC: IN0 is all ACTIVE_LOW (idle 0xFF),
+                // IN1 is dual P1/P2 UDLR, IN2 is P1/P2 BTN1/BTN2.
+                let mut in0 = 0xFFu8;
+                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                    in0 &= !0x01;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    in0 &= !0x04;
+                }
+                if p2.has(ArcadePad::COIN) {
+                    in0 &= !0x08;
+                }
+                if p1.has(ArcadePad::START) {
+                    in0 &= !0x10;
+                }
+                if p2.has(ArcadePad::START) {
+                    in0 &= !0x20;
+                }
+                let mut in1 = 0xFFu8;
+                if p1.has(ArcadePad::UP) {
+                    in1 &= !0x01;
+                }
+                if p1.has(ArcadePad::DOWN) {
+                    in1 &= !0x02;
+                }
+                if p1.has(ArcadePad::LEFT) {
+                    in1 &= !0x04;
+                }
+                if p1.has(ArcadePad::RIGHT) {
+                    in1 &= !0x08;
+                }
+                if p2.has(ArcadePad::UP) {
+                    in1 &= !0x10;
+                }
+                if p2.has(ArcadePad::DOWN) {
+                    in1 &= !0x20;
+                }
+                if p2.has(ArcadePad::LEFT) {
+                    in1 &= !0x40;
+                }
+                if p2.has(ArcadePad::RIGHT) {
+                    in1 &= !0x80;
+                }
+                let mut in2 = 0xFFu8;
+                if p1.has(ArcadePad::BTN1) {
+                    in2 &= !0x01;
+                }
+                if p1.has(ArcadePad::BTN2) {
+                    in2 &= !0x02;
+                }
+                if p2.has(ArcadePad::BTN1) {
+                    in2 &= !0x04;
+                }
+                if p2.has(ArcadePad::BTN2) {
+                    in2 &= !0x08;
+                }
+                self.ioc.read(offset, self.effective_dswa(), self.dsw_b, in0, in1, in2)
+            }
             _ => self.ioc.read(
                 offset,
                 self.effective_dswa(),
@@ -1095,49 +1163,160 @@ impl Early68kState {
         let p2 = self.input.pads[1];
         let (in0, in1, in2) = match self.kind {
             BoardKind::TaitoH => {
-                // syvalion / recordbr / tetristh: IN0 coins (0x04, 0x08) are ACTIVE_HIGH (idle 0xF3).
-                let mut i0 = 0xF3u8;
-                if p1.has(ArcadePad::COIN) {
-                    i0 |= 0x04;
-                }
-                if p2.has(ArcadePad::COIN) {
-                    i0 |= 0x08;
-                }
-                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
-                    i0 &= !0x10;
-                }
-                if self.is_syvalion {
+                if self.is_dleague {
+                    // dleague uses TC0220IOC: IN0 is all ACTIVE_LOW (idle 0xFF).
+                    let mut i0 = 0xFFu8;
+                    if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                        i0 &= !0x01;
+                    }
+                    if p1.has(ArcadePad::COIN) {
+                        i0 &= !0x04;
+                    }
+                    if p2.has(ArcadePad::COIN) {
+                        i0 &= !0x08;
+                    }
                     if p1.has(ArcadePad::START) {
-                        i0 &= !0x40;
+                        i0 &= !0x10;
                     }
                     if p2.has(ArcadePad::START) {
-                        i0 &= !0x80;
+                        i0 &= !0x20;
                     }
                     let mut i1 = 0xFFu8;
-                    if p2.has(ArcadePad::BTN1) {
+                    if p1.has(ArcadePad::UP) {
                         i1 &= !0x01;
                     }
-                    if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
-                        i1 &= !0x10;
-                    }
-                    (i0, i1, 0xFF)
-                } else {
-                    let mut i1 = 0xFFu8;
-                    if p1.has(ArcadePad::START) {
-                        i1 &= !0x01;
-                    }
-                    if p2.has(ArcadePad::START) {
+                    if p1.has(ArcadePad::DOWN) {
                         i1 &= !0x02;
                     }
-                    if self.is_tetristh {
+                    if p1.has(ArcadePad::LEFT) {
+                        i1 &= !0x04;
+                    }
+                    if p1.has(ArcadePad::RIGHT) {
+                        i1 &= !0x08;
+                    }
+                    if p2.has(ArcadePad::UP) {
+                        i1 &= !0x10;
+                    }
+                    if p2.has(ArcadePad::DOWN) {
+                        i1 &= !0x20;
+                    }
+                    if p2.has(ArcadePad::LEFT) {
+                        i1 &= !0x40;
+                    }
+                    if p2.has(ArcadePad::RIGHT) {
+                        i1 &= !0x80;
+                    }
+                    let mut i2 = 0xFFu8;
+                    if p1.has(ArcadePad::BTN1) {
+                        i2 &= !0x01;
+                    }
+                    if p1.has(ArcadePad::BTN2) {
+                        i2 &= !0x02;
+                    }
+                    if p2.has(ArcadePad::BTN1) {
+                        i2 &= !0x04;
+                    }
+                    if p2.has(ArcadePad::BTN2) {
+                        i2 &= !0x08;
+                    }
+                    (i0, i1, i2)
+                } else {
+                    // syvalion / recordbr / tetristh: IN0 coins (0x04, 0x08) are ACTIVE_HIGH (idle 0xF3).
+                    let mut i0 = 0xF3u8;
+                    if p1.has(ArcadePad::COIN) {
+                        i0 |= 0x04;
+                    }
+                    if p2.has(ArcadePad::COIN) {
+                        i0 |= 0x08;
+                    }
+                    if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+                        i0 &= !0x10;
+                    }
+                    if self.is_syvalion {
+                        if p1.has(ArcadePad::START) {
+                            i0 &= !0x40;
+                        }
+                        if p2.has(ArcadePad::START) {
+                            i0 &= !0x80;
+                        }
+                        let mut i1 = 0xFFu8;
+                        if p2.has(ArcadePad::BTN1) {
+                            i1 &= !0x01;
+                        }
+                        if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
+                            i1 &= !0x10;
+                        }
+                        (i0, i1, 0xFF)
+                    } else if self.is_tetristh {
+                        let mut i1 = 0xFFu8;
+                        if p1.has(ArcadePad::START) {
+                            i1 &= !0x01;
+                        }
+                        if p2.has(ArcadePad::START) {
+                            i1 &= !0x02;
+                        }
                         if p1.has(ArcadePad::BTN1) {
                             i1 &= !0x04;
                         }
                         if p2.has(ArcadePad::BTN1) {
                             i1 &= !0x08;
                         }
+                        let mut i2 = 0xFFu8;
+                        if p1.has(ArcadePad::UP) {
+                            i2 &= !0x01;
+                        }
+                        if p1.has(ArcadePad::DOWN) {
+                            i2 &= !0x02;
+                        }
+                        if p1.has(ArcadePad::LEFT) {
+                            i2 &= !0x04;
+                        }
+                        if p1.has(ArcadePad::RIGHT) {
+                            i2 &= !0x08;
+                        }
+                        if p2.has(ArcadePad::UP) {
+                            i2 &= !0x10;
+                        }
+                        if p2.has(ArcadePad::DOWN) {
+                            i2 &= !0x20;
+                        }
+                        if p2.has(ArcadePad::LEFT) {
+                            i2 &= !0x40;
+                        }
+                        if p2.has(ArcadePad::RIGHT) {
+                            i2 &= !0x80;
+                        }
+                        (i0, i1, i2)
+                    } else {
+                        // recordbr / gogold
+                        let mut i1 = 0xFFu8;
+                        if p1.has(ArcadePad::START) {
+                            i1 &= !0x01;
+                        }
+                        if p2.has(ArcadePad::START) {
+                            i1 &= !0x02;
+                        }
+                        let mut i2 = 0xFFu8;
+                        if p1.has(ArcadePad::BTN1) {
+                            i2 &= !0x01;
+                        }
+                        if p1.has(ArcadePad::BTN2) {
+                            i2 &= !0x02;
+                        }
+                        if p1.has(ArcadePad::BTN3) {
+                            i2 &= !0x04;
+                        }
+                        if p2.has(ArcadePad::BTN1) {
+                            i2 &= !0x10;
+                        }
+                        if p2.has(ArcadePad::BTN2) {
+                            i2 &= !0x20;
+                        }
+                        if p2.has(ArcadePad::BTN3) {
+                            i2 &= !0x40;
+                        }
+                        (i0, i1, i2)
                     }
-                    (i0, i1, self.player_byte(0))
                 }
             }
             BoardKind::Ninjaw => {
@@ -3123,7 +3302,15 @@ impl Early68kBoard {
                             0,
                             0,
                         );
-                        vco.draw_sprites(&mut self.indexed, w, h, vis_x, vis_y, true, None);
+                        vco.draw_sprites(
+                            &mut self.indexed,
+                            w,
+                            h,
+                            vis_x,
+                            vis_y,
+                            false,
+                            Tc0080SpritePriority::All,
+                        );
                         vco.draw_tilemap(
                             &mut self.indexed,
                             &mut self.pri_buf,
@@ -3137,6 +3324,19 @@ impl Early68kBoard {
                             0,
                         );
                     } else {
+                        let (zoomy_en, pri0, pri1) = if self.state.is_dleague {
+                            (
+                                false,
+                                Tc0080SpritePriority::Dleague(0),
+                                Tc0080SpritePriority::Dleague(1),
+                            )
+                        } else {
+                            (
+                                true,
+                                Tc0080SpritePriority::Recordbr(0),
+                                Tc0080SpritePriority::Recordbr(1),
+                            )
+                        };
                         vco.draw_tilemap(
                             &mut self.indexed,
                             &mut self.pri_buf,
@@ -3149,7 +3349,7 @@ impl Early68kBoard {
                             0,
                             0,
                         );
-                        vco.draw_sprites(&mut self.indexed, w, h, vis_x, vis_y, false, Some(0));
+                        vco.draw_sprites(&mut self.indexed, w, h, vis_x, vis_y, zoomy_en, pri0);
                         vco.draw_tilemap(
                             &mut self.indexed,
                             &mut self.pri_buf,
@@ -3162,7 +3362,19 @@ impl Early68kBoard {
                             0,
                             0,
                         );
-                        vco.draw_sprites(&mut self.indexed, w, h, vis_x, vis_y, false, Some(1));
+                        vco.draw_sprites(&mut self.indexed, w, h, vis_x, vis_y, zoomy_en, pri1);
+                        vco.draw_tilemap(
+                            &mut self.indexed,
+                            &mut self.pri_buf,
+                            w,
+                            h,
+                            vis_x,
+                            vis_y,
+                            2,
+                            false,
+                            0,
+                            0,
+                        );
                     }
                 }
                 blit_indexed_to_fb(&self.indexed, &self.state.pal[0], &mut self.fb);
