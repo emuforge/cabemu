@@ -20,7 +20,6 @@ cab-rom.workspace = true
 cab-sched.workspace = true
 forge-arm7tdmi.workspace = true
 forge-ics2115.workspace = true
-forge-m6800.workspace = true
 forge-m68000.workspace = true
 forge-oki6295.workspace = true
 forge-opl.workspace = true
