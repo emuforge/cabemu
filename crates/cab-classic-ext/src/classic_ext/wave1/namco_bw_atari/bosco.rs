@@ -571,9 +571,10 @@ impl BoscoDriver {
                 let code = usize::from(self.shared.videoram[tile_idx]) % self.tiles.len();
                 let attr = self.shared.videoram[tile_idx + 0x800];
                 let color = usize::from(attr & 0x3F);
-                // MAME `TILE_FLIPYX(attr >> 6) ^ TILE_FLIPX`: bit 6 = FLIPY, bit 7 = FLIPX.
-                let fy = (attr & 0x40) != 0;
-                let fx = ((attr & 0x80) != 0) ^ true;
+                // `TILE_FLIPYX(attr >> 6) ^ TILE_FLIPX`: bit 6 flips X, bit 7 flips Y, and the
+                // characters are stored mirrored in X.
+                let fx = ((attr & 0x40) != 0) ^ true;
+                let fy = (attr & 0x80) != 0;
                 let src_y = if fy { 7 - py_raw } else { py_raw };
                 let src_x = if fx { 7 - px_raw } else { px_raw };
                 let pen = usize::from(self.tiles[code][src_y * 8 + src_x]);
@@ -600,9 +601,10 @@ impl BoscoDriver {
                 let code = usize::from(self.shared.videoram[tile_idx]) % self.tiles.len();
                 let attr = self.shared.videoram[tile_idx + 0x800];
                 let color = usize::from(attr & 0x3F);
-                // MAME `TILE_FLIPYX(attr >> 6) ^ TILE_FLIPX`: bit 6 = FLIPY, bit 7 = FLIPX.
-                let fy = (attr & 0x40) != 0;
-                let fx = ((attr & 0x80) != 0) ^ true;
+                // `TILE_FLIPYX(attr >> 6) ^ TILE_FLIPX`: bit 6 flips X, bit 7 flips Y, and the
+                // characters are stored mirrored in X.
+                let fx = ((attr & 0x40) != 0) ^ true;
+                let fy = (attr & 0x80) != 0;
                 let src_y = if fy { 7 - py_raw } else { py_raw };
                 let src_x = if fx { 7 - px_raw } else { px_raw };
                 let pen = usize::from(self.tiles[code][src_y * 8 + src_x]);
