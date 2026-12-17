@@ -196,10 +196,12 @@ impl PsikyoshHardware {
 
     #[inline]
     fn update_palette_entry(&mut self, byte_off: usize) {
-        let idx = (byte_off >> 2) & (PALETTE_ENTRIES - 1);
-        let base = idx << 2;
-        self.pal_rgba[idx] =
-            [self.palram[base], self.palram[base + 1], self.palram[base + 2], 0xFF];
+        let idx = byte_off >> 2;
+        if idx < PALETTE_ENTRIES {
+            let base = idx << 2;
+            self.pal_rgba[idx] =
+                [self.palram[base], self.palram[base + 1], self.palram[base + 2], 0xFF];
+        }
     }
 
     #[inline]
@@ -1306,7 +1308,7 @@ impl ArcadeDriver for PsikyoshDriver {
         );
         self.ymf_buf.clear();
         if render_audio {
-            self.ymf_buf.reserve(ymf_samples * 2);
+            self.ymf_buf.reserve(ymf_samples);
         }
 
         const SLICES: usize = 16;
@@ -1330,8 +1332,11 @@ impl ArcadeDriver for PsikyoshDriver {
             for _ in 0..count {
                 let (l, r) = self.hw.ymf.step_sample(&mem);
                 if render_audio {
-                    self.ymf_buf.push(l);
-                    self.ymf_buf.push(r);
+                    // PS3/PS5 boards sum all YMF278B outputs into a single HA13118 mono amp.
+                    let mono = (i32::from(l) + i32::from(r))
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                        as i16;
+                    self.ymf_buf.push(mono);
                 }
             }
         }
@@ -1345,7 +1350,7 @@ impl ArcadeDriver for PsikyoshDriver {
         );
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ymf_buf, 256);
+            self.mixer.mix_resampled_mono(&self.ymf_buf, 256);
         }
         self.mixer.finish_frame(false);
 

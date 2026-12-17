@@ -809,7 +809,12 @@ impl Sh2Bus for Ps4Hardware {
             return;
         }
         if (0x0500_0000..=0x0500_0007).contains(&a) {
-            self.ymf.write_port((a & 7) as u8, val);
+            let mut mem = Ps4YmfMem {
+                rom: &self.ymf_rom,
+                banks: self.ymf_banks,
+                max_bank: self.ymf_max_bank,
+            };
+            self.ymf.write_port_mem((a & 7) as u8, val, &mut mem);
             return;
         }
         match a {
@@ -951,7 +956,7 @@ impl ArcadeDriver for Psikyo4Driver {
         );
         self.ymf_buf.clear();
         if render_audio {
-            self.ymf_buf.reserve(ymf_samples * 2);
+            self.ymf_buf.reserve(ymf_samples);
         }
 
         const SLICES: usize = 16;
@@ -979,9 +984,13 @@ impl ArcadeDriver for Psikyo4Driver {
             for _ in 0..count {
                 let (l, r) = self.hw.ymf.step_sample(&mem);
                 if render_audio {
-                    // Route YMF278B stereo outputs (psikyo4 routes swapped L/R speakers).
-                    self.ymf_buf.push(r);
-                    self.ymf_buf.push(l);
+                    // Dual-screen PS4 cabinets route Screen 1 and Screen 2 to separate mono
+                    // speakers (one per YMF278B channel). Sum to mono for single-screen playback
+                    // so Screen 1 audio is balanced on both stereo ears.
+                    let mono = (i32::from(l) + i32::from(r))
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                        as i16;
+                    self.ymf_buf.push(mono);
                 }
             }
         }
@@ -990,7 +999,7 @@ impl ArcadeDriver for Psikyo4Driver {
             frame_audio_samples(u64::from(DEFAULT_SAMPLE_RATE), 1, 60, 1, &mut self.out_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ymf_buf, 256);
+            self.mixer.mix_resampled_mono(&self.ymf_buf, 256);
         }
         self.mixer.finish_frame(false);
 

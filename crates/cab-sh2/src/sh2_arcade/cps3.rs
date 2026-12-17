@@ -919,6 +919,32 @@ impl Cps3Hardware {
     }
 
     #[inline]
+    fn flash_main_read_raw_u32(&self, slot: usize, word_off: usize) -> u32 {
+        let byte_off = slot * 0x80_0000 + word_off * 4;
+        if self.flash_main_all_read_array(slot) {
+            return u32::from_be_bytes([
+                self.user4_raw[byte_off],
+                self.user4_raw[byte_off + 1],
+                self.user4_raw[byte_off + 2],
+                self.user4_raw[byte_off + 3],
+            ]);
+        }
+        let s = &self.simm_main[slot];
+        if !s[0].is_installed()
+            || !s[1].is_installed()
+            || !s[2].is_installed()
+            || !s[3].is_installed()
+        {
+            return 0xFFFF_FFFF;
+        }
+        let b0 = s[0].read(word_off, self.user4_raw[byte_off]);
+        let b1 = s[1].read(word_off, self.user4_raw[byte_off + 1]);
+        let b2 = s[2].read(word_off, self.user4_raw[byte_off + 2]);
+        let b3 = s[3].read(word_off, self.user4_raw[byte_off + 3]);
+        u32::from_be_bytes([b0, b1, b2, b3])
+    }
+
+    #[inline]
     fn flash_main_read_u32(&self, slot: usize, word_off: usize) -> u32 {
         let byte_off = slot * 0x80_0000 + word_off * 4;
         if self.flash_main_all_read_array(slot) {
@@ -934,19 +960,7 @@ impl Cps3Hardware {
                 src[byte_off + 3],
             ]);
         }
-        let s = &self.simm_main[slot];
-        if !s[0].is_installed()
-            || !s[1].is_installed()
-            || !s[2].is_installed()
-            || !s[3].is_installed()
-        {
-            return 0xFFFF_FFFF;
-        }
-        let b0 = s[0].read(word_off, self.user4_raw[byte_off]);
-        let b1 = s[1].read(word_off, self.user4_raw[byte_off + 1]);
-        let b2 = s[2].read(word_off, self.user4_raw[byte_off + 2]);
-        let b3 = s[3].read(word_off, self.user4_raw[byte_off + 3]);
-        let raw = u32::from_be_bytes([b0, b1, b2, b3]);
+        let raw = self.flash_main_read_raw_u32(slot, word_off);
         if self.meta.alt_encryption != 0 {
             raw
         } else {
@@ -2179,6 +2193,72 @@ impl Sh2Bus for Cps3Hardware {
             return u16::from_be_bytes([self.main_ram[off], self.main_ram[off + 1]]);
         }
         self.read_u16(addr, at)
+    }
+
+    #[inline]
+    fn fetch_internal_ram(
+        &mut self,
+        addr: u32,
+        internal_ram: &[u8; 4096],
+        _at: u64,
+    ) -> Option<u16> {
+        let off = (addr & 0x0FFE) as usize;
+        let raw = u16::from_be_bytes([internal_ram[off], internal_ram[off + 1]]);
+        let mask = cps3_mask(addr & !3, self.meta.key1, self.meta.key2, self.meta.alt_encryption);
+        let shift = if (addr & 2) == 0 { 16 } else { 0 };
+        Some(raw ^ ((mask >> shift) as u16))
+    }
+
+    #[inline]
+    fn dma_read_u8(&mut self, addr: u32, at: u64) -> u8 {
+        let a = addr & 0x1FFF_FFFF;
+        if a < BIOS_SIZE as u32 {
+            return self.bios_raw[a as usize];
+        }
+        if (0x0600_0000..0x0700_0000).contains(&a) {
+            let slot = usize::from(a >= 0x0680_0000);
+            let word_off = ((a & 0x7F_FFFF) >> 2) as usize;
+            let raw = self.flash_main_read_raw_u32(slot, word_off);
+            let shift = (3 - (a & 3)) * 8;
+            return ((raw >> shift) & 0xFF) as u8;
+        }
+        self.read_u8(addr, at)
+    }
+
+    #[inline]
+    fn dma_read_u16(&mut self, addr: u32, at: u64) -> u16 {
+        let a = addr & 0x1FFF_FFFE;
+        if a < BIOS_SIZE as u32 {
+            let off = a as usize;
+            return u16::from_be_bytes([self.bios_raw[off], self.bios_raw[off + 1]]);
+        }
+        if (0x0600_0000..0x0700_0000).contains(&a) {
+            let slot = usize::from(a >= 0x0680_0000);
+            let word_off = ((a & 0x7F_FFFF) >> 2) as usize;
+            let raw = self.flash_main_read_raw_u32(slot, word_off);
+            return if (a & 2) == 0 { (raw >> 16) as u16 } else { raw as u16 };
+        }
+        self.read_u16(addr, at)
+    }
+
+    #[inline]
+    fn dma_read_u32(&mut self, addr: u32, at: u64) -> u32 {
+        let a = addr & 0x1FFF_FFFC;
+        if a < BIOS_SIZE as u32 {
+            let off = a as usize;
+            return u32::from_be_bytes([
+                self.bios_raw[off],
+                self.bios_raw[off + 1],
+                self.bios_raw[off + 2],
+                self.bios_raw[off + 3],
+            ]);
+        }
+        if (0x0600_0000..0x0700_0000).contains(&a) {
+            let slot = usize::from(a >= 0x0680_0000);
+            let word_off = ((a & 0x7F_FFFF) >> 2) as usize;
+            return self.flash_main_read_raw_u32(slot, word_off);
+        }
+        self.read_u32(addr, at)
     }
 
     #[inline]

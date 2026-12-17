@@ -46,7 +46,7 @@ const RLE_DECODE_BUF_MASK: usize = RLE_DECODE_BUF_SIZE - 1;
 const RLE_ROM_ADDR_MASK: usize = 0x07FF_FFFF;
 
 const STATE_TAG: [u8; 4] = *b"SKNS";
-const STATE_VERSION: u32 = 1;
+const STATE_VERSION: u32 = 2;
 
 /// Returns the 9-byte ASCII region string placed at BIOS offset `0x420` (`suprnova.cpp:321`).
 #[must_use]
@@ -1069,8 +1069,10 @@ impl SknsHardware {
         if p1.has(ArcadePad::COIN) {
             val &= !0x0000_0400;
         }
-        if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
+        if p1.has(ArcadePad::TEST) || p2.has(ArcadePad::TEST) || self.input.service_active {
             val &= !0x0000_1000;
+        }
+        if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::SERVICE) {
             val &= !0x0000_4000;
         }
 
@@ -2173,6 +2175,22 @@ impl ArcadeDriver for SuprnovaDriver {
             for p in &mut self.hw.paddle_pos {
                 p.state(io);
             }
+            self.hw.use_spc_bright.state(io);
+            self.hw.use_v3_bright.state(io);
+            self.hw.bright_spc_r.state(io);
+            self.hw.bright_spc_g.state(io);
+            self.hw.bright_spc_b.state(io);
+            self.hw.bright_spc_r_trans.state(io);
+            self.hw.bright_spc_g_trans.state(io);
+            self.hw.bright_spc_b_trans.state(io);
+            self.hw.bright_v3_r.state(io);
+            self.hw.bright_v3_g.state(io);
+            self.hw.bright_v3_b.state(io);
+            self.hw.bright_v3_r_trans.state(io);
+            self.hw.bright_v3_g_trans.state(io);
+            self.hw.bright_v3_b_trans.state(io);
+            self.hw.alt_enable_bg.state(io);
+            self.hw.alt_enable_sprites.state(io);
             self.ymz_frac.state(io);
             self.out_frac.state(io);
             self.t15_acc.state(io);
@@ -2184,10 +2202,6 @@ impl ArcadeDriver for SuprnovaDriver {
 
             if io.loading() {
                 // Reconstruct cached derived state from serialized registers/RAM.
-                for i in 0..8 {
-                    let v = self.hw.pal_regs[i];
-                    self.hw.write_pal_reg(i, v);
-                }
                 self.hw.spc_changed = true;
                 self.hw.v3_changed = true;
                 self.hw.flush_palette_updates();
