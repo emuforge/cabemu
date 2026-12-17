@@ -530,7 +530,7 @@ impl ArcadeDriver for PengoDriver {
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
             self.wsg.finish_frame(end, &mut self.mixer, true);
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.wsg.finish_frame(end, &mut self.mixer, false);
             self.mixer.begin_frame(0);

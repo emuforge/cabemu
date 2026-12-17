@@ -203,6 +203,12 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
     shift register, bit 4 low shifts in the inverse of the parity of the register
     under `0xCE29`, and a read returns that bit count.
   - Anteater is a Super Cobra board.
+  - VBLANK sets an interrupt flip-flop while the NMI enable is on, and only writing
+    0 to the enable clears it; the Z80 takes the NMI on its rising edge, so a
+    handler that leaves without clearing it gets no NMI at the next VBLANK.
+  - Hunchback Olympic's 2650 runs at a quarter of Hunchback's clock, it draws only
+    the upper 64 sprites, and its protection answers 1 to the `REDE` instructions
+    at `0x0029` and `0x0A25`.
   - King & Balloon adds a speech board to Moon Cresta's hardware: a Z80 at
     `2.5 MHz` with 8 KB of ROM reads the command latch (`sound | 0xF0`, bits set
     at `0xB000` and `0xB002`) on every port and writes a 4-bit DAC on the same

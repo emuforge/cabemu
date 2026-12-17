@@ -693,7 +693,7 @@ impl ArcadeDriver for PacmanDriver {
             self.wsg.render_mono(DEFAULT_SAMPLE_RATE, &mut self.scratch_mono);
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
             self.mixer.mix_mono(&self.scratch_mono, 256);
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.wsg.render_mono(DEFAULT_SAMPLE_RATE, &mut self.scratch_mono);
             self.mixer.begin_frame(0);

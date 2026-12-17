@@ -270,6 +270,9 @@ impl BoardProfile {
         };
 
         let extend = match init {
+            // Hunchback Olympic draws only the upper 64 sprites (`galaxold_v.cpp` scorpion video,
+            // batman2_modify_spritecode).
+            _ if m == "hncholms" => ExtendMode::UpperSprites,
             "init_mooncrst" | "init_mooncrsu" | "init_mooncrgx" | "init_checkman"
             | "init_dingoe" => ExtendMode::Mooncrst,
             "init_moonqsr" => ExtendMode::Moonqsr,
@@ -493,6 +496,10 @@ struct MainState {
     irq_enable: bool,
     /// New Sinbad 7's IRQ, held from VBLANK until acknowledged.
     irq0_pending: bool,
+    /// The VBLANK interrupt flip-flop's output: set at VBLANK while enabled, cleared only by
+    /// writing 0 to the enable (`galaxian.cpp` vblank_interrupt_w, irq_enable_w). The Z80 takes
+    /// the NMI on its rising edge, so a handler that never clears it gets no further NMI.
+    nmi_line: bool,
     flip_x: bool,
     flip_y: bool,
     stars_enabled: bool,
@@ -1898,6 +1905,9 @@ impl Z80Bus for MainState {
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
         self.write_mem(address, value);
+        if !self.irq_enable {
+            self.nmi_line = false;
+        }
     }
 
     fn input(&mut self, port: u16, _at: u64) -> u8 {
@@ -1992,7 +2002,9 @@ impl S2650Bus for MainState {
     }
 
     fn read_ext(&mut self, port: u8, _at: u64) -> u8 {
-        if port == 0 && self.is_hncholms && matches!(self.last_code_pc, 0x002B | 0x0A27) {
+        // The protection answers 1 to the REDE at 0x0029 and 0x0A25 (`scramble.cpp`
+        // hncholms_prot_r, which sees the address after the instruction).
+        if port == 0 && self.is_hncholms && matches!(self.last_code_pc, 0x0029 | 0x0A25) {
             1
         } else {
             0
@@ -2174,6 +2186,7 @@ impl GalaxianExtDriver {
                 gfxbank: [0; 5],
                 irq_enable: false,
                 irq0_pending: false,
+                nmi_line: false,
                 flip_x: false,
                 flip_y: false,
                 stars_enabled: false,
@@ -2613,6 +2626,7 @@ impl ArcadeDriver for GalaxianExtDriver {
         self.main.zigzag_swap = false;
         self.main.gfxbank = [0; 5];
         self.main.irq_enable = false;
+        self.main.nmi_line = false;
         self.main.flip_x = false;
         self.main.flip_y = false;
         self.main.stars_enabled = false;
@@ -2667,12 +2681,15 @@ impl ArcadeDriver for GalaxianExtDriver {
         self.speech_audio.fill(0);
 
         if self.main.profile.is_s2650 {
+            // Hunchback Olympic's 2650 runs at a quarter of Hunchback's clock (`scramble.cpp`
+            // hncholms: 18432000/6/2/2).
+            let div = if self.main.is_hncholms { 4 } else { 1 };
             let start = self.s2650.cycles();
-            let vblank_at = start + S2650_VBLANK_CYCLES;
+            let vblank_at = start + S2650_VBLANK_CYCLES / div;
             let mut vblank_fired = false;
 
             for slice in 0..SLICES {
-                let target = start + S2650_CYCLES_PER_FRAME * (slice + 1) / SLICES;
+                let target = start + S2650_CYCLES_PER_FRAME / div * (slice + 1) / SLICES;
                 if !vblank_fired && target >= vblank_at {
                     self.s2650.run(&mut self.main, vblank_at);
                     self.main.s2650_vblank = true;
@@ -2699,7 +2716,8 @@ impl ArcadeDriver for GalaxianExtDriver {
             // irq0_line_hold, its NMI enable unmapped).
             if start >= 0 && self.main.profile.mem_map == MemMapKind::Newsin7 {
                 self.main.irq0_pending = true;
-            } else if start >= 0 && self.main.irq_enable {
+            } else if start >= 0 && self.main.irq_enable && !self.main.nmi_line {
+                self.main.nmi_line = true;
                 self.z80.nmi();
             }
 
@@ -2810,7 +2828,7 @@ impl ArcadeDriver for GalaxianExtDriver {
                     self.mixer.mix_resampled_mono(&self.native_audio, 220);
                 }
             }
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);
             let _ = self.mixer.finish_frame(false);
@@ -2915,6 +2933,9 @@ impl Stateful for GalaxianExtDriver {
             self.main.kb_sound.state(io);
             self.main.kb_speech_dip.state(io);
             self.main.kb_noise.state(io);
+        }
+        if io.has_more() {
+            self.main.nmi_line.state(io);
         }
         if io.loading() {
             self.render_frame();

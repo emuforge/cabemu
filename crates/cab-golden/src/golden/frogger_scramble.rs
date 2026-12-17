@@ -990,7 +990,7 @@ impl ArcadeDriver for FroggerScrambleDriver {
         if render_audio {
             self.mixer.begin_frame(self.scratch_mono.len());
             self.mixer.mix_mono(&self.scratch_mono, 256);
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);
             let _ = self.mixer.finish_frame(false);
