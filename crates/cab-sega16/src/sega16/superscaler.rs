@@ -132,16 +132,40 @@ impl I8255 {
             }
             2 => {
                 let ext = in_c();
-                if self.group_a_handshake_out() {
-                    let lo = if (self.ctrl & 0x01) != 0 { ext & 0x0F } else { self.latch_c & 0x07 };
-                    let hi = (if self.obf_a { 0x80 } else { 0 })
-                        | (if self.intr_a { 0x08 } else { 0 })
-                        | (ext & 0x70);
-                    hi | lo
-                } else {
-                    let hi = if (self.ctrl & 0x08) != 0 { ext & 0xF0 } else { self.latch_c & 0xF0 };
-                    let lo = if (self.ctrl & 0x01) != 0 { ext & 0x0F } else { self.latch_c & 0x0F };
-                    hi | lo
+                match self.group_a_mode() {
+                    0 => {
+                        let hi =
+                            if (self.ctrl & 0x08) != 0 { ext & 0xF0 } else { self.latch_c & 0xF0 };
+                        let lo =
+                            if (self.ctrl & 0x01) != 0 { ext & 0x0F } else { self.latch_c & 0x0F };
+                        hi | lo
+                    }
+                    1 if (self.ctrl & 0x10) == 0 => {
+                        let lo =
+                            if (self.ctrl & 0x01) != 0 { ext & 0x07 } else { self.latch_c & 0x07 };
+                        let mid =
+                            if (self.ctrl & 0x08) != 0 { ext & 0x30 } else { self.latch_c & 0x30 };
+                        let hi = (if self.obf_a { 0x80 } else { 0 })
+                            | (self.latch_c & 0x40)
+                            | mid
+                            | (if self.intr_a { 0x08 } else { 0 });
+                        hi | lo
+                    }
+                    m if m >= 2 => {
+                        let lo =
+                            if (self.ctrl & 0x01) != 0 { ext & 0x07 } else { self.latch_c & 0x07 };
+                        let hi = (if self.obf_a { 0x80 } else { 0 })
+                            | (self.latch_c & 0x50)
+                            | (if self.intr_a { 0x08 } else { 0 });
+                        hi | lo
+                    }
+                    _ => {
+                        let lo =
+                            if (self.ctrl & 0x01) != 0 { ext & 0x07 } else { self.latch_c & 0x07 };
+                        let hi =
+                            if (self.ctrl & 0x08) != 0 { ext & 0xC0 } else { self.latch_c & 0xC0 };
+                        hi | (self.latch_c & 0x10) | (if self.intr_a { 0x08 } else { 0 }) | lo
+                    }
                 }
             }
             _ => self.ctrl,
@@ -185,10 +209,22 @@ impl I8255 {
             _ => {
                 if (data & 0x80) == 0 {
                     let bit = (data >> 1) & 7;
-                    if (data & 1) != 0 {
+                    let state = (data & 1) != 0;
+                    if state {
                         self.latch_c |= 1 << bit;
                     } else {
                         self.latch_c &= !(1 << bit);
+                    }
+                    if self.group_a_handshake_out() {
+                        match bit {
+                            3 => self.intr_a = state,
+                            6 => self.intr_a = state && self.obf_a,
+                            7 => {
+                                self.obf_a = state;
+                                self.intr_a = ((self.latch_c & 0x40) != 0) && self.obf_a;
+                            }
+                            _ => {}
+                        }
                     }
                     out_c(self.effective_pc());
                 } else {
@@ -212,9 +248,11 @@ impl I8255 {
 
     /// Pulses `/ACK` low on PC6 (called when sound CPU reads the latch), returning `effective_pc`.
     fn ack_a(&mut self) -> u8 {
-        if self.group_a_handshake_out() {
+        if self.group_a_handshake_out() && !self.obf_a {
             self.obf_a = true;
-            self.intr_a = true;
+            if (self.latch_c & 0x40) != 0 {
+                self.intr_a = true;
+            }
         }
         self.effective_pc()
     }
@@ -891,10 +929,11 @@ impl HangOnState {
         self.adc.reset();
         self.adc_select = 0;
         self.sound_latch = 0;
-        self.sound_mute = false;
-        self.sound_reset_held = false;
+        self.sound_mute = true;
+        self.ym_busy_until = 0;
+        self.sound_reset_held = true;
         self.sound_reset_edge = false;
-        self.z80_nmi_line = false;
+        self.z80_nmi_line = true;
         self.z80_nmi_edge = false;
         self.sub_reset_held = false;
         self.sub_reset_edge = false;
@@ -1465,7 +1504,18 @@ impl HangOnState {
                 }
                 while self.pcm_cycle + 64 <= z80_at {
                     self.pcm_cycle += 64;
+                    // Discrete SegaPCM (Hang-On / Space Harrier) only synthesizes the upper 8
+                    // voices (0x40..0x7F / 0xC0..0xFF); the lower half is scratchpad RAM.
+                    let mut saved_ctrl = [0u8; 8];
+                    for (ch, slot) in saved_ctrl.iter_mut().enumerate() {
+                        let idx = 0x86 + ch * 8;
+                        *slot = self.pcm.ram[idx];
+                        self.pcm.ram[idx] |= 0x01;
+                    }
                     let (l, r) = self.pcm.step_sample(&self.pcm_rom);
+                    for (ch, &val) in saved_ctrl.iter().enumerate() {
+                        self.pcm.ram[0x86 + ch * 8] = val;
+                    }
                     if self.render_audio_now {
                         if self.sound_mute {
                             self.pcm_buf.push(0);
@@ -2198,7 +2248,9 @@ impl ArcadeDriver for SegaHangOnBoard {
             crate::frame::bounds_rate(self.mcu.cycles(), 8_000_000, 6_293_700 * 12, 104_800);
         let mcu_frame_cyc = mcu_end - (mcu_start + 1) as u64;
         let has_sub_fd = self.state.sub_fd1094.is_some();
-        let sub_slices = if self.state.has_mcu { 4u32 } else { 1u32 };
+        // Fine interleaving keeps 68000 PPI0 writes and Z80 NMI acks in lockstep
+        // (MAME's sync_ppi_w yields on every PPI0 write).
+        let sub_slices = 8u32;
         let total_slices = SCANLINES_PER_FRAME * sub_slices;
 
         // A frame starts at VBLANK, line 224 (`crate::frame`).
@@ -2284,6 +2336,7 @@ impl ArcadeDriver for SegaHangOnBoard {
                     crate::trace::run_z80_as("soundcpu", &mut self.soundcpu, &mut zbus, z80_tgt);
                     self.state.catch_up_sound(self.soundcpu.cycles());
                 } else {
+                    self.soundcpu.set_cycles(z80_tgt);
                     self.state.catch_up_sound(z80_tgt);
                 }
             }
@@ -6767,6 +6820,27 @@ mod tests {
             }
         });
         assert_eq!(pc_written, 0xC3);
+    }
+
+    #[test]
+    fn i8255_mode2_port_c_reports_obf_without_spurious_ibf_bits() {
+        let mut ppi = I8255::new();
+        // Configure Group A Mode 2, Port B output, Port C lower output (0xC0).
+        ppi.write(3, 0xC0, |_| {}, |_| {}, |_| {});
+        // /OBF (bit 7) starts high; INTE1/IBF/INTE2 (bits 6..4) and INTR (bit 3) must be 0
+        // even when external Port C lines float high (0xFF).
+        assert_eq!(ppi.read(2, || 0xFF, || 0xFF, || 0xFF), 0x80);
+
+        // Writing Port A pulls /OBF low.
+        let mut pc_out = 0xFF;
+        ppi.write(0, 0x96, |_| {}, |_| {}, |pc| pc_out = pc);
+        assert_eq!(pc_out & 0x80, 0x00);
+        assert_eq!(ppi.read(2, || 0xFF, || 0xFF, || 0xFF), 0x00);
+
+        // Sound CPU read pulses /ACK, restoring /OBF high without setting INTR when INTE1=0.
+        let pc_after_ack = ppi.ack_a();
+        assert_eq!(pc_after_ack & 0x88, 0x80);
+        assert_eq!(ppi.read(2, || 0xFF, || 0xFF, || 0xFF), 0x80);
     }
 
     #[test]
