@@ -71,7 +71,13 @@ and what is missing here. Take a row out when a test shows that it is kept.
   minor filter and envelope differences versus original masked ROMs are noted in
   [galaxian-galaga.md](hw/galaxian-galaga.md), [cps1.md](hw/cps1.md),
   [cps2.md](hw/cps2.md), [taito-68k.md](hw/taito-68k.md), and
-  [golden-age-expanded.md](hw/golden-age-expanded.md).
+  [golden-age-expanded.md](hw/golden-age-expanded.md). Full in-game MCU logic
+  for Taito C-Chip boards whose gameplay depends on custom NEC uPD78C11 routines
+  awaits a clean-room `MPL-2.0` uPD78C11 CPU core in `forge`.
+- Several MCU-gated sub-variants (`sega_s16a` i8751 timing and `taitosj`
+  MC68705P5 protection handshakes) and LaserDisc video hardware (`bally_mcr` LD
+  cabinets) remain unsupported or incomplete; individual affected titles are
+  tracked via `known` in `cabemu-compatibility`.
 - On Neo Geo MVS and IGS PGM, `forge-ng-bios` and `forge-pgm-bios` provide
   clean-room built-in BIOS routines (with optional `neogeo.zip` / `pgm.zip`
   override); Konami Bubble System and Data East DECO Cassette provide
