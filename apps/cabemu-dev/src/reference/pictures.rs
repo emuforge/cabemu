@@ -42,11 +42,16 @@ fn axes(c: usize, m: usize) -> Vec<Axis> {
 }
 
 fn geometries(c: &Frame, m: &Frame) -> Vec<Geometry> {
-    if (c.w > c.h) != (m.w > m.h) && c.w != c.h && m.w != m.h {
-        return Vec::new();
-    }
     let ys = axes(c.h, m.h);
     let xs = axes(c.w, m.w);
+    // Reject 90-degree orientation mismatches, but allow whole-number axis scaling (e.g.
+    // Galaxian's 3x horizontal scale turning 216x224 into 648x224 in MAME).
+    let whole_scale = xs.iter().any(|a| a.scale != 0)
+        && ys.iter().any(|a| a.scale != 0)
+        && (c.w != m.h || c.h != m.w);
+    if !whole_scale && (c.w > c.h) != (m.w > m.h) && c.w != c.h && m.w != m.h {
+        return Vec::new();
+    }
     ys.iter().flat_map(|y| xs.iter().map(move |x| (*y, *x))).collect()
 }
 
