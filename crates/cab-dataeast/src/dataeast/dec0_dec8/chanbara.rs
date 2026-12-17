@@ -620,10 +620,11 @@ impl ChanbaraHw {
                     let code = usize::from(self.videoram1[idx]) % self.bg_count;
                     let col_byte = self.colorram1[idx];
                     let color = usize::from((col_byte >> 1) & 0x1F);
-                    // MAME TILE_FLIPXY(col_byte & 1) flips tile X (vertical on ROT270).
-                    let tile_fx = (col_byte & 0x01) != 0;
-                    let px = if tile_fx { 15 - (map_x & 15) } else { map_x & 15 };
-                    let pen = self.bg_tiles[code * 256 + py * 16 + px];
+                    // TILE_FLIPXY(col_byte & 1): bit 0 flips the tile in Y (`chanbara.cpp`).
+                    let tile_fy = (col_byte & 0x01) != 0;
+                    let px = map_x & 15;
+                    let ty = if tile_fy { 15 - py } else { py };
+                    let pen = self.bg_tiles[code * 256 + ty * 16 + px];
                     let rgba = self.palette.get((color * 8 + usize::from(pen)) & 0xFF);
                     let pri = u8::from(pen != 0);
                     self.screen.set_pixel_with_prio(fb_x, fb_y, rgba, pri, 0xFF);
