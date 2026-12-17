@@ -1065,8 +1065,8 @@ fn create_syse_from_regions(
     let default_dsw_b = match shortname {
         "transfrm" | "astrofl" => 0xFC, // "1 Player Only" on, demo sound on
         "fantzn2" | "opaopa" | "opaopan" | "tetrisse" => 0xFD, // demo sound ON
-        "megrescu" => 0xEF, // upright cabinet
-        "ridleofp" => 0xFE, // 4 lives
+        "megrescu" => 0xEF,             // upright cabinet
+        "ridleofp" => 0xFE,             // 4 lives
         _ => 0xFF,
     };
     // Ports E1 and E2 with nothing pressed (MAME segae.cpp): 0 where no joystick is wired.
