@@ -228,7 +228,7 @@ fn eval_protection(kind: ProtKind, input: u8) -> u8 {
             (nbit(input, 1) & bit(input, 6)) ^ (nbit(input, 5) & bit(input, 7)),
             (bit(input, 0) & nbit(input, 5)) ^ (nbit(input, 3) | bit(input, 4)),
             (bit(input, 2) & nbit(input, 3)) ^ (bit(input, 4) & nbit(input, 5)),
-            (bit(input, 0) & nbit(input, 4)) ^ (nbit(input, 2) & nbit(input, 6)),
+            (bit(input, 0) & nbit(input, 4)) ^ (bit(input, 2) & nbit(input, 6)),
         ),
     };
     (b3 << 3) | (b2 << 2) | (b1 << 1) | b0

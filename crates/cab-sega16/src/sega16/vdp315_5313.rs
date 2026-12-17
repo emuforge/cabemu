@@ -351,27 +351,21 @@ impl Vdp315_5313 {
     pub fn begin_scanline(&mut self, line: u16) {
         self.current_line = line;
         self.in_vblank = line >= 224;
-        if line == 0 {
+        if line <= 224 {
+            self.hint_counter -= 1;
+            if self.hint_counter < 0 {
+                self.hint_counter = i16::from(self.regs[10]);
+                if self.hint_enabled() {
+                    self.hint_pending = true;
+                }
+            }
+            if line == 224 {
+                // The status register's V-int pending bit is set at line 224 and stays set (MAME
+                // `m_irq6_pending`, cleared only by a reset).
+                self.vint_pending = true;
+            }
+        } else {
             self.hint_counter = i16::from(self.regs[10]);
-        } else if line < 224 {
-            self.hint_counter -= 1;
-            if self.hint_counter < 0 {
-                self.hint_counter = i16::from(self.regs[10]);
-                if self.hint_enabled() {
-                    self.hint_pending = true;
-                }
-            }
-        } else if line == 224 {
-            self.hint_counter -= 1;
-            if self.hint_counter < 0 {
-                self.hint_counter = i16::from(self.regs[10]);
-                if self.hint_enabled() {
-                    self.hint_pending = true;
-                }
-            }
-            // The status register's V-int pending bit is set at line 224 and stays set (MAME
-            // `m_irq6_pending`, cleared only by a reset).
-            self.vint_pending = true;
         }
     }
 
@@ -694,5 +688,24 @@ impl Stateful for Vdp315_5313 {
         self.in_vblank.state(io);
         self.sprite_collision.state(io);
         self.sprite_overflow.state(io);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Vdp315_5313;
+
+    #[test]
+    fn hint_counter_decrements_on_line_zero_and_fires_on_reg10() {
+        let mut vdp = Vdp315_5313::new();
+        vdp.regs[0] = 0x10; // enable H-INT
+        vdp.regs[10] = 0x9F; // fire at scanline 0x9F (159)
+        vdp.begin_scanline(261); // reload during VBlank
+        for line in 0..=0x9E {
+            vdp.begin_scanline(line);
+            assert!(!vdp.hint_pending, "H-INT fired early on line {line}");
+        }
+        vdp.begin_scanline(0x9F);
+        assert!(vdp.hint_pending, "H-INT should fire on scanline 0x9F");
     }
 }
