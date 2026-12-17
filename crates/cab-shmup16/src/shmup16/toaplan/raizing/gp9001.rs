@@ -48,6 +48,7 @@ const SPRITE_CLK_MAX: i32 = (TOTAL_HTOTAL as i32) * (TOTAL_VTOTAL as i32);
 pub struct Gp9001Gfx {
     tiles_8x8: Vec<u8>,
     num_tiles_8x8: u32,
+    num_tiles_mask: u32,
 }
 
 impl Gp9001Gfx {
@@ -57,7 +58,7 @@ impl Gp9001Gfx {
         let half = rom.len() / 2;
         let num_tiles = half / 16;
         if num_tiles == 0 {
-            return Self { tiles_8x8: vec![0; 32], num_tiles_8x8: 1 };
+            return Self { tiles_8x8: vec![0; 32], num_tiles_8x8: 1, num_tiles_mask: 0 };
         }
         let mut tiles = vec![0u8; num_tiles * 32];
         for t in 0..num_tiles {
@@ -85,13 +86,21 @@ impl Gp9001Gfx {
                 }
             }
         }
-        Self { tiles_8x8: tiles, num_tiles_8x8: num_tiles as u32 }
+        let num_tiles_8x8 = num_tiles as u32;
+        let num_tiles_mask = if num_tiles_8x8.is_power_of_two() { num_tiles_8x8 - 1 } else { 0 };
+        Self { tiles_8x8: tiles, num_tiles_8x8, num_tiles_mask }
     }
 
     /// Returns the packed 32-byte slice for 8x8 tile `index` (wrapped modulo tile count).
     #[inline(always)]
     fn tile_data(&self, index: u32) -> &[u8] {
-        let idx = (index % self.num_tiles_8x8) as usize;
+        let idx = if self.num_tiles_mask != 0 {
+            (index & self.num_tiles_mask) as usize
+        } else if self.num_tiles_8x8 == 1 {
+            0
+        } else {
+            (index % self.num_tiles_8x8) as usize
+        };
         let base = idx * 32;
         &self.tiles_8x8[base..base + 32]
     }
@@ -370,13 +379,34 @@ impl Gp9001 {
         pen_buf.fill(0);
         pri_buf.fill(0);
 
-        for layer in 0..3 {
-            self.draw_tilemap(gfx, pen_buf, pri_buf, layer);
-        }
+        self.draw_tilemap_inner::<true>(gfx, pen_buf, pri_buf, 0);
+        self.draw_tilemap_inner::<false>(gfx, pen_buf, pri_buf, 1);
+        self.draw_tilemap_inner::<false>(gfx, pen_buf, pri_buf, 2);
         self.draw_sprites(gfx, pen_buf, pri_buf);
     }
 
-    fn draw_tilemap(&self, gfx: &Gp9001Gfx, pen_buf: &mut [u16], pri_buf: &mut [u8], layer: usize) {
+    #[inline(always)]
+    fn plot_pixel<const FIRST_LAYER: bool>(
+        pen_row: &mut [u16],
+        pri_row: &mut [u8],
+        dst: usize,
+        pix: u8,
+        color_base: u16,
+        pri: u8,
+    ) {
+        if pix != 0 && (FIRST_LAYER || pri >= pri_row[dst]) {
+            pen_row[dst] = color_base | u16::from(pix);
+            pri_row[dst] = pri;
+        }
+    }
+
+    fn draw_tilemap_inner<const FIRST_LAYER: bool>(
+        &self,
+        gfx: &Gp9001Gfx,
+        pen_buf: &mut [u16],
+        pri_buf: &mut [u8],
+        layer: usize,
+    ) {
         let vram = &self.tm_vram[layer];
         let flipx = self.tm_flipx[layer];
         let flipy = self.tm_flipy[layer];
@@ -403,35 +433,222 @@ impl Gp9001 {
             let fine_y = py & 7;
 
             let row_off = y * SCREEN_WIDTH;
+            let pen_row = &mut pen_buf[row_off..row_off + SCREEN_WIDTH];
+            let pri_row = &mut pri_buf[row_off..row_off + SCREEN_WIDTH];
             let vram_row = tile_y * 32;
+            let sub_y_off = sub_y << 1;
+            let fine_y_off = fine_y * 4;
 
-            for x in 0..SCREEN_WIDTH {
-                let mut realx = (x as i32 + scrollx) & 0x1FF;
-                if flipx {
-                    realx = 511 - realx;
-                }
-                let tile_x = (realx >> 4) as usize;
-                let px = (realx & 15) as usize;
-                let sub_x = (px >> 3) as u32; // 0 = left 8x8, 1 = right 8x8
-                let fine_x = px & 7;
+            let mut x = 0usize;
+            if !flipx {
+                while x < SCREEN_WIDTH {
+                    let realx = (x as i32 + scrollx) & 0x1FF;
+                    let fine_x = (realx & 7) as usize;
+                    let span = (8 - fine_x).min(SCREEN_WIDTH - x);
+                    let tile_x = (realx >> 4) as usize;
+                    let sub_x = ((realx >> 3) & 1) as u32;
 
-                let tile_idx = vram_row + tile_x;
-                let attrib = vram[tile_idx * 2];
-                let tile_num = u32::from(vram[tile_idx * 2 + 1]);
-                let base_8x8 = self.map_code(tile_num << 2);
-                let code_8x8 = base_8x8 + (sub_y << 1) + sub_x;
-                let tile_bytes = gfx.tile_data(code_8x8);
-                let packed = tile_bytes[fine_y * 4 + (fine_x >> 1)];
-                let pix = if (fine_x & 1) == 0 { packed >> 4 } else { packed & 0x0F };
+                    let tile_idx = vram_row + tile_x;
+                    let attrib = vram[tile_idx * 2];
+                    let tile_num = u32::from(vram[tile_idx * 2 + 1]);
+                    let code_8x8 = self.map_code(tile_num << 2) + sub_y_off + sub_x;
+                    let tile_bytes = gfx.tile_data(code_8x8);
+                    let b0 = tile_bytes[fine_y_off];
+                    let b1 = tile_bytes[fine_y_off + 1];
+                    let b2 = tile_bytes[fine_y_off + 2];
+                    let b3 = tile_bytes[fine_y_off + 3];
 
-                if pix != 0 {
-                    let pri = ((attrib >> 8) as u8) & GP9001_PRIMASK_TMAPS;
-                    let dst = row_off + x;
-                    if pri >= pri_buf[dst] {
-                        let color = attrib & 0x007F;
-                        pen_buf[dst] = (color << 4) | u16::from(pix);
-                        pri_buf[dst] = pri;
+                    if (b0 | b1 | b2 | b3) != 0 {
+                        let pri = ((attrib >> 8) as u8) & GP9001_PRIMASK_TMAPS;
+                        let color_base = (attrib & 0x007F) << 4;
+                        if span == 8 {
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x,
+                                b0 >> 4,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 1,
+                                b0 & 0x0F,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 2,
+                                b1 >> 4,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 3,
+                                b1 & 0x0F,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 4,
+                                b2 >> 4,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 5,
+                                b2 & 0x0F,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 6,
+                                b3 >> 4,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 7,
+                                b3 & 0x0F,
+                                color_base,
+                                pri,
+                            );
+                        } else {
+                            let row = [b0, b1, b2, b3];
+                            for k in 0..span {
+                                let fx = fine_x + k;
+                                let packed = row[fx >> 1];
+                                let pix = if (fx & 1) == 0 { packed >> 4 } else { packed & 0x0F };
+                                Self::plot_pixel::<FIRST_LAYER>(
+                                    pen_row,
+                                    pri_row,
+                                    x + k,
+                                    pix,
+                                    color_base,
+                                    pri,
+                                );
+                            }
+                        }
                     }
+                    x += span;
+                }
+            } else {
+                while x < SCREEN_WIDTH {
+                    let realx = 511 - ((x as i32 + scrollx) & 0x1FF);
+                    let fine_x = (realx & 7) as usize;
+                    let span = (fine_x + 1).min(SCREEN_WIDTH - x);
+                    let tile_x = (realx >> 4) as usize;
+                    let sub_x = ((realx >> 3) & 1) as u32;
+
+                    let tile_idx = vram_row + tile_x;
+                    let attrib = vram[tile_idx * 2];
+                    let tile_num = u32::from(vram[tile_idx * 2 + 1]);
+                    let code_8x8 = self.map_code(tile_num << 2) + sub_y_off + sub_x;
+                    let tile_bytes = gfx.tile_data(code_8x8);
+                    let b0 = tile_bytes[fine_y_off];
+                    let b1 = tile_bytes[fine_y_off + 1];
+                    let b2 = tile_bytes[fine_y_off + 2];
+                    let b3 = tile_bytes[fine_y_off + 3];
+
+                    if (b0 | b1 | b2 | b3) != 0 {
+                        let pri = ((attrib >> 8) as u8) & GP9001_PRIMASK_TMAPS;
+                        let color_base = (attrib & 0x007F) << 4;
+                        if span == 8 {
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x,
+                                b3 & 0x0F,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 1,
+                                b3 >> 4,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 2,
+                                b2 & 0x0F,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 3,
+                                b2 >> 4,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 4,
+                                b1 & 0x0F,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 5,
+                                b1 >> 4,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 6,
+                                b0 & 0x0F,
+                                color_base,
+                                pri,
+                            );
+                            Self::plot_pixel::<FIRST_LAYER>(
+                                pen_row,
+                                pri_row,
+                                x + 7,
+                                b0 >> 4,
+                                color_base,
+                                pri,
+                            );
+                        } else {
+                            let row = [b0, b1, b2, b3];
+                            for k in 0..span {
+                                let fx = fine_x - k;
+                                let packed = row[fx >> 1];
+                                let pix = if (fx & 1) == 0 { packed >> 4 } else { packed & 0x0F };
+                                Self::plot_pixel::<FIRST_LAYER>(
+                                    pen_row,
+                                    pri_row,
+                                    x + k,
+                                    pix,
+                                    color_base,
+                                    pri,
+                                );
+                            }
+                        }
+                    }
+                    x += span;
                 }
             }
         }
@@ -507,9 +724,20 @@ impl Gp9001 {
             flipx ^= self.sp_flipx;
             flipy ^= self.sp_flipy;
 
+            let tiles_x = size_x >> 3;
             let mut dim_y = 0;
             while dim_y < size_y {
                 let sy = if flipy { sy_base - dim_y } else { sy_base + dim_y };
+                if sy <= -8 || sy >= (SCREEN_HEIGHT as i32) {
+                    let row_clk = tiles_x * 32;
+                    if clk + row_clk > SPRITE_CLK_MAX {
+                        return;
+                    }
+                    clk += row_clk;
+                    sprite = sprite.wrapping_add(tiles_x as u32);
+                    dim_y += 8;
+                    continue;
+                }
                 let mut dim_x = 0;
                 while dim_x < size_x {
                     clk += 32;
@@ -518,32 +746,184 @@ impl Gp9001 {
                     }
 
                     let sx = if flipx { sx_base - dim_x } else { sx_base + dim_x };
-                    if sx > -8
-                        && sx < (SCREEN_WIDTH as i32)
-                        && sy > -8
-                        && sy < (SCREEN_HEIGHT as i32)
-                    {
+                    if sx > -8 && sx < (SCREEN_WIDTH as i32) {
                         let tile_bytes = gfx.tile_data(sprite);
-                        for ty in 0..8usize {
-                            let draw_y = sy + if flipy { 7 - ty as i32 } else { ty as i32 };
-                            if !(0..SCREEN_HEIGHT as i32).contains(&draw_y) {
+                        let dy_start = sy.max(0);
+                        let dy_end = (sy + 8).min(SCREEN_HEIGHT as i32);
+                        let dx_start = sx.max(0);
+                        let dx_end = (sx + 8).min(SCREEN_WIDTH as i32);
+                        let full_x = dx_start == sx && dx_end == sx + 8;
+
+                        for draw_y in dy_start..dy_end {
+                            let ty = if flipy {
+                                (7 - (draw_y - sy)) as usize
+                            } else {
+                                (draw_y - sy) as usize
+                            };
+                            let t_row = ty * 4;
+                            let b0 = tile_bytes[t_row];
+                            let b1 = tile_bytes[t_row + 1];
+                            let b2 = tile_bytes[t_row + 2];
+                            let b3 = tile_bytes[t_row + 3];
+                            if (b0 | b1 | b2 | b3) == 0 {
                                 continue;
                             }
                             let row_off = (draw_y as usize) * SCREEN_WIDTH;
-                            let t_row = ty * 4;
-                            for tx in 0..8usize {
-                                let draw_x = sx + if flipx { 7 - tx as i32 } else { tx as i32 };
-                                if !(0..SCREEN_WIDTH as i32).contains(&draw_x) {
-                                    continue;
+                            let pen_row = &mut pen_buf[row_off..row_off + SCREEN_WIDTH];
+                            let pri_row = &mut pri_buf[row_off..row_off + SCREEN_WIDTH];
+
+                            if full_x {
+                                let x0 = sx as usize;
+                                if !flipx {
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0,
+                                        b0 >> 4,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 1,
+                                        b0 & 0x0F,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 2,
+                                        b1 >> 4,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 3,
+                                        b1 & 0x0F,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 4,
+                                        b2 >> 4,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 5,
+                                        b2 & 0x0F,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 6,
+                                        b3 >> 4,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 7,
+                                        b3 & 0x0F,
+                                        color_base,
+                                        priority,
+                                    );
+                                } else {
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0,
+                                        b3 & 0x0F,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 1,
+                                        b3 >> 4,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 2,
+                                        b2 & 0x0F,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 3,
+                                        b2 >> 4,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 4,
+                                        b1 & 0x0F,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 5,
+                                        b1 >> 4,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 6,
+                                        b0 & 0x0F,
+                                        color_base,
+                                        priority,
+                                    );
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        x0 + 7,
+                                        b0 >> 4,
+                                        color_base,
+                                        priority,
+                                    );
                                 }
-                                let packed = tile_bytes[t_row + (tx >> 1)];
-                                let pix = if (tx & 1) == 0 { packed >> 4 } else { packed & 0x0F };
-                                if pix != 0 {
-                                    let dst = row_off + (draw_x as usize);
-                                    if priority >= pri_buf[dst] {
-                                        pen_buf[dst] = color_base | u16::from(pix);
-                                        pri_buf[dst] = priority;
-                                    }
+                            } else {
+                                let row = [b0, b1, b2, b3];
+                                for draw_x in dx_start..dx_end {
+                                    let tx = if flipx {
+                                        (7 - (draw_x - sx)) as usize
+                                    } else {
+                                        (draw_x - sx) as usize
+                                    };
+                                    let packed = row[tx >> 1];
+                                    let pix =
+                                        if (tx & 1) == 0 { packed >> 4 } else { packed & 0x0F };
+                                    Self::plot_pixel::<false>(
+                                        pen_row,
+                                        pri_row,
+                                        draw_x as usize,
+                                        pix,
+                                        color_base,
+                                        priority,
+                                    );
                                 }
                             }
                         }

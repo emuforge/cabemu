@@ -997,6 +997,12 @@ impl Gp9001Single {
         }
     }
 
+    #[inline(always)]
+    fn wrap_tile(&self, idx: usize) -> usize {
+        let n = self.num_tiles_8x8;
+        if n.is_power_of_two() { idx & (n - 1) } else { idx % n }
+    }
+
     /// Renders all 3 GP9001 tilemaps and buffered sprites into `fb`.
     pub fn render(&self, fb: &mut Framebuffer, palette: &[[u8; 4]; 0x800]) {
         let fb_pixels = fb.rgba_mut();
@@ -1005,24 +1011,19 @@ impl Gp9001Single {
             chunk.copy_from_slice(&bg);
         }
 
-        // Priority-ordered rendering (0..=15): at each priority level draw BG -> FG -> TOP
-        // (masked with GP9001_PRIMASK_TMAPS = 0x0E) then sprites matching priority.
-        for pri in 0u8..16 {
-            if (pri & 1) == 0 {
-                for layer in 0..3 {
-                    self.draw_tilemap_pri(fb_pixels, palette, layer, pri);
-                }
-            }
-            self.draw_sprites_pri(fb_pixels, palette, pri);
-        }
+        let mut pri_buf = vec![0u8; SCREEN_WIDTH * SCREEN_HEIGHT];
+        self.draw_tilemap::<true>(fb_pixels, &mut pri_buf, palette, 0);
+        self.draw_tilemap::<false>(fb_pixels, &mut pri_buf, palette, 1);
+        self.draw_tilemap::<false>(fb_pixels, &mut pri_buf, palette, 2);
+        self.draw_sprites(fb_pixels, &mut pri_buf, palette);
     }
 
-    fn draw_tilemap_pri(
+    fn draw_tilemap<const FIRST_LAYER: bool>(
         &self,
         fb_pixels: &mut [u8],
+        pri_buf: &mut [u8],
         palette: &[[u8; 4]; 0x800],
         layer: usize,
-        target_pri: u8,
     ) {
         let vram = &self.tmap_ram[layer * 0x800..(layer + 1) * 0x800];
         let flipx = (self.tm_flip[layer] & 1) != 0;
@@ -1048,34 +1049,63 @@ impl Gp9001Single {
             let sub_y = (ty >> 3) & 1;
             let py = ty & 7;
             let dst_row = y * SCREEN_WIDTH;
-            for x in 0..SCREEN_WIDTH {
-                let tx = if flipx {
-                    (SCREEN_WIDTH as i32 - 1 - x as i32 + scrollx) & 511
-                } else {
-                    (x as i32 + scrollx) & 511
-                } as usize;
-                let cell = row_tile + (tx >> 4);
-                let attrib = vram[cell * 2];
-                let pri = ((attrib >> 8) & 0x0E) as u8;
-                if pri != target_pri {
-                    continue;
+            let pri_row = &mut pri_buf[dst_row..dst_row + SCREEN_WIDTH];
+            let fb_row = &mut fb_pixels[dst_row * 4..(dst_row + SCREEN_WIDTH) * 4];
+
+            let mut x = 0usize;
+            if !flipx {
+                while x < SCREEN_WIDTH {
+                    let tx = ((x as i32 + scrollx) & 511) as usize;
+                    let fine_x = tx & 7;
+                    let span = (8 - fine_x).min(SCREEN_WIDTH - x);
+                    let cell = row_tile + (tx >> 4);
+                    let attrib = vram[cell * 2];
+                    let tile16 = usize::from(vram[cell * 2 + 1]);
+                    let sub_x = (tx >> 3) & 1;
+                    let tile8 = self.wrap_tile(tile16 * 4 + sub_y * 2 + sub_x);
+                    let tile_row = &self.tiles_8x8[tile8 * 64 + py * 8..tile8 * 64 + py * 8 + 8];
+                    let pri = ((attrib >> 8) & 0x0E) as u8;
+                    let color = usize::from(attrib & 0x7F) << 4;
+                    for k in 0..span {
+                        let pen = tile_row[fine_x + k] as usize;
+                        if pen != 0 && (FIRST_LAYER || pri >= pri_row[x + k]) {
+                            let rgba = palette[(color | pen) & 0x7FF];
+                            let dst = (x + k) * 4;
+                            fb_row[dst..dst + 4].copy_from_slice(&rgba);
+                            pri_row[x + k] = pri;
+                        }
+                    }
+                    x += span;
                 }
-                let tile16 = usize::from(vram[cell * 2 + 1]);
-                let sub_x = (tx >> 3) & 1;
-                let tile8 = (tile16 * 4 + sub_y * 2 + sub_x) % self.num_tiles_8x8;
-                let pen = self.tiles_8x8[tile8 * 64 + py * 8 + (tx & 7)] as usize;
-                if pen == 0 {
-                    continue;
+            } else {
+                while x < SCREEN_WIDTH {
+                    let tx = ((SCREEN_WIDTH as i32 - 1 - x as i32 + scrollx) & 511) as usize;
+                    let fine_x = tx & 7;
+                    let span = (fine_x + 1).min(SCREEN_WIDTH - x);
+                    let cell = row_tile + (tx >> 4);
+                    let attrib = vram[cell * 2];
+                    let tile16 = usize::from(vram[cell * 2 + 1]);
+                    let sub_x = (tx >> 3) & 1;
+                    let tile8 = self.wrap_tile(tile16 * 4 + sub_y * 2 + sub_x);
+                    let tile_row = &self.tiles_8x8[tile8 * 64 + py * 8..tile8 * 64 + py * 8 + 8];
+                    let pri = ((attrib >> 8) & 0x0E) as u8;
+                    let color = usize::from(attrib & 0x7F) << 4;
+                    for k in 0..span {
+                        let pen = tile_row[fine_x - k] as usize;
+                        if pen != 0 && (FIRST_LAYER || pri >= pri_row[x + k]) {
+                            let rgba = palette[(color | pen) & 0x7FF];
+                            let dst = (x + k) * 4;
+                            fb_row[dst..dst + 4].copy_from_slice(&rgba);
+                            pri_row[x + k] = pri;
+                        }
+                    }
+                    x += span;
                 }
-                let color = usize::from(attrib & 0x7F) << 4;
-                let rgba = palette[(color | pen) & 0x7FF];
-                let dst = (dst_row + x) * 4;
-                fb_pixels[dst..dst + 4].copy_from_slice(&rgba);
             }
         }
     }
 
-    fn draw_sprites_pri(&self, fb_pixels: &mut [u8], palette: &[[u8; 4]; 0x800], target_pri: u8) {
+    fn draw_sprites(&self, fb_pixels: &mut [u8], pri_buf: &mut [u8], palette: &[[u8; 4]; 0x800]) {
         let src = &self.buffered_spriteram;
         let sp_flipx = (self.sp_flip & 1) != 0;
         let sp_flipy = (self.sp_flip & 2) != 0;
@@ -1103,9 +1133,6 @@ impl Gp9001Single {
                 continue;
             }
             let pri = ((attrib >> 8) & 0x0F) as u8;
-            if pri != target_pri {
-                continue;
-            }
 
             let color = (usize::from((attrib >> 2) & 0x3F) << 4) + 0x400;
             let flipx = ((attrib & 0x1000) != 0) ^ sp_flipx;
@@ -1135,35 +1162,36 @@ impl Gp9001Single {
             let mut sprite = sprite_raw;
             for ty in 0..sizey {
                 let row_y = if flipy { draw_y + (sizey - 1 - ty) * 8 } else { draw_y + ty * 8 };
+                if row_y <= -8 || row_y >= SCREEN_HEIGHT as i32 {
+                    sprite += sizex as usize;
+                    continue;
+                }
+                let dy_start = row_y.max(0);
+                let dy_end = (row_y + 8).min(SCREEN_HEIGHT as i32);
                 for tx in 0..sizex {
                     let col_x = if flipx { draw_x + (sizex - 1 - tx) * 8 } else { draw_x + tx * 8 };
-                    let tile_idx = sprite % self.num_tiles_8x8;
-                    let tile = &self.tiles_8x8[tile_idx * 64..(tile_idx + 1) * 64];
-                    if col_x > -8
-                        && col_x < SCREEN_WIDTH as i32
-                        && row_y > -8
-                        && row_y < SCREEN_HEIGHT as i32
-                    {
-                        for py in 0..8 {
-                            let dy = row_y + py;
-                            if dy < 0 || dy >= SCREEN_HEIGHT as i32 {
-                                continue;
-                            }
+                    if col_x > -8 && col_x < SCREEN_WIDTH as i32 {
+                        let tile_idx = self.wrap_tile(sprite);
+                        let tile = &self.tiles_8x8[tile_idx * 64..(tile_idx + 1) * 64];
+                        let dx_start = col_x.max(0);
+                        let dx_end = (col_x + 8).min(SCREEN_WIDTH as i32);
+                        for dy in dy_start..dy_end {
+                            let py = dy - row_y;
                             let sy_p = if flipy { 7 - py } else { py } as usize;
+                            let tile_row = &tile[sy_p * 8..sy_p * 8 + 8];
                             let dst_row = dy as usize * SCREEN_WIDTH;
-                            for px in 0..8 {
-                                let dx = col_x + px;
-                                if dx < 0 || dx >= SCREEN_WIDTH as i32 {
-                                    continue;
-                                }
+                            let pri_row = &mut pri_buf[dst_row..dst_row + SCREEN_WIDTH];
+                            let fb_row = &mut fb_pixels[dst_row * 4..(dst_row + SCREEN_WIDTH) * 4];
+                            for dx in dx_start..dx_end {
+                                let px = dx - col_x;
                                 let sx_p = if flipx { 7 - px } else { px } as usize;
-                                let pen = tile[sy_p * 8 + sx_p] as usize;
-                                if pen == 0 {
-                                    continue;
+                                let pen = tile_row[sx_p] as usize;
+                                if pen != 0 && pri >= pri_row[dx as usize] {
+                                    let rgba = palette[(color | pen) & 0x7FF];
+                                    let dst = (dx as usize) * 4;
+                                    fb_row[dst..dst + 4].copy_from_slice(&rgba);
+                                    pri_row[dx as usize] = pri;
                                 }
-                                let rgba = palette[(color | pen) & 0x7FF];
-                                let dst = (dst_row + dx as usize) * 4;
-                                fb_pixels[dst..dst + 4].copy_from_slice(&rgba);
                             }
                         }
                     }
