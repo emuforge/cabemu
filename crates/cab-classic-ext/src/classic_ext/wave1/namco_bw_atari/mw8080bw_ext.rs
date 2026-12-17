@@ -1175,7 +1175,7 @@ impl ArcadeDriver for Mw8080bwExtDriver {
         if render_audio {
             self.mixer.begin_frame(samples_this_frame);
             self.mixer.mix_mono(&self.scratch_mono, 256);
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);
             let _ = self.mixer.finish_frame(false);

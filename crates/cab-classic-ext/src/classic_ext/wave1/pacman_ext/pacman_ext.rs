@@ -2170,7 +2170,7 @@ impl ArcadeDriver for PacmanExtDriver {
             if render_audio {
                 self.mixer.begin_frame(SAMPLES_PER_FRAME);
                 self.sound.finish_frame(end, &mut self.mixer, true);
-                let _ = self.mixer.finish_frame(true);
+                let _ = self.mixer.finish_frame(false);
             } else {
                 self.sound.finish_frame(end, &mut self.mixer, false);
                 self.mixer.begin_frame(0);
@@ -2278,7 +2278,7 @@ impl ArcadeDriver for PacmanExtDriver {
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
             self.sound.finish_frame(end, &mut self.mixer, true);
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.sound.finish_frame(end, &mut self.mixer, false);
             self.mixer.begin_frame(0);

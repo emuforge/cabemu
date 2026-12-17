@@ -685,7 +685,7 @@ impl ArcadeDriver for DigDugDriver {
         if render_audio {
             self.mixer.begin_frame(NAMCO_AUDIO_SAMPLES_PER_FRAME);
             self.mixer.mix_resampled_mono(&self.wsg_buf, 224);
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);
             let _ = self.mixer.finish_frame(false);

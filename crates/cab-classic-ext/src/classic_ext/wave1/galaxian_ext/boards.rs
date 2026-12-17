@@ -2828,7 +2828,7 @@ impl ArcadeDriver for GalaxianExtDriver {
                     self.mixer.mix_resampled_mono(&self.native_audio, 220);
                 }
             }
-            let _ = self.mixer.finish_frame(true);
+            let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);
             let _ = self.mixer.finish_frame(false);
