@@ -84,29 +84,47 @@ fn eval_nintendo_dac(bits: u8, weights: &[f64], inverted: bool) -> u8 {
     ((sum_g / max_g) * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// Decodes a standard 256-entry Donkey Kong / DKJr / Radar Scope inverted dual-4-bit PROM palette.
+/// Decodes a standard 256-entry Donkey Kong / DKJr / Radar Scope inverted dual-4-bit PROM palette
+/// using the TKG-04 / Sanyo EZV20 resistor network (`dkong_v.cpp` `dkong2b_palette`).
 ///
 /// `proms[0..0x100]` is the low nibble PROM (`2e`/`2k`: G low 2 bits + B 2 bits), and
 /// `proms[0x100..0x200]` is the high nibble PROM (`2f`/`2j`: R 3 bits + G high 1 bit).
 fn decode_dkong_palette(proms: &[u8], invert_prom: bool) -> Palette {
+    use crate::resnet::{Amp, Channel, Input, Monitor, Net};
+    let rg = |r: [f64; 3]| Channel { amp: Amp::Darlington, r_bias: 470.0, r_gnd: 0.0, r };
+    let blue = |r: [f64; 3]| Channel { amp: Amp::Emitter, r_bias: 680.0, r_gnd: 0.0, r };
+    let net = |r: [f64; 3], b: [f64; 3]| Net {
+        input: Input::Ttl,
+        v_bias: 5.0,
+        monitor: Monitor::SanyoEzv20,
+        channels: [rg(r), rg(r), blue(b)],
+    };
+    let colour = net([1000.0, 470.0, 220.0], [470.0, 220.0, 0.0]);
+    let background = net([0.0; 3], [0.0; 3]);
+    let mask = if invert_prom { 0xFF } else { 0x00 };
+    let mut rgb = [[0u8; 3]; 256];
+    for (i, c) in rgb.iter_mut().enumerate() {
+        let (n, bits) = if (i & 0x03) == 0 {
+            (&background, [1, 1, 1])
+        } else {
+            let lo = proms.get(i).copied().unwrap_or(0) ^ mask;
+            let hi = proms.get(0x100 + i).copied().unwrap_or(0) ^ mask;
+            (&colour, [(hi >> 1) & 0x07, ((hi << 2) & 0x04) | ((lo >> 2) & 0x03), lo & 0x03])
+        };
+        *c = [
+            crate::resnet::level(n, 0, bits[0]),
+            crate::resnet::level(n, 1, bits[1]),
+            crate::resnet::level(n, 2, bits[2]),
+        ];
+    }
+    crate::resnet::normalize(&mut rgb);
     let mut pal = Palette::new(256);
-    let rg_w = [1000.0, 470.0, 220.0];
-    let b_w = [470.0, 220.0];
-    for i in 0..256 {
+    for (i, c) in rgb.iter().enumerate() {
         if (i & 0x03) == 0 {
-            // Hardware NOR gate tri-states PROM outputs for pen 0 -> pure black background.
             pal.set_rgb(i, 0, 0, 0);
-            continue;
+        } else {
+            pal.set_rgb(i, c[0], c[1], c[2]);
         }
-        let lo = proms.get(i).copied().unwrap_or(0) ^ if invert_prom { 0xFF } else { 0 };
-        let hi = proms.get(0x100 + i).copied().unwrap_or(0) ^ if invert_prom { 0xFF } else { 0 };
-        let r_bits = (hi >> 1) & 0x07;
-        let g_bits = ((hi & 0x01) << 2) | ((lo >> 2) & 0x03);
-        let b_bits = lo & 0x03;
-        let r = eval_nintendo_dac(r_bits, &rg_w, true);
-        let g = eval_nintendo_dac(g_bits, &rg_w, true);
-        let b = eval_nintendo_dac(b_bits, &b_w, true);
-        pal.set_rgb(i, r, g, b);
     }
     pal
 }
@@ -1478,7 +1496,7 @@ impl DkongExtBoard {
             in0: 0,
             in1: 0,
             in2: 0,
-            dsw0: 0x80,
+            dsw0: if rom_set.desc.shortname == "drakton" { 0x1D } else { 0x80 },
             dsw1: 0x00,
             config: *config,
             fb: Framebuffer::new(256, 224),
@@ -1617,7 +1635,10 @@ impl DkongExtBoard {
                     self.dsw0
                 } else if matches!(
                     self.variant,
-                    NintendoVariant::RadarScp | NintendoVariant::DkongBase
+                    NintendoVariant::RadarScp
+                        | NintendoVariant::DkongBase
+                        | NintendoVariant::DkongConv
+                        | NintendoVariant::S2650Conv
                 ) {
                     let mcu_status = if (self.mcu_p2_out & 0x10) == 0 { 0x40 } else { 0x00 };
                     (self.in2 & !0x40) | mcu_status
@@ -1643,7 +1664,7 @@ impl DkongExtBoard {
             0x7000..=0x73FF => self.sprite_ram[usize::from(addr - 0x7000)] = val,
             0x7400..=0x77FF => self.video_ram[usize::from(addr - 0x7400)] = val,
             0x7800..=0x780F => self.dma8257.write((addr & 0x0F) as u8, val),
-            0x7C00 => {
+            0x7C00..=0x7C7F => {
                 if self.variant == NintendoVariant::Dkong3 {
                     self.rp2a03a.latch_a = val;
                 } else if matches!(
@@ -1708,7 +1729,22 @@ impl DkongExtBoard {
                         self.ls259_5h &= !(1 << bit);
                     }
                     match bit {
-                        0 => self.mcu_irq = val != 0,
+                        0 => {
+                            let next = val != 0;
+                            // Step the I8035 before de-asserting INT so short same-scanline
+                            // IRQ pulses (used by Drakton / Hunchback) are not missed.
+                            if self.mcu_irq && !next {
+                                let target = self.mcu.cycles() + 2;
+                                let mut mcu = std::mem::replace(
+                                    &mut self.mcu,
+                                    Mcs48Cpu::new(Mcs48Model::I8048),
+                                );
+                                let mut bus = DkongExtMcuBus { board: self };
+                                mcu.run(&mut bus, target);
+                                self.mcu = mcu;
+                            }
+                            self.mcu_irq = next;
+                        }
                         1 => self.discrete.set_dkjr_line(9, high),
                         2 => self.flip_screen = high,
                         3 => self.sprite_bank = u8::from(high),
@@ -1976,7 +2012,13 @@ struct DkongExtMcuBus<'a> {
 
 impl DkongExtMcuBus<'_> {
     fn read_tune_or_latch(&self, address: u8) -> u8 {
-        if matches!(self.board.variant, NintendoVariant::RadarScp | NintendoVariant::DkongBase) {
+        if matches!(
+            self.board.variant,
+            NintendoVariant::RadarScp
+                | NintendoVariant::DkongBase
+                | NintendoVariant::DkongConv
+                | NintendoVariant::S2650Conv
+        ) {
             let page = self.board.mcu_p2_out & 0x47;
             if (page & 0x40) != 0 {
                 self.board.ls174_3d
@@ -2009,8 +2051,13 @@ impl Mcs48Bus for DkongExtMcuBus<'_> {
     }
     fn input(&mut self, port: u8, latch: u8, _at: u64) -> u8 {
         if port == 2 {
-            if matches!(self.board.variant, NintendoVariant::RadarScp | NintendoVariant::DkongBase)
-            {
+            if matches!(
+                self.board.variant,
+                NintendoVariant::RadarScp
+                    | NintendoVariant::DkongBase
+                    | NintendoVariant::DkongConv
+                    | NintendoVariant::S2650Conv
+            ) {
                 let b5 = u8::from((self.board.dev_6h & 0x08) == 0) << 5;
                 (self.board.mcu_p2_out & !0x20) | b5
             } else {
@@ -2189,7 +2236,13 @@ impl ArcadeDriver for DkongExtBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        self.dsw0 = if self.variant == NintendoVariant::Dkong3 { 0x00 } else { 0x80 };
+        self.dsw0 = if self.variant == NintendoVariant::Dkong3 {
+            0x00
+        } else if self.desc.shortname == "drakton" {
+            0x1D
+        } else {
+            0x80
+        };
         self.dsw1 = 0x00;
     }
     fn state(&mut self, io: &mut StateIo) {
@@ -3037,8 +3090,8 @@ impl PopeyeBoard {
             in_p1: 0,
             in_p2: 0,
             in_sys: 0,
-            dsw0: 0x4F,
-            dsw1: 0x3D,
+            dsw0: if variant == NintendoVariant::SkySkipr { 0xFF } else { 0x5F },
+            dsw1: if variant == NintendoVariant::SkySkipr { 0x6D } else { 0x3D },
             config: *config,
             bg_pal: Palette::new(16),
             txt_pal: Palette::new(16),
@@ -3057,26 +3110,45 @@ impl PopeyeBoard {
 
     fn rebuild_palettes(&mut self) {
         let inverted = self.variant != NintendoVariant::PopeyeBootleg;
-        let bg_rg = [1200.0, 680.0, 470.0];
-        let bg_b = [680.0, 470.0];
-        let fg_rg = [1000.0, 470.0, 220.0];
-        let fg_b = [470.0, 220.0];
+        // Popeye / Sky Skipper resistor-weighted color LUTs (`popeye_v.cpp`):
+        // fg (chars/sprites): RG = 1000/470/220 ohm (max 225), B = 470/220 ohm (max 238);
+        // bg: RG = 1200/680/470 ohm, B = 680/470 ohm (with ~1.2k load).
+        const FG_RG: [u8; 8] = [0, 36, 71, 102, 139, 167, 197, 225];
+        const FG_B: [u8; 4] = [0, 88, 168, 238];
+        const BG_RG: [u8; 8] = [0, 40, 71, 111, 103, 143, 174, 214];
+        const BG_B: [u8; 4] = [0, 84, 123, 207];
+        let fg_rg_val = |bits: u8| {
+            let b = usize::from(if inverted { (!bits) & 7 } else { bits & 7 });
+            FG_RG[b]
+        };
+        let fg_b_val = |bits: u8| {
+            let b = usize::from(if inverted { (!bits) & 3 } else { bits & 3 });
+            FG_B[b]
+        };
+        let bg_rg_val = |bits: u8| {
+            let b = usize::from(if inverted { (!bits) & 7 } else { bits & 7 });
+            BG_RG[b]
+        };
+        let bg_b_val = |bits: u8| {
+            let b = usize::from(if inverted { (!bits) & 3 } else { bits & 3 });
+            BG_B[b]
+        };
 
         let bg_off = usize::from((self.palette_bank & 0x08) << 1);
         for i in 0..16 {
             let v = self.proms[(bg_off + i) & 0x1F];
             self.bg_pal.set_rgb(
                 i,
-                eval_nintendo_dac(v & 7, &bg_rg, inverted),
-                eval_nintendo_dac((v >> 3) & 7, &bg_rg, inverted),
-                eval_nintendo_dac((v >> 6) & 3, &bg_b, inverted),
+                bg_rg_val(v & 7),
+                bg_rg_val((v >> 3) & 7),
+                bg_b_val((v >> 6) & 3),
             );
             let vt = self.proms[0x20 + ((bg_off + i) & 0x1F)];
             self.txt_pal.set_rgb(
                 i,
-                eval_nintendo_dac(vt & 7, &fg_rg, inverted),
-                eval_nintendo_dac((vt >> 3) & 7, &fg_rg, inverted),
-                eval_nintendo_dac((vt >> 6) & 3, &fg_b, inverted),
+                fg_rg_val(vt & 7),
+                fg_rg_val((vt >> 3) & 7),
+                fg_b_val((vt >> 6) & 3),
             );
         }
 
@@ -3085,9 +3157,9 @@ impl PopeyeBoard {
             let v = self.sprpal[(spr_off + i) & 0xFF];
             self.spr_pal.set_rgb(
                 i,
-                eval_nintendo_dac(v & 7, &fg_rg, inverted),
-                eval_nintendo_dac((v >> 3) & 7, &fg_rg, inverted),
-                eval_nintendo_dac((v >> 6) & 3, &fg_b, inverted),
+                fg_rg_val(v & 7),
+                fg_rg_val((v >> 3) & 7),
+                fg_b_val((v >> 6) & 3),
             );
         }
     }
@@ -3111,6 +3183,9 @@ impl PopeyeBoard {
         if p1.has(ArcadePad::BTN1) {
             r1 |= 0x10;
         }
+        if p1.has(ArcadePad::BTN2) {
+            r1 |= 0x80;
+        }
         let mut r2 = 0u8;
         if p2.has(ArcadePad::RIGHT) {
             r2 |= 0x01;
@@ -3126,6 +3201,9 @@ impl PopeyeBoard {
         }
         if p2.has(ArcadePad::BTN1) {
             r2 |= 0x10;
+        }
+        if p2.has(ArcadePad::BTN2) {
+            r2 |= 0x80;
         }
         let mut sys = 0u8;
         if p1.has(ArcadePad::START) {
@@ -3445,7 +3523,7 @@ impl ArcadeDriver for PopeyeBoard {
             let target = self.z80.cycles() + z80_per_line;
             let mut z80 = self.z80;
             let mut bus = PopeyeZ80Bus { board: self };
-            z80.run(&mut bus, target);
+            crate::trace::run_z80(&mut z80, &mut bus, target);
             self.z80 = z80;
 
             if render_audio {
@@ -3507,8 +3585,13 @@ impl ArcadeDriver for PopeyeBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        self.dsw0 = if config.free_play { 0x40 } else { 0x4F };
-        self.dsw1 = 0x3D; // 3 lives, easy, bonus 40k, demo sounds ON, upright
+        if self.variant == NintendoVariant::SkySkipr {
+            self.dsw0 = if config.free_play { 0xF0 } else { 0xFF };
+            self.dsw1 = 0x6D; // Sky Skipper defaults: test OFF (bit 6=1), upright, 3 lives
+        } else {
+            self.dsw0 = if config.free_play { 0x50 } else { 0x5F };
+            self.dsw1 = 0x3D; // 3 lives, easy, bonus 40k, demo sounds ON, upright
+        }
     }
     fn state(&mut self, io: &mut StateIo) {
         io.section(*b"POPE", 2, |io, ver| {
@@ -4106,11 +4189,22 @@ mod tests {
         // Pen 2 (index 2): lo=0x0C (B=0b00 -> inverted 0b11 = full blue, G_lo=0b11 -> inverted 0), hi=0x0F (R=0, G_hi=0).
         proms[2] = 0x0C;
         proms[0x102] = 0x0F;
+        // Pen 3 (index 3): full white anchor so Sanyo EZV20 luminance normalization matches real PROMs.
+        proms[3] = 0x00;
+        proms[0x103] = 0x00;
 
         let pal = decode_dkong_palette(&proms, false);
         assert_eq!(pal.get(0), [0, 0, 0, 255], "pen 0 must be tri-stated to pure black");
-        assert_eq!(pal.get(1), [255, 0, 0, 255], "high PROM bits 1..3 must drive red");
-        assert_eq!(pal.get(2), [0, 0, 255, 255], "low PROM bits 0..1 must drive blue");
+        let p1 = pal.get(1);
+        assert!(
+            p1[0] > 200 && p1[1] < 30 && p1[2] < 30,
+            "high PROM bits 1..3 must drive red: {p1:?}"
+        );
+        let p2 = pal.get(2);
+        assert!(
+            p2[2] > 200 && p2[0] < 30 && p2[1] < 30,
+            "low PROM bits 0..1 must drive blue: {p2:?}"
+        );
     }
 
     #[test]
