@@ -2048,6 +2048,8 @@ pub struct GalaxianExtDriver {
     /// The game's input ports as MAME defines them (`input_ports.tsv`).
     layout: Option<Layout>,
     fb: Framebuffer,
+    /// Cropped `216 x 224` output framebuffer for SF-X / Monster Zero (`x = 24..240`).
+    crop_fb: Option<Framebuffer>,
     mixer: AudioMixer,
     native_audio: Vec<i16>,
     main_ay_dc_in: f64,
@@ -2230,6 +2232,7 @@ impl GalaxianExtDriver {
             dial_pos: 0,
             layout: layout(rom_set.desc.shortname),
             fb: Framebuffer::new(256, 224),
+            crop_fb: profile.sfx_adjust.then(|| Framebuffer::new(216, 224)),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             native_audio: Vec::with_capacity(4096),
             main_ay_dc_in: 0.0,
@@ -2583,6 +2586,15 @@ impl GalaxianExtDriver {
             pens8: self.pens8,
         };
         render_extended_galaxian_frame(&mut self.fb, &params);
+        if let Some(crop) = &mut self.crop_fb {
+            let src = self.fb.rgba();
+            let dst = crop.rgba_mut();
+            for y in 0..224usize {
+                let src_off = (y * 256 + 24) * 4;
+                let dst_off = y * 216 * 4;
+                dst[dst_off..dst_off + 216 * 4].copy_from_slice(&src[src_off..src_off + 216 * 4]);
+            }
+        }
     }
 }
 
@@ -2836,7 +2848,8 @@ impl ArcadeDriver for GalaxianExtDriver {
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
-        VideoFrame { width: self.fb.width(), height: self.fb.height(), rgba: self.fb.rgba() }
+        let fb = self.crop_fb.as_ref().unwrap_or(&self.fb);
+        VideoFrame { width: fb.width(), height: fb.height(), rgba: fb.rgba() }
     }
 
     fn audio_samples(&self) -> &[i16] {

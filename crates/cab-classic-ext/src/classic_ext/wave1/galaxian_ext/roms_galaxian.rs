@@ -28487,7 +28487,7 @@ pub static SFX_DESC: RomSetDesc = RomSetDesc {
     manufacturer: "Nihon Game (Tokyo Nichibutsu license)",
     driver_id: "galaxian_ext",
     screen: ScreenSpec {
-        width: 256,
+        width: 216,
         height: 224,
         refresh_hz: 60.606_061,
         orientation: Orientation::Horizontal,
@@ -28694,7 +28694,7 @@ pub static SKELAGON_DESC: RomSetDesc = RomSetDesc {
     manufacturer: "Nihon Game (Nichibutsu USA license)",
     driver_id: "galaxian_ext",
     screen: ScreenSpec {
-        width: 256,
+        width: 216,
         height: 224,
         refresh_hz: 60.606_061,
         orientation: Orientation::Horizontal,
@@ -28888,7 +28888,7 @@ pub static MONSTERZ_DESC: RomSetDesc = RomSetDesc {
     manufacturer: "Nihon Game",
     driver_id: "galaxian_ext",
     screen: ScreenSpec {
-        width: 256,
+        width: 216,
         height: 224,
         refresh_hz: 60.606_061,
         orientation: Orientation::Horizontal,
@@ -29082,7 +29082,7 @@ pub static MONSTERZA_DESC: RomSetDesc = RomSetDesc {
     manufacturer: "Nihon Game",
     driver_id: "galaxian_ext",
     screen: ScreenSpec {
-        width: 256,
+        width: 216,
         height: 224,
         refresh_hz: 60.606_061,
         orientation: Orientation::Horizontal,
