@@ -11,7 +11,9 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
-use forge_m6800::{Bus as M6800Bus, Cpu as M6800, Variant as M6800Variant};
+use forge_m6800::{
+    Bus as M6800Bus, Cpu as M6800, Variant as M6800Variant, cc as m6800_cc, tcsr as m6800_tcsr,
+};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809};
 use forge_namco_wsg::NamcoWsg;
 use forge_state::{StateIo, Stateful};
@@ -485,7 +487,7 @@ impl SkykidDriver {
                             continue;
                         }
                         let src_y = if flipy { 15 - py } else { py } as usize;
-                        let draw_y = if flip { SCREEN_H - 1 - dy as usize } else { dy as usize };
+                        let draw_y = dy as usize;
                         for px in 0..16i32 {
                             let dx = gx + px;
                             if dx < 0 || dx >= SCREEN_W as i32 {
@@ -496,8 +498,7 @@ impl SkykidDriver {
                             let ind = self.pen_indirect
                                 [64 * 4 + 128 * 4 + (color << 3) + usize::from(pen & 7)];
                             if ind != 0xFF {
-                                let draw_x =
-                                    if flip { SCREEN_W - 1 - dx as usize } else { dx as usize };
+                                let draw_x = dx as usize;
                                 let out = (draw_y * SCREEN_W + draw_x) * 4;
                                 self.rgba[out..out + 4]
                                     .copy_from_slice(&self.palette_rgb[usize::from(ind)]);
@@ -563,7 +564,15 @@ impl ArcadeDriver for SkykidDriver {
                 let mut mbus = McuBus { shared: &mut self.shared };
                 let mut ran = 0u32;
                 while ran < slice_cycles {
-                    ran += self.mcu.step(&mut mbus);
+                    let prev_ddr1 = self.mcu.ddr[0];
+                    ran += step_hd63701_with_undoc(&mut self.mcu, &mut mbus);
+                    // HD63701 DDR1 write updates external Port 1 pins even if Port 1 data was
+                    // latched while pins were configured as inputs.
+                    let ddr1 = self.mcu.ddr[0];
+                    if ddr1 != prev_ddr1 {
+                        let out = (self.mcu.port_out[0] & ddr1) | !ddr1;
+                        mbus.write_port(1, out);
+                    }
                     if mbus.shared.clear_mcu_irq {
                         self.mcu.set_irq(false);
                         mbus.shared.clear_mcu_irq = false;
@@ -690,6 +699,57 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(SkykidDriver::new(rom_set, config)?))
+}
+
+/// Steps the HD63701 MCU while handling undocumented opcodes `0x12` and `0x13` (`X += mem[SP+1]`)
+/// used by Namco CUS60/CUS63 MCU firmware instead of letting them trap as illegal opcodes.
+fn step_hd63701_with_undoc(mcu: &mut M6800, bus: &mut impl M6800Bus) -> u32 {
+    let irq_pending = mcu.irq_line
+        || ((mcu.tcsr & m6800_tcsr::ICF) != 0 && (mcu.tcsr & m6800_tcsr::EICI) != 0)
+        || ((mcu.tcsr & m6800_tcsr::OCF) != 0 && (mcu.tcsr & m6800_tcsr::EOCI) != 0)
+        || ((mcu.tcsr & m6800_tcsr::TOF) != 0 && (mcu.tcsr & m6800_tcsr::ETOI) != 0);
+    let can_fetch = !mcu.nmi_pending
+        && !mcu.wai
+        && !mcu.sleeping
+        && !((mcu.cc & m6800_cc::I) == 0 && irq_pending);
+
+    if can_fetch {
+        let op = if (0x0080..=0x00FF).contains(&mcu.pc) && (mcu.ramcr & 0x40) != 0 {
+            mcu.internal_ram[usize::from(mcu.pc - 0x0080)]
+        } else if mcu.pc >= 0x0020 {
+            bus.fetch(mcu.pc)
+        } else {
+            0x00
+        };
+        if op == 0x12 || op == 0x13 {
+            let sp1 = mcu.sp.wrapping_add(1);
+            let addend = if (0x0080..=0x00FF).contains(&sp1) && (mcu.ramcr & 0x40) != 0 {
+                mcu.internal_ram[usize::from(sp1 - 0x0080)]
+            } else {
+                bus.read(sp1)
+            };
+            mcu.x = mcu.x.wrapping_add(u16::from(addend));
+            mcu.pc = mcu.pc.wrapping_add(1);
+            let start = u32::from(mcu.counter);
+            let end = start + 4;
+            let ocr = u32::from(mcu.ocr);
+            let hit = if end <= 0xFFFF {
+                ocr > start && ocr <= end
+            } else {
+                ocr > start || ocr <= (end & 0xFFFF)
+            };
+            if hit {
+                mcu.tcsr |= m6800_tcsr::OCF;
+            }
+            if end > 0xFFFF {
+                mcu.tcsr |= m6800_tcsr::TOF;
+            }
+            mcu.counter = (end & 0xFFFF) as u16;
+            mcu.cycles += 4;
+            return 4;
+        }
+    }
+    mcu.step(bus)
 }
 
 fn tx_tilemap_scan(col: usize, row: usize) -> usize {
