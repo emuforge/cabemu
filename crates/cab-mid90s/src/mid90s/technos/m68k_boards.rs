@@ -1369,9 +1369,9 @@ impl Ddragon3State {
                 let idx = (ty * 32 + tx) * 2;
                 let attr = self.fg_vram[idx];
                 let code = (usize::from(self.fg_vram[idx + 1]) & 0x1FFF) % self.bg_tile_count;
-                // TILE_FLIPYX((attr & 0x00c0) >> 6): bit 6 = FLIPY, bit 7 = FLIPX.
-                let flip_y = (attr & 0x0040) != 0;
-                let flip_x = (attr & 0x0080) != 0;
+                // TILE_FLIPYX((attr & 0x00c0) >> 6): bit 6 flips X, bit 7 flips Y.
+                let flip_x = (attr & 0x0040) != 0;
+                let flip_y = (attr & 0x0080) != 0;
                 let py = if flip_y { 15 - py_base } else { py_base };
                 let px = if flip_x { 15 - px_base } else { px_base };
                 let pen = self.bg_tiles[code * 256 + py * 16 + px];
@@ -2783,8 +2783,9 @@ impl ShadfrceState {
                     let w0 = self.bg0_vram[idx];
                     let w1 = self.bg0_vram[idx + 1];
                     let code = (usize::from(w1) & 0x3FFF) % self.tile_count;
-                    let flip_y = (w0 & 0x0040) != 0;
-                    let flip_x = (w0 & 0x0080) != 0;
+                    // TILE_FLIPYX((w0 & 0x00c0) >> 6): bit 6 flips X, bit 7 flips Y.
+                    let flip_x = (w0 & 0x0040) != 0;
+                    let flip_y = (w0 & 0x0080) != 0;
                     let py = if flip_y { 15 - py_base } else { py_base };
                     let px = if flip_x { 15 - px_base } else { px_base };
                     let pen = self.tiles[code * 256 + py * 16 + px];
