@@ -847,7 +847,7 @@ impl ArcadeDriver for RoundupDriver {
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
             self.mixer.mix_resampled_mono(&self.audio_buf, 256);
-            self.mixer.finish_frame(true);
+            self.mixer.finish_frame(false);
         }
     }
 
@@ -1764,7 +1764,7 @@ impl ArcadeDriver for TsamuraiDriver {
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
             self.mixer.mix_resampled_mono(&self.audio_buf, 256);
-            self.mixer.finish_frame(true);
+            self.mixer.finish_frame(false);
         }
     }
 
@@ -2876,7 +2876,7 @@ impl ArcadeDriver for SuperQixDriver {
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
             self.mixer.mix_resampled_mono(&self.audio_buf, 256);
-            self.mixer.finish_frame(true);
+            self.mixer.finish_frame(false);
         }
     }
 
@@ -3824,7 +3824,7 @@ impl ArcadeDriver for LkageDriver {
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
             self.mixer.mix_resampled_mono(&self.audio_buf, 256);
-            self.mixer.finish_frame(true);
+            self.mixer.finish_frame(false);
         }
     }
 
