@@ -540,22 +540,35 @@ impl K056832 {
 
         let w = surface.width as i32;
         let h = surface.height as i32;
+        let yextent = 2 * surface.origin_y + h;
+        let ay = dy_total.rem_euclid(map_h);
 
         for sy in 0..h {
-            let vy = if flipy { 255 - (sy + surface.origin_y) } else { sy + surface.origin_y };
-            let world_y = vy.wrapping_add(dy_total).rem_euclid(map_h);
-            let page_r = (world_y >> 8) as usize;
-            let local_y = (world_y & 0xFF) as usize;
+            let screen_y = sy + surface.origin_y;
+            let (page_r, local_y, sdat_y) = if flipy {
+                let page_y = (map_h - 1 - screen_y + ay).rem_euclid(map_h);
+                let pr = (page_y >> 8) as usize;
+                let ly = ((yextent - 1 - screen_y + ay) & 0xFF) as usize;
+                let sdy = if rowspan == 1 {
+                    (255 - screen_y).rem_euclid(256) as usize
+                } else {
+                    page_y as usize
+                };
+                (pr, ly, sdy)
+            } else {
+                let world_y = screen_y.wrapping_add(dy_total).rem_euclid(map_h);
+                ((world_y >> 8) as usize, (world_y & 0xFF) as usize, world_y as usize)
+            };
 
             let line_dx = match scrollmode {
                 0 => {
-                    let sdat_offs = ((world_y as usize) * 2) & 0x3FF;
+                    let sdat_offs = (sdat_y * 2) & 0x3FF;
                     let w_hi = self.videoram.get(ls_base + sdat_offs).copied().unwrap_or(0);
                     let w_lo = self.videoram.get(ls_base + sdat_offs + 1).copied().unwrap_or(0);
                     (((i32::from(w_hi)) << 16) | i32::from(w_lo)).wrapping_add(corr_x)
                 }
                 2 => {
-                    let sdat_offs = (((world_y as usize) & !7) * 2) & 0x3FF;
+                    let sdat_offs = ((sdat_y & !7) * 2) & 0x3FF;
                     let w_hi = self.videoram.get(ls_base + sdat_offs).copied().unwrap_or(0);
                     let w_lo = self.videoram.get(ls_base + sdat_offs + 1).copied().unwrap_or(0);
                     (((i32::from(w_hi)) << 16) | i32::from(w_lo)).wrapping_add(corr_x)

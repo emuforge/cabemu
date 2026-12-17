@@ -124,7 +124,7 @@ impl MystwarrVariant {
             Self::Metamrph => (24, 15),
             Self::Dadandrn => (24, 17),
             Self::Gaiapols => (40, 16),
-            Self::Martchmp => (32, 16),
+            Self::Martchmp => (32, 23),
         }
     }
 
