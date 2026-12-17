@@ -998,7 +998,7 @@ impl M92State {
         }
     }
 
-    fn draw_sprites(&self, fb: &mut [u8], pri_buf: &[u8]) {
+    fn draw_sprites(&self, fb: &mut [u8], pri_buf: &mut [u8]) {
         if self.num_sprites == 0 {
             return;
         }
@@ -1082,12 +1082,16 @@ impl M92State {
                                     continue;
                                 }
                                 let dxu = dx as usize;
-                                if behind_hi_tile && pri_buf[row_p + dxu] != 0 {
-                                    continue;
-                                }
                                 let spx = if flipx { 15 - px } else { px } as usize;
                                 let pen = self.sprites[src_base + spy * 16 + spx];
-                                if pen != 0 {
+                                // The first sprite to cover a pixel keeps it, hidden behind a
+                                // high tile or not (MAME `prio_transpen` marks the pixel 31).
+                                let pri = pri_buf[row_p + dxu];
+                                if pen != 0 && pri != 2 {
+                                    pri_buf[row_p + dxu] = 2;
+                                    if behind_hi_tile && pri != 0 {
+                                        continue;
+                                    }
                                     let pal_idx = (color * 16 + usize::from(pen)) & 0x1FFF;
                                     let dst = row_r + dxu * 4;
                                     fb[dst..dst + 4].copy_from_slice(&self.palette_rgba[pal_idx]);
@@ -1418,7 +1422,7 @@ impl ArcadeDriver for M92Driver {
         }
 
         if render_video {
-            self.state.draw_sprites(&mut self.fb, &self.pri_buf);
+            self.state.draw_sprites(&mut self.fb, &mut self.pri_buf);
         }
 
         self.out_sample_frac += f64::from(DEFAULT_SAMPLE_RATE) / REFRESH_HZ;
@@ -1428,14 +1432,16 @@ impl ArcadeDriver for M92Driver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if self.sound_cpu.is_some() {
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 170);
+                // MAME mixes both YM2151 outputs into one speaker at 0.4 each and both GA20
+                // outputs at 1.0 each (`m92.cpp`): 0.8 and 2.0 on each channel here.
+                self.mixer.mix_resampled_stereo(&self.ym_buf, 205);
                 self.ga20_buf.resize(out_frames, 0);
                 self.state.ga20.step_samples(
                     &self.state.ga20_rom,
                     DEFAULT_SAMPLE_RATE,
                     &mut self.ga20_buf,
                 );
-                self.mixer.mix_mono(&self.ga20_buf, 220);
+                self.mixer.mix_mono(&self.ga20_buf, 512);
             } else if let Some(ref mut oki) = self.state.oki {
                 let base = self.state.oki_bank * 0x40000;
                 let end = (base + 0x40000).min(self.state.oki_rom.len());

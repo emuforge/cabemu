@@ -636,7 +636,7 @@ impl M107State {
     fn blit_sprite_tile(
         &self,
         fb: &mut [u8],
-        pri_buf: &[u8],
+        pri_buf: &mut [u8],
         tile_idx: usize,
         color: usize,
         fx: bool,
@@ -670,12 +670,16 @@ impl M107State {
                     continue;
                 }
                 let dxu = dx as usize;
-                if behind_hi_tile && pri_buf[row_p + dxu] != 0 {
-                    continue;
-                }
                 let spx = if fx { 15 - px } else { px } as usize;
                 let pen = self.sprites[src_base + spy * 16 + spx];
-                if pen != 0 {
+                // The first sprite to cover a pixel keeps it, hidden behind a high tile or not
+                // (MAME `prio_transpen` marks the pixel 31).
+                let pri = pri_buf[row_p + dxu];
+                if pen != 0 && pri != 2 {
+                    pri_buf[row_p + dxu] = 2;
+                    if behind_hi_tile && pri != 0 {
+                        continue;
+                    }
                     let pal_idx = (color * 16 + usize::from(pen)) & 0x7FF;
                     let dst = row_r + dxu * 4;
                     fb[dst..dst + 4].copy_from_slice(&self.palette_rgba[pal_idx]);
@@ -684,7 +688,7 @@ impl M107State {
         }
     }
 
-    fn draw_sprites(&self, fb: &mut [u8], pri_buf: &[u8]) {
+    fn draw_sprites(&self, fb: &mut [u8], pri_buf: &mut [u8]) {
         if !self.sprite_display || self.num_sprites == 0 {
             return;
         }
@@ -1077,7 +1081,7 @@ impl ArcadeDriver for M107Driver {
         }
 
         if render_video {
-            self.state.draw_sprites(&mut self.fb, &self.pri_buf);
+            self.state.draw_sprites(&mut self.fb, &mut self.pri_buf);
         }
 
         self.out_sample_frac += f64::from(DEFAULT_SAMPLE_RATE) / REFRESH_HZ;
