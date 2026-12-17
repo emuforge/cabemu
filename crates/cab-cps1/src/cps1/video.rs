@@ -499,6 +499,73 @@ impl Cps1Video {
         }
     }
 
+    /// Draws one horizontal tile span (`span <= tile_w - fine_x`) from 4bpp nibble-packed `row_bytes`
+    /// into either `prio_buf` (`mark_prio = Some`) or `rgba` (`mark_prio = None`).
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn draw_packed_span(
+        palette: &[[u8; 4]],
+        prio_buf: &mut [u8],
+        rgba: &mut [u8],
+        row_bytes: &[u8],
+        tile_w: usize,
+        fine_x: usize,
+        span: usize,
+        flip_x: bool,
+        dst_start: usize,
+        pal_base: usize,
+        attr: u16,
+        mark_prio: Option<&[u16; 4]>,
+    ) {
+        if let Some(masks) = mark_prio {
+            let mask = masks[usize::from((attr >> 7) & 3)];
+            if mask == 0 {
+                return;
+            }
+            let out_p = &mut prio_buf[dst_start..dst_start + span];
+            if !flip_x {
+                for (k, slot) in out_p.iter_mut().enumerate() {
+                    let px = fine_x + k;
+                    let pen = (row_bytes[px >> 1] >> ((px & 1) << 2)) & 0x0F;
+                    if pen != 0x0F && (mask & (1 << pen)) != 0 {
+                        *slot = 1;
+                    }
+                }
+            } else {
+                let start_px = tile_w - 1 - fine_x;
+                for (k, slot) in out_p.iter_mut().enumerate() {
+                    let px = start_px - k;
+                    let pen = (row_bytes[px >> 1] >> ((px & 1) << 2)) & 0x0F;
+                    if pen != 0x0F && (mask & (1 << pen)) != 0 {
+                        *slot = 1;
+                    }
+                }
+            }
+        } else {
+            let pal = &palette[pal_base..pal_base + 16];
+            let (fb_pixels, _) = rgba.as_chunks_mut::<4>();
+            let out = &mut fb_pixels[dst_start..dst_start + span];
+            if !flip_x {
+                for (k, slot) in out.iter_mut().enumerate() {
+                    let px = fine_x + k;
+                    let pen = (row_bytes[px >> 1] >> ((px & 1) << 2)) & 0x0F;
+                    if pen != 0x0F {
+                        *slot = pal[usize::from(pen)];
+                    }
+                }
+            } else {
+                let start_px = tile_w - 1 - fine_x;
+                for (k, slot) in out.iter_mut().enumerate() {
+                    let px = start_px - k;
+                    let pen = (row_bytes[px >> 1] >> ((px & 1) << 2)) & 0x0F;
+                    if pen != 0x0F {
+                        *slot = pal[usize::from(pen)];
+                    }
+                }
+            }
+        }
+    }
+
     fn render_scroll1(
         &mut self,
         rgba: &mut [u8],
@@ -517,42 +584,41 @@ impl Cps1Video {
             let fine_y = (map_y & 7) as usize;
             let row_part = (tile_row & 0x1F) + ((tile_row & 0x20) << 6);
             let dst_row = vy * w;
-            for vx in 0..w {
+            let mut vx = 0usize;
+            while vx < w {
                 let map_x = (vx as i32 + VIS_X0 + scroll_x) & 0x1FF;
                 let tile_col = (map_x >> 3) as usize;
                 let fine_x = (map_x & 7) as usize;
+                let span = (8 - fine_x).min(w - vx);
                 let tile_index = row_part + ((tile_col & 0x3F) << 5);
                 let word_off = base + tile_index * 2;
                 let raw_code = u32::from(self.gfxram.get(word_off).copied().unwrap_or(0));
-                let Some(mapped) = Self::map_gfx_code(cfg, gfx_type::SCROLL1, raw_code) else {
-                    continue;
-                };
-                let attr = self.gfxram.get(word_off + 1).copied().unwrap_or(0);
-                let flip_x = (attr & 0x20) != 0;
-                let flip_y = (attr & 0x40) != 0;
-                let px = if flip_x { 7 - fine_x } else { fine_x };
-                let py = if flip_y { 7 - fine_y } else { fine_y };
-                let gfxset = (tile_index >> 5) & 1;
-                let byte_idx = (mapped as usize) * 64 + py * 8 + gfxset * 4 + (px >> 1);
-                let Some(&packed) = gfx_chunky.get(byte_idx) else {
-                    continue;
-                };
-                let pen = (packed >> ((px & 1) << 2)) & 0x0F;
-                if pen == 0x0F {
-                    continue;
-                }
-                let p_idx = dst_row + vx;
-                if let Some(masks) = mark_prio {
-                    let group = usize::from((attr >> 7) & 3);
-                    if (masks[group] & (1 << pen)) != 0 {
-                        self.prio_buf[p_idx] = 1;
+                if let Some(mapped) = Self::map_gfx_code(cfg, gfx_type::SCROLL1, raw_code) {
+                    let attr = self.gfxram.get(word_off + 1).copied().unwrap_or(0);
+                    let flip_x = (attr & 0x20) != 0;
+                    let flip_y = (attr & 0x40) != 0;
+                    let py = if flip_y { 7 - fine_y } else { fine_y };
+                    let gfxset = (tile_index >> 5) & 1;
+                    let row_byte_off = (mapped as usize) * 64 + py * 8 + gfxset * 4;
+                    if let Some(row_bytes) = gfx_chunky.get(row_byte_off..row_byte_off + 4) {
+                        let pal_base = (usize::from(attr & 0x1F) + 0x20) << 4;
+                        Self::draw_packed_span(
+                            &self.palette,
+                            &mut self.prio_buf,
+                            rgba,
+                            row_bytes,
+                            8,
+                            fine_x,
+                            span,
+                            flip_x,
+                            dst_row + vx,
+                            pal_base,
+                            attr,
+                            mark_prio,
+                        );
                     }
-                } else {
-                    let pal_idx = ((usize::from(attr & 0x1F) + 0x20) << 4) | usize::from(pen);
-                    let color = self.palette[pal_idx];
-                    let off = p_idx * 4;
-                    rgba[off..off + 4].copy_from_slice(&color);
                 }
+                vx += span;
             }
         }
     }
@@ -590,41 +656,40 @@ impl Cps1Video {
             let row_part = (tile_row & 0x0F) + ((tile_row & 0x30) << 6);
             let dst_row = vy * w;
 
-            for vx in 0..w {
+            let mut vx = 0usize;
+            while vx < w {
                 let map_x = (vx as i32 + VIS_X0 + row_sx) & 0x3FF;
                 let tile_col = (map_x >> 4) as usize;
                 let fine_x = (map_x & 15) as usize;
+                let span = (16 - fine_x).min(w - vx);
                 let tile_index = row_part + ((tile_col & 0x3F) << 4);
                 let word_off = base + tile_index * 2;
                 let raw_code = u32::from(self.gfxram.get(word_off).copied().unwrap_or(0));
-                let Some(mapped) = Self::map_gfx_code(cfg, gfx_type::SCROLL2, raw_code) else {
-                    continue;
-                };
-                let attr = self.gfxram.get(word_off + 1).copied().unwrap_or(0);
-                let flip_x = (attr & 0x20) != 0;
-                let flip_y = (attr & 0x40) != 0;
-                let px = if flip_x { 15 - fine_x } else { fine_x };
-                let py = if flip_y { 15 - fine_y } else { fine_y };
-                let byte_idx = (mapped as usize) * 128 + py * 8 + (px >> 1);
-                let Some(&packed) = gfx_chunky.get(byte_idx) else {
-                    continue;
-                };
-                let pen = (packed >> ((px & 1) << 2)) & 0x0F;
-                if pen == 0x0F {
-                    continue;
-                }
-                let p_idx = dst_row + vx;
-                if let Some(masks) = mark_prio {
-                    let group = usize::from((attr >> 7) & 3);
-                    if (masks[group] & (1 << pen)) != 0 {
-                        self.prio_buf[p_idx] = 1;
+                if let Some(mapped) = Self::map_gfx_code(cfg, gfx_type::SCROLL2, raw_code) {
+                    let attr = self.gfxram.get(word_off + 1).copied().unwrap_or(0);
+                    let flip_x = (attr & 0x20) != 0;
+                    let flip_y = (attr & 0x40) != 0;
+                    let py = if flip_y { 15 - fine_y } else { fine_y };
+                    let row_byte_off = (mapped as usize) * 128 + py * 8;
+                    if let Some(row_bytes) = gfx_chunky.get(row_byte_off..row_byte_off + 8) {
+                        let pal_base = (usize::from(attr & 0x1F) + 0x40) << 4;
+                        Self::draw_packed_span(
+                            &self.palette,
+                            &mut self.prio_buf,
+                            rgba,
+                            row_bytes,
+                            16,
+                            fine_x,
+                            span,
+                            flip_x,
+                            dst_row + vx,
+                            pal_base,
+                            attr,
+                            mark_prio,
+                        );
                     }
-                } else {
-                    let pal_idx = ((usize::from(attr & 0x1F) + 0x40) << 4) | usize::from(pen);
-                    let color = self.palette[pal_idx];
-                    let off = p_idx * 4;
-                    rgba[off..off + 4].copy_from_slice(&color);
                 }
+                vx += span;
             }
         }
     }
@@ -647,41 +712,40 @@ impl Cps1Video {
             let fine_y = (map_y & 31) as usize;
             let row_part = (tile_row & 0x07) + ((tile_row & 0x38) << 6);
             let dst_row = vy * w;
-            for vx in 0..w {
+            let mut vx = 0usize;
+            while vx < w {
                 let map_x = (vx as i32 + VIS_X0 + scroll_x) & 0x7FF;
                 let tile_col = (map_x >> 5) as usize;
                 let fine_x = (map_x & 31) as usize;
+                let span = (32 - fine_x).min(w - vx);
                 let tile_index = row_part + ((tile_col & 0x3F) << 3);
                 let word_off = base + tile_index * 2;
                 let raw_code = u32::from(self.gfxram.get(word_off).copied().unwrap_or(0) & 0x3FFF);
-                let Some(mapped) = Self::map_gfx_code(cfg, gfx_type::SCROLL3, raw_code) else {
-                    continue;
-                };
-                let attr = self.gfxram.get(word_off + 1).copied().unwrap_or(0);
-                let flip_x = (attr & 0x20) != 0;
-                let flip_y = (attr & 0x40) != 0;
-                let px = if flip_x { 31 - fine_x } else { fine_x };
-                let py = if flip_y { 31 - fine_y } else { fine_y };
-                let byte_idx = (mapped as usize) * 512 + py * 16 + (px >> 1);
-                let Some(&packed) = gfx_chunky.get(byte_idx) else {
-                    continue;
-                };
-                let pen = (packed >> ((px & 1) << 2)) & 0x0F;
-                if pen == 0x0F {
-                    continue;
-                }
-                let p_idx = dst_row + vx;
-                if let Some(masks) = mark_prio {
-                    let group = usize::from((attr >> 7) & 3);
-                    if (masks[group] & (1 << pen)) != 0 {
-                        self.prio_buf[p_idx] = 1;
+                if let Some(mapped) = Self::map_gfx_code(cfg, gfx_type::SCROLL3, raw_code) {
+                    let attr = self.gfxram.get(word_off + 1).copied().unwrap_or(0);
+                    let flip_x = (attr & 0x20) != 0;
+                    let flip_y = (attr & 0x40) != 0;
+                    let py = if flip_y { 31 - fine_y } else { fine_y };
+                    let row_byte_off = (mapped as usize) * 512 + py * 16;
+                    if let Some(row_bytes) = gfx_chunky.get(row_byte_off..row_byte_off + 16) {
+                        let pal_base = (usize::from(attr & 0x1F) + 0x60) << 4;
+                        Self::draw_packed_span(
+                            &self.palette,
+                            &mut self.prio_buf,
+                            rgba,
+                            row_bytes,
+                            32,
+                            fine_x,
+                            span,
+                            flip_x,
+                            dst_row + vx,
+                            pal_base,
+                            attr,
+                            mark_prio,
+                        );
                     }
-                } else {
-                    let pal_idx = ((usize::from(attr & 0x1F) + 0x60) << 4) | usize::from(pen);
-                    let color = self.palette[pal_idx];
-                    let off = p_idx * 4;
-                    rgba[off..off + 4].copy_from_slice(&color);
                 }
+                vx += span;
             }
         }
     }
