@@ -161,7 +161,10 @@ impl BoardProfile {
             "theend" | "scramble" | "mariner" | "froggervd" => MemMapKind::TheEnd,
             "namenayo" => MemMapKind::Namenayo,
             "explorer" | "takeoff" => MemMapKind::Explorer,
-            "scobra" | "moonwar" | "rescue" | "rescueb" | "minefld" | "type1" => MemMapKind::Scobra,
+            // Anteater is a Super Cobra board (`galaxian.cpp` anteater).
+            "scobra" | "moonwar" | "rescue" | "rescueb" | "minefld" | "type1" | "anteater" => {
+                MemMapKind::Scobra
+            }
             "type2" | "stratgyx" | "darkplnt" => MemMapKind::ScobraType2,
             "tazmani3" => MemMapKind::Tazmani3,
             "mimonkey" | "mimonkeyug" => MemMapKind::Mimonkey,
