@@ -4461,8 +4461,10 @@ impl ArcadeDriver for SegaS18Driver {
 
         self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 190);
-            self.mixer.mix_resampled_stereo(&self.pcm_buf, 220);
+            // System 18 sums both YM3438s (L+R @ 0.40 each in MAME segas18.cpp) and the RF5C68
+            // (L+R @ 1.0, where forge-rf5c68 scales by >> 7 vs hardware >> 5).
+            self.mixer.mix_resampled_stereo(&self.ym_buf, 512);
+            self.mixer.mix_resampled_stereo(&self.pcm_buf, 1408);
         }
         let _ = self.mixer.finish_frame(false);
     }
