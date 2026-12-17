@@ -410,12 +410,13 @@ impl Z80Bus for TimepltBus<'_> {
                 0x0200 => {} // watchdog reset
                 0x0300 if (address & 0x00F0) == 0 => {
                     let bit = (value & 1) != 0;
+                    let is_psurge = self.variant == TimepltVariant::Psurge;
                     match (address >> 1) & 7 {
-                        0 => *self.nmi_enable = bit,
+                        0 if !is_psurge => *self.nmi_enable = bit,
                         1 => *self.flip_screen = !bit,
                         2 => self.audio.set_irq_trigger(bit),
                         3 => self.audio.set_mute(bit),
-                        4 => *self.video_enable = bit,
+                        4 if !is_psurge => *self.video_enable = bit,
                         _ => {}
                     }
                 }
@@ -577,7 +578,10 @@ fn create_timeplt(
     }
 
     let tiles = decode_konami_2bpp_8x8(&tiles_raw);
-    let sprites = decode_konami_2bpp_16x16(&sprites_raw, variant == TimepltVariant::Chkun);
+    let sprites = decode_konami_2bpp_16x16(
+        &sprites_raw,
+        matches!(variant, TimepltVariant::Chkun | TimepltVariant::Bikkuric),
+    );
     let tile_count = tiles.len() / 64;
     let sprite_count = sprites.len() / 256;
 
@@ -648,7 +652,7 @@ impl ArcadeDriver for TimepltDriver {
             }
             TimepltVariant::Bikkuric => {
                 self.dsw0 = 0xFF;
-                self.dsw1 = 0xFE; // 1C1C
+                self.dsw1 = 0xFF; // 2C1C (MAME default)
             }
         }
     }
@@ -752,7 +756,7 @@ impl ArcadeDriver for TimepltDriver {
             if render_video && (16..240).contains(&line) {
                 self.render_scanline(line);
             }
-            if line == 240 && self.nmi_enable {
+            if line == 240 && (self.nmi_enable || self.variant == TimepltVariant::Psurge) {
                 self.cpu.nmi();
             }
         }
@@ -2592,6 +2596,8 @@ impl ArcadeDriver for RocnropeDriver {
 // ===========================================================================
 
 const GYRUSS_TIMER_TABLE: [u8; 10] = [0x00, 0x01, 0x02, 0x03, 0x04, 0x09, 0x0A, 0x0B, 0x0A, 0x0D];
+const GYRUSS_AY_CLOCK_HZ: u64 = 1_789_772;
+const GYRUSS_AY_NATIVE_HZ: f64 = (GYRUSS_AY_CLOCK_HZ as f64) / 8.0;
 
 /// Decodes Gyruss 8x16 4bpp sprite half (`base_offset` = `0x0000` for bank 0, `0x0010` for bank 1).
 fn decode_gyruss_sprites(rom: &[u8], base_offset: usize) -> Vec<u8> {
@@ -2832,7 +2838,7 @@ impl Z80Bus for GyrussAudioBus<'_> {
                     let mut d = value;
                     for f in &mut self.filters[0] {
                         let swapped = ((d & 1) << 1) | ((d >> 1) & 1);
-                        f.set_konami_caps(swapped);
+                        f.set_konami_caps_at_rate(swapped, GYRUSS_AY_NATIVE_HZ);
                         d >>= 2;
                     }
                 }
@@ -2844,7 +2850,7 @@ impl Z80Bus for GyrussAudioBus<'_> {
                     let mut d = value;
                     for f in &mut self.filters[1] {
                         let swapped = ((d & 1) << 1) | ((d >> 1) & 1);
-                        f.set_konami_caps(swapped);
+                        f.set_konami_caps_at_rate(swapped, GYRUSS_AY_NATIVE_HZ);
                         d >>= 2;
                     }
                 }
@@ -2981,6 +2987,7 @@ impl GyrussDriver {
         let z80_clk = 3_579_545u64;
         let ay_clk = 1_789_772u64;
         let mcu_clk = 533_333u64;
+        let ay_step_denom = sr * 8;
 
         for _ in 0..sample_count {
             self.audio_z80_acc += z80_clk;
@@ -3016,44 +3023,54 @@ impl GyrussDriver {
                 self.mcu.run(&mut bus, target);
             }
 
+            // Step all 5 AY-3-8910 chips at their native 8-clock half-step rate (~223.7 kHz)
+            // and let AudioMixer's windowed-sinc filter decimate cleanly to 44.1 kHz so
+            // ultrasonic period-0/1 waves do not alias into the audible >8 kHz band.
             self.audio_ay_acc += ay_clk;
-            let ay_step = (self.audio_ay_acc / sr) as u32;
-            self.audio_ay_acc %= sr;
-            if ay_step > 0 {
-                for chip in &mut self.ay {
-                    chip.clock_many(ay_step);
-                }
-            }
+            let ay_ticks = (self.audio_ay_acc / ay_step_denom) as u32;
+            self.audio_ay_acc %= ay_step_denom;
 
             if render_audio {
-                // Right: AY1 (filtered) + AY3 + AY4; Left: AY2 (filtered) + AY5 + I8039 DAC
-                let mut r_sum = 0.0f32;
-                let mut l_sum = 0.0f32;
-                for ch in 0..3 {
-                    r_sum += self.filters[0][ch].step(ay8910_channel_f32(&self.ay[0], ch));
-                    l_sum += self.filters[1][ch].step(ay8910_channel_f32(&self.ay[1], ch));
+                let dac_f = (f32::from(self.dac_val) - 128.0) / 160.0;
+                for _ in 0..ay_ticks {
+                    for chip in &mut self.ay {
+                        chip.clock_many(8);
+                    }
+                    // Right: AY1 (filtered) + AY3 + AY4; Left: AY2 (filtered) + AY5 + I8039 DAC
+                    let mut r_sum = 0.0f32;
+                    let mut l_sum = 0.0f32;
+                    for ch in 0..3 {
+                        r_sum += self.filters[0][ch].step(ay8910_channel_f32(&self.ay[0], ch));
+                        l_sum += self.filters[1][ch].step(ay8910_channel_f32(&self.ay[1], ch));
+                    }
+                    let ay3 = ay8910_channel_f32(&self.ay[2], 0)
+                        + ay8910_channel_f32(&self.ay[2], 1)
+                        + ay8910_channel_f32(&self.ay[2], 2);
+                    let ay4 = ay8910_channel_f32(&self.ay[3], 0)
+                        + ay8910_channel_f32(&self.ay[3], 1)
+                        + ay8910_channel_f32(&self.ay[3], 2);
+                    let ay5 = ay8910_channel_f32(&self.ay[4], 0)
+                        + ay8910_channel_f32(&self.ay[4], 1)
+                        + ay8910_channel_f32(&self.ay[4], 2);
+
+                    r_sum += (ay3 + ay4) * 0.65;
+                    l_sum += ay5 * 0.65 + dac_f;
+
+                    let l_out = (self.dc_l.step_with_r(l_sum, 0.9992) * 8_000.0)
+                        .clamp(-32767.0, 32767.0) as i16;
+                    let r_out = (self.dc_r.step_with_r(r_sum, 0.9992) * 8_000.0)
+                        .clamp(-32767.0, 32767.0) as i16;
+                    self.stereo_buf.push(l_out);
+                    self.stereo_buf.push(r_out);
                 }
-                let ay3 = ay8910_channel_f32(&self.ay[2], 0)
-                    + ay8910_channel_f32(&self.ay[2], 1)
-                    + ay8910_channel_f32(&self.ay[2], 2);
-                let ay4 = ay8910_channel_f32(&self.ay[3], 0)
-                    + ay8910_channel_f32(&self.ay[3], 1)
-                    + ay8910_channel_f32(&self.ay[3], 2);
-                let ay5 = ay8910_channel_f32(&self.ay[4], 0)
-                    + ay8910_channel_f32(&self.ay[4], 1)
-                    + ay8910_channel_f32(&self.ay[4], 2);
-
-                r_sum += (ay3 + ay4) * 0.65;
-                l_sum += ay5 * 0.65 + (f32::from(self.dac_val) - 128.0) / 160.0;
-
-                let l_out = (self.dc_l.step(l_sum) * 5_500.0).clamp(-32767.0, 32767.0) as i16;
-                let r_out = (self.dc_r.step(r_sum) * 5_500.0).clamp(-32767.0, 32767.0) as i16;
-                self.stereo_buf.push(l_out);
-                self.stereo_buf.push(r_out);
+            } else if ay_ticks > 0 {
+                for chip in &mut self.ay {
+                    chip.clock_many(ay_ticks * 8);
+                }
             }
         }
         if render_audio {
-            self.mixer.mix_stereo(&self.stereo_buf, 256);
+            self.mixer.mix_resampled_stereo(&self.stereo_buf, 256);
         }
     }
 }
@@ -3317,6 +3334,10 @@ impl ArcadeDriver for GyrussDriver {
             for grp in &mut self.filters {
                 for f in grp {
                     f.state(io);
+                    if io.loading() {
+                        let bits = f.cap_bits();
+                        f.set_konami_caps_at_rate(bits, GYRUSS_AY_NATIVE_HZ);
+                    }
                 }
             }
             self.dc_l.state(io);

@@ -415,8 +415,8 @@ impl ArcadeDriver for BlockhlDriver {
                 if render_audio {
                     for _ in 0..ym_n {
                         let (l, r) = self.sound.ym2151.step_sample();
-                        self.ym_buf.push(l);
-                        self.ym_buf.push(r);
+                        let mono = (i32::from(l) + i32::from(r)).clamp(-32768, 32767) as i16;
+                        self.ym_buf.push(mono);
                     }
                 } else {
                     self.sound.ym2151.step_timers_only(ym_n);
@@ -429,7 +429,8 @@ impl ArcadeDriver for BlockhlDriver {
         }
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 210);
+            // MAME routes both YM2151 channels to mono at 0.60 each; compensate for forge-ym2151's >>2 scaling.
+            self.mixer.mix_resampled_mono(&self.ym_buf, 480);
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

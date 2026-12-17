@@ -766,10 +766,16 @@ impl TmntDriver {
         let ym_steps = self.ym_acc as u32;
         self.ym_acc -= f64::from(ym_steps);
         if render_audio {
+            let cuebrick_mono = self.state.variant == TmntVariant::Cuebrick;
             for _ in 0..ym_steps {
                 let (l, r) = self.state.ym2151.step_sample();
-                self.ym_buf.push(l);
-                self.ym_buf.push(r);
+                if cuebrick_mono {
+                    let mono = (i32::from(l) + i32::from(r)).clamp(-32768, 32767) as i16;
+                    self.ym_buf.push(mono);
+                } else {
+                    self.ym_buf.push(l);
+                    self.ym_buf.push(r);
+                }
             }
         } else {
             self.state.ym2151.step_timers_only(ym_steps);
@@ -865,7 +871,12 @@ impl ArcadeDriver for TmntDriver {
 
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 160);
+            if self.state.variant == TmntVariant::Cuebrick {
+                // Cue Brick routes both YM2151 outputs to a mono speaker.
+                self.mixer.mix_resampled_mono(&self.ym_buf, 512);
+            } else {
+                self.mixer.mix_resampled_stereo(&self.ym_buf, 160);
+            }
             if has_z80 {
                 self.mixer.mix_resampled_stereo(&self.k7232_buf, 128);
             }
