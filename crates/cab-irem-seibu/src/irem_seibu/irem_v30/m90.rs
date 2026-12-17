@@ -1115,6 +1115,7 @@ pub fn create_driver(
 
     let main_model = match profile.variant {
         M90Variant::Dynablsb | M90Variant::Bomblord => V30Model::V30,
+        _ if profile.decrypt.is_some() => V30Model::V35S,
         _ => V30Model::V35,
     };
 
