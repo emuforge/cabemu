@@ -557,15 +557,17 @@ impl McrDriver {
             McrGameProfile::DrawPoker => {
                 let coin = input.pads[0].has(ArcadePad::COIN);
                 if coin && !self.dpoker_prev_coin {
-                    // MAME coin_in_hit: assert Coin-in Release (bit 1) for 100 ms (~3 frames at 30 Hz),
-                    // then release so Coin-in Hit (bit 0) registers even while the coin input stays held.
-                    self.dpoker_coin_status |= 0x02;
-                    self.dpoker_coin_timer = 3;
+                    // MAME dpoker coin chute: Coin-in Hit (bit 0) asserts first, then Coin-in
+                    // Release (bit 1) asserts ~100 ms later. Drive both phases on a coin edge.
+                    self.dpoker_coin_status = 0x01;
+                    self.dpoker_coin_timer = 6;
                 } else if self.dpoker_coin_timer > 0 {
                     self.dpoker_coin_timer -= 1;
-                    if self.dpoker_coin_timer == 0 {
-                        self.dpoker_coin_status &= !0x02;
-                    }
+                    self.dpoker_coin_status = match self.dpoker_coin_timer {
+                        4..=6 => 0x01,
+                        1..=3 => 0x02,
+                        _ => 0x00,
+                    };
                 }
                 self.dpoker_prev_coin = coin;
             }
@@ -685,11 +687,15 @@ impl McrDriver {
                 ip[3] = if self.profile == McrGameProfile::KickCocktail { 0xBE } else { 0xFE };
             }
             McrGameProfile::DrawPoker => {
-                if coin1 {
+                // Idle IP0 = 0xFF (active-low COIN1 bit 0, coin release bit 1, COIN2 bit 6).
+                if (self.dpoker_coin_status & 0x02) != 0 {
+                    ip[0] &= !0x02;
+                } else if (self.dpoker_coin_status & 0x01) != 0 || coin1 {
                     ip[0] &= !0x01;
                 }
-                ip[0] |= (self.dpoker_coin_status >> 1) & 1;
-                ip[0] ^= ((ip[0] << 1) & 0x80) | self.dpoker_coin_status;
+                if coin2 {
+                    ip[0] &= !0x40;
+                }
                 if p1.has(ArcadePad::BTN1) || start1 {
                     ip[1] &= !0x20;
                 } // Deal

@@ -137,6 +137,8 @@ struct BoardProfile {
     dingoe_prot: bool,
     /// King & Balloon: sound bits and the speech DIP at `0xB000..0xB003`, a speech CPU.
     kingball: bool,
+    /// Time Fighter: 4x sprite RAM pages at `0x9800..=0x9BFF` and flip latches at `0xB004..=0xB005`.
+    timefgtr: bool,
     /// The work RAM address bits the board decodes.
     ram_mask: usize,
 }
@@ -157,7 +159,7 @@ impl BoardProfile {
             "ckongg" | "bigkonggx" => MemMapKind::Ckongg,
             "ckongmc" => MemMapKind::Ckongmc,
             "bagmanmc" => MemMapKind::Bagmanmc,
-            "fantastc" => MemMapKind::Fantastc,
+            "fantastc" | "timefgtr" => MemMapKind::Fantastc,
             "zigzag" => MemMapKind::Zigzag,
             "gmgalax" => MemMapKind::Gmgalax,
             "ozon1" => MemMapKind::Ozon1,
@@ -285,7 +287,7 @@ impl BoardProfile {
             "init_calipso" => ExtendMode::Calipso,
             "init_frogg" | "init_frogger" | "init_froggers" | "init_froggermc" | "init_froggrs"
             | "init_quaak" => ExtendMode::Frogger,
-            "init_kong" | "init_fantastc" | "init_timefgtr" | "init_crazym" => {
+            "init_kong" | "init_fantastc" | "init_timefgtr" | "init_crazym" | "init_devilfsh" => {
                 ExtendMode::UpperSprites
             }
             "init_sfx" | "init_monsterz" => ExtendMode::Sfx,
@@ -316,6 +318,7 @@ impl BoardProfile {
             "init_explorer" => BackgroundMode::Black,
             "init_minefld" => BackgroundMode::MinefldGradient,
             "init_rescue" => BackgroundMode::RescueGradient,
+            "init_mariner" => BackgroundMode::MarinerOcean,
             "init_scobra" | "init_scobrae" | "init_losttomb" | "init_scramble"
             | "init_atlantis" | "init_scorpion" | "init_ckongs" | "init_calipso"
             | "init_superbon" | "init_mimonkey" | "init_mimonkeyb" | "init_tazmani2"
@@ -460,6 +463,7 @@ impl BoardProfile {
             dingo_prot: init == "init_dingo",
             dingoe_prot: init == "init_dingoe",
             kingball: m == "kingball",
+            timefgtr: m == "timefgtr",
             // galaxian_map_base and mooncrst_map_base give 1 KiB mirrored once; the machines
             // that map RAM over the mirror have 2 KiB (`galaxian.cpp`).
             ram_mask: match mem_map {
@@ -796,6 +800,7 @@ impl MainState {
                 0x8807 => self.main_ay[0].read(self.main_ay_addr[0]),
                 0x880D => self.main_ay[1].read(self.main_ay_addr[1]),
                 0x9000..=0x97FF => self.vram[a & 0x03FF],
+                0x9900..=0x9BFF if self.profile.timefgtr => self.extra_ram[a - 0x9900],
                 0x9800..=0x9FFF => self.objram[a & 0x00FF],
                 0xA000..=0xA7FF => self.read_in_port(0),
                 0xA800..=0xAFFF => self.read_in_port(1),
@@ -1380,6 +1385,9 @@ impl MainState {
                 0x880C => self.main_ay_addr[1] = value & 0x0F,
                 0x880E => self.main_ay[1].write(self.main_ay_addr[1], value),
                 0x9000..=0x97FF => self.vram[a & 0x03FF] = value,
+                0x9900..=0x9BFF if self.profile.timefgtr => {
+                    self.extra_ram[a - 0x9900] = value;
+                }
                 0x9800..=0x9FFF => self.objram[a & 0x00FF] = value,
                 0xB000..=0xB7FF if (addr & 7) == 0 => self.irq_enable = (value & 1) != 0,
                 _ => {}
@@ -2057,6 +2065,7 @@ pub struct GalaxianExtDriver {
     tiles: Vec<[u8; 64]>,
     sprites: Vec<[u8; 256]>,
     palette: [[u8; 4]; 64],
+    mariner_prom: Vec<u8>,
     stars: GalaxianStarTable,
     star_origin: u32,
     star_blink: u8,
@@ -2167,11 +2176,24 @@ impl GalaxianExtDriver {
         }
 
         let pens8 = meta.machine == "newsin7";
-        let (tiles, sprites) =
-            if pens8 { decrypt::decode_newsin7_gfx(&gfx1) } else { decode_galaxian_gfx(&gfx1) };
+        let (tiles, sprites) = if pens8 {
+            decrypt::decode_newsin7_gfx(&gfx1)
+        } else if meta.machine == "mrkougar" || meta.machine == "mrkougb" {
+            decrypt::decode_mrkougar_gfx(&gfx1)
+        } else {
+            decode_galaxian_gfx(&gfx1)
+        };
+        let mariner_prom = if meta.init == "init_mariner" {
+            load_patched_region(rom_set, meta.patches, "user1")
+        } else {
+            Vec::new()
+        };
         let palette = if meta.init == "init_darkplnt" {
             decode_darkplnt_palette(&proms)
-        } else if rom_set.desc.driver_id == "scobra_ext" || meta.machine == "ad2083" {
+        } else if rom_set.desc.driver_id == SCOBRA_EXT_DRIVER_ID
+            || rom_set.desc.driver_id == SCRAMBLE_EXT_DRIVER_ID
+            || meta.machine == "ad2083"
+        {
             decode_galaxold_palette(&proms)
         } else {
             decode_extended_palette(&proms)
@@ -2253,6 +2275,7 @@ impl GalaxianExtDriver {
             tiles,
             sprites,
             palette,
+            mariner_prom,
             stars: GalaxianStarTable::build(),
             star_origin: 0,
             star_blink: 0,
@@ -2614,6 +2637,12 @@ impl GalaxianExtDriver {
             frogger_adjust: self.main.profile.frogger_adjust,
             sfx_adjust: self.main.profile.sfx_adjust,
             pens8: self.pens8,
+            mariner_prom: &self.mariner_prom,
+            extra_objram: if self.main.profile.timefgtr {
+                &self.main.extra_ram[..0x300]
+            } else {
+                &[]
+            },
         };
         render_extended_galaxian_frame(&mut self.fb, &params);
         if let Some(crop) = &mut self.crop_fb {

@@ -75,6 +75,8 @@ pub enum BackgroundMode {
     MinefldGradient,
     /// Stern Rescue graduated blue sky (x < 128) + blue sea (128 <= x < 248) + top-half stars.
     RescueGradient,
+    /// Mariner graduated blue ocean background driven by 32-byte PROM `user2` + stars.
+    MarinerOcean,
 }
 
 /// Bullet rendering mode.
@@ -202,6 +204,10 @@ pub(crate) struct VideoRenderParams<'a> {
     pub sfx_adjust: bool,
     /// Three bit planes, eight pens a colour (New Sinbad 7).
     pub pens8: bool,
+    /// Optional 32-byte Mariner ocean gradient PROM (`user2`).
+    pub mariner_prom: &'a [u8],
+    /// Optional extra sprite pages (`0x9900..=0x9BFF`, 3 x 256 B) for `timefgtr`.
+    pub extra_objram: &'a [u8],
 }
 
 #[inline]
@@ -397,6 +403,38 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                     if bs != 2 || ((y + 16) & 2) != 0 {
                         let so = (((y + 16) as u32) * 512) % STAR_RNG_PERIOD;
                         draw_star_row(pixels, p.stars, y, 128, so, MASKS[bs]);
+                    }
+                }
+            }
+        }
+        BackgroundMode::MarinerOcean => {
+            // Mariner ocean gradient PROM (`user1`, indexed by 8-pixel column `eff_x >> 3`,
+            // 4-bit blue weights 14/31/67/143).
+            let mut row_colors = [[0u8, 0, 0, 0xFF]; 256];
+            for (x, slot) in row_colors.iter_mut().enumerate() {
+                let eff_x = if p.flip_x { 255 - x } else { x };
+                let v = p.mariner_prom.get(((eff_x >> 3) + 1) & 0x1F).copied().unwrap_or(0);
+                let b =
+                    14 * (v & 1) + 31 * ((v >> 1) & 1) + 67 * ((v >> 2) & 1) + 143 * ((v >> 3) & 1);
+                *slot = [0, 0, b, 0xFF];
+            }
+            for y in 0..224usize {
+                let row_off = y * 256 * 4;
+                for (x, c) in row_colors.iter().enumerate() {
+                    let off = row_off + x * 4;
+                    pixels[off..off + 4].copy_from_slice(c);
+                }
+            }
+            if p.stars_enabled {
+                for y in 0..224usize {
+                    let so = (p.star_origin + ((y + 16) as u32) * 512) % STAR_RNG_PERIOD;
+                    draw_star_row(pixels, p.stars, y, 256, so, 0xFF);
+                    // Mariner masks stars out of the black score area (eff_x < 64).
+                    let row_off = y * 256 * 4;
+                    let (start, end) = if p.flip_x { (192, 256) } else { (0, 64) };
+                    for (x, c) in row_colors.iter().enumerate().take(end).skip(start) {
+                        let off = row_off + x * 4;
+                        pixels[off..off + 4].copy_from_slice(c);
                     }
                 }
             }
@@ -627,131 +665,144 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
         }
     }
 
-    // 4. Hardware sprites (8 entries at objram[0x40..0x5F], drawn 7 down to 0)
+    // 4. Hardware sprites (8 entries at objram[0x40..0x5F], drawn 7 down to 0;
+    //    `timefgtr` adds 3 extra 256-byte pages at 0x9900..0x9BFF).
     let spr_count = p.sprites.len().max(1);
     let clip_min_x: usize = if p.flip_x { 0 } else { 16 };
     let clip_max_x: usize = if p.flip_x { 240 } else { 256 };
 
-    for slot in (0..8usize).rev() {
-        let base = &p.objram[0x40 + slot * 4..0x40 + slot * 4 + 4];
-        let mut sy = 240u8.wrapping_sub(base[0].wrapping_sub(u8::from(slot < 3)));
-        let mut sx = base[3];
-        if p.frogger_adjust {
-            sx = sx.rotate_left(4);
-        }
-        if p.sfx_adjust {
-            sx = sx.wrapping_add(16);
-        }
-
-        let mut code = u16::from(base[1] & 0x3F);
-        let mut flipx = (base[1] & 0x40) != 0;
-        let mut flipy = (base[1] & 0x80) != 0;
-        let mut color = base[2] & 0x07;
-
-        match p.extend {
-            ExtendMode::None | ExtendMode::Sfx => {}
-            ExtendMode::Mooncrst => {
-                if (p.gfxbank[2] & 1) != 0 && (code & 0x30) == 0x20 {
-                    code = (code & 0x0F)
-                        | (u16::from(p.gfxbank[0] & 1) << 4)
-                        | (u16::from(p.gfxbank[1] & 1) << 5)
-                        | 0x40;
-                }
-            }
-            ExtendMode::Moonqsr => {
-                code |= u16::from(base[2] & 0x20) << 1;
-            }
-            ExtendMode::Pisces | ExtendMode::Harem => {
-                code |= u16::from(p.gfxbank[0] & 1) << 6;
-            }
-            ExtendMode::Batman2 | ExtendMode::UpperSprites => {
-                code = code.wrapping_add(0x40);
-            }
-            ExtendMode::Jumpbug => {
-                if (code & 0x30) == 0x20 && (p.gfxbank[2] & 1) != 0 {
-                    code = code.wrapping_add(
-                        32 + (u16::from(p.gfxbank[0] & 1) << 4)
-                            + (u16::from(p.gfxbank[1] & 1) << 5)
-                            + (u16::from(!p.gfxbank[4] & 1) << 6),
-                    );
-                }
-            }
-            ExtendMode::Mshuttle | ExtendMode::Ckongs => {
-                code |= u16::from(base[2] & 0x30) << 2;
-            }
-            ExtendMode::Mimonkey => {
-                code |= (u16::from(p.gfxbank[0] & 1) << 6) | (u16::from(p.gfxbank[2] & 1) << 7);
-            }
-            ExtendMode::Bagmanmc => {
-                code |= (u16::from(p.gfxbank[0] & 1) << 7) | 0x40;
-                color |= (p.gfxbank[0] & 1) << 3;
-            }
-            ExtendMode::Calipso => {
-                code = u16::from(base[1]);
-                flipx = false;
-                flipy = false;
-            }
-            ExtendMode::Frogger => {
-                color = ((color >> 1) & 0x03) | ((color << 2) & 0x04);
-            }
-            ExtendMode::Namenayo => {
-                if (base[2] & 0x08) != 0 {
-                    code = code.wrapping_add(0x40);
-                }
-                color = color.wrapping_add(8);
-            }
-            ExtendMode::Guttangt => {
-                code |= 0x40;
-            }
-            ExtendMode::Sbhoei => {
-                if (((p.gfxbank[2] & 1) != 0) && (code & 0x30) == 0x20)
-                    || (((p.gfxbank[3] & 1) != 0) && (code & 0x30) == 0x30)
-                {
-                    code = (code & 0x0F)
-                        | (u16::from(p.gfxbank[0] & 1) << 4)
-                        | (u16::from(p.gfxbank[1] & 1) << 5)
-                        | (0x40u16 << (p.gfxbank[4] & 1));
-                }
-            }
-            ExtendMode::Bmxstunts => {
-                if (base[2] & 0x10) != 0 {
-                    code = code.wrapping_add(0x40);
-                }
-            }
-            ExtendMode::Ad2083 => {
-                code = u16::from(base[1] & 0x7F) | (u16::from(base[2] & 0x30) << 2);
-                flipx = false;
-            }
-        }
-
-        if p.flip_x {
-            sx = 240u8.wrapping_sub(sx);
-            flipx = !flipx;
-        }
-        if p.flip_y {
-            sy = 240u8.wrapping_sub(sy);
-            flipy = !flipy;
-        }
-
-        let spr = &p.sprites[usize::from(code) % spr_count];
-        for py in 0..16usize {
-            let v_line = usize::from(sy).wrapping_add(py) & 0xFF;
-            if !(16..240).contains(&v_line) {
+    let extra_pages = p.extra_objram.len() / 0x100;
+    for page_idx in (0..=extra_pages).rev() {
+        let page: &[u8] = if page_idx == 0 {
+            p.objram
+        } else {
+            let off = (page_idx - 1) * 0x100;
+            &p.extra_objram[off..off + 0x100]
+        };
+        for slot in (0..8usize).rev() {
+            let base = &page[0x40 + slot * 4..0x40 + slot * 4 + 4];
+            if page_idx > 0 && base[0] == 0 && base[3] == 0 {
                 continue;
             }
-            let out_y = v_line - 16;
-            let src_y = if flipy { 15 - py } else { py };
-            for px in 0..16usize {
-                let out_x = usize::from(sx).wrapping_add(px) & 0xFF;
-                if out_x < clip_min_x || out_x >= clip_max_x {
+            let mut sy = 240u8.wrapping_sub(base[0].wrapping_sub(u8::from(slot < 3)));
+            let mut sx = base[3];
+            if p.frogger_adjust {
+                sx = sx.rotate_left(4);
+            }
+            if p.sfx_adjust {
+                sx = sx.wrapping_add(16);
+            }
+
+            let mut code = u16::from(base[1] & 0x3F);
+            let mut flipx = (base[1] & 0x40) != 0;
+            let mut flipy = (base[1] & 0x80) != 0;
+            let mut color = base[2] & 0x07;
+
+            match p.extend {
+                ExtendMode::None | ExtendMode::Sfx => {}
+                ExtendMode::Mooncrst => {
+                    if (p.gfxbank[2] & 1) != 0 && (code & 0x30) == 0x20 {
+                        code = (code & 0x0F)
+                            | (u16::from(p.gfxbank[0] & 1) << 4)
+                            | (u16::from(p.gfxbank[1] & 1) << 5)
+                            | 0x40;
+                    }
+                }
+                ExtendMode::Moonqsr => {
+                    code |= u16::from(base[2] & 0x20) << 1;
+                }
+                ExtendMode::Pisces | ExtendMode::Harem => {
+                    code |= u16::from(p.gfxbank[0] & 1) << 6;
+                }
+                ExtendMode::Batman2 | ExtendMode::UpperSprites => {
+                    code = code.wrapping_add(0x40);
+                }
+                ExtendMode::Jumpbug => {
+                    if (code & 0x30) == 0x20 && (p.gfxbank[2] & 1) != 0 {
+                        code = code.wrapping_add(
+                            32 + (u16::from(p.gfxbank[0] & 1) << 4)
+                                + (u16::from(p.gfxbank[1] & 1) << 5)
+                                + (u16::from(!p.gfxbank[4] & 1) << 6),
+                        );
+                    }
+                }
+                ExtendMode::Mshuttle | ExtendMode::Ckongs => {
+                    code |= u16::from(base[2] & 0x30) << 2;
+                }
+                ExtendMode::Mimonkey => {
+                    code |= (u16::from(p.gfxbank[0] & 1) << 6) | (u16::from(p.gfxbank[2] & 1) << 7);
+                }
+                ExtendMode::Bagmanmc => {
+                    code |= (u16::from(p.gfxbank[0] & 1) << 7) | 0x40;
+                    color |= (p.gfxbank[0] & 1) << 3;
+                }
+                ExtendMode::Calipso => {
+                    code = u16::from(base[1]);
+                    flipx = false;
+                    flipy = false;
+                }
+                ExtendMode::Frogger => {
+                    color = ((color >> 1) & 0x03) | ((color << 2) & 0x04);
+                }
+                ExtendMode::Namenayo => {
+                    if (base[2] & 0x08) != 0 {
+                        code = code.wrapping_add(0x40);
+                    }
+                    color = color.wrapping_add(8);
+                }
+                ExtendMode::Guttangt => {
+                    code |= 0x40;
+                }
+                ExtendMode::Sbhoei => {
+                    if (((p.gfxbank[2] & 1) != 0) && (code & 0x30) == 0x20)
+                        || (((p.gfxbank[3] & 1) != 0) && (code & 0x30) == 0x30)
+                    {
+                        code = (code & 0x0F)
+                            | (u16::from(p.gfxbank[0] & 1) << 4)
+                            | (u16::from(p.gfxbank[1] & 1) << 5)
+                            | (0x40u16 << (p.gfxbank[4] & 1));
+                    }
+                }
+                ExtendMode::Bmxstunts => {
+                    if (base[2] & 0x10) != 0 {
+                        code = code.wrapping_add(0x40);
+                    }
+                }
+                ExtendMode::Ad2083 => {
+                    code = u16::from(base[1] & 0x7F) | (u16::from(base[2] & 0x30) << 2);
+                    flipx = false;
+                }
+            }
+
+            if p.flip_x {
+                sx = 240u8.wrapping_sub(sx);
+                flipx = !flipx;
+            }
+            if p.flip_y {
+                sy = 240u8.wrapping_sub(sy);
+                flipy = !flipy;
+            }
+
+            let spr = &p.sprites[usize::from(code) % spr_count];
+            for py in 0..16usize {
+                let v_line = usize::from(sy).wrapping_add(py) & 0xFF;
+                if !(16..240).contains(&v_line) {
                     continue;
                 }
-                let src_x = if flipx { 15 - px } else { px };
-                let pen = spr[src_y * 16 + src_x];
-                if pen != 0 {
-                    let pal_idx = pen_index(p, color, pen);
-                    let off = (out_y * 256 + out_x) * 4;
-                    pixels[off..off + 4].copy_from_slice(&p.palette[pal_idx]);
+                let out_y = v_line - 16;
+                let src_y = if flipy { 15 - py } else { py };
+                for px in 0..16usize {
+                    let out_x = usize::from(sx).wrapping_add(px) & 0xFF;
+                    if out_x < clip_min_x || out_x >= clip_max_x {
+                        continue;
+                    }
+                    let src_x = if flipx { 15 - px } else { px };
+                    let pen = spr[src_y * 16 + src_x];
+                    if pen != 0 {
+                        let pal_idx = pen_index(p, color, pen);
+                        let off = (out_y * 256 + out_x) * 4;
+                        pixels[off..off + 4].copy_from_slice(&p.palette[pal_idx]);
+                    }
                 }
             }
         }
