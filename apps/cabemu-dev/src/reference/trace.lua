@@ -1,18 +1,22 @@
--- Traces MAME's main CPU for `cabemu-dev reference trace`: frames @FROM@ to @TO@ from power on,
--- in the layout `cab_drivers::trace` writes (Z80 or 68000), into mame.tr.
+-- Traces one of MAME's CPUs for `cabemu-dev reference trace`: frames @FROM@ to @TO@ from power
+-- on, in the layout `cab_drivers::trace` writes (Z80 or 68000), into mame.tr.
 local from, to = @FROM@, @TO@
 local file = "@ROOT@/mame.tr"
+local want = "@CPU@"
 
--- The main CPU: `:maincpu`, or the shortest tag ending in it (`:mainpcb:maincpu`).
-local function main_cpu()
+-- The CPU tagged `want`: `:want`, or the shortest tag ending in it (`:mainpcb:maincpu`).
+local function find_cpu()
   local best = nil
   for tag, dev in pairs(manager.machine.devices) do
-    if tag:match(":maincpu$") and (not best or #tag < #best[1]) then best = { tag, dev } end
+    if tag:sub(-(#want + 1)) == ":" .. want and (not best or #tag < #best[1]) then
+      best = { tag, dev }
+    end
   end
+  if not best then error("no CPU tagged " .. want) end
   return best
 end
 
-local cpu = main_cpu()
+local cpu = find_cpu()
 local fmt
 if cpu[2].state["D0"] then
   fmt = 'tracelog "%06X %04X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X '
@@ -22,7 +26,12 @@ else
     .. 'pc,a,f,bc,de,hl,ix,iy,sp,totalcycles'
 end
 local dbg = manager.machine.debugger
-local function on() dbg:command("trace " .. file .. "," .. cpu[1] .. ",noloop,{" .. fmt .. "}") end
+-- A trace action reads and writes through the visible CPU, so the traced CPU is made the
+-- visible one, again each frame.
+local function on()
+  dbg.visible_cpu = cpu[2]
+  dbg:command("trace " .. file .. "," .. cpu[1] .. ",noloop,{" .. fmt .. "}")
+end
 if from == 0 then on() end
 -- Frames are counted by emulated time, as cabemu's frame k runs from k to k + 1 frame periods:
 -- when MAME's first frame_done comes differs between screens.
@@ -30,6 +39,7 @@ local period = nil
 for _, s in pairs(manager.machine.screens) do period = period or s.frame_period end
 local state = from == 0 and 1 or 0
 emu.register_frame_done(function()
+  dbg.visible_cpu = cpu[2]
   local f = manager.machine.time:as_double() / period
   if state == 0 and f >= from - 0.5 then on(); state = 1
   elseif state == 1 and f >= to + 0.5 then dbg:command("trace off," .. cpu[1]); state = 2

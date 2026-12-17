@@ -2415,7 +2415,7 @@ impl ArcadeDriver for TaitoLDriver {
             if main_ticks > 0 {
                 let target = self.main_cpu.cycles().saturating_add(main_ticks);
                 let mut bus = MainBus { st: &mut self.state };
-                self.main_cpu.run(&mut bus, target);
+                crate::trace::run_z80(&mut self.main_cpu, &mut bus, target);
             }
 
             // Optional MC68705P3 protection MCU slice (`puzznic`).
@@ -2435,7 +2435,7 @@ impl ArcadeDriver for TaitoLDriver {
                     if has_slave {
                         let target = self.slave_cpu.cycles().saturating_add(sub_ticks);
                         let mut bus = SlaveBus { st: &mut self.state };
-                        self.slave_cpu.run(&mut bus, target);
+                        crate::trace::run_z80_as("slave", &mut self.slave_cpu, &mut bus, target);
                     }
                     if has_audio {
                         if self.state.audio_reset_requested {
@@ -2446,7 +2446,12 @@ impl ArcadeDriver for TaitoLDriver {
                         if !self.state.syt.sound_reset {
                             let target = self.audio_cpu.cycles().saturating_add(sub_ticks);
                             let mut bus = AudioBus { st: &mut self.state };
-                            self.audio_cpu.run(&mut bus, target);
+                            crate::trace::run_z80_as(
+                                "audiocpu",
+                                &mut self.audio_cpu,
+                                &mut bus,
+                                target,
+                            );
                         }
                     }
                 }

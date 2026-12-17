@@ -69,12 +69,13 @@ pub fn run(
     Ok(Run { driver, size, ram, frames, audio, rate })
 }
 
-/// Runs `zip` with nothing pressed to frame `to`, its main CPU traced into `path` in frames
+/// Runs `zip` with nothing pressed to frame `to`, the CPU MAME tags `cpu` traced into `path` in frames
 /// `from..=to` (`cab_drivers::trace`).
-pub fn trace(zip: &Path, path: &Path, from: i64, to: i64) -> Result<(), String> {
+pub fn trace(zip: &Path, path: &Path, cpu: &str, from: i64, to: i64) -> Result<(), String> {
     let settings =
         CoreSettings { save_nvram: false, rotation: RotationMode::Rot0, ..CoreSettings::default() };
     let mut console = Console::load_file(zip, settings)?;
+    cab_drivers::trace::select(cpu);
     cab_drivers::trace::start(&path.display().to_string(), from as u64, to as u64)
         .map_err(|e| e.to_string())?;
     let input = RawInput { buttons: [0; 4], axes: [[0; 4]; 4] };
@@ -83,6 +84,7 @@ pub fn trace(zip: &Path, path: &Path, from: i64, to: i64) -> Result<(), String> 
         console.step_frame_opts(&input, false, false);
     }
     cab_drivers::trace::finish();
+    cab_drivers::trace::select(cab_drivers::trace::MAIN);
     Ok(())
 }
 

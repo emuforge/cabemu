@@ -58,9 +58,10 @@ const USAGE: &str = "usage:
       both emulators' pictures at each FRAME with nothing pressed, lossless at their own
       size: DIR/GAME-FRAME.png, cabemu left and MAME right
   cabemu-dev reference trace --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
-      GAME FROM TO
-      both emulators from power on with nothing pressed, the main CPU traced instruction by
-      instruction in frames FROM..=TO (a board that runs it through cab_drivers::trace):
+      [--cpu TAG] GAME FROM TO
+      both emulators from power on with nothing pressed, one CPU (MAME's tag, maincpu by
+      default) traced instruction by instruction in frames FROM..=TO (a board that runs it
+      through cab_drivers::trace):
       the first instruction where the address, the registers or the cycles taken differ,
       with those before it; both traces are kept in DIR
   cabemu-dev reference cache [--mame-cache DIR] [--prune DAYS]
@@ -127,10 +128,20 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
             shot(&o, g, &frames)
         }
         Some("trace") => {
-            let o = parse(&args[1..])?;
+            let mut rest = Vec::new();
+            let mut cpu = cab_drivers::trace::MAIN.to_string();
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                if a == "--cpu" {
+                    cpu = it.next().ok_or("--cpu requires a MAME CPU tag")?.clone();
+                } else {
+                    rest.push(a.clone());
+                }
+            }
+            let o = parse(&rest)?;
             let (g, range) = o.games.split_first().ok_or(USAGE)?;
             let n = |i: usize| range.get(i).and_then(|v| v.parse::<i64>().ok()).ok_or(USAGE);
-            trace(&o, g, n(0)?, n(1)?)
+            trace(&o, g, &cpu, n(0)?, n(1)?)
         }
         Some("cache") => {
             let get = |flag: &str| args.iter().skip_while(|a| *a != flag).nth(1).cloned();
@@ -993,20 +1004,27 @@ fn step(line: &str) -> Option<Step> {
 }
 
 /// Traces both emulators' main CPU in frames `from..=to` and prints where they first differ.
-fn trace(o: &Opts, g: &str, from: i64, to: i64) -> Result<(), String> {
+fn trace(o: &Opts, g: &str, cpu: &str, from: i64, to: i64) -> Result<(), String> {
     let work = o.work.join(format!("{g}-trace"));
     let _ = fs::remove_dir_all(&work);
-    let mame = o.mame.trace(g, &o.roms, &work, from, to, &o.cache);
+    let mame = o.mame.trace(g, &o.roms, &work, cpu, from, to, &o.cache);
     let _ = fs::remove_dir_all(&work);
     let mame = mame?;
     fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
     let mpath = o.out.join(format!("{g}.mame.tr"));
     let cpath = o.out.join(format!("{g}.cab.tr"));
     fs::write(&mpath, &mame).map_err(|e| e.to_string())?;
-    cab::trace(&o.roms.join(format!("{g}.zip")), &cpath, from, to)?;
+    cab::trace(&o.roms.join(format!("{g}.zip")), &cpath, cpu, from, to)?;
     let cab = fs::read_to_string(&cpath).map_err(|e| e.to_string())?;
-    let m: Vec<Step> = mame.lines().filter_map(step).collect();
-    let c: Vec<Step> = cab.lines().filter_map(step).collect();
+    let mut m: Vec<Step> = mame.lines().filter_map(step).collect();
+    let mut c: Vec<Step> = cab.lines().filter_map(step).collect();
+    // MAME traces a CPU other than the main one only from its first frame end on: both start
+    // at the first cycle both traced.
+    if let (Some(m0), Some(c0)) = (m.first(), c.first()) {
+        let first = m0.cycles.max(c0.cycles);
+        m.retain(|s| s.cycles >= first);
+        c.retain(|s| s.cycles >= first);
+    }
     println!(
         "MAME {} instructions, cabemu {} ({} and {})",
         m.len(),

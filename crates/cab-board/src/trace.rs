@@ -3,7 +3,9 @@
 //!
 //! Off unless a developer tool starts it. Inside the frame window, [`run_z80`] and [`run_m68k`]
 //! step the CPU one instruction at a time and write its registers (hexadecimal) and the cycle
-//! count before each, the layouts `docs/development.md` gives for MAME's trace.
+//! count before each, the layouts `docs/development.md` gives for MAME's trace. One CPU is
+//! traced, chosen by its MAME tag ([`select`]; `maincpu` by default): a board runs each other
+//! CPU through [`run_z80_as`] or [`run_m68k_as`] with that CPU's MAME tag.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -13,6 +15,25 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
+static SELECTED: Mutex<String> = Mutex::new(String::new());
+
+/// The MAME tag of the main CPU, the one traced unless another is selected.
+pub const MAIN: &str = "maincpu";
+
+/// Chooses the CPU to trace by its MAME tag (`maincpu`, `audiocpu`, `slave`, `sub`, ...).
+pub fn select(tag: &str) {
+    if let Ok(mut s) = SELECTED.lock() {
+        *s = tag.to_string();
+    }
+}
+
+/// Whether the current frame is traced for the CPU that MAME tags `tag`.
+#[inline]
+#[must_use]
+pub fn active_for(tag: &str) -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+        && SELECTED.lock().is_ok_and(|s| if s.is_empty() { tag == MAIN } else { s.as_str() == tag })
+}
 
 struct Sink {
     from: u64,
@@ -59,11 +80,11 @@ fn update(frame: u64) {
     ACTIVE.store(on, Ordering::Relaxed);
 }
 
-/// Whether the current frame is traced.
+/// Whether the current frame is traced for the main CPU.
 #[inline]
 #[must_use]
 pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    active_for(MAIN)
 }
 
 /// Writes lines a board's own tracer made (for a CPU this module does not step).
@@ -78,7 +99,12 @@ pub fn write_lines(lines: &str) {
 /// Runs a Z80 until `until`, as [`forge_z80::Cpu::run`] does, writing a line
 /// before each instruction while the trace is active.
 pub fn run_z80(cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u64) {
-    if !active() {
+    run_z80_as(MAIN, cpu, bus, until);
+}
+
+/// As [`run_z80`], for the Z80 that MAME tags `tag`.
+pub fn run_z80_as(tag: &str, cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u64) {
+    if !active_for(tag) {
         cpu.run(bus, until);
         return;
     }
@@ -129,7 +155,18 @@ pub fn run_m68k<B: forge_m68000::Bus, F: Fn(&forge_m68000::Cpu) -> bool>(
     until: u64,
     keep_running: F,
 ) {
-    if !active() {
+    run_m68k_as(MAIN, cpu, bus, until, keep_running);
+}
+
+/// As [`run_m68k`], for the 68000 that MAME tags `tag`.
+pub fn run_m68k_as<B: forge_m68000::Bus, F: Fn(&forge_m68000::Cpu) -> bool>(
+    tag: &str,
+    cpu: &mut forge_m68000::Cpu,
+    bus: &mut B,
+    until: u64,
+    keep_running: F,
+) {
+    if !active_for(tag) {
         cpu.run_while(bus, until, keep_running);
         return;
     }

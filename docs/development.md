@@ -222,6 +222,10 @@ cabemu-dev reference trace --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR \
   --out DIR --work-dir DIR GAME 0 60
 ```
 
+`--cpu TAG` traces another CPU by its MAME tag (`audiocpu`, `slave`, `sub`, ...) when the
+board runs it through `cab_drivers::trace::run_z80_as` or `run_m68k_as` with that tag; MAME's
+trace of it starts at the end of the first frame, and both are compared from there.
+
 MAME's trace starts from its first boot (no NVRAM), and the 68000's `pc` in it
 is ahead by the prefetch, so the address of its disassembly is used. A 68000
 board resets its CPU with `cab_drivers::m68k::reset` (MAME's first instruction
