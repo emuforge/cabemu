@@ -1138,6 +1138,193 @@ impl Stateful for ZaxxonDiscreteAudio {
     }
 }
 
+/// Sega 315-50xx Z80 program ROM decryption (`segacrpt_device.cpp`, BSD-3-Clause).
+fn sega_decode_rom(data: &mut [u8], size: usize, convtable: &[[u8; 4]; 32]) -> Vec<u8> {
+    let n = size.min(data.len());
+    let mut opcodes = vec![0u8; n];
+    for a in 0..n {
+        let src = data[a];
+        let row = (a & 1) | (((a >> 4) & 1) << 1) | (((a >> 8) & 1) << 2) | (((a >> 12) & 1) << 3);
+        let mut col = usize::from(((src >> 3) & 1) | (((src >> 5) & 1) << 1));
+        let mut xorval = 0u8;
+        if (src & 0x80) != 0 {
+            col = 3 - col;
+            xorval = 0xA8;
+        }
+        opcodes[a] = (src & !0xA8) | (convtable[2 * row][col] ^ xorval);
+        data[a] = (src & !0xA8) | (convtable[2 * row + 1][col] ^ xorval);
+    }
+    opcodes
+}
+
+/// Sega 315-5013 decryption table (`szaxxon`, `ixion`).
+const SEGA_315_5013: [[u8; 4]; 32] = [
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x08, 0x28, 0x88, 0xA8],
+    [0x88, 0x80, 0x08, 0x00],
+    [0xA8, 0x28, 0xA0, 0x20],
+    [0x20, 0xA0, 0x00, 0x80],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x08, 0x28, 0x88, 0xA8],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0xA8, 0x28, 0xA0, 0x20],
+    [0x20, 0xA0, 0x00, 0x80],
+    [0x08, 0x28, 0x88, 0xA8],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x08, 0x28, 0x88, 0xA8],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x28, 0x20, 0xA8, 0xA0],
+    [0xA8, 0x28, 0xA0, 0x20],
+    [0x20, 0xA0, 0x00, 0x80],
+    [0xA8, 0x28, 0xA0, 0x20],
+    [0x20, 0xA0, 0x00, 0x80],
+    [0xA8, 0x28, 0xA0, 0x20],
+    [0x20, 0xA0, 0x00, 0x80],
+    [0x08, 0x28, 0x88, 0xA8],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x28, 0x20, 0xA8, 0xA0],
+];
+
+/// Sega 315-5061 decryption table (`futspy`).
+const SEGA_315_5061: [[u8; 4]; 32] = [
+    [0x28, 0x08, 0x20, 0x00],
+    [0x28, 0x08, 0x20, 0x00],
+    [0x80, 0x00, 0xA0, 0x20],
+    [0x08, 0x88, 0x00, 0x80],
+    [0x80, 0x00, 0xA0, 0x20],
+    [0x08, 0x88, 0x00, 0x80],
+    [0xA0, 0x80, 0x20, 0x00],
+    [0x20, 0x28, 0xA0, 0xA8],
+    [0x28, 0x08, 0x20, 0x00],
+    [0x88, 0x80, 0xA8, 0xA0],
+    [0x80, 0x00, 0xA0, 0x20],
+    [0x08, 0x88, 0x00, 0x80],
+    [0x80, 0x00, 0xA0, 0x20],
+    [0x20, 0x28, 0xA0, 0xA8],
+    [0x20, 0x28, 0xA0, 0xA8],
+    [0x08, 0x88, 0x00, 0x80],
+    [0x88, 0x80, 0xA8, 0xA0],
+    [0x28, 0x08, 0x20, 0x00],
+    [0x80, 0x00, 0xA0, 0x20],
+    [0xA0, 0x80, 0x20, 0x00],
+    [0x20, 0x28, 0xA0, 0xA8],
+    [0x08, 0x88, 0x00, 0x80],
+    [0x80, 0x00, 0xA0, 0x20],
+    [0x20, 0x28, 0xA0, 0xA8],
+    [0x88, 0x80, 0xA8, 0xA0],
+    [0x88, 0x80, 0xA8, 0xA0],
+    [0x80, 0x00, 0xA0, 0x20],
+    [0x08, 0x88, 0x00, 0x80],
+    [0x80, 0x00, 0xA0, 0x20],
+    [0x28, 0x08, 0x20, 0x00],
+    [0x20, 0x28, 0xA0, 0xA8],
+    [0xA0, 0x80, 0x20, 0x00],
+];
+
+/// Sega 315-5098 decryption table (`razmataz`).
+const SEGA_315_5098: [[u8; 4]; 32] = [
+    [0x08, 0x88, 0x00, 0x80],
+    [0xA0, 0x20, 0x80, 0x00],
+    [0xA8, 0xA0, 0x28, 0x20],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x28, 0x08, 0xA8, 0x88],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x28, 0x08, 0xA8, 0x88],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0xA0, 0x20, 0x80, 0x00],
+    [0xA8, 0xA0, 0x28, 0x20],
+    [0xA8, 0xA0, 0x28, 0x20],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0xA0, 0x20, 0x80, 0x00],
+    [0xA0, 0x20, 0x80, 0x00],
+    [0x08, 0x88, 0x00, 0x80],
+    [0x28, 0x08, 0xA8, 0x88],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x28, 0x08, 0xA8, 0x88],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x88, 0xA8, 0x80, 0xA0],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x88, 0x80, 0x08, 0x00],
+    [0x08, 0x88, 0x00, 0x80],
+    [0x28, 0x08, 0xA8, 0x88],
+];
+
+/// Zaxxon Japan / Jackson decryption (`zaxxon.cpp` `init_zaxxonj`, BSD-3-Clause).
+fn decode_zaxxonj(data: &mut [u8]) -> Vec<u8> {
+    const DATA_XOR: [[u8; 8]; 2] = [
+        [0x0A, 0x0A, 0x22, 0x22, 0xAA, 0xAA, 0x82, 0x82],
+        [0xA0, 0xAA, 0x28, 0x22, 0xA0, 0xAA, 0x28, 0x22],
+    ];
+    const OPCODE_XOR: [[u8; 8]; 8] = [
+        [0x8A, 0x8A, 0x02, 0x02, 0x8A, 0x8A, 0x02, 0x02],
+        [0x80, 0x80, 0x08, 0x08, 0xA8, 0xA8, 0x20, 0x20],
+        [0x8A, 0x8A, 0x02, 0x02, 0x8A, 0x8A, 0x02, 0x02],
+        [0x02, 0x08, 0x2A, 0x20, 0x20, 0x2A, 0x08, 0x02],
+        [0x88, 0x0A, 0x88, 0x0A, 0xAA, 0x28, 0xAA, 0x28],
+        [0x80, 0x80, 0x08, 0x08, 0xA8, 0xA8, 0x20, 0x20],
+        [0x88, 0x0A, 0x88, 0x0A, 0xAA, 0x28, 0xAA, 0x28],
+        [0x02, 0x08, 0x2A, 0x20, 0x20, 0x2A, 0x08, 0x02],
+    ];
+    let n = 0x6000usize.min(data.len());
+    let mut opcodes = vec![0u8; n];
+    for a in 0..n {
+        let src = data[a];
+        let v = if (src & 0x80) != 0 { !src } else { src };
+        let j = usize::from((((v >> 5) & 1) << 2) | (((v >> 3) & 1) << 1) | ((v >> 1) & 1));
+        data[a] = src ^ DATA_XOR[a & 1][j];
+        let ii = (((a >> 8) & 1) << 2) | (((a >> 4) & 1) << 1) | (a & 1);
+        opcodes[a] = src ^ OPCODE_XOR[ii][j];
+    }
+    opcodes
+}
+
+fn zaxxon_find_minimum_y(value: u8, flip: bool) -> i32 {
+    let flipmask = if flip { 0xFFi32 } else { 0x00 };
+    let flipconst = if flip { 0xEFi32 } else { 0xF1 };
+    let v = i32::from(value);
+    let mut y = 0i32;
+    while y < 256 {
+        let sum = (v + flipconst + 1) + (y ^ flipmask);
+        if (sum & 0xE0) == 0xE0 {
+            break;
+        }
+        y += 16;
+    }
+    loop {
+        let sum = (v + flipconst + 1) + ((y - 1) ^ flipmask);
+        if (sum & 0xE0) != 0xE0 {
+            break;
+        }
+        y -= 1;
+    }
+    (y + 1) & 0xFF
+}
+
+fn zaxxon_find_minimum_x(value: u8, flip: bool) -> i32 {
+    let flipmask = if flip { 0xFFi32 } else { 0x00 };
+    let mut x = (i32::from(value) + 0xEF + 1) ^ flipmask;
+    if flip {
+        x -= 31;
+    }
+    x & 0xFF
+}
+
 struct ZaxxonBoard {
     desc: &'static RomSetDesc,
     variant: SegaClassicVariant,
@@ -1148,6 +1335,7 @@ struct ZaxxonBoard {
     ppi: Ppi8255,
     sfx: ZaxxonDiscreteAudio,
     main_rom: Vec<u8>,
+    main_opcodes: Vec<u8>,
     sound_rom: Vec<u8>,
     gfx_tx: Vec<u8>,
     gfx_bg: Vec<u8>,
@@ -1155,6 +1343,7 @@ struct ZaxxonBoard {
     tilemap_dat: Vec<u8>,
     color_codes: Vec<u8>,
     palette: Palette,
+    palette_mask: usize,
     ram: Vec<u8>,
     sub_ram: Vec<u8>,
     vram: Vec<u8>,
@@ -1166,8 +1355,15 @@ struct ZaxxonBoard {
     bg_enable: bool,
     bg_color: u8,
     fg_color: u8,
+    flip_screen: bool,
+    congo_fg_bank: u8,
+    congo_color_bank: u8,
     int_enable: bool,
     irq_pending: bool,
+    sub_irq_pending: bool,
+    sub_irq_next: u64,
+    usb_in_latch: u8,
+    razmataz_counter: u16,
     /// Congo Bongo's sprite DMA registers (`congo_sprite_custom_w`).
     congo_custom: [u8; 4],
     /// Cycles the sprite DMA holds the CPU for.
@@ -1178,6 +1374,8 @@ struct ZaxxonBoard {
     prev_coin: [bool; 3],
     sw00: u8,
     sw01: u8,
+    sw04: u8,
+    sw0c: u8,
     sw100_base: u8,
     dsw02: u8,
     dsw03: u8,
@@ -1190,16 +1388,32 @@ struct ZaxxonBoard {
 impl ZaxxonBoard {
     fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let variant = variant_for(rom_set.desc.shortname);
-        let main_rom = load_unpacked_region(rom_set, "maincpu", 0x8000);
-        let sound_rom = load_unpacked_region(rom_set, "soundcpu", 0x2000);
+        let mut main_rom = load_unpacked_region(rom_set, "maincpu", 0x8000);
+        let main_opcodes = match rom_set.desc.shortname {
+            "zaxxonj" | "zaxxonb" => decode_zaxxonj(&mut main_rom),
+            "szaxxon" | "ixion" => sega_decode_rom(&mut main_rom, 0x6000, &SEGA_315_5013),
+            "futspy" => sega_decode_rom(&mut main_rom, 0x6000, &SEGA_315_5061),
+            "razmataz" => sega_decode_rom(&mut main_rom, 0x6000, &SEGA_315_5098),
+            _ => Vec::new(),
+        };
+        let sound_rom = if rom_set.region("audiocpu").is_some() {
+            load_unpacked_region(rom_set, "audiocpu", 0x2000)
+        } else {
+            load_unpacked_region(rom_set, "soundcpu", 0x2000)
+        };
         let gfx_tx = load_unpacked_region(rom_set, "gfx_tx", 0x1000);
         let gfx_bg = load_unpacked_region(rom_set, "gfx_bg", 0x6000);
         let gfx_spr = load_unpacked_region(rom_set, "gfx_spr", 0x6000);
         let tilemap_dat = load_unpacked_region(rom_set, "tilemap_dat", 0x4000);
         let proms = rom_set.region("proms").unwrap_or(&[]);
 
-        let mut palette = Palette::new(256);
-        for i in 0..256usize {
+        let pal_entries = if variant == SegaClassicVariant::Congo && proms.len() >= 512 {
+            512
+        } else {
+            256
+        };
+        let mut palette = Palette::new(pal_entries);
+        for i in 0..pal_entries {
             let rgba = sega_rgb332(proms.get(i).copied().unwrap_or(0));
             palette.set_rgb(i, rgba[0], rgba[1], rgba[2]);
         }
@@ -1216,6 +1430,7 @@ impl ZaxxonBoard {
             ppi: Ppi8255::default(),
             sfx: ZaxxonDiscreteAudio::default(),
             main_rom,
+            main_opcodes,
             sound_rom,
             gfx_tx,
             gfx_bg,
@@ -1223,6 +1438,7 @@ impl ZaxxonBoard {
             tilemap_dat,
             color_codes,
             palette,
+            palette_mask: pal_entries - 1,
             ram: vec![0u8; 0x1000],
             sub_ram: vec![0u8; 0x800],
             vram: vec![0u8; 0x400],
@@ -1237,12 +1453,21 @@ impl ZaxxonBoard {
             bg_enable: false,
             bg_color: 0,
             fg_color: 0,
+            flip_screen: false,
+            congo_fg_bank: 0,
+            congo_color_bank: 0,
             int_enable: false,
             irq_pending: false,
+            sub_irq_pending: false,
+            sub_irq_next: 16_384,
+            usb_in_latch: 0,
+            razmataz_counter: 0,
             coin_status: [false; 3],
             prev_coin: [false; 3],
             sw00: 0,
             sw01: 0,
+            sw04: 0,
+            sw0c: 0,
             sw100_base: 0,
             dsw02: 0x73,
             dsw03: 0x33,
@@ -1271,24 +1496,49 @@ impl ZaxxonBoard {
             self.prev_coin[i] = coins[i];
         }
 
-        let mut sw0 = 0u8;
-        if p1.has(ArcadePad::RIGHT) {
-            sw0 |= 0x01;
+        if self.desc.shortname == "razmataz" {
+            self.sw00 = 0x01;
+            self.sw01 = 0xFF;
+            let mut s04 = 0u8;
+            if p1.has(ArcadePad::BTN1) {
+                s04 |= 0x01;
+            }
+            if p1.has(ArcadePad::START) {
+                s04 |= 0x20;
+            }
+            let mut s0c = 0u8;
+            if p2.has(ArcadePad::BTN1) {
+                s0c |= 0x01;
+            }
+            if p2.has(ArcadePad::START) {
+                s0c |= 0x20;
+            }
+            self.sw04 = s04;
+            self.sw0c = s0c;
+            self.sw100_base = 0;
+            return;
         }
-        if p1.has(ArcadePad::LEFT) {
-            sw0 |= 0x02;
-        }
-        // Zaxxon has down at bit 2 and up at bit 3, Congo Bongo the other way (`zaxxon.cpp`).
-        let (down, up) =
-            if self.variant == SegaClassicVariant::Congo { (0x08, 0x04) } else { (0x04, 0x08) };
-        if p1.has(ArcadePad::DOWN) {
-            sw0 |= down;
-        }
-        if p1.has(ArcadePad::UP) {
-            sw0 |= up;
-        }
-        if p1.has(ArcadePad::BTN1) {
-            sw0 |= 0x10;
+
+        let mut sw0 = if self.desc.shortname == "ixion" { 0x01 } else { 0u8 };
+        if self.desc.shortname != "ixion" {
+            if p1.has(ArcadePad::RIGHT) {
+                sw0 |= 0x01;
+            }
+            if p1.has(ArcadePad::LEFT) {
+                sw0 |= 0x02;
+            }
+            // Zaxxon has down at bit 2 and up at bit 3, Congo Bongo the other way (`zaxxon.cpp`).
+            let (down, up) =
+                if self.variant == SegaClassicVariant::Congo { (0x08, 0x04) } else { (0x04, 0x08) };
+            if p1.has(ArcadePad::DOWN) {
+                sw0 |= down;
+            }
+            if p1.has(ArcadePad::UP) {
+                sw0 |= up;
+            }
+            if p1.has(ArcadePad::BTN1) {
+                sw0 |= 0x10;
+            }
         }
         let mut sw1 = 0u8;
         if p2.has(ArcadePad::RIGHT) {
@@ -1315,32 +1565,135 @@ impl ZaxxonBoard {
         }
         self.sw00 = sw0;
         self.sw01 = sw1;
+        self.sw04 = 0;
+        self.sw0c = 0;
         self.sw100_base = s100;
     }
 
+    fn draw_sprites(&mut self, prio: u8) {
+        let spr_plane = self.gfx_spr.len() / 3;
+        let num_spr = (spr_plane / 128).max(1);
+        if spr_plane == 0 {
+            return;
+        }
+        let flip = self.flip_screen;
+        let flipmask = if flip { 0xFFu8 } else { 0x00 };
+        let (fx_off, fx_bit, fy_off, fy_bit) = match self.desc.shortname {
+            "futspy" => (1usize, 0x80u8, 1usize, 0x80u8),
+            "congo" | "congoa" | "tiptop" => (2usize, 0x80u8, 1usize, 0x80u8),
+            _ => (1usize, 0x40u8, 1usize, 0x80u8),
+        };
+        let color_bank_off = usize::from(self.congo_color_bank) * 32;
+        for offs in (0..0x80usize).step_by(4).rev() {
+            let raw_y = self.sprite_ram[offs];
+            let raw_code = self.sprite_ram[offs + 1];
+            let raw_col = self.sprite_ram[offs + 2];
+            let raw_x = self.sprite_ram[offs + 3];
+            let code = usize::from(raw_code) % num_spr;
+            let flipx = ((self.sprite_ram[offs + fx_off] ^ flipmask) & fx_bit) != 0;
+            let flipy = ((self.sprite_ram[offs + fy_off] ^ flipmask) & fy_bit) != 0;
+            let color = usize::from(raw_col & 0x1F) + color_bank_off;
+            let sy_base = zaxxon_find_minimum_y(raw_y, flip);
+            let sx_base = zaxxon_find_minimum_x(raw_x, flip);
+            for py in 0..32usize {
+                let row = if flipy { 31 - py } else { py };
+                let dy = ((sy_base + py as i32) & 0xFF) - 16;
+                if !(0..224).contains(&dy) {
+                    continue;
+                }
+                let row_blk = (row / 8) * 32 + (row % 8);
+                for px in 0..32usize {
+                    let col_x = if flipx { 31 - px } else { px };
+                    let byte_off = code * 128 + row_blk + (col_x / 8) * 8;
+                    let bit = 7 - (col_x & 7);
+                    let p0 = self.gfx_spr.get(byte_off).copied().unwrap_or(0);
+                    let p1 = self.gfx_spr.get(spr_plane + byte_off).copied().unwrap_or(0);
+                    let p2 = self.gfx_spr.get(2 * spr_plane + byte_off).copied().unwrap_or(0);
+                    let pix =
+                        ((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1) | (((p2 >> bit) & 1) << 2);
+                    if pix == 0 {
+                        continue;
+                    }
+                    let dx = (sx_base + px as i32) & 0xFF;
+                    let pen = (color * 8 + usize::from(pix)) & self.palette_mask;
+                    self.fb.put_pixel_prio(dx, dy, self.palette.get(pen), prio);
+                }
+            }
+        }
+    }
+
+    fn draw_fg(&mut self, prio: u8) {
+        let tx_plane = self.gfx_tx.len() / 2;
+        let num_tx = (tx_plane / 8).max(1);
+        let flip = self.flip_screen;
+        let pal_base = usize::from(self.fg_color) + usize::from(self.congo_color_bank) * 256;
+        let fg_bank = usize::from(self.congo_fg_bank) << 8;
+        let is_razmataz = self.desc.shortname == "razmataz";
+        for ty in 2..30usize {
+            let map_ty = if flip { 31 - ty } else { ty };
+            for tx in 0..32usize {
+                let map_tx = if flip { 31 - tx } else { tx };
+                let idx = map_ty * 32 + map_tx;
+                let raw_code = usize::from(self.vram[idx]);
+                let code = (raw_code + fg_bank) % num_tx;
+                let color = if self.variant == SegaClassicVariant::Congo {
+                    usize::from(self.color_ram[idx] & 0x1F) * 2
+                } else if is_razmataz {
+                    usize::from(self.color_codes[raw_code & 0xFF] & 0x0F) * 2
+                } else {
+                    usize::from(self.color_codes[(map_tx + 32 * (map_ty / 4)) & 0xFF] & 0x0F) * 2
+                };
+                for py in 0..8usize {
+                    let src_py = if flip { 7 - py } else { py };
+                    let p0 = self.gfx_tx.get(code * 8 + src_py).copied().unwrap_or(0);
+                    let p1 = self.gfx_tx.get(tx_plane + code * 8 + src_py).copied().unwrap_or(0);
+                    if (p0 | p1) == 0 {
+                        continue;
+                    }
+                    let dy = ((ty - 2) * 8 + py) as i32;
+                    for px in 0..8usize {
+                        let src_px = if flip { 7 - px } else { px };
+                        let bit = 7 - src_px;
+                        let pix = ((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1);
+                        if pix == 0 {
+                            continue;
+                        }
+                        let pen = (pal_base + color * 4 + usize::from(pix)) & self.palette_mask;
+                        self.fb.put_pixel_prio(
+                            (tx * 8 + px) as i32,
+                            dy,
+                            self.palette.get(pen),
+                            prio,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn render_frame(&mut self) {
-        self.fb.clear(self.palette.get(0));
+        self.fb.clear([0, 0, 0, 255]);
         let half_map = self.tilemap_dat.len() / 2;
         let bg_plane = self.gfx_bg.len() / 3;
         let bg_tiles = (bg_plane / 8).max(1);
         let skew = self.variant != SegaClassicVariant::Razmataz;
 
-        // 1. Isometric background tilemap (32x512 or 32x256 tiles in tilemap_dat).
+        // 1. Isometric background tilemap (`zaxxon_v.cpp` `draw_background`).
         if self.bg_enable && half_map > 0 && bg_plane > 0 {
             let map_mask = half_map - 1;
-            let colorbase = usize::from(self.bg_color);
+            let colorbase = usize::from(self.bg_color) + usize::from(self.congo_color_bank) * 256;
+            let flipmask = if self.flip_screen { 0xFFusize } else { 0x00 };
+            let flipoffs = if self.flip_screen { 0x38 + 7 } else { 0x40 - 1 };
+            let bg_scroll = ((usize::from(self.bg_position) << 1) ^ 0xFFF) + 1;
             for fy in 0..224usize {
                 let y = fy + 16;
-                let vf = y ^ 0xFF;
-                let srcy = (vf.wrapping_add((self.bg_position as usize ^ 0xFFF) + 1)) & 0xFFF;
+                let vf = y ^ flipmask;
+                let srcy = vf.wrapping_add(bg_scroll) & 0xFFF;
                 let ty = srcy >> 3;
                 let py = srcy & 7;
+                let x_skew = if skew { (((vf >> 1) ^ 0xFF) + 1).wrapping_add(flipoffs) } else { 0 };
                 for x in 0..256usize {
-                    let srcx = if skew {
-                        (x.wrapping_add(((vf >> 1) ^ 0xFF) + 1).wrapping_add(0x40)) & 0xFF
-                    } else {
-                        x & 0xFF
-                    };
+                    let srcx = (x ^ flipmask).wrapping_add(x_skew) & 0xFF;
                     let tx = srcx >> 3;
                     let px = srcx & 7;
                     let idx = (ty * 32 + tx) & map_mask;
@@ -1354,85 +1707,19 @@ impl ZaxxonBoard {
                     let bit = 7 - px;
                     let pix =
                         ((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1) | (((p2 >> bit) & 1) << 2);
-                    let pen = (colorbase + col * 8 + usize::from(pix)) & 0xFF;
+                    let pen = (colorbase + col * 8 + usize::from(pix)) & self.palette_mask;
                     self.fb.put_pixel_prio(x as i32, fy as i32, self.palette.get(pen), 0);
                 }
             }
         }
 
-        // 2. 32x32 3bpp sprites (`spriteram[0x00..0x80]`, drawn back-to-front).
-        let spr_plane = self.gfx_spr.len() / 3;
-        let num_spr = (spr_plane / 128).max(1);
-        if spr_plane > 0 {
-            for offs in (0..0x80usize).step_by(4).rev() {
-                let raw_y = self.sprite_ram[offs];
-                let raw_code = self.sprite_ram[offs + 1];
-                let raw_col = self.sprite_ram[offs + 2];
-                let raw_x = self.sprite_ram[offs + 3];
-                let code = usize::from(raw_code & 0x3F) % num_spr;
-                let flipx = (raw_code & 0x40) != 0;
-                let flipy = (raw_code & 0x80) != 0;
-                let color = usize::from(raw_col & 0x1F);
-                let sy_base = (i32::from(raw_y ^ 0xFF) - 16) - 16;
-                let sx_base = i32::from(raw_x) - 15;
-                for py in 0..32usize {
-                    let row = if flipy { 31 - py } else { py };
-                    let dy = (sy_base + py as i32).rem_euclid(256) - 16;
-                    if !(0..224).contains(&dy) {
-                        continue;
-                    }
-                    let row_blk = (row / 8) * 32 + (row % 8);
-                    for px in 0..32usize {
-                        let col_x = if flipx { 31 - px } else { px };
-                        let byte_off = code * 128 + row_blk + (col_x / 8) * 8;
-                        let bit = 7 - (col_x & 7);
-                        let p2 = self.gfx_spr.get(byte_off).copied().unwrap_or(0);
-                        let p1 = self.gfx_spr.get(spr_plane + byte_off).copied().unwrap_or(0);
-                        let p0 = self.gfx_spr.get(2 * spr_plane + byte_off).copied().unwrap_or(0);
-                        let pix =
-                            ((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1) | (((p2 >> bit) & 1) << 2);
-                        if pix == 0 {
-                            continue;
-                        }
-                        let dx = (sx_base + px as i32).rem_euclid(256);
-                        let pen = (color * 8 + usize::from(pix)) & 0xFF;
-                        self.fb.put_pixel_prio(dx, dy, self.palette.get(pen), 1);
-                    }
-                }
-            }
-        }
-
-        // 3. 32x32 2bpp foreground tilemap (rows 2..30 -> 256x224, pen 0 transparent).
-        let tx_plane = self.gfx_tx.len() / 2;
-        let num_tx = (tx_plane / 8).max(1);
-        for ty in 2..30usize {
-            for tx in 0..32usize {
-                let idx = ty * 32 + tx;
-                let code = usize::from(self.vram[idx]) % num_tx;
-                let color = if self.variant == SegaClassicVariant::Congo {
-                    usize::from(self.color_ram[idx] & 0x1F) * 2
-                } else {
-                    usize::from(self.color_codes[(tx + 32 * (ty / 4)) & 0xFF] & 0x0F) * 2
-                };
-                for py in 0..8usize {
-                    let p0 = self.gfx_tx.get(code * 8 + py).copied().unwrap_or(0);
-                    let p1 = self.gfx_tx.get(tx_plane + code * 8 + py).copied().unwrap_or(0);
-                    if (p0 | p1) == 0 {
-                        continue;
-                    }
-                    let dy = ((ty - 2) * 8 + py) as i32;
-                    for px in 0..8usize {
-                        let bit = 7 - px;
-                        let pix = ((p0 >> bit) & 1) | (((p1 >> bit) & 1) << 1);
-                        if pix == 0 {
-                            continue;
-                        }
-                        let pen =
-                            (usize::from(self.fg_color) + color * 4 + usize::from(pix)) & 0xFF;
-                        self.fb.put_pixel_prio((tx * 8 + px) as i32, dy, self.palette.get(pen), 2);
-                    }
-                }
-            }
+        // 2 & 3. Sprites and foreground tilemap (Ixion draws sprites above fg).
+        if self.desc.shortname == "ixion" {
+            self.draw_fg(1);
+            self.draw_sprites(2);
+        } else {
+            self.draw_sprites(1);
+            self.draw_fg(2);
         }
     }
 }
@@ -1493,7 +1780,7 @@ impl ZaxxonZ80Bus<'_> {
             }
             0xA000..=0xBFFF => self.board.color_ram[usize::from(address & 0x3FF)] = value,
             0xC000..=0xDFFF => match address & 0x3F {
-                // U52: coin enables, BEN, INTON.
+                // U52: coin enables, BEN, FLIP, INTON.
                 a @ 0x18..=0x1F => {
                     let l = Self::latch(&mut self.board.mainlatch0, a & 7, high);
                     for (n, status) in self.board.coin_status.iter_mut().enumerate() {
@@ -1503,6 +1790,7 @@ impl ZaxxonZ80Bus<'_> {
                     }
                     match a & 7 {
                         5 => self.board.bg_enable = high,
+                        6 => self.board.flip_screen = !high,
                         7 => {
                             self.board.int_enable = high;
                             if !high {
@@ -1518,6 +1806,8 @@ impl ZaxxonZ80Bus<'_> {
                     match a & 7 {
                         1 => self.board.fg_color = if high { 0x80 } else { 0 },
                         3 => self.board.bg_color = if high { 0x80 } else { 0 },
+                        6 => self.board.congo_fg_bank = u8::from(high),
+                        7 => self.board.congo_color_bank = u8::from(high),
                         _ => {}
                     }
                 }
@@ -1562,6 +1852,14 @@ impl ZaxxonZ80Bus<'_> {
 }
 
 impl Z80Bus for ZaxxonZ80Bus<'_> {
+    fn fetch(&mut self, address: u16, at: u64) -> u8 {
+        if !self.board.main_opcodes.is_empty() && usize::from(address) < self.board.main_opcodes.len()
+        {
+            return self.board.main_opcodes[usize::from(address)];
+        }
+        self.read(address, at)
+    }
+
     fn read(&mut self, address: u16, _at: u64) -> u8 {
         if self.board.variant == SegaClassicVariant::Congo {
             return self.congo_read(address);
@@ -1574,18 +1872,19 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
             0x8000..=0x9FFF => self.board.vram[usize::from(address & 0x3FF)],
             0xA000..=0xBFFF => self.board.sprite_ram[usize::from(address & 0xFF)],
             0xC000..=0xDFFF => {
+                if self.board.desc.shortname == "razmataz" && address == 0xC80A {
+                    let res = (self.board.razmataz_counter >> 8) as u8;
+                    self.board.razmataz_counter = self.board.razmataz_counter.wrapping_add(1);
+                    return res;
+                }
                 if (address & 0x0100) != 0 {
-                    let mut v = self.board.sw100_base;
-                    if self.board.coin_status[0] {
-                        v |= 0x20;
+                    self.sw100()
+                } else if self.board.desc.shortname == "razmataz" && (address & 0x0C) != 0 {
+                    match address & 0x0C {
+                        0x04 => self.board.sw04,
+                        0x08 => 0x01,
+                        _ => self.board.sw0c,
                     }
-                    if self.board.coin_status[1] {
-                        v |= 0x40;
-                    }
-                    if self.board.coin_status[2] {
-                        v |= 0x80;
-                    }
-                    v
                 } else {
                     match address & 3 {
                         0 => self.board.sw00,
@@ -1594,6 +1893,12 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
                         _ => self.board.dsw03,
                     }
                 }
+            }
+            0xE000..=0xFFFF
+                if self.board.variant == SegaClassicVariant::Razmataz
+                    && (address & 0xFF) == 0x3C =>
+            {
+                self.board.usb_in_latch & 0x7E
             }
             _ => 0xFF,
         }
@@ -1610,7 +1915,8 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
             0xA000..=0xBFFF => self.board.sprite_ram[usize::from(address & 0xFF)] = value,
             0xC000..=0xDFFF if (address & 0x0100) == 0 => {
                 let bit = (address & 7) as u8;
-                if (value & 1) != 0 {
+                let high = (value & 1) != 0;
+                if high {
                     self.board.mainlatch0 |= 1 << bit;
                 } else {
                     self.board.mainlatch0 &= !(1 << bit);
@@ -1620,11 +1926,18 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
                         self.board.coin_status[n] = false;
                     }
                 }
+                if bit == 6 && self.board.desc.shortname != "ixion" {
+                    self.board.flip_screen = !high;
+                }
             }
             0xE000..=0xFFFF => {
                 let low = address & 0xFF;
                 if (0x3C..=0x3F).contains(&low) {
-                    if let Some((p, v)) = self.board.ppi.write((low & 3) as u8, value) {
+                    if self.board.variant == SegaClassicVariant::Razmataz {
+                        if low == 0x3C {
+                            self.board.usb_in_latch = value;
+                        }
+                    } else if let Some((p, v)) = self.board.ppi.write((low & 3) as u8, value) {
                         self.board.sfx.write_port(p, v);
                     }
                 } else if (0xF0..=0xFF).contains(&low) {
@@ -1643,9 +1956,9 @@ impl Z80Bus for ZaxxonZ80Bus<'_> {
                                 self.board.irq_pending = false;
                             }
                         }
-                        1 => self.board.bg_enable = high,
-                        2 => self.board.fg_color = if high { 0x80 } else { 0x00 },
-                        3 => self.board.bg_color = if high { 0x80 } else { 0x00 },
+                        1 => self.board.fg_color = if high { 0x80 } else { 0x00 },
+                        6 => self.board.bg_color = if high { 0x80 } else { 0x00 },
+                        7 => self.board.bg_enable = high,
                         _ => {}
                     }
                     if a3 && (low & 2) == 0 {
@@ -1705,8 +2018,11 @@ impl Z80Bus for CongoSubBus<'_> {
             0x6000..=0x7FFF => {
                 let _ = self.board.sn1.write(value, at);
             }
+            0x8000..=0x9FFF => {
+                let _ = self.board.ppi.write((address & 3) as u8, value);
+            }
             0xA000..=0xBFFF => {
-                let _ = self.board.sn2.write(value, at);
+                let _ = self.board.sn2.write(value, at / 4);
             }
             _ => {}
         }
@@ -1718,7 +2034,11 @@ impl Z80Bus for CongoSubBus<'_> {
         0
     }
     fn int(&mut self, _at: u64) -> bool {
-        false
+        self.board.sub_irq_pending
+    }
+    fn acknowledge(&mut self, _at: u64) -> u8 {
+        self.board.sub_irq_pending = false;
+        0xFF
     }
 }
 
@@ -1740,6 +2060,13 @@ impl ArcadeDriver for ZaxxonBoard {
         // VBLANK starts, with its interrupt (`zaxxon.cpp` vblank_int).
         let z80_per_line = (192 * speed_pct) / 100;
         let (fstart, fend) = crate::frame::bounds(self.z80.cycles(), z80_per_line * 264);
+        // Congo Bongo sound Z80 runs at 4 MHz (`SOUND_CLOCK`) with periodic IRQ at 4 MHz / 16384.
+        let (sub_start, sub_end) = if self.variant == SegaClassicVariant::Congo {
+            crate::frame::bounds_rate(self.sub_z80.cycles(), 4_000_000, 6_082_500, 101_376)
+        } else {
+            (0, 0)
+        };
+        let sub_span = sub_end as i64 - sub_start;
         if fstart >= 0 && self.int_enable {
             self.irq_pending = true;
         }
@@ -1760,12 +2087,25 @@ impl ArcadeDriver for ZaxxonBoard {
             self.z80 = z80;
 
             if self.variant == SegaClassicVariant::Congo {
-                let starget = self.sub_z80.cycles() + 192;
-                let mut sz = self.sub_z80;
-                let mut sbus = CongoSubBus { board: self };
-                sz.run(&mut sbus, starget);
-                self.sub_z80 = sz;
-            } else if render_audio {
+                let starget = if line == 263 {
+                    sub_end
+                } else {
+                    (sub_start + sub_span * (line as i64 + 1) / 264).max(0) as u64
+                };
+                while self.sub_z80.cycles() < starget {
+                    let next_stop = starget.min(self.sub_irq_next);
+                    if next_stop > self.sub_z80.cycles() {
+                        let mut sz = self.sub_z80;
+                        let mut sbus = CongoSubBus { board: self };
+                        sz.run(&mut sbus, next_stop);
+                        self.sub_z80 = sz;
+                    }
+                    if self.sub_z80.cycles() >= self.sub_irq_next {
+                        self.sub_irq_pending = true;
+                        self.sub_irq_next = self.sub_irq_next.saturating_add(16_384);
+                    }
+                }
+            } else if render_audio && self.variant != SegaClassicVariant::Razmataz {
                 let s_start = (line * out_samples) / 264;
                 let s_end = ((line + 1) * out_samples) / 264;
                 for _ in s_start..s_end {
@@ -1781,12 +2121,12 @@ impl ArcadeDriver for ZaxxonBoard {
             self.mixer.begin_frame(out_samples);
             if self.variant == SegaClassicVariant::Congo {
                 self.sn1.run_to(self.sub_z80.cycles());
-                self.sn2.run_to(self.sub_z80.cycles());
+                self.sn2.run_to(self.sub_z80.cycles() / 4);
                 self.mixer.mix_resampled_stereo(self.sn1.samples(), 180);
                 self.mixer.mix_resampled_stereo(self.sn2.samples(), 180);
                 self.sn1.clear();
                 self.sn2.clear();
-            } else {
+            } else if self.variant != SegaClassicVariant::Razmataz {
                 self.mixer.mix_mono(&self.audio_buf, 256);
             }
             let _ = self.mixer.finish_frame(false);
@@ -1810,11 +2150,18 @@ impl ArcadeDriver for ZaxxonBoard {
         self.bg_enable = false;
         self.bg_color = 0;
         self.fg_color = 0;
+        self.flip_screen = false;
+        self.congo_fg_bank = 0;
+        self.congo_color_bank = 0;
         self.int_enable = false;
         self.congo_custom = [0; 4];
         self.congo_stall = 0;
         self.sound_latch = 0;
         self.irq_pending = false;
+        self.sub_irq_pending = false;
+        self.sub_irq_next = 16_384;
+        self.usb_in_latch = 0;
+        self.razmataz_counter = 0;
         self.coin_status = [false; 3];
         self.prev_coin = [false; 3];
         self.mixer.reset();
@@ -1827,13 +2174,18 @@ impl ArcadeDriver for ZaxxonBoard {
     }
     fn apply_config(&mut self, config: &DriverConfig) {
         self.config = *config;
-        // DSW02 as MAME 0.289 sets it with nothing changed: 0x7F on Zaxxon, 0x77 on Congo Bongo.
-        let dsw02 = if self.variant == SegaClassicVariant::Congo { 0x77 } else { 0x7F };
+        let (dsw02, dsw03) = match self.desc.shortname {
+            "szaxxon" | "congo" | "congoa" | "tiptop" => (0x77, 0x33),
+            "futspy" => (0x00, 0x43),
+            "razmataz" => (0x04, 0x5B),
+            "ixion" => (0xB4, 0x1B),
+            _ => (0x7F, 0x33),
+        };
         self.dsw02 = if config.free_play { 0x43 } else { dsw02 };
-        self.dsw03 = 0x33;
+        self.dsw03 = dsw03;
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"ZAXX", 2, |io, v| {
+        io.section(*b"ZAXX", 3, |io, v| {
             self.z80.state(io);
             self.sub_z80.state(io);
             self.sn1.state(io);
@@ -1860,6 +2212,15 @@ impl ArcadeDriver for ZaxxonBoard {
                 self.congo_custom.state(io);
                 self.congo_stall.state(io);
                 self.sound_latch.state(io);
+            }
+            if v >= 3 {
+                self.flip_screen.state(io);
+                self.congo_fg_bank.state(io);
+                self.congo_color_bank.state(io);
+                self.sub_irq_pending.state(io);
+                self.sub_irq_next.state(io);
+                self.usb_in_latch.state(io);
+                self.razmataz_counter.state(io);
             }
         });
     }
