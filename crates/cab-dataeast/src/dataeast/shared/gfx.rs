@@ -250,10 +250,12 @@ impl DecodedGfx {
     #[inline]
     #[must_use]
     pub fn tile(&self, tile_index: usize) -> &[u8] {
-        if self.count == 0 {
+        let count = self.count;
+        if count == 0 {
             return &[];
         }
-        let idx = tile_index % self.count;
+        let idx =
+            if count.is_power_of_two() { tile_index & (count - 1) } else { tile_index % count };
         let stride = self.width * self.height;
         let start = idx * stride;
         &self.pixels[start..start + stride]

@@ -149,26 +149,22 @@ impl Deco16Layer {
         }
     }
 
-    /// Samples a single pixel `(pen_4bpp, colour_bank_index)` at tilemap pixel `(mx, my)`.
+    /// Resolves tile pixels, palette bank, and flip flags for tile cell `(col, row)`.
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    fn sample_pixel<F>(
+    fn resolve_tile<'a, F>(
         &self,
-        mx: usize,
-        my: usize,
+        col: usize,
+        row: usize,
         is_8x8: bool,
-        gfx: &DecodedGfx,
+        gfx: &'a DecodedGfx,
         bank_offset: u32,
         layer_idx: usize,
         tile_cb: &mut F,
-    ) -> (u8, u32)
+    ) -> (&'a [u8], u32, bool, bool)
     where
         F: FnMut(&mut u32, &mut u32, usize, bool),
     {
-        let tile_shift = if is_8x8 { 3 } else { 4 };
-        let tile_mask = (1usize << tile_shift) - 1;
-        let col = (mx >> tile_shift) & (self.size.cols() - 1);
-        let row = (my >> tile_shift) & (self.size.rows() - 1);
         let vram_idx = self.vram_index(col, row, is_8x8);
         let raw = self.vram[vram_idx & 0x1FFF];
         let mut colour = u32::from((raw >> 12) & 0x0F);
@@ -188,18 +184,7 @@ impl Deco16Layer {
         tile_cb(&mut tile, &mut colour, layer_idx, is_8x8);
         let final_tile = (tile + bank_offset) as usize;
         let final_col = (colour & self.colour_mask) + self.colour_bank;
-
-        let mut px = mx & tile_mask;
-        let mut py = my & tile_mask;
-        if fx {
-            px = tile_mask - px;
-        }
-        if fy {
-            py = tile_mask - py;
-        }
-        let pixels = gfx.tile(final_tile);
-        let pen = if pixels.is_empty() { 0 } else { pixels[py * gfx.width + px] };
-        (pen, final_col)
+        (gfx.tile(final_tile), final_col, fx, fy)
     }
 }
 
@@ -340,7 +325,11 @@ impl Deco16Ic {
             return;
         }
 
-        let tile_px = if is_8x8 { 8usize } else { 16usize };
+        let tile_shift = if is_8x8 { 3usize } else { 4usize };
+        let tile_px = 1usize << tile_shift;
+        let tile_mask = tile_px - 1;
+        let cols_mask = layer.size.cols() - 1;
+        let rows_mask = layer.size.rows() - 1;
         let map_w = layer.size.cols() * tile_px;
         let map_h = layer.size.rows() * tile_px;
         let w_mask = map_w - 1;
@@ -380,7 +369,7 @@ impl Deco16Ic {
             }
             .min(map_h);
         let row_div = (map_h / row_count_eff).max(1);
-        let col_type = 8usize << col_style;
+        let col_shift = 3usize + usize::from(col_style);
         let col_mask = if col_style >= 7 { 0 } else { (0x40usize >> col_style).saturating_sub(1) };
 
         let screen_w = fb.width() as usize;
@@ -388,6 +377,30 @@ impl Deco16Ic {
         let opaque = (flags.0 & DrawFlags::OPAQUE.0) != 0;
         let draw_l0 = (flags.0 & DrawFlags::LAYER0.0) != 0;
         let draw_l1 = (flags.0 & DrawFlags::LAYER1.0) != 0;
+        let vis_mask: u16 = if opaque {
+            0xFFFF
+        } else if let Some((m0, m1)) = layer.transmask {
+            let m = if draw_l0 && !draw_l1 {
+                m0
+            } else if draw_l1 && !draw_l0 {
+                m1
+            } else {
+                m0 & m1
+            };
+            !m
+        } else {
+            0xFFFE
+        };
+        if vis_mask == 0 {
+            return;
+        }
+
+        let span_size = if col_en { 8usize } else { tile_px };
+        let span_mask = span_size - 1;
+        let layer_idx = which & 1;
+        let gfx_w = gfx.width;
+        let fb_rgba = fb.fb.rgba_mut();
+        let fb_pri = &mut fb.pri;
 
         for sy in 0..screen_h {
             let vy =
@@ -401,50 +414,90 @@ impl Deco16Ic {
                 0
             };
             let base_x = i32::from(layer.scrollx) + row_off - dx;
+            let row_start = sy * screen_w;
+            let pri_row = &mut fb_pri[row_start..row_start + screen_w];
+            let rgba_row = &mut fb_rgba[row_start * 4..(row_start + screen_w) * 4];
 
-            for sx in 0..screen_w {
+            let mut sx = 0usize;
+            while sx < screen_w {
                 let vx = if flip { (screen_w - 1 - sx) as i32 } else { sx as i32 };
                 let src_x = (base_x + vx) as usize & w_mask;
-                let col_off = if col_en {
+                let span_fine = src_x & span_mask;
+                let span = if flip {
+                    (span_fine + 1).min(screen_w - sx)
+                } else {
+                    (span_size - span_fine).min(screen_w - sx)
+                };
+
+                let eff_y = if col_en {
                     let rs = rowscroll.unwrap();
-                    let c_slot = ((src_x & 0x1FF) / col_type) & col_mask;
+                    let c_slot = ((src_x & 0x1FF) >> col_shift) & col_mask;
                     let c_idx = 0x200 + c_slot;
-                    if c_idx < rs.len() { i32::from(rs[c_idx]) } else { 0 }
+                    let col_off = if c_idx < rs.len() { i32::from(rs[c_idx]) } else { 0 };
+                    src_y.wrapping_add(col_off as usize) & h_mask
                 } else {
-                    0
+                    src_y
                 };
-                let eff_y = src_y.wrapping_add(col_off as usize) & h_mask;
 
-                let (pen, col_bank) = layer.sample_pixel(
-                    src_x,
-                    eff_y,
-                    is_8x8,
-                    gfx,
-                    bank_offset,
-                    which & 1,
-                    &mut tile_cb,
-                );
+                let col = (src_x >> tile_shift) & cols_mask;
+                let row = (eff_y >> tile_shift) & rows_mask;
+                let (pixels, col_bank, fx, fy) =
+                    layer.resolve_tile(col, row, is_8x8, gfx, bank_offset, layer_idx, &mut tile_cb);
 
-                let visible = if opaque {
-                    true
-                } else if let Some((m0, m1)) = layer.transmask {
-                    let bit = 1u16 << (pen & 0xF);
-                    if draw_l0 && !draw_l1 {
-                        (m0 & bit) == 0
-                    } else if draw_l1 && !draw_l0 {
-                        (m1 & bit) == 0
+                if !pixels.is_empty() {
+                    let fine_y = eff_y & tile_mask;
+                    let py = if fy { tile_mask - fine_y } else { fine_y };
+                    let tile_row = &pixels[py * gfx_w..py * gfx_w + tile_px];
+                    let fine_x0 = src_x & tile_mask;
+                    let px0 = if fx { tile_mask - fine_x0 } else { fine_x0 };
+                    let step_rev = flip ^ fx;
+                    let pal_base = (col_bank << 4) as usize;
+
+                    if vis_mask == 0xFFFF {
+                        for k in 0..span {
+                            let px = if step_rev { px0 - k } else { px0 + k };
+                            let pen = tile_row[px];
+                            let rgba = palette.get(pal_base | usize::from(pen));
+                            let dst_x = sx + k;
+                            pri_row[dst_x] = (pri_row[dst_x] & pmask) | priority;
+                            let off = dst_x * 4;
+                            rgba_row[off..off + 4].copy_from_slice(&rgba);
+                        }
+                    } else if vis_mask == 0xFFFE {
+                        for k in 0..span {
+                            let px = if step_rev { px0 - k } else { px0 + k };
+                            let pen = tile_row[px];
+                            if pen != 0 {
+                                let rgba = palette.get(pal_base | usize::from(pen));
+                                let dst_x = sx + k;
+                                pri_row[dst_x] = (pri_row[dst_x] & pmask) | priority;
+                                let off = dst_x * 4;
+                                rgba_row[off..off + 4].copy_from_slice(&rgba);
+                            }
+                        }
                     } else {
-                        ((m0 & m1) & bit) == 0
+                        for k in 0..span {
+                            let px = if step_rev { px0 - k } else { px0 + k };
+                            let pen = tile_row[px];
+                            if (vis_mask & (1u16 << (pen & 0xF))) != 0 {
+                                let rgba = palette.get(pal_base | usize::from(pen));
+                                let dst_x = sx + k;
+                                pri_row[dst_x] = (pri_row[dst_x] & pmask) | priority;
+                                let off = dst_x * 4;
+                                rgba_row[off..off + 4].copy_from_slice(&rgba);
+                            }
+                        }
                     }
-                } else {
-                    pen != 0
-                };
-
-                if visible {
-                    let pal_idx = ((col_bank << 4) | u32::from(pen)) as usize;
-                    let rgba = palette.get(pal_idx);
-                    fb.set_pixel_with_prio(sx as u32, sy as u32, rgba, priority, pmask);
+                } else if (vis_mask & 1) != 0 {
+                    let rgba = palette.get((col_bank << 4) as usize);
+                    for k in 0..span {
+                        let dst_x = sx + k;
+                        pri_row[dst_x] = (pri_row[dst_x] & pmask) | priority;
+                        let off = dst_x * 4;
+                        rgba_row[off..off + 4].copy_from_slice(&rgba);
+                    }
                 }
+                sx += span;
             }
         }
     }
@@ -475,6 +528,10 @@ impl Deco16Ic {
         if !layer0.enabled() || gfx_16x16.count == 0 {
             return;
         }
+        let cols0_mask = layer0.size.cols() - 1;
+        let rows0_mask = layer0.size.rows() - 1;
+        let cols1_mask = layer1.size.cols() - 1;
+        let rows1_mask = layer1.size.rows() - 1;
         let map_w = layer0.size.cols() * 16;
         let map_h = layer0.size.rows() * 16;
         let w_mask = map_w - 1;
@@ -482,11 +539,16 @@ impl Deco16Ic {
         let flip = self.flip_screen();
         let row_en = rowscroll.is_some() && (layer0.control1 & 0x40) != 0;
         let col_en = rowscroll.is_some() && (layer0.control1 & 0x20) != 0;
-        let row_type = 1usize << ((layer0.control0 >> 3) & 0x0F);
-        let col_type = 8usize << (layer0.control0 & 0x07);
+        let row_shift = usize::from((layer0.control0 >> 3) & 0x0F);
+        let col_shift = 3usize + usize::from(layer0.control0 & 0x07);
 
         let screen_w = fb.width() as usize;
         let screen_h = fb.height() as usize;
+        let span_size = if col_en { 8usize } else { 16usize };
+        let span_mask = span_size - 1;
+        let gfx_w = gfx_16x16.width;
+        let fb_rgba = fb.fb.rgba_mut();
+        let fb_pri = &mut fb.pri;
 
         for sy in 0..screen_h {
             let vy =
@@ -494,37 +556,86 @@ impl Deco16Ic {
             let src_y = (i32::from(layer0.scrolly) + vy) as usize & h_mask;
             let row_off = if row_en {
                 let rs = rowscroll.unwrap();
-                let r_idx = (src_y / row_type) & (rs.len().saturating_sub(1));
+                let r_idx = (src_y >> row_shift) & (rs.len().saturating_sub(1));
                 i32::from(rs[r_idx])
             } else {
                 0
             };
             let base_x = i32::from(layer0.scrollx) + row_off;
+            let row_start = sy * screen_w;
+            let pri_row = &mut fb_pri[row_start..row_start + screen_w];
+            let rgba_row = &mut fb_rgba[row_start * 4..(row_start + screen_w) * 4];
 
-            for sx in 0..screen_w {
+            let mut sx = 0usize;
+            while sx < screen_w {
                 let vx = if flip { (screen_w - 1 - sx) as i32 } else { sx as i32 };
                 let src_x = (base_x + vx) as usize & w_mask;
-                let col_off = if col_en {
-                    let rs = rowscroll.unwrap();
-                    let c_idx = 0x200 + ((src_x & 0x1FF) / col_type);
-                    if c_idx < rs.len() { i32::from(rs[c_idx]) } else { 0 }
+                let span_fine = src_x & span_mask;
+                let span = if flip {
+                    (span_fine + 1).min(screen_w - sx)
                 } else {
-                    0
+                    (span_size - span_fine).min(screen_w - sx)
                 };
-                let eff_y = src_y.wrapping_add(col_off as usize) & h_mask;
 
-                let (pen0, col0) =
-                    layer0.sample_pixel(src_x, eff_y, false, gfx_16x16, bank0, 0, &mut tile_cb);
-                let (pen1, col1) =
-                    layer1.sample_pixel(src_x, eff_y, false, gfx_16x16, bank1, 1, &mut tile_cb);
+                let eff_y = if col_en {
+                    let rs = rowscroll.unwrap();
+                    let c_idx = 0x200 + ((src_x & 0x1FF) >> col_shift);
+                    let col_off = if c_idx < rs.len() { i32::from(rs[c_idx]) } else { 0 };
+                    src_y.wrapping_add(col_off as usize) & h_mask
+                } else {
+                    src_y
+                };
 
-                if opaque || pen0 != 0 || pen1 != 0 {
-                    let p0 = ((col0 << 4) | u32::from(pen0)) as u16;
-                    let p1 = ((col1 << 4) | u32::from(pen1)) as u16;
-                    let pal_idx = usize::from(mix_cb(p0, p1));
-                    let rgba = palette.get(pal_idx);
-                    fb.set_pixel_with_prio(sx as u32, sy as u32, rgba, priority, pmask);
+                let (pix0, col0, fx0, fy0) = layer0.resolve_tile(
+                    (src_x >> 4) & cols0_mask,
+                    (eff_y >> 4) & rows0_mask,
+                    false,
+                    gfx_16x16,
+                    bank0,
+                    0,
+                    &mut tile_cb,
+                );
+                let (pix1, col1, fx1, fy1) = layer1.resolve_tile(
+                    (src_x >> 4) & cols1_mask,
+                    (eff_y >> 4) & rows1_mask,
+                    false,
+                    gfx_16x16,
+                    bank1,
+                    1,
+                    &mut tile_cb,
+                );
+
+                let fine_x0 = src_x & 15;
+                let fine_y = eff_y & 15;
+                let py0 = if fy0 { 15 - fine_y } else { fine_y };
+                let py1 = if fy1 { 15 - fine_y } else { fine_y };
+                let px0_start = if fx0 { 15 - fine_x0 } else { fine_x0 };
+                let px1_start = if fx1 { 15 - fine_x0 } else { fine_x0 };
+                let rev0 = flip ^ fx0;
+                let rev1 = flip ^ fx1;
+                let row0 =
+                    if pix0.is_empty() { None } else { Some(&pix0[py0 * gfx_w..py0 * gfx_w + 16]) };
+                let row1 =
+                    if pix1.is_empty() { None } else { Some(&pix1[py1 * gfx_w..py1 * gfx_w + 16]) };
+                let base0 = (col0 << 4) as u16;
+                let base1 = (col1 << 4) as u16;
+
+                for k in 0..span {
+                    let pen0 =
+                        row0.map_or(0, |r| r[if rev0 { px0_start - k } else { px0_start + k }]);
+                    let pen1 =
+                        row1.map_or(0, |r| r[if rev1 { px1_start - k } else { px1_start + k }]);
+                    if opaque || pen0 != 0 || pen1 != 0 {
+                        let pal_idx =
+                            usize::from(mix_cb(base0 | u16::from(pen0), base1 | u16::from(pen1)));
+                        let rgba = palette.get(pal_idx);
+                        let dst_x = sx + k;
+                        pri_row[dst_x] = (pri_row[dst_x] & pmask) | priority;
+                        let off = dst_x * 4;
+                        rgba_row[off..off + 4].copy_from_slice(&rgba);
+                    }
                 }
+                sx += span;
             }
         }
     }

@@ -308,11 +308,32 @@ impl DecoBac06 {
         let draw_l1 = (flags.0 & DrawFlags::LAYER1.0) != 0;
         let bank_off = if (self.rambank & 1) != 0 { 0x1000usize } else { 0 };
 
-        let base_sy = if self.flip_screen {
-            (map_h as i32 - 256) - scrolly + y_clip_top
+        let vis_mask: u16 = if opaque {
+            0xFFFF
+        } else if let Some((m0, m1)) = self.transmask {
+            let m = if draw_l0 && !draw_l1 {
+                m0
+            } else if draw_l1 && !draw_l0 {
+                m1
+            } else {
+                m0 & m1
+            };
+            !m
         } else {
-            scrolly + y_clip_top
+            0xFFFE
         };
+        if vis_mask == 0 {
+            return;
+        }
+
+        let span_size = if col_en { 8usize } else { tile_px };
+        let span_mask = span_size - 1;
+        let flip = self.flip_screen;
+        let fb_rgba = fb.fb.rgba_mut();
+        let fb_pri = &mut fb.pri;
+
+        let base_sy =
+            if flip { (map_h as i32 - 256) - scrolly + y_clip_top } else { scrolly + y_clip_top };
 
         for sy in 0..screen_h {
             let src_y_raw = base_sy + sy as i32;
@@ -323,12 +344,26 @@ impl DecoBac06 {
                 0
             };
             let mut src_x_raw = scrollx + row_off;
-            if self.flip_screen {
+            if flip {
                 src_x_raw = (map_w as i32 - 256) - src_x_raw;
             }
 
-            for sx in 0..screen_w {
+            let row_start = sy * screen_w;
+            let pri_row = &mut fb_pri[row_start..row_start + screen_w];
+            let rgba_row = &mut fb_rgba[row_start * 4..(row_start + screen_w) * 4];
+
+            let mut sx = 0usize;
+            while sx < screen_w {
                 let cur_x = src_x_raw + sx as i32;
+                let eff_x = cur_x as usize & w_mask;
+                let map_x = if flip { w_mask - eff_x } else { eff_x };
+                let span_fine = map_x & span_mask;
+                let span = if flip {
+                    (span_fine + 1).min(screen_w - sx)
+                } else {
+                    (span_size - span_fine).min(screen_w - sx)
+                };
+
                 let col_off = if col_en {
                     let c_idx = (((cur_x as usize) >> 3) >> col_shift) & (0x3F >> col_shift);
                     i32::from(self.colscroll[c_idx & 0x0FFF])
@@ -337,9 +372,7 @@ impl DecoBac06 {
                 };
 
                 let eff_y = (src_y_raw + col_off) as usize & h_mask;
-                let eff_x = cur_x as usize & w_mask;
-                let map_y = if self.flip_screen { h_mask - eff_y } else { eff_y };
-                let map_x = if self.flip_screen { w_mask - eff_x } else { eff_x };
+                let map_y = if flip { h_mask - eff_y } else { eff_y };
 
                 let col = map_x >> tile_shift;
                 let row = map_y >> tile_shift;
@@ -375,39 +408,50 @@ impl DecoBac06 {
                 let mut fx = if is_8x8 { !row_major } else { !(row_major ^ self.thedeep_kludge) };
                 tile_cb(&mut tile, &mut colour, &mut fx);
 
-                let mut px = map_x & tile_mask;
                 let py = map_y & tile_mask;
-                if fx {
-                    px = tile_mask - px;
-                }
                 let pixels = gfx.tile(tile as usize);
-                let pen = pixels[py * tile_px + px];
+                let tile_row = &pixels[py * tile_px..py * tile_px + tile_px];
+                let fine_x0 = map_x & tile_mask;
+                let px0 = if fx { tile_mask - fine_x0 } else { fine_x0 };
+                let step_rev = flip ^ fx;
+                let pal_base = col_base + ((colour as usize) << 4);
 
-                let visible = if opaque {
-                    true
-                } else if let Some((m0, m1)) = self.transmask {
-                    let bit = 1u16 << (pen & 0xF);
-                    if draw_l0 && !draw_l1 {
-                        (m0 & bit) == 0
-                    } else if draw_l1 && !draw_l0 {
-                        (m1 & bit) == 0
-                    } else {
-                        ((m0 & m1) & bit) == 0
+                if vis_mask == 0xFFFF {
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        let pen = tile_row[px];
+                        let rgba = palette.get(pal_base + usize::from(pen));
+                        let dst_x = sx + k;
+                        pri_row[dst_x] = (pri_row[dst_x] & pmask) | priority;
+                        let off = dst_x * 4;
+                        rgba_row[off..off + 4].copy_from_slice(&rgba);
+                    }
+                } else if vis_mask == 0xFFFE {
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        let pen = tile_row[px];
+                        if pen != 0 {
+                            let rgba = palette.get(pal_base + usize::from(pen));
+                            let dst_x = sx + k;
+                            pri_row[dst_x] = (pri_row[dst_x] & pmask) | priority;
+                            let off = dst_x * 4;
+                            rgba_row[off..off + 4].copy_from_slice(&rgba);
+                        }
                     }
                 } else {
-                    pen != 0
-                };
-
-                if visible {
-                    let pal_idx = col_base + ((colour as usize) << 4) + usize::from(pen);
-                    fb.set_pixel_with_prio(
-                        sx as u32,
-                        sy as u32,
-                        palette.get(pal_idx),
-                        priority,
-                        pmask,
-                    );
+                    for k in 0..span {
+                        let px = if step_rev { px0 - k } else { px0 + k };
+                        let pen = tile_row[px];
+                        if (vis_mask & (1u16 << (pen & 0xF))) != 0 {
+                            let rgba = palette.get(pal_base + usize::from(pen));
+                            let dst_x = sx + k;
+                            pri_row[dst_x] = (pri_row[dst_x] & pmask) | priority;
+                            let off = dst_x * 4;
+                            rgba_row[off..off + 4].copy_from_slice(&rgba);
+                        }
+                    }
                 }
+                sx += span;
             }
         }
     }
