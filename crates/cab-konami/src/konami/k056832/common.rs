@@ -743,25 +743,39 @@ pub fn draw_k056832_layer_alpha<F>(
     let (flips, palm1, pals2, palm2) = SHIFTMASKS[fbits];
     let flip_override = (k056832.regs[1] >> (layer * 2)) & 3;
 
-    let w = surface.width as i32;
-    let h = surface.height as i32;
-    let yextent = 2 * surface.origin_y + h;
-    let ay = dy_total.rem_euclid(map_h);
+    let w = surface.width as usize;
+    let h = surface.height as usize;
+    let w_i32 = w as i32;
+    let h_i32 = h as i32;
+    let origin_x = surface.origin_x;
+    let origin_y = surface.origin_y;
+    let yextent = 2 * origin_y + h_i32;
+    let map_w_pow2 = map_w > 0 && (map_w as u32).is_power_of_two();
+    let map_w_mask = map_w - 1;
+    let map_h_pow2 = map_h > 0 && (map_h as u32).is_power_of_two();
+    let map_h_mask = map_h - 1;
+    let ay = if map_h_pow2 { dy_total & map_h_mask } else { dy_total.rem_euclid(map_h) };
+    let pal_rgba = palette.rgba.as_slice();
+    let pal_len = pal_rgba.len();
+    let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+    let pal_mask = pal_len.wrapping_sub(1);
+    let update_prio = !(prio_mask == 0xFF && prio_val == 0);
+    let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+    let prio_buf = &mut surface.prio;
 
     for sy in 0..h {
-        let screen_y = sy + surface.origin_y;
+        let screen_y = (sy as i32) + origin_y;
         let (page_r, local_y, sdat_y) = if flipy {
-            let page_y = (map_h - 1 - screen_y + ay).rem_euclid(map_h);
+            let raw_py = map_h - 1 - screen_y + ay;
+            let page_y = if map_h_pow2 { raw_py & map_h_mask } else { raw_py.rem_euclid(map_h) };
             let pr = (page_y >> 8) as usize;
             let ly = ((yextent - 1 - screen_y + ay) & 0xFF) as usize;
-            let sdy = if rowspan == 1 {
-                (255 - screen_y).rem_euclid(256) as usize
-            } else {
-                page_y as usize
-            };
+            let sdy =
+                if rowspan == 1 { ((255 - screen_y) & 0xFF) as usize } else { page_y as usize };
             (pr, ly, sdy)
         } else {
-            let world_y = screen_y.wrapping_add(dy_total).rem_euclid(map_h);
+            let raw_wy = screen_y.wrapping_add(dy_total);
+            let world_y = if map_h_pow2 { raw_wy & map_h_mask } else { raw_wy.rem_euclid(map_h) };
             ((world_y >> 8) as usize, (world_y & 0xFF) as usize, world_y as usize)
         };
 
@@ -783,22 +797,33 @@ pub fn draw_k056832_layer_alpha<F>(
 
         let tile_row = local_y >> 3;
         let ty = local_y & 7;
+        let row_start = sy * w;
+        let dst_rgba = &mut fb_pixels[row_start..row_start + w];
+        let dst_prio = &mut prio_buf[row_start..row_start + w];
 
-        for sx in 0..w {
-            let vx = if flipx { surface.origin_x + w - 1 - sx } else { sx + surface.origin_x };
-            let world_x = vx.wrapping_add(line_dx).rem_euclid(map_w);
+        let mut sx = 0usize;
+        while sx < w {
+            let sx_i32 = sx as i32;
+            let vx = if flipx { origin_x + w_i32 - 1 - sx_i32 } else { sx_i32 + origin_x };
+            let raw_wx = vx.wrapping_add(line_dx);
+            let world_x = if map_w_pow2 { raw_wx & map_w_mask } else { raw_wx.rem_euclid(map_w) };
+            let local_x = (world_x & 0x1FF) as usize;
+            let fine_x = local_x & 7;
+            let span = if flipx { (fine_x + 1).min(w - sx) } else { (8 - fine_x).min(w - sx) };
+
             let page_c = (world_x >> 9) as usize;
             let page_idx = (((rowstart + page_r) & 3) << 2) | ((colstart + page_c) & 3);
 
             if k056832.layer_assoc {
                 if k056832.page_owner[page_idx] != layer as i8 {
+                    sx += span;
                     continue;
                 }
             } else if k056832.page_owner[page_idx] == -1 {
+                sx += span;
                 continue;
             }
 
-            let local_x = (world_x & 0x1FF) as usize;
             let tile_col = local_x >> 3;
             let tile_index = (tile_row << 6) | tile_col;
             let vram_off = (page_idx << 12) + (tile_index << 1);
@@ -814,26 +839,73 @@ pub fn draw_k056832_layer_alpha<F>(
             if let Some(want) = category_filter
                 && info.category != want
             {
+                sx += span;
                 continue;
             }
             let tile = gfx.tile(info.code);
             if tile.len() < 64 {
+                sx += span;
                 continue;
             }
-            let px = if info.flip_x { 7 - (local_x & 7) } else { local_x & 7 };
             let py = if info.flip_y { 7 - ty } else { ty };
-            let pen = tile[py * 8 + px];
-            if pen == 0 {
-                continue;
+            let tile_line = &tile[py * 8..py * 8 + 8];
+            let pal_base = info.color * 16;
+            let start_px = if info.flip_x { 7 - fine_x } else { fine_x };
+            let step_forward = flipx == info.flip_x;
+
+            let out_rgba = &mut dst_rgba[sx..sx + span];
+            let out_prio = &mut dst_prio[sx..sx + span];
+
+            if gfx.granularity <= 16
+                && let Some(pal16) = palette.bank16(pal_base)
+            {
+                if step_forward {
+                    let src = &tile_line[start_px..start_px + span];
+                    if update_prio {
+                        for k in 0..span {
+                            let pen = src[k];
+                            if pen != 0 {
+                                let rgba = pal16[usize::from(pen) & 0x0F];
+                                out_rgba[k] = alpha_blend(out_rgba[k], rgba, alpha, additive);
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
+                        }
+                    } else {
+                        for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                            if pen != 0 {
+                                let rgba = pal16[usize::from(pen) & 0x0F];
+                                *dst = alpha_blend(*dst, rgba, alpha, additive);
+                            }
+                        }
+                    }
+                } else {
+                    for k in 0..span {
+                        let pen = tile_line[start_px - k];
+                        if pen != 0 {
+                            let rgba = pal16[usize::from(pen) & 0x0F];
+                            out_rgba[k] = alpha_blend(out_rgba[k], rgba, alpha, additive);
+                            if update_prio {
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
+                        }
+                    }
+                }
+            } else {
+                for k in 0..span {
+                    let px = if step_forward { start_px + k } else { start_px - k };
+                    let pen = tile_line[px];
+                    if pen != 0 {
+                        let idx = pal_base + usize::from(pen);
+                        let rgba =
+                            if pal_pow2 { pal_rgba[idx & pal_mask] } else { palette.get(idx) };
+                        out_rgba[k] = alpha_blend(out_rgba[k], rgba, alpha, additive);
+                        if update_prio {
+                            out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                        }
+                    }
+                }
             }
-            let src = palette.get(info.color * 16 + usize::from(pen));
-            let idx = (sy as usize) * (surface.width as usize) + (sx as usize);
-            let off = idx * 4;
-            let buf = surface.fb.rgba_mut();
-            let dst = [buf[off], buf[off + 1], buf[off + 2], 0xFF];
-            let blended = alpha_blend(dst, src, alpha, additive);
-            buf[off..off + 4].copy_from_slice(&blended);
-            surface.prio[idx] = (surface.prio[idx] & prio_mask) | prio_val;
+            sx += span;
         }
     }
 }

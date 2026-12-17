@@ -1143,8 +1143,13 @@ impl Twin16Driver {
         if tile_count == 0 {
             return;
         }
+        let tile_pow2 = tile_count.is_power_of_two();
+        let tile_mask = tile_count - 1;
         let vram = &self.shared.videoram[which];
-        let fb = self.surface.fb.rgba_mut();
+        let palette = &self.shared.palette;
+        let gfx_bank = self.shared.gfx_bank;
+        let update_prio = prio_or != 0;
+        let (fb_pixels, _) = self.surface.fb.rgba_mut().as_chunks_mut::<4>();
         let prio = &mut self.surface.prio;
 
         for sy in 0..h {
@@ -1158,40 +1163,118 @@ impl Twin16Driver {
             }
             let row_vram = ty << 6;
             let dst_row = sy * w;
+            let dst_rgba = &mut fb_pixels[dst_row..dst_row + w];
+            let dst_prio = &mut prio[dst_row..dst_row + w];
 
-            for sx in 0..w {
+            let mut sx = 0usize;
+            while sx < w {
                 let vx = (sx as i32) + origin_x;
                 let map_x = if screen_flipx { 319 - vx } else { vx };
                 let px = (map_x.wrapping_add(scroll_x) & 511) as usize;
                 let tx = px >> 3;
                 let inner_x = px & 7;
+                let span = if screen_flipx {
+                    (inner_x + 1).min(w - sx)
+                } else {
+                    (8 - inner_x).min(w - sx)
+                };
 
                 let data = vram[row_vram | tx];
                 if let Some(cat) = category_filter
                     && ((data >> 15) as u8) != cat
                 {
+                    sx += span;
                     continue;
                 }
 
                 let code = if is_fround {
                     let bank = usize::from((data >> 11) & 3);
-                    (usize::from(self.shared.gfx_bank[bank]) << 11) | usize::from(data & 0x7FF)
+                    (usize::from(gfx_bank[bank]) << 11) | usize::from(data & 0x7FF)
                 } else {
                     usize::from(data & 0x1FFF)
                 };
-                let tile_off = (code % tile_count) * 32 + inner_y * 4 + (inner_x >> 1);
-                let byte = tile_data[tile_off];
-                let pen = if (inner_x & 1) == 0 { byte >> 4 } else { byte & 0x0F };
-                if pen == 0 && !opaque {
-                    continue;
-                }
+                let wrapped = if tile_pow2 { code & tile_mask } else { code % tile_count };
+                let base = wrapped * 32 + inner_y * 4;
+                let b0 = tile_data[base];
+                let b1 = tile_data[base + 1];
+                let b2 = tile_data[base + 2];
+                let b3 = tile_data[base + 3];
+                let pens = [
+                    b0 >> 4,
+                    b0 & 0x0F,
+                    b1 >> 4,
+                    b1 & 0x0F,
+                    b2 >> 4,
+                    b2 & 0x0F,
+                    b3 >> 4,
+                    b3 & 0x0F,
+                ];
+
                 let color = (which << 3) + usize::from(data >> 13);
-                let pal_idx = 0x200 + (color << 4) + usize::from(pen);
-                let rgba = self.shared.palette.get(pal_idx);
-                let idx = dst_row + sx;
-                let off = idx * 4;
-                fb[off..off + 4].copy_from_slice(&rgba);
-                prio[idx] |= prio_or;
+                let pal_base = 0x200 + (color << 4);
+                let out_rgba = &mut dst_rgba[sx..sx + span];
+                let out_prio = &mut dst_prio[sx..sx + span];
+
+                if let Some(pal16) = palette.bank16(pal_base) {
+                    if !screen_flipx {
+                        let src = &pens[inner_x..inner_x + span];
+                        if opaque {
+                            if update_prio {
+                                for k in 0..span {
+                                    out_rgba[k] = pal16[usize::from(src[k])];
+                                    out_prio[k] |= prio_or;
+                                }
+                            } else {
+                                for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                                    *dst = pal16[usize::from(pen)];
+                                }
+                            }
+                        } else if update_prio {
+                            for k in 0..span {
+                                let pen = src[k];
+                                if pen != 0 {
+                                    out_rgba[k] = pal16[usize::from(pen)];
+                                    out_prio[k] |= prio_or;
+                                }
+                            }
+                        } else {
+                            for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                                if pen != 0 {
+                                    *dst = pal16[usize::from(pen)];
+                                }
+                            }
+                        }
+                    } else if opaque {
+                        for k in 0..span {
+                            let pen = pens[inner_x - k];
+                            out_rgba[k] = pal16[usize::from(pen)];
+                            if update_prio {
+                                out_prio[k] |= prio_or;
+                            }
+                        }
+                    } else {
+                        for k in 0..span {
+                            let pen = pens[inner_x - k];
+                            if pen != 0 {
+                                out_rgba[k] = pal16[usize::from(pen)];
+                                if update_prio {
+                                    out_prio[k] |= prio_or;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    for k in 0..span {
+                        let pen = if !screen_flipx { pens[inner_x + k] } else { pens[inner_x - k] };
+                        if pen != 0 || opaque {
+                            out_rgba[k] = palette.get(pal_base + usize::from(pen));
+                            if update_prio {
+                                out_prio[k] |= prio_or;
+                            }
+                        }
+                    }
+                }
+                sx += span;
             }
         }
     }
@@ -1209,17 +1292,21 @@ impl Twin16Driver {
         let screen_flipy = (self.shared.video_register & TWIN16_SCREEN_FLIPY) != 0;
         let stride = self.surface.width as usize;
 
+        let shared = &self.shared;
+        let (fb_pixels, _) = self.surface.fb.rgba_mut().as_chunks_mut::<4>();
+        let prio = &mut self.surface.prio;
+
         let mut src = 0x2000usize;
         while src > 0x1800 {
             src -= 4;
-            let attributes = self.shared.spriteram[1][src + 3];
-            let mut code = self.shared.spriteram[1][src];
+            let attributes = shared.spriteram[1][src + 3];
+            let mut code = shared.spriteram[1][src];
             if code == 0xFFFF || (attributes & 0x8000) == 0 {
                 continue;
             }
 
-            let mut xpos = i32::from(self.shared.spriteram[1][src + 1]);
-            let mut ypos = i32::from(self.shared.spriteram[1][src + 2]);
+            let mut xpos = i32::from(shared.spriteram[1][src + 1]);
+            let mut ypos = i32::from(shared.spriteram[1][src + 2]);
             let pal_base = 0x100 + (usize::from(attributes & 0x0F) << 4);
             let height = 16i32 << ((attributes >> 6) & 3);
             let width = 16i32 << ((attributes >> 4) & 3);
@@ -1257,44 +1344,106 @@ impl Twin16Driver {
                 ypos -= 65536;
             }
 
+            // Early horizontal reject.
+            if xpos + width - 1 < clip_min_x || xpos > clip_max_x {
+                continue;
+            }
+
+            // Early vertical clip to visible rows.
+            let (row0, row1) = if !flipy {
+                ((clip_min_y - ypos).clamp(0, height), (clip_max_y + 1 - ypos).clamp(0, height))
+            } else {
+                (
+                    (ypos + height - 1 - clip_max_y).clamp(0, height),
+                    (ypos + height - clip_min_y).clamp(0, height),
+                )
+            };
+            if row0 >= row1 {
+                continue;
+            }
+
             let sx_start = if flipx { xpos + width - 1 } else { xpos };
             let sy_start = if flipy { ypos + height - 1 } else { ypos };
             let xinc = if flipx { -1 } else { 1 };
             let yinc = if flipy { -1 } else { 1 };
             let pitch = (width >> 2) as u32;
+            let words_per_row = (width >> 2) as usize;
+            let fully_inside_x = xpos >= clip_min_x && xpos + width - 1 <= clip_max_x;
+            let pal16 = shared.palette.bank16(pal_base);
 
-            let fb = self.surface.fb.rgba_mut();
-            let prio = &mut self.surface.prio;
+            let mut sy = sy_start + row0 * yinc;
+            pen_addr = pen_addr.wrapping_add((row0 as u32).wrapping_mul(pitch));
 
-            let mut sy = sy_start;
-            for _ in 0..height {
-                if (clip_min_y..=clip_max_y).contains(&sy) {
-                    let row_idx = ((sy - origin_y) as usize) * stride;
-                    let mut sx = sx_start;
-                    let mut pen_addr_x = pen_addr;
-                    for _ in (0..width).step_by(4) {
-                        let mut pen_word = self.shared.sprite_word(pen_addr_x);
+            for _ in row0..row1 {
+                let row_idx = ((sy - origin_y) as usize) * stride;
+                let mut sx = sx_start;
+                let mut pen_addr_x = pen_addr;
+
+                if fully_inside_x {
+                    for _ in 0..words_per_row {
+                        let mut pen_word = shared.sprite_word(pen_addr_x);
                         pen_addr_x = pen_addr_x.wrapping_add(1);
+                        if pen_word == 0 {
+                            sx += xinc * 4;
+                            continue;
+                        }
                         for _ in 0..4 {
-                            if (clip_min_x..=clip_max_x).contains(&sx) {
-                                let pixel = (pen_word >> 12) & 0x0F;
+                            let pixel = (pen_word >> 12) & 0x0F;
+                            if pixel != 0 {
                                 let idx = row_idx + ((sx - origin_x) as usize);
-                                if pixel != 0 && (prio[idx] & TWIN16_SPRITE_OCCUPIED) == 0 {
-                                    prio[idx] |= TWIN16_SPRITE_OCCUPIED;
-                                    let off = idx * 4;
+                                let pr = prio[idx];
+                                if (pr & TWIN16_SPRITE_OCCUPIED) == 0 {
+                                    prio[idx] = pr | TWIN16_SPRITE_OCCUPIED;
                                     if pixel == 0x0F {
-                                        if (prio[idx] & TWIN16_BG_NO_SHADOW) == 0 {
+                                        if (pr & TWIN16_BG_NO_SHADOW) == 0 {
                                             // 40% brightness shadow factor (matches twin16.cpp).
-                                            fb[off] = ((u16::from(fb[off]) * 102) >> 8) as u8;
-                                            fb[off + 1] =
-                                                ((u16::from(fb[off + 1]) * 102) >> 8) as u8;
-                                            fb[off + 2] =
-                                                ((u16::from(fb[off + 2]) * 102) >> 8) as u8;
+                                            let px = &mut fb_pixels[idx];
+                                            px[0] = ((u16::from(px[0]) * 102) >> 8) as u8;
+                                            px[1] = ((u16::from(px[1]) * 102) >> 8) as u8;
+                                            px[2] = ((u16::from(px[2]) * 102) >> 8) as u8;
                                         }
-                                    } else if (prio[idx] & TWIN16_BG_OVER_SPRITES) == 0 {
-                                        let rgba =
-                                            self.shared.palette.get(pal_base + usize::from(pixel));
-                                        fb[off..off + 4].copy_from_slice(&rgba);
+                                    } else if (pr & TWIN16_BG_OVER_SPRITES) == 0 {
+                                        fb_pixels[idx] = if let Some(p16) = pal16 {
+                                            p16[usize::from(pixel)]
+                                        } else {
+                                            shared.palette.get(pal_base + usize::from(pixel))
+                                        };
+                                    }
+                                }
+                            }
+                            sx += xinc;
+                            pen_word <<= 4;
+                        }
+                    }
+                } else {
+                    for _ in 0..words_per_row {
+                        let mut pen_word = shared.sprite_word(pen_addr_x);
+                        pen_addr_x = pen_addr_x.wrapping_add(1);
+                        if pen_word == 0 {
+                            sx += xinc * 4;
+                            continue;
+                        }
+                        for _ in 0..4 {
+                            let pixel = (pen_word >> 12) & 0x0F;
+                            if pixel != 0 && (clip_min_x..=clip_max_x).contains(&sx) {
+                                let idx = row_idx + ((sx - origin_x) as usize);
+                                let pr = prio[idx];
+                                if (pr & TWIN16_SPRITE_OCCUPIED) == 0 {
+                                    prio[idx] = pr | TWIN16_SPRITE_OCCUPIED;
+                                    if pixel == 0x0F {
+                                        if (pr & TWIN16_BG_NO_SHADOW) == 0 {
+                                            // 40% brightness shadow factor (matches twin16.cpp).
+                                            let px = &mut fb_pixels[idx];
+                                            px[0] = ((u16::from(px[0]) * 102) >> 8) as u8;
+                                            px[1] = ((u16::from(px[1]) * 102) >> 8) as u8;
+                                            px[2] = ((u16::from(px[2]) * 102) >> 8) as u8;
+                                        }
+                                    } else if (pr & TWIN16_BG_OVER_SPRITES) == 0 {
+                                        fb_pixels[idx] = if let Some(p16) = pal16 {
+                                            p16[usize::from(pixel)]
+                                        } else {
+                                            shared.palette.get(pal_base + usize::from(pixel))
+                                        };
                                     }
                                 }
                             }
@@ -1316,35 +1465,71 @@ impl Twin16Driver {
         let origin_y = self.surface.origin_y;
         let screen_flipx = (self.shared.video_register & TWIN16_SCREEN_FLIPX) != 0;
         let screen_flipy = (self.shared.video_register & TWIN16_SCREEN_FLIPY) != 0;
-        let fb = self.surface.fb.rgba_mut();
+        let fixram = &self.shared.fixram;
+        let palette = &self.shared.palette;
+        let fixed_gfx = &self.fixed_gfx;
+        let (fb_pixels, _) = self.surface.fb.rgba_mut().as_chunks_mut::<4>();
 
         for sy in 0..h {
             let vy = (sy as i32) + origin_y;
             let map_y = (if screen_flipy { 255 - vy } else { vy } & 255) as usize;
             let ty = map_y >> 3;
+            let fine_y = map_y & 7;
             let row_fix = ty << 6;
             let dst_row = sy * w;
+            let dst_rgba = &mut fb_pixels[dst_row..dst_row + w];
 
-            for sx in 0..w {
+            let mut sx = 0usize;
+            while sx < w {
                 let vx = (sx as i32) + origin_x;
                 let map_x = (if screen_flipx { 319 - vx } else { vx } & 511) as usize;
                 let tx = map_x >> 3;
-                let attr = self.shared.fixram[row_fix | tx];
+                let fine_x = map_x & 7;
+                let span =
+                    if screen_flipx { (fine_x + 1).min(w - sx) } else { (8 - fine_x).min(w - sx) };
+
+                let attr = fixram[row_fix | tx];
                 let code = usize::from(attr & 0x1FF);
-                let tile = self.fixed_gfx.tile(code);
+                let tile = fixed_gfx.tile(code);
                 if tile.len() < 64 {
+                    sx += span;
                     continue;
                 }
-                let inner_x = if (attr & 0x2000) != 0 { 7 - (map_x & 7) } else { map_x & 7 };
-                let inner_y = if (attr & 0x4000) != 0 { 7 - (map_y & 7) } else { map_y & 7 };
-                let pen = tile[inner_y * 8 + inner_x];
-                if pen == 0 {
-                    continue;
-                }
+                let flip_tile_x = (attr & 0x2000) != 0;
+                let inner_y = if (attr & 0x4000) != 0 { 7 - fine_y } else { fine_y };
+                let tile_line = &tile[inner_y * 8..inner_y * 8 + 8];
+                let start_px = if flip_tile_x { 7 - fine_x } else { fine_x };
+                let step_forward = screen_flipx == flip_tile_x;
                 let color = usize::from((attr >> 9) & 0x0F);
-                let rgba = self.shared.palette.get((color << 4) + usize::from(pen));
-                let off = (dst_row + sx) * 4;
-                fb[off..off + 4].copy_from_slice(&rgba);
+                let pal_base = color << 4;
+                let out_rgba = &mut dst_rgba[sx..sx + span];
+
+                if let Some(pal16) = palette.bank16(pal_base) {
+                    if step_forward {
+                        let src = &tile_line[start_px..start_px + span];
+                        for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                            if pen != 0 {
+                                *dst = pal16[usize::from(pen) & 0x0F];
+                            }
+                        }
+                    } else {
+                        for k in 0..span {
+                            let pen = tile_line[start_px - k];
+                            if pen != 0 {
+                                out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                            }
+                        }
+                    }
+                } else {
+                    for (k, dst_px) in out_rgba.iter_mut().enumerate().take(span) {
+                        let px = if step_forward { start_px + k } else { start_px - k };
+                        let pen = tile_line[px];
+                        if pen != 0 {
+                            *dst_px = palette.get(pal_base + usize::from(pen));
+                        }
+                    }
+                }
+                sx += span;
             }
         }
     }

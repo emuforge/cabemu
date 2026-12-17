@@ -7,7 +7,7 @@
 use forge_state::{StateIo, Stateful};
 
 use super::k051960::blit_16x16_scaled;
-use super::{GfxBank, KonamiPalette, KonamiSurface, state_u16_slice};
+use super::{GfxBank, KonamiPalette, KonamiSurface, alpha_blend, state_u16_slice};
 
 /// Sprite ROM bitplane/packing layout for `K053247` / `K055673`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -410,6 +410,10 @@ impl K053247 {
                 if zh <= 0 {
                     continue;
                 }
+                let dst_y = sy - surface.origin_y;
+                if dst_y >= clip.max_y || dst_y + zh <= clip.min_y {
+                    continue;
+                }
                 for x in 0..width {
                     let (sx, zw) = if nozoom {
                         (ox + (x as i32) * 16, 16)
@@ -419,6 +423,10 @@ impl K053247 {
                         (s, e - s)
                     };
                     if zw <= 0 {
+                        continue;
+                    }
+                    let dst_x = sx - surface.origin_x;
+                    if dst_x >= clip.max_x || dst_x + zw <= clip.min_x {
                         continue;
                     }
                     let mut tempcode = code;
@@ -452,8 +460,6 @@ impl K053247 {
                     if tile.len() < 256 {
                         continue;
                     }
-                    let dst_x = sx - surface.origin_x;
-                    let dst_y = sy - surface.origin_y;
 
                     let passes = if mirrory && height == 1 { 2 } else { 1 };
                     for pass in 0..passes {
@@ -533,27 +539,139 @@ fn blit_k053247_special(
     if x0 >= x1 || y0 >= y1 {
         return;
     }
+
+    let surf_w = surface.width as usize;
+    let span_w = (x1 - x0) as usize;
+    let dst_x0 = (dst_x + x0) as usize;
+    let pal_rgba = palette.rgba.as_slice();
+    let pal_len = pal_rgba.len();
+    let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+    let pal_mask = pal_len.wrapping_sub(1);
+    let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+    let prio_buf = &mut surface.prio;
+    let shadowed_buf = &mut surface.shadowed;
+
+    // Precompute source X column table once so inner pixel loops execute zero divisions.
+    let mut tx_lut = [0u8; 512];
+    let use_lut = span_w <= 512;
+    if use_lut {
+        if zw == 16 {
+            for (k, slot) in tx_lut[..span_w].iter_mut().enumerate() {
+                let tx = (x0 + (k as i32)) as u8;
+                *slot = if flipx { 15 - tx } else { tx };
+            }
+        } else {
+            for (k, slot) in tx_lut[..span_w].iter_mut().enumerate() {
+                let dx = x0 + (k as i32);
+                let tx = ((dx * 16) / zw).clamp(0, 15) as u8;
+                *slot = if flipx { 15 - tx } else { tx };
+            }
+        }
+    }
+
     for dy in y0..y1 {
         let py = (dst_y + dy) as usize;
         let ty = if zh == 16 { dy as usize } else { ((dy * 16) / zh).clamp(0, 15) as usize };
         let src_y = if flipy { 15 - ty } else { ty };
-        let row = src_y * 16;
-        for dx in x0..x1 {
-            let tx = if zw == 16 { dx as usize } else { ((dx * 16) / zw).clamp(0, 15) as usize };
-            let src_x = if flipx { 15 - tx } else { tx };
-            let pen = tile[row + src_x];
-            if pen == 0 {
-                continue;
+        let tile_row = &tile[src_y * 16..src_y * 16 + 16];
+        let row_off = py * surf_w + dst_x0;
+        let dst_rgba = &mut fb_pixels[row_off..row_off + span_w];
+        let dst_prio = &mut prio_buf[row_off..row_off + span_w];
+        let dst_shd = &mut shadowed_buf[row_off..row_off + span_w];
+
+        if full_shadow {
+            for k in 0..span_w {
+                let src_x = if use_lut {
+                    usize::from(tx_lut[k])
+                } else {
+                    let dx = x0 + (k as i32);
+                    let tx =
+                        if zw == 16 { dx as usize } else { ((dx * 16) / zw).clamp(0, 15) as usize };
+                    if flipx { 15 - tx } else { tx }
+                };
+                if tile_row[src_x] == 0 {
+                    continue;
+                }
+                let p = dst_prio[k];
+                if p == 31 || ((1u32 << (p & 31)) & prio_mask) != 0 {
+                    continue;
+                }
+                if dst_shd[k] == 0 {
+                    dst_shd[k] = 1;
+                    dst_rgba[k] = palette.apply_shadow(dst_rgba[k], preset);
+                }
             }
-            let px = (dst_x + dx) as usize;
-            if full_shadow || (has_shadow && pen == shadow_pen) {
-                surface.put_shadow_pixel(px, py, palette, preset, prio_mask, true);
-            } else if alpha < 255 {
-                let rgba = palette.get(pal_base + usize::from(pen));
-                surface.put_alpha_pixel(px, py, rgba, alpha, additive, prio_mask, true);
-            } else {
-                let rgba = palette.get(pal_base + usize::from(pen));
-                surface.put_sprite_pixel(px, py, rgba, prio_mask, true);
+        } else if alpha < 255 {
+            for k in 0..span_w {
+                let src_x = if use_lut {
+                    usize::from(tx_lut[k])
+                } else {
+                    let dx = x0 + (k as i32);
+                    let tx =
+                        if zw == 16 { dx as usize } else { ((dx * 16) / zw).clamp(0, 15) as usize };
+                    if flipx { 15 - tx } else { tx }
+                };
+                let pen = tile_row[src_x];
+                if pen == 0 {
+                    continue;
+                }
+                if has_shadow && pen == shadow_pen {
+                    let p = dst_prio[k];
+                    if p == 31 || ((1u32 << (p & 31)) & prio_mask) != 0 {
+                        continue;
+                    }
+                    if dst_shd[k] == 0 {
+                        dst_shd[k] = 1;
+                        dst_rgba[k] = palette.apply_shadow(dst_rgba[k], preset);
+                    }
+                } else {
+                    let p = dst_prio[k];
+                    if p != 31 {
+                        dst_prio[k] = 31;
+                        if ((1u32 << (p & 31)) & prio_mask) == 0 {
+                            let idx = pal_base + usize::from(pen);
+                            let rgba =
+                                if pal_pow2 { pal_rgba[idx & pal_mask] } else { palette.get(idx) };
+                            dst_rgba[k] = alpha_blend(dst_rgba[k], rgba, alpha, additive);
+                        }
+                    }
+                }
+            }
+        } else {
+            // Opaque sprite with shadow preset >= 1 (common in moo/bucky/xexex).
+            for k in 0..span_w {
+                let src_x = if use_lut {
+                    usize::from(tx_lut[k])
+                } else {
+                    let dx = x0 + (k as i32);
+                    let tx =
+                        if zw == 16 { dx as usize } else { ((dx * 16) / zw).clamp(0, 15) as usize };
+                    if flipx { 15 - tx } else { tx }
+                };
+                let pen = tile_row[src_x];
+                if pen == 0 {
+                    continue;
+                }
+                if has_shadow && pen == shadow_pen {
+                    let p = dst_prio[k];
+                    if p == 31 || ((1u32 << (p & 31)) & prio_mask) != 0 {
+                        continue;
+                    }
+                    if dst_shd[k] == 0 {
+                        dst_shd[k] = 1;
+                        dst_rgba[k] = palette.apply_shadow(dst_rgba[k], preset);
+                    }
+                } else {
+                    let p = dst_prio[k];
+                    if p != 31 {
+                        dst_prio[k] = 31;
+                        if ((1u32 << (p & 31)) & prio_mask) == 0 {
+                            let idx = pal_base + usize::from(pen);
+                            dst_rgba[k] =
+                                if pal_pow2 { pal_rgba[idx & pal_mask] } else { palette.get(idx) };
+                        }
+                    }
+                }
             }
         }
     }

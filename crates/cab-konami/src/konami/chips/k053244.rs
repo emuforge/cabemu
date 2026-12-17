@@ -300,6 +300,10 @@ impl K053244 {
                 if zh <= 0 {
                     continue;
                 }
+                let dst_y = sy - surface.origin_y;
+                if dst_y >= spr_clip.max_y || dst_y + zh <= spr_clip.min_y {
+                    continue;
+                }
                 for x in 0..w {
                     let (sx, zw) = if no_zoom {
                         (ox + (x as i32) * 16, 16)
@@ -309,6 +313,10 @@ impl K053244 {
                         (s, e - s)
                     };
                     if zw <= 0 {
+                        continue;
+                    }
+                    let dst_x = sx - surface.origin_x;
+                    if dst_x >= spr_clip.max_x || dst_x + zw <= spr_clip.min_x {
                         continue;
                     }
                     let mut c = info.code;
@@ -348,8 +356,8 @@ impl K053244 {
                         shadow,
                         fx,
                         fy,
-                        sx - surface.origin_x,
-                        sy - surface.origin_y,
+                        dst_x,
+                        dst_y,
                         zw,
                         zh,
                         info.prio_mask,

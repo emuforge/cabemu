@@ -28,8 +28,9 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 use crate::konami::chips::k056832::K056832Tile;
 use crate::konami::chips::misc::k55;
 use crate::konami::chips::{
-    GfxBank, K053247, K053252, K053936, K054000, K054321, K054338, K055555, K055673Layout, K056832,
-    KonamiPalFormat, KonamiPalette, KonamiSurface, alpha_blend, state_u16_slice,
+    GfxBank, K053247, K053252, K053936, K053936DrawParams, K054000, K054321, K054338, K055555,
+    K055673Layout, K056832, KonamiPalFormat, KonamiPalette, KonamiSurface, alpha_blend,
+    state_u16_slice,
 };
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
@@ -361,7 +362,11 @@ impl Lvc053250 {
             }
 
             let pal_ptr = pal_base + (usize::from(color & 0x1F) << 4);
-            let pix_base = (offset << 8) % rom_len;
+            let pix_base = if rom_len.is_power_of_two() {
+                (offset << 8) & (rom_len - 1)
+            } else {
+                (offset << 8) % rom_len
+            };
             let zoom = i32::from(line_ram[idx + 2]);
             let mut scroll = i32::from(line_ram[idx + 3] as i16);
             if wrap500 && scroll >= 0x500 {
@@ -476,23 +481,97 @@ impl Lvc053250 {
         }
 
         let wrap = if src_clipmask != 0 { usize::MAX } else { src_wrapmask as usize };
-        let rom_len = self.unpacked_rom.len();
-        let fb = surface.fb.rgba_mut();
+        let rom = self.unpacked_rom.as_slice();
+        let rom_len = rom.len();
+        let rom_pow2 = rom_len.is_power_of_two();
+        let rom_mask = rom_len - 1;
+        let surf_wi = surf_w as i32;
+        let surf_hi = surface.height as i32;
+        let pal_rgba = palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
 
-        for step in 0..dst_length {
-            let src_idx = ((src_fx >> FP) as usize) & wrap;
-            src_fx += src_fdx;
-            let pen = self.unpacked_rom[(pix_base + src_idx) % rom_len];
-            if pen != 0 {
-                let (sx, sy) = if !swap_xy {
-                    ((dst_start + step) - ox, line_pos - oy)
-                } else {
-                    (line_pos - ox, (dst_start + step) - oy)
-                };
-                if sx >= 0 && sy >= 0 && (sx as usize) < surf_w && (sy as u32) < surface.height {
-                    let off = ((sy as usize) * surf_w + (sx as usize)) * 4;
-                    let rgba = palette.get(pal_ptr + usize::from(pen));
-                    fb[off..off + 4].copy_from_slice(&rgba);
+        if !swap_xy {
+            let sy = line_pos - oy;
+            if sy < 0 || sy >= surf_hi {
+                return;
+            }
+            let step0 = (ox - dst_start).clamp(0, dst_length);
+            let step1 = (ox + surf_wi - dst_start).clamp(0, dst_length);
+            if step0 >= step1 {
+                return;
+            }
+            src_fx += i64::from(step0) * src_fdx;
+            let sx0 = (dst_start + step0 - ox) as usize;
+            let count = (step1 - step0) as usize;
+            let row_off = (sy as usize) * surf_w + sx0;
+            let dst_rgba = &mut fb_pixels[row_off..row_off + count];
+
+            if rom_pow2 && pal_pow2 {
+                for dst in dst_rgba.iter_mut() {
+                    let src_idx = ((src_fx >> FP) as usize) & wrap;
+                    src_fx += src_fdx;
+                    let pen = rom[(pix_base + src_idx) & rom_mask];
+                    if pen != 0 {
+                        *dst = pal_rgba[(pal_ptr + usize::from(pen)) & pal_mask];
+                    }
+                }
+            } else {
+                for dst in dst_rgba.iter_mut() {
+                    let src_idx = ((src_fx >> FP) as usize) & wrap;
+                    src_fx += src_fdx;
+                    let r_idx = if rom_pow2 {
+                        (pix_base + src_idx) & rom_mask
+                    } else {
+                        (pix_base + src_idx) % rom_len
+                    };
+                    let pen = rom[r_idx];
+                    if pen != 0 {
+                        *dst = palette.get(pal_ptr + usize::from(pen));
+                    }
+                }
+            }
+        } else {
+            let sx = line_pos - ox;
+            if sx < 0 || sx >= surf_wi {
+                return;
+            }
+            let step0 = (oy - dst_start).clamp(0, dst_length);
+            let step1 = (oy + surf_hi - dst_start).clamp(0, dst_length);
+            if step0 >= step1 {
+                return;
+            }
+            src_fx += i64::from(step0) * src_fdx;
+            let sy0 = (dst_start + step0 - oy) as usize;
+            let count = (step1 - step0) as usize;
+            let mut idx = sy0 * surf_w + (sx as usize);
+
+            if rom_pow2 && pal_pow2 {
+                for _ in 0..count {
+                    let src_idx = ((src_fx >> FP) as usize) & wrap;
+                    src_fx += src_fdx;
+                    let pen = rom[(pix_base + src_idx) & rom_mask];
+                    if pen != 0 {
+                        fb_pixels[idx] = pal_rgba[(pal_ptr + usize::from(pen)) & pal_mask];
+                    }
+                    idx += surf_w;
+                }
+            } else {
+                for _ in 0..count {
+                    let src_idx = ((src_fx >> FP) as usize) & wrap;
+                    src_fx += src_fdx;
+                    let r_idx = if rom_pow2 {
+                        (pix_base + src_idx) & rom_mask
+                    } else {
+                        (pix_base + src_idx) % rom_len
+                    };
+                    let pen = rom[r_idx];
+                    if pen != 0 {
+                        fb_pixels[idx] = palette.get(pal_ptr + usize::from(pen));
+                    }
+                    idx += surf_w;
                 }
             }
         }
@@ -1692,7 +1771,12 @@ impl MystwarrBoard {
     // Konami Pre-GX Mixer Renderer (matching mystwarr_v.cpp + konamigx_v.cpp)
     // -----------------------------------------------------------------------
 
-    fn render_frame(&mut self, surface: &mut KonamiSurface) {
+    fn render_frame(
+        &mut self,
+        surface: &mut KonamiSurface,
+        obj_zbuf: &mut [u8],
+        shd_zbuf: &mut [u8],
+    ) {
         surface.clear(self.k054338.solid_bg_rgba());
 
         let disp = self.k055555.read_reg(k55::INPUT_ENABLES);
@@ -1900,10 +1984,9 @@ impl MystwarrBoard {
         objpool.reverse();
         objpool.sort_by_key(|o| std::cmp::Reverse(o.order));
 
-        // Per-pixel sprite Z-buffer and shadow Z-buffer for this frame.
-        let npix = (surface.width as usize) * (surface.height as usize);
-        let mut obj_zbuf = vec![0xFFu8; npix];
-        let mut shd_zbuf = vec![0xFFu8; npix * 2];
+        // Reuse per-pixel sprite Z-buffer and shadow Z-buffer across frames (zero per-frame alloc).
+        obj_zbuf.fill(0xFF);
+        shd_zbuf.fill(0xFF);
 
         let vinmix = self.k055555.read_reg(k55::VINMIX);
         let vmixon = self.k055555.read_reg(k55::VINMIX_ON);
@@ -1939,8 +2022,8 @@ impl MystwarrBoard {
 
                 self.draw_gx_sprite(
                     surface,
-                    &mut obj_zbuf,
-                    &mut shd_zbuf,
+                    obj_zbuf,
+                    shd_zbuf,
                     obj.offs as usize,
                     obj.code,
                     (obj.color & K055555_COLORMASK) as usize,
@@ -2090,49 +2173,66 @@ impl MystwarrBoard {
         }
         let map_w = 512 * 16;
         let map_h = 512 * 16;
-        let clip_en = self.roz_clip_en;
-        let c_minx = self.roz_clip_minx;
-        let c_maxx = self.roz_clip_maxx;
-        let c_miny = self.roz_clip_miny;
-        let c_maxy = self.roz_clip_maxy;
-        let variant = self.variant;
-        let map_rom = &self.roz_map_rom;
+        let map_clip = if self.roz_clip_en {
+            Some((self.roz_clip_minx, self.roz_clip_maxx, self.roz_clip_miny, self.roz_clip_maxy))
+        } else {
+            None
+        };
+        let params = K053936DrawParams {
+            clip: surface.full_clip(),
+            map_w,
+            map_h,
+            map_clip,
+            opaque: false,
+            prio_val: 0,
+            prio_mask: 0xFF,
+            alpha,
+            additive,
+        };
+        let map_rom = self.roz_map_rom.as_slice();
+        let map_len = map_rom.len();
+        let map_pow2 = map_len.is_power_of_two();
+        let map_mask = map_len - 1;
         let gfx = &self.roz_gfx;
         let palette = &self.palette;
-        let map_len = map_rom.len();
 
-        let sample = |mx: usize, my: usize| -> Option<[u8; 4]> {
-            if clip_en {
-                let ix = mx as i32;
-                let iy = my as i32;
-                if ix < c_minx || ix > c_maxx || iy < c_miny || iy > c_maxy {
-                    return None;
-                }
-            }
-            let tx = (mx >> 4) & 511;
-            let ty = (my >> 4) & 511;
-            let tile_index = (ty << 9) | tx;
-            let px = mx & 15;
-            let py = my & 15;
-
-            match variant {
-                MystwarrVariant::Dadandrn => {
-                    let b1 = map_rom[tile_index % map_len];
-                    let b2 = map_rom[(0x40000 + tile_index) % map_len];
+        match self.variant {
+            MystwarrVariant::Dadandrn => {
+                let pal_base = sub1_colorbase * 256;
+                self.k053936.zoom_draw_tiled(surface, gfx, palette, params, |tx, ty| {
+                    let tile_index = ((ty & 511) << 9) | (tx & 511);
+                    let (i1, i2) = if map_pow2 {
+                        (tile_index & map_mask, (0x40000 + tile_index) & map_mask)
+                    } else {
+                        (tile_index % map_len, (0x40000 + tile_index) % map_len)
+                    };
+                    let b1 = map_rom[i1];
+                    let b2 = map_rom[i2];
                     let tileno = usize::from(b2) | (usize::from(b1 & 0x1F) << 8);
                     let fx = (b1 & 0x40) != 0;
-                    let sx = if fx { 15 - px } else { px };
-                    let tile = gfx.tile(tileno);
-                    let pen = tile.get(py * 16 + sx).copied().unwrap_or(0);
-                    if pen == 0 {
-                        return None;
-                    }
-                    Some(palette.get(sub1_colorbase * 256 + usize::from(pen)))
-                }
-                MystwarrVariant::Gaiapols => {
-                    let b1 = map_rom[(tile_index >> 1) % map_len];
-                    let b2 = map_rom[(0x20000 + tile_index) % map_len];
-                    let b3 = map_rom[(0x60000 + tile_index) % map_len];
+                    (tileno, pal_base, fx, false)
+                });
+            }
+            MystwarrVariant::Gaiapols => {
+                let sub_base = sub1_colorbase << 4;
+                self.k053936.zoom_draw_tiled(surface, gfx, palette, params, |tx, ty| {
+                    let tile_index = ((ty & 511) << 9) | (tx & 511);
+                    let (i1, i2, i3) = if map_pow2 {
+                        (
+                            (tile_index >> 1) & map_mask,
+                            (0x20000 + tile_index) & map_mask,
+                            (0x60000 + tile_index) & map_mask,
+                        )
+                    } else {
+                        (
+                            (tile_index >> 1) % map_len,
+                            (0x20000 + tile_index) % map_len,
+                            (0x60000 + tile_index) % map_len,
+                        )
+                    };
+                    let b1 = map_rom[i1];
+                    let b2 = map_rom[i2];
+                    let b3 = map_rom[i3];
                     let tileno = usize::from(b3) | (usize::from(b2 & 0x3F) << 8);
                     let mut col = usize::from(if (tile_index & 1) != 0 {
                         b1 & 0x0F
@@ -2142,43 +2242,11 @@ impl MystwarrBoard {
                     if (b2 & 0x80) != 0 {
                         col |= 0x10;
                     }
-                    col |= sub1_colorbase << 4;
-                    let tile = gfx.tile(tileno);
-                    let pen = tile.get(py * 16 + px).copied().unwrap_or(0);
-                    if pen == 0 {
-                        return None;
-                    }
-                    Some(palette.get(col * 16 + usize::from(pen)))
-                }
-                _ => None,
+                    col |= sub_base;
+                    (tileno, col * 16, false, false)
+                });
             }
-        };
-
-        if alpha == 255 && !additive {
-            let clip = surface.full_clip();
-            self.k053936.zoom_draw(surface, clip, map_w, map_h, 0, 0xFF, sample);
-        } else {
-            // Alpha-blended ROZ fallback via temporary surface row sampling.
-            let mut tmp = KonamiSurface::new(
-                surface.width,
-                surface.height,
-                surface.origin_x,
-                surface.origin_y,
-            );
-            tmp.fb.clear([0, 0, 0, 0]);
-            let clip = tmp.full_clip();
-            self.k053936.zoom_draw(&mut tmp, clip, map_w, map_h, 1, 0, sample);
-            let dst_buf = surface.fb.rgba_mut();
-            let src_buf = tmp.fb.rgba();
-            for (idx, &p) in tmp.prio.iter().enumerate() {
-                if p != 0 {
-                    let off = idx * 4;
-                    let dst = [dst_buf[off], dst_buf[off + 1], dst_buf[off + 2], 0xFF];
-                    let src = [src_buf[off], src_buf[off + 1], src_buf[off + 2], 0xFF];
-                    let out = alpha_blend(dst, src, alpha, additive);
-                    dst_buf[off..off + 4].copy_from_slice(&out);
-                }
-            }
+            _ => {}
         }
     }
 
@@ -2302,8 +2370,19 @@ impl MystwarrBoard {
         let surf_w = surface.width as i32;
         let surf_h = surface.height as i32;
         let surf_wu = surface.width as usize;
+        let origin_x = surface.origin_x;
+        let origin_y = surface.origin_y;
         let shadow_delta =
             if shadow_idx < 3 { self.palette.shadow_rgb[shadow_idx] } else { [-80, -80, -80] };
+        let pal_rgba = self.palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+        let is_shadow_pass = drawmode >= 4;
+        let skip_shadow_pen = (drawmode & 1) != 0;
+        let use_alpha = (drawmode & 2) != 0 && (alpha < 255 || additive);
+        let mut tx_lut = [0u8; 512];
 
         for y in 0..height {
             let (sy, zh) = if nozoom {
@@ -2316,6 +2395,12 @@ impl MystwarrBoard {
             if zh <= 0 {
                 continue;
             }
+            let dst_y = sy - origin_y;
+            let y0 = (-dst_y).max(0);
+            let y1 = (surf_h - dst_y).min(zh);
+            if y0 >= y1 {
+                continue;
+            }
             for x in 0..width {
                 let (sx, zw) = if nozoom {
                     (ox + (x as i32) * 16, 16)
@@ -2325,6 +2410,12 @@ impl MystwarrBoard {
                     (s, e - s)
                 };
                 if zw <= 0 {
+                    continue;
+                }
+                let dst_x = sx - origin_x;
+                let x0 = (-dst_x).max(0);
+                let x1 = (surf_w - dst_x).min(zw);
+                if x0 >= x1 {
                     continue;
                 }
                 let mut tempcode = base_code;
@@ -2357,17 +2448,24 @@ impl MystwarrBoard {
                 if tile.len() < 256 {
                     continue;
                 }
-                let dst_x = sx - surface.origin_x;
-                let dst_y = sy - surface.origin_y;
-                let y0 = (-dst_y).max(0);
-                let y1 = (surf_h - dst_y).min(zh);
-                let x0 = (-dst_x).max(0);
-                let x1 = (surf_w - dst_x).min(zw);
-                if x0 >= x1 || y0 >= y1 {
-                    continue;
+                let span_w = (x1 - x0) as usize;
+                let dst_x0 = (dst_x + x0) as usize;
+                let use_lut = span_w <= 512;
+                if use_lut {
+                    if zw == 16 {
+                        for (k, slot) in tx_lut[..span_w].iter_mut().enumerate() {
+                            let tx = (x0 + (k as i32)) as u8;
+                            *slot = if fx { 15 - tx } else { tx };
+                        }
+                    } else {
+                        for (k, slot) in tx_lut[..span_w].iter_mut().enumerate() {
+                            let dx = x0 + (k as i32);
+                            let tx = ((dx * 16) / zw).clamp(0, 15) as u8;
+                            *slot = if fx { 15 - tx } else { tx };
+                        }
+                    }
                 }
 
-                let fb = surface.fb.rgba_mut();
                 let passes = if mirrory && height == 1 { 2 } else { 1 };
                 for pass in 0..passes {
                     let p_fy = if pass == 0 { fy } else { !fy };
@@ -2378,54 +2476,90 @@ impl MystwarrBoard {
                         } else {
                             ((dy * 16) / zh).clamp(0, 15) as usize
                         };
-                        let src_row = (if p_fy { 15 - ty } else { ty }) * 16;
-                        for dx in x0..x1 {
-                            let tx = if zw == 16 {
-                                dx as usize
-                            } else {
-                                ((dx * 16) / zw).clamp(0, 15) as usize
-                            };
-                            let pen = tile[src_row + if fx { 15 - tx } else { tx }];
-                            if pen == 0 {
-                                continue;
-                            }
-                            let px = (dst_x + dx) as usize;
-                            let pidx = py * surf_wu + px;
-                            let off = pidx * 4;
+                        let src_row = if p_fy { 15 - ty } else { ty };
+                        let tile_row = &tile[src_row * 16..src_row * 16 + 16];
+                        let row_off = py * surf_wu + dst_x0;
+                        let dst_rgba = &mut fb_pixels[row_off..row_off + span_w];
 
-                            if drawmode >= 4 {
-                                // Shadow pens only (4) or all non-zero pens shadow (5).
+                        if is_shadow_pass {
+                            let shd_row = &mut shd_zbuf[row_off * 2..(row_off + span_w) * 2];
+                            for k in 0..span_w {
+                                let src_x = if use_lut {
+                                    usize::from(tx_lut[k])
+                                } else {
+                                    let dx = x0 + (k as i32);
+                                    let tx = if zw == 16 {
+                                        dx as usize
+                                    } else {
+                                        ((dx * 16) / zw).clamp(0, 15) as usize
+                                    };
+                                    if fx { 15 - tx } else { tx }
+                                };
+                                let pen = tile_row[src_x];
                                 if pen < shdpen {
                                     continue;
                                 }
-                                let sidx = pidx * 2;
-                                if shd_zbuf[sidx] < zcode || shd_zbuf[sidx + 1] <= pri {
+                                let sidx = k * 2;
+                                if shd_row[sidx] < zcode || shd_row[sidx + 1] <= pri {
                                     continue;
                                 }
-                                shd_zbuf[sidx] = zcode;
-                                shd_zbuf[sidx + 1] = pri;
-                                fb[off] =
-                                    (i16::from(fb[off]) + shadow_delta[0]).clamp(0, 255) as u8;
-                                fb[off + 1] =
-                                    (i16::from(fb[off + 1]) + shadow_delta[1]).clamp(0, 255) as u8;
-                                fb[off + 2] =
-                                    (i16::from(fb[off + 2]) + shadow_delta[2]).clamp(0, 255) as u8;
+                                shd_row[sidx] = zcode;
+                                shd_row[sidx + 1] = pri;
+                                dst_rgba[k][0] = (i16::from(dst_rgba[k][0]) + shadow_delta[0])
+                                    .clamp(0, 255)
+                                    as u8;
+                                dst_rgba[k][1] = (i16::from(dst_rgba[k][1]) + shadow_delta[1])
+                                    .clamp(0, 255)
+                                    as u8;
+                                dst_rgba[k][2] = (i16::from(dst_rgba[k][2]) + shadow_delta[2])
+                                    .clamp(0, 255)
+                                    as u8;
+                            }
+                        } else {
+                            let obj_row = &mut obj_zbuf[row_off..row_off + span_w];
+                            if !use_alpha && !skip_shadow_pen && use_lut && pal_pow2 {
+                                let tx_slice = &tx_lut[..span_w];
+                                for k in 0..span_w {
+                                    let pen = tile_row[usize::from(tx_slice[k])];
+                                    if pen != 0 && obj_row[k] >= zcode {
+                                        obj_row[k] = zcode;
+                                        dst_rgba[k] =
+                                            pal_rgba[(pal_base + usize::from(pen)) & pal_mask];
+                                    }
+                                }
                             } else {
-                                // Solid (0, 2) or non-shadow solid (1, 3).
-                                if (drawmode & 1) != 0 && pen >= shdpen {
-                                    continue;
-                                }
-                                if obj_zbuf[pidx] < zcode {
-                                    continue;
-                                }
-                                obj_zbuf[pidx] = zcode;
-                                let src = self.palette.get(pal_base + usize::from(pen));
-                                if (drawmode & 2) != 0 && (alpha < 255 || additive) {
-                                    let dst = [fb[off], fb[off + 1], fb[off + 2], 0xFF];
-                                    let out = alpha_blend(dst, src, alpha, additive);
-                                    fb[off..off + 4].copy_from_slice(&out);
-                                } else {
-                                    fb[off..off + 4].copy_from_slice(&src);
+                                for k in 0..span_w {
+                                    let src_x = if use_lut {
+                                        usize::from(tx_lut[k])
+                                    } else {
+                                        let dx = x0 + (k as i32);
+                                        let tx = if zw == 16 {
+                                            dx as usize
+                                        } else {
+                                            ((dx * 16) / zw).clamp(0, 15) as usize
+                                        };
+                                        if fx { 15 - tx } else { tx }
+                                    };
+                                    let pen = tile_row[src_x];
+                                    if pen == 0 || (skip_shadow_pen && pen >= shdpen) {
+                                        continue;
+                                    }
+                                    if obj_row[k] < zcode {
+                                        continue;
+                                    }
+                                    obj_row[k] = zcode;
+                                    let idx = pal_base + usize::from(pen);
+                                    let src = if pal_pow2 {
+                                        pal_rgba[idx & pal_mask]
+                                    } else {
+                                        self.palette.get(idx)
+                                    };
+                                    if use_alpha {
+                                        dst_rgba[k] =
+                                            alpha_blend(dst_rgba[k], src, alpha, additive);
+                                    } else {
+                                        dst_rgba[k] = src;
+                                    }
                                 }
                             }
                         }
@@ -2616,6 +2750,8 @@ pub struct MystwarrDriver {
     z80: Z80Cpu,
     board: MystwarrBoard,
     surface: KonamiSurface,
+    obj_zbuf: Vec<u8>,
+    shd_zbuf: Vec<u8>,
     mixer: AudioMixer,
     k539_buf: Vec<i16>,
     k539_frac: f64,
@@ -2631,12 +2767,15 @@ impl MystwarrDriver {
         let board = MystwarrBoard::new(rom_set)?;
         let (ox, oy) = board.variant.screen_origin();
         let surface = KonamiSurface::new(desc.screen.width, desc.screen.height, ox, oy);
+        let npix = (desc.screen.width as usize) * (desc.screen.height as usize);
         let mut drv = Self {
             desc,
             main_cpu: M68kCpu::new(),
             z80: crate::z80::power_on(),
             board,
             surface,
+            obj_zbuf: vec![0xFF; npix],
+            shd_zbuf: vec![0xFF; npix * 2],
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             k539_buf: Vec::with_capacity(1800),
             k539_frac: 0.0,
@@ -2823,13 +2962,13 @@ impl ArcadeDriver for MystwarrDriver {
             }
 
             if render_video && render_before_vblank && line == 240 {
-                self.board.render_frame(&mut self.surface);
+                self.board.render_frame(&mut self.surface, &mut self.obj_zbuf, &mut self.shd_zbuf);
                 rendered = true;
             }
         }
 
         if render_video && !rendered {
-            self.board.render_frame(&mut self.surface);
+            self.board.render_frame(&mut self.surface, &mut self.obj_zbuf, &mut self.shd_zbuf);
         }
 
         self.mixer.begin_frame(OUT_SAMPLES_PER_FRAME);

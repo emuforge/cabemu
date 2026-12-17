@@ -826,7 +826,11 @@ fn draw_k053250(
         scroll = scroll.wrapping_add(scroll_corr) & dst_wrapmask;
 
         let pal_base = (colorbase + usize::from(color & 0x1F)) * 16;
-        let src_base = (offset << 8) % rom_len;
+        let src_base = if rom_len.is_power_of_two() {
+            (offset << 8) & (rom_len - 1)
+        } else {
+            (offset << 8) % rom_len
+        };
 
         for _ in 0..passes {
             draw_k053250_line(
@@ -922,20 +926,105 @@ fn draw_k053250_line(
     }
 
     let rom_len = unpacked_rom.len();
-    for step in 0..dst_length {
-        let src_off = ((src_fx >> FP) as usize) & effective_wrap;
-        src_fx += src_fdx;
-        let pen = unpacked_rom[(src_base + src_off) % rom_len];
-        if pen == 0 {
-            continue;
+    let rom_pow2 = rom_len.is_power_of_two();
+    let rom_mask = rom_len - 1;
+    let surf_w = surface.width as i32;
+    let surf_h = surface.height as i32;
+    let surf_wu = surface.width as usize;
+    let ox = surface.origin_x;
+    let oy = surface.origin_y;
+    let pal_rgba = palette.rgba.as_slice();
+    let pal_len = pal_rgba.len();
+    let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+    let pal_mask = pal_len.wrapping_sub(1);
+    let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+    let prio_buf = &mut surface.prio;
+
+    if !swap_xy {
+        let sy = line_pos - oy;
+        if sy < 0 || sy >= surf_h {
+            return;
         }
-        let (vx, vy) =
-            if !swap_xy { (dst_start + step, line_pos) } else { (line_pos, dst_start + step) };
-        let sx = vx - surface.origin_x;
-        let sy = vy - surface.origin_y;
-        if sx >= 0 && sy >= 0 && sx < surface.width as i32 && sy < surface.height as i32 {
-            let rgba = palette.get(pal_base + usize::from(pen));
-            surface.put_tile_pixel(sx as usize, sy as usize, rgba, prio_val, 0xFF);
+        let step0 = (ox - dst_start).clamp(0, dst_length);
+        let step1 = (ox + surf_w - dst_start).clamp(0, dst_length);
+        if step0 >= step1 {
+            return;
+        }
+        src_fx += i64::from(step0) * src_fdx;
+        let sx0 = (dst_start + step0 - ox) as usize;
+        let count = (step1 - step0) as usize;
+        let row_off = (sy as usize) * surf_wu + sx0;
+        let dst_rgba = &mut fb_pixels[row_off..row_off + count];
+        let dst_prio = &mut prio_buf[row_off..row_off + count];
+
+        if rom_pow2 && pal_pow2 {
+            for k in 0..count {
+                let src_off = ((src_fx >> FP) as usize) & effective_wrap;
+                src_fx += src_fdx;
+                let pen = unpacked_rom[(src_base + src_off) & rom_mask];
+                if pen != 0 {
+                    dst_rgba[k] = pal_rgba[(pal_base + usize::from(pen)) & pal_mask];
+                    dst_prio[k] |= prio_val;
+                }
+            }
+        } else {
+            for k in 0..count {
+                let src_off = ((src_fx >> FP) as usize) & effective_wrap;
+                src_fx += src_fdx;
+                let r_idx = if rom_pow2 {
+                    (src_base + src_off) & rom_mask
+                } else {
+                    (src_base + src_off) % rom_len
+                };
+                let pen = unpacked_rom[r_idx];
+                if pen != 0 {
+                    dst_rgba[k] = palette.get(pal_base + usize::from(pen));
+                    dst_prio[k] |= prio_val;
+                }
+            }
+        }
+    } else {
+        let sx = line_pos - ox;
+        if sx < 0 || sx >= surf_w {
+            return;
+        }
+        let step0 = (oy - dst_start).clamp(0, dst_length);
+        let step1 = (oy + surf_h - dst_start).clamp(0, dst_length);
+        if step0 >= step1 {
+            return;
+        }
+        src_fx += i64::from(step0) * src_fdx;
+        let sy0 = (dst_start + step0 - oy) as usize;
+        let count = (step1 - step0) as usize;
+        let mut idx = sy0 * surf_wu + (sx as usize);
+
+        if rom_pow2 && pal_pow2 {
+            for _ in 0..count {
+                let src_off = ((src_fx >> FP) as usize) & effective_wrap;
+                src_fx += src_fdx;
+                let pen = unpacked_rom[(src_base + src_off) & rom_mask];
+                if pen != 0 {
+                    fb_pixels[idx] = pal_rgba[(pal_base + usize::from(pen)) & pal_mask];
+                    prio_buf[idx] |= prio_val;
+                }
+                idx += surf_wu;
+            }
+        } else {
+            for _ in 0..count {
+                let src_off = ((src_fx >> FP) as usize) & effective_wrap;
+                src_fx += src_fdx;
+                let r_idx = if rom_pow2 {
+                    (src_base + src_off) & rom_mask
+                } else {
+                    (src_base + src_off) % rom_len
+                };
+                let pen = unpacked_rom[r_idx];
+                if pen != 0 {
+                    fb_pixels[idx] = palette.get(pal_base + usize::from(pen));
+                    prio_buf[idx] |= prio_val;
+                }
+                idx += surf_wu;
+            }
         }
     }
 }

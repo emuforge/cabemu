@@ -10,7 +10,41 @@
 
 use forge_state::{StateIo, Stateful};
 
-use super::{ClipRect, GfxBank, KonamiPalette, KonamiSurface, state_u16_slice};
+use super::{ClipRect, GfxBank, KonamiPalette, KonamiSurface, alpha_blend, state_u16_slice};
+
+#[inline(always)]
+fn fetch_pal(
+    palette: &KonamiPalette,
+    pal_rgba: &[[u8; 4]],
+    pal_pow2: bool,
+    pal_mask: usize,
+    idx: usize,
+) -> [u8; 4] {
+    if pal_pow2 { pal_rgba[idx & pal_mask] } else { palette.get(idx) }
+}
+
+/// Parameters for [`K053936::zoom_draw_tiled`].
+#[derive(Clone, Copy, Debug)]
+pub struct K053936DrawParams {
+    /// Destination screen clip rectangle.
+    pub clip: ClipRect,
+    /// Virtual tilemap width in pixels (power of two).
+    pub map_w: i32,
+    /// Virtual tilemap height in pixels (power of two).
+    pub map_h: i32,
+    /// Optional inclusive map-space clip window `(min_x, max_x, min_y, max_y)`.
+    pub map_clip: Option<(i32, i32, i32, i32)>,
+    /// When `true`, pen 0 is drawn opaque instead of transparent.
+    pub opaque: bool,
+    /// Priority bits ORed into `surface.prio`.
+    pub prio_val: u8,
+    /// Priority mask ANDed with existing `surface.prio`.
+    pub prio_mask: u8,
+    /// Alpha level (`255` = opaque; `< 255` = blended).
+    pub alpha: u8,
+    /// Additive blend flag when alpha blending is active.
+    pub additive: bool,
+}
 
 // ---------------------------------------------------------------------------
 // K051316: PSAC (512x512 32x32x16x16 affine ROZ)
@@ -126,7 +160,8 @@ impl K051316 {
     ) where
         F: FnMut(usize, u8) -> (usize, usize),
     {
-        if gfx.count == 0 {
+        let tile_stride = gfx.width * gfx.height;
+        if gfx.count == 0 || tile_stride < 256 {
             return;
         }
         let mut startx = i64::from(i16::from_be_bytes([self.ctrlram[0], self.ctrlram[1]])) * 256;
@@ -148,17 +183,25 @@ impl K051316 {
 
         let w = surface.width as usize;
         let h = surface.height as usize;
+        let gfx_count = gfx.count;
+        let gfx_pow2 = gfx_count.is_power_of_two();
+        let gfx_mask = gfx_count - 1;
+        let gfx_pixels = gfx.pixels.as_slice();
+        let pal_rgba = palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let wrap = self.wrap;
+        let update_prio = !(prio_mask == 0xFF && prio_val == 0);
+        let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+        let prio_buf = &mut surface.prio;
 
-        for sy in 0..h {
-            let mut cx = startx + (sy as i64) * incyx;
-            let mut cy = starty + (sy as i64) * incyy;
-            for sx in 0..w {
-                let px_raw = (cx >> 11) as i32;
-                let py_raw = (cy >> 11) as i32;
-                cx += incxx;
-                cy += incxy;
-
-                if !self.wrap && ((px_raw & !511) != 0 || (py_raw & !511) != 0) {
+        if incxy == 0 && incxx == 0 {
+            // Degenerate constant-pixel scanline (e.g. blank or solid layer).
+            for sy in 0..h {
+                let px_raw = ((startx + (sy as i64) * incyx) >> 11) as i32;
+                let py_raw = ((starty + (sy as i64) * incyy) >> 11) as i32;
+                if !wrap && ((px_raw as u32) >= 512 || (py_raw as u32) >= 512) {
                     continue;
                 }
                 let mx = (px_raw & 511) as usize;
@@ -169,18 +212,271 @@ impl K051316 {
                 let fx = self.flipx_enabled && (raw_color & 0x40) != 0;
                 let fy = self.flipy_enabled && (raw_color & 0x80) != 0;
                 let (code, pal_base) = tile_cb(raw_code, raw_color);
-                let tile = gfx.tile(code);
-                if tile.len() < 256 {
-                    continue;
-                }
+                let wrapped = if gfx_pow2 { code & gfx_mask } else { code % gfx_count };
                 let tx = if fx { 15 - (mx & 15) } else { mx & 15 };
                 let ty = if fy { 15 - (my & 15) } else { my & 15 };
-                let pen = tile[ty * 16 + tx];
+                let pen = gfx_pixels[wrapped * tile_stride + ty * 16 + tx];
                 if pen == 0 && !opaque {
                     continue;
                 }
-                let rgba = palette.get(pal_base + usize::from(pen));
-                surface.put_tile_pixel(sx, sy, rgba, prio_val, prio_mask);
+                let rgba =
+                    fetch_pal(palette, pal_rgba, pal_pow2, pal_mask, pal_base + usize::from(pen));
+                let row_start = sy * w;
+                fb_pixels[row_start..row_start + w].fill(rgba);
+                if update_prio {
+                    for p in &mut prio_buf[row_start..row_start + w] {
+                        *p = (*p & prio_mask) | prio_val;
+                    }
+                }
+            }
+            return;
+        }
+
+        if incxy == 0 && incxx == 2048 {
+            // Fast 1:1 unrotated horizontal span path (exact +1 map pixel per screen pixel).
+            for sy in 0..h {
+                let py_raw = ((starty + (sy as i64) * incyy) >> 11) as i32;
+                if !wrap && (py_raw as u32) >= 512 {
+                    continue;
+                }
+                let my = (py_raw & 511) as usize;
+                let tile_row = (my >> 4) << 5;
+                let fine_y = my & 15;
+                let px0 = ((startx + (sy as i64) * incyx) >> 11) as i32;
+
+                let (sx_start, sx_end) = if wrap {
+                    (0usize, w)
+                } else {
+                    let p64 = i64::from(px0);
+                    ((-p64).clamp(0, w as i64) as usize, (512 - p64).clamp(0, w as i64) as usize)
+                };
+                if sx_start >= sx_end {
+                    continue;
+                }
+
+                let row_start = sy * w;
+                let dst_rgba = &mut fb_pixels[row_start..row_start + w];
+                let dst_prio = &mut prio_buf[row_start..row_start + w];
+                let mut sx = sx_start;
+                while sx < sx_end {
+                    let mx = (px0.wrapping_add(sx as i32) & 511) as usize;
+                    let fine_x = mx & 15;
+                    let span = (16 - fine_x).min(sx_end - sx);
+                    let tile_idx = tile_row | (mx >> 4);
+                    let raw_code = usize::from(self.ram[tile_idx]);
+                    let raw_color = self.ram[tile_idx + 0x400];
+                    let fx = self.flipx_enabled && (raw_color & 0x40) != 0;
+                    let fy = self.flipy_enabled && (raw_color & 0x80) != 0;
+                    let (code, pal_base) = tile_cb(raw_code, raw_color);
+                    let wrapped = if gfx_pow2 { code & gfx_mask } else { code % gfx_count };
+                    let ty = if fy { 15 - fine_y } else { fine_y };
+                    let tile_line = &gfx_pixels[wrapped * tile_stride + ty * 16..][..16];
+                    let out_rgba = &mut dst_rgba[sx..sx + span];
+                    let out_prio = &mut dst_prio[sx..sx + span];
+
+                    if !fx {
+                        let src = &tile_line[fine_x..fine_x + span];
+                        if opaque {
+                            if update_prio {
+                                for k in 0..span {
+                                    out_rgba[k] = fetch_pal(
+                                        palette,
+                                        pal_rgba,
+                                        pal_pow2,
+                                        pal_mask,
+                                        pal_base + usize::from(src[k]),
+                                    );
+                                    out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                                }
+                            } else {
+                                for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                                    *dst = fetch_pal(
+                                        palette,
+                                        pal_rgba,
+                                        pal_pow2,
+                                        pal_mask,
+                                        pal_base + usize::from(pen),
+                                    );
+                                }
+                            }
+                        } else if update_prio {
+                            for k in 0..span {
+                                let pen = src[k];
+                                if pen != 0 {
+                                    out_rgba[k] = fetch_pal(
+                                        palette,
+                                        pal_rgba,
+                                        pal_pow2,
+                                        pal_mask,
+                                        pal_base + usize::from(pen),
+                                    );
+                                    out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                                }
+                            }
+                        } else {
+                            for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                                if pen != 0 {
+                                    *dst = fetch_pal(
+                                        palette,
+                                        pal_rgba,
+                                        pal_pow2,
+                                        pal_mask,
+                                        pal_base + usize::from(pen),
+                                    );
+                                }
+                            }
+                        }
+                    } else {
+                        let start_px = 15 - fine_x;
+                        if opaque {
+                            for k in 0..span {
+                                let pen = tile_line[start_px - k];
+                                out_rgba[k] = fetch_pal(
+                                    palette,
+                                    pal_rgba,
+                                    pal_pow2,
+                                    pal_mask,
+                                    pal_base + usize::from(pen),
+                                );
+                                if update_prio {
+                                    out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                                }
+                            }
+                        } else {
+                            for k in 0..span {
+                                let pen = tile_line[start_px - k];
+                                if pen != 0 {
+                                    out_rgba[k] = fetch_pal(
+                                        palette,
+                                        pal_rgba,
+                                        pal_pow2,
+                                        pal_mask,
+                                        pal_base + usize::from(pen),
+                                    );
+                                    if update_prio {
+                                        out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    sx += span;
+                }
+            }
+            return;
+        }
+
+        if incxy == 0 {
+            // Unrotated zoomed scanlines: py is constant per scanline, cache tile per horizontal span.
+            for sy in 0..h {
+                let py_raw = ((starty + (sy as i64) * incyy) >> 11) as i32;
+                if !wrap && (py_raw as u32) >= 512 {
+                    continue;
+                }
+                let my = (py_raw & 511) as usize;
+                let tile_row = (my >> 4) << 5;
+                let fine_y = my & 15;
+                let mut cx = startx + (sy as i64) * incyx;
+                let row_start = sy * w;
+                let dst_rgba = &mut fb_pixels[row_start..row_start + w];
+                let dst_prio = &mut prio_buf[row_start..row_start + w];
+
+                let mut last_tile_idx = usize::MAX;
+                let mut cur_row_off = 0usize;
+                let mut cur_fx = false;
+                let mut cur_pal_base = 0usize;
+
+                for sx in 0..w {
+                    let px_raw = (cx >> 11) as i32;
+                    cx += incxx;
+                    if !wrap && (px_raw as u32) >= 512 {
+                        continue;
+                    }
+                    let mx = (px_raw & 511) as usize;
+                    let tile_idx = tile_row | (mx >> 4);
+                    if tile_idx != last_tile_idx {
+                        last_tile_idx = tile_idx;
+                        let raw_code = usize::from(self.ram[tile_idx]);
+                        let raw_color = self.ram[tile_idx + 0x400];
+                        cur_fx = self.flipx_enabled && (raw_color & 0x40) != 0;
+                        let fy = self.flipy_enabled && (raw_color & 0x80) != 0;
+                        let (code, pal_base) = tile_cb(raw_code, raw_color);
+                        let wrapped = if gfx_pow2 { code & gfx_mask } else { code % gfx_count };
+                        let ty = if fy { 15 - fine_y } else { fine_y };
+                        cur_row_off = wrapped * tile_stride + ty * 16;
+                        cur_pal_base = pal_base;
+                    }
+                    let tx = if cur_fx { 15 - (mx & 15) } else { mx & 15 };
+                    let pen = gfx_pixels[cur_row_off + tx];
+                    if pen != 0 || opaque {
+                        dst_rgba[sx] = fetch_pal(
+                            palette,
+                            pal_rgba,
+                            pal_pow2,
+                            pal_mask,
+                            cur_pal_base + usize::from(pen),
+                        );
+                        if update_prio {
+                            dst_prio[sx] = (dst_prio[sx] & prio_mask) | prio_val;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // General rotated affine path with per-tile caching along each scanline.
+        for sy in 0..h {
+            let mut cx = startx + (sy as i64) * incyx;
+            let mut cy = starty + (sy as i64) * incyy;
+            let row_start = sy * w;
+            let dst_rgba = &mut fb_pixels[row_start..row_start + w];
+            let dst_prio = &mut prio_buf[row_start..row_start + w];
+
+            let mut last_tile_idx = usize::MAX;
+            let mut cur_tile_off = 0usize;
+            let mut cur_fx = false;
+            let mut cur_fy = false;
+            let mut cur_pal_base = 0usize;
+
+            for sx in 0..w {
+                let px_raw = (cx >> 11) as i32;
+                let py_raw = (cy >> 11) as i32;
+                cx += incxx;
+                cy += incxy;
+
+                if !wrap && ((px_raw as u32) >= 512 || (py_raw as u32) >= 512) {
+                    continue;
+                }
+                let mx = (px_raw & 511) as usize;
+                let my = (py_raw & 511) as usize;
+                let tile_idx = ((my >> 4) << 5) | (mx >> 4);
+                if tile_idx != last_tile_idx {
+                    last_tile_idx = tile_idx;
+                    let raw_code = usize::from(self.ram[tile_idx]);
+                    let raw_color = self.ram[tile_idx + 0x400];
+                    cur_fx = self.flipx_enabled && (raw_color & 0x40) != 0;
+                    cur_fy = self.flipy_enabled && (raw_color & 0x80) != 0;
+                    let (code, pal_base) = tile_cb(raw_code, raw_color);
+                    let wrapped = if gfx_pow2 { code & gfx_mask } else { code % gfx_count };
+                    cur_tile_off = wrapped * tile_stride;
+                    cur_pal_base = pal_base;
+                }
+                let tx = if cur_fx { 15 - (mx & 15) } else { mx & 15 };
+                let ty = if cur_fy { 15 - (my & 15) } else { my & 15 };
+                let pen = gfx_pixels[cur_tile_off + ty * 16 + tx];
+                if pen != 0 || opaque {
+                    dst_rgba[sx] = fetch_pal(
+                        palette,
+                        pal_rgba,
+                        pal_pow2,
+                        pal_mask,
+                        cur_pal_base + usize::from(pen),
+                    );
+                    if update_prio {
+                        dst_prio[sx] = (dst_prio[sx] & prio_mask) | prio_val;
+                    }
+                }
             }
         }
     }
@@ -284,11 +580,21 @@ impl K053936 {
         }
         let w_mask = map_w - 1;
         let h_mask = map_h - 1;
+        let surf_w = surface.width as usize;
+        let origin_x = surface.origin_x;
+        let origin_y = surface.origin_y;
+        let x0 = clip_c.min_x as usize;
+        let x1 = clip_c.max_x as usize;
+        let span_w = x1 - x0;
+        let wrap = self.wrap;
+        let update_prio = !(prio_mask == 0xFF && prio_val == 0);
+        let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+        let prio_buf = &mut surface.prio;
 
         if (self.ctrl[7] & 0x0040) != 0 {
             // Super mode (per-scanline affine parameters from linectrl)
             for sy in clip_c.min_y..clip_c.max_y {
-                let vy = sy + surface.origin_y;
+                let vy = sy + origin_y;
                 let line_idx = (((vy - self.yoff) & 0x1FF) as usize) * 4;
                 let mut startx =
                     i64::from(self.linectrl[line_idx].wrapping_add(self.ctrl[0]) as i16) * 256;
@@ -305,21 +611,27 @@ impl K053936 {
                 startx -= i64::from(self.xoff) * incxx;
                 starty -= i64::from(self.xoff) * incxy;
 
-                let vx0 = clip_c.min_x + surface.origin_x;
+                let vx0 = clip_c.min_x + origin_x;
                 let mut cx = startx + i64::from(vx0) * incxx;
                 let mut cy = starty + i64::from(vx0) * incxy;
-                for sx in clip_c.min_x..clip_c.max_x {
+                let row_start = (sy as usize) * surf_w + x0;
+                let dst_rgba = &mut fb_pixels[row_start..row_start + span_w];
+                let dst_prio = &mut prio_buf[row_start..row_start + span_w];
+                for k in 0..span_w {
                     let px_raw = (cx >> 11) as i32;
                     let py_raw = (cy >> 11) as i32;
                     cx += incxx;
                     cy += incxy;
-                    if !self.wrap && ((px_raw & !w_mask) != 0 || (py_raw & !h_mask) != 0) {
+                    if !wrap && ((px_raw & !w_mask) != 0 || (py_raw & !h_mask) != 0) {
                         continue;
                     }
                     let mx = (px_raw & w_mask) as usize;
                     let my = (py_raw & h_mask) as usize;
                     if let Some(rgba) = sample_pixel(mx, my) {
-                        surface.put_tile_pixel(sx as usize, sy as usize, rgba, prio_val, prio_mask);
+                        dst_rgba[k] = rgba;
+                        if update_prio {
+                            dst_prio[k] = (dst_prio[k] & prio_mask) | prio_val;
+                        }
                     }
                 }
             }
@@ -341,26 +653,407 @@ impl K053936 {
             }
             startx -= i64::from(self.yoff) * incyx + i64::from(self.xoff) * incxx;
             starty -= i64::from(self.yoff) * incyy + i64::from(self.xoff) * incxy;
+            let vx0 = clip_c.min_x + origin_x;
 
             for sy in clip_c.min_y..clip_c.max_y {
-                let vy = sy + surface.origin_y;
-                let vx0 = clip_c.min_x + surface.origin_x;
+                let vy = sy + origin_y;
                 let mut cx = startx + i64::from(vy) * incyx + i64::from(vx0) * incxx;
                 let mut cy = starty + i64::from(vy) * incyy + i64::from(vx0) * incxy;
-                for sx in clip_c.min_x..clip_c.max_x {
+                let row_start = (sy as usize) * surf_w + x0;
+                let dst_rgba = &mut fb_pixels[row_start..row_start + span_w];
+                let dst_prio = &mut prio_buf[row_start..row_start + span_w];
+                for k in 0..span_w {
                     let px_raw = (cx >> 11) as i32;
                     let py_raw = (cy >> 11) as i32;
                     cx += incxx;
                     cy += incxy;
-                    if !self.wrap && ((px_raw & !w_mask) != 0 || (py_raw & !h_mask) != 0) {
+                    if !wrap && ((px_raw & !w_mask) != 0 || (py_raw & !h_mask) != 0) {
                         continue;
                     }
                     let mx = (px_raw & w_mask) as usize;
                     let my = (py_raw & h_mask) as usize;
                     if let Some(rgba) = sample_pixel(mx, my) {
-                        surface.put_tile_pixel(sx as usize, sy as usize, rgba, prio_val, prio_mask);
+                        dst_rgba[k] = rgba;
+                        if update_prio {
+                            dst_prio[k] = (dst_prio[k] & prio_mask) | prio_val;
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    /// Fast tile-cached renderer for 16x16-tiled `K053936` ROZ playfields.
+    ///
+    /// `tile_cb(tx, ty) -> (code, pal_base, flip_x, flip_y)` is invoked only when the
+    /// sampled 16x16 tile changes along a scanline, avoiding redundant tilemap/GFX/palette
+    /// lookups and supporting direct in-place alpha blending without temporary surfaces.
+    pub fn zoom_draw_tiled<F>(
+        &self,
+        surface: &mut KonamiSurface,
+        gfx: &GfxBank,
+        palette: &KonamiPalette,
+        params: K053936DrawParams,
+        mut tile_cb: F,
+    ) where
+        F: FnMut(usize, usize) -> (usize, usize, bool, bool),
+    {
+        let tile_stride = gfx.width * gfx.height;
+        let clip_c = params.clip.intersect(surface.full_clip());
+        if clip_c.is_empty()
+            || params.map_w <= 0
+            || params.map_h <= 0
+            || gfx.count == 0
+            || tile_stride < 256
+        {
+            return;
+        }
+        let w_mask = params.map_w - 1;
+        let h_mask = params.map_h - 1;
+        let surf_w = surface.width as usize;
+        let origin_x = surface.origin_x;
+        let origin_y = surface.origin_y;
+        let x0 = clip_c.min_x as usize;
+        let x1 = clip_c.max_x as usize;
+        let span_w = x1 - x0;
+        let gfx_count = gfx.count;
+        let gfx_pow2 = gfx_count.is_power_of_two();
+        let gfx_mask = gfx_count - 1;
+        let gfx_pixels = gfx.pixels.as_slice();
+        let pal_rgba = palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let wrap = self.wrap;
+        let opaque = params.opaque;
+        let prio_val = params.prio_val;
+        let prio_mask = params.prio_mask;
+        let update_prio = !(prio_mask == 0xFF && prio_val == 0);
+        let use_alpha = params.alpha < 255 || params.additive;
+        let alpha = params.alpha;
+        let additive = params.additive;
+        let map_clip = params.map_clip;
+        let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+        let prio_buf = &mut surface.prio;
+
+        let mut render_line = |sy: i32, mut cx: i64, mut cy: i64, incxx: i64, incxy: i64| {
+            let row_start = (sy as usize) * surf_w + x0;
+            let dst_rgba = &mut fb_pixels[row_start..row_start + span_w];
+            let dst_prio = &mut prio_buf[row_start..row_start + span_w];
+
+            if incxy == 0 {
+                let py_raw = (cy >> 11) as i32;
+                if !wrap && (py_raw & !h_mask) != 0 {
+                    return;
+                }
+                let my = (py_raw & h_mask) as usize;
+                if let Some((_, _, c_miny, c_maxy)) = map_clip
+                    && ((my as i32) < c_miny || (my as i32) > c_maxy)
+                {
+                    return;
+                }
+                let ty = my >> 4;
+                let fine_y = my & 15;
+
+                if incxx == 0 {
+                    let px_raw = (cx >> 11) as i32;
+                    if !wrap && (px_raw & !w_mask) != 0 {
+                        return;
+                    }
+                    let mx = (px_raw & w_mask) as usize;
+                    if let Some((c_minx, c_maxx, _, _)) = map_clip
+                        && ((mx as i32) < c_minx || (mx as i32) > c_maxx)
+                    {
+                        return;
+                    }
+                    let (code, pal_base, fx, fy) = tile_cb(mx >> 4, ty);
+                    let wrapped = if gfx_pow2 { code & gfx_mask } else { code % gfx_count };
+                    let lx = if fx { 15 - (mx & 15) } else { mx & 15 };
+                    let ly = if fy { 15 - fine_y } else { fine_y };
+                    let pen = gfx_pixels[wrapped * tile_stride + ly * 16 + lx];
+                    if pen == 0 && !opaque {
+                        return;
+                    }
+                    let rgba = fetch_pal(
+                        palette,
+                        pal_rgba,
+                        pal_pow2,
+                        pal_mask,
+                        pal_base + usize::from(pen),
+                    );
+                    if !use_alpha {
+                        dst_rgba.fill(rgba);
+                    } else {
+                        for dst in dst_rgba.iter_mut() {
+                            *dst = alpha_blend(*dst, rgba, alpha, additive);
+                        }
+                    }
+                    if update_prio {
+                        for p in dst_prio.iter_mut() {
+                            *p = (*p & prio_mask) | prio_val;
+                        }
+                    }
+                    return;
+                }
+
+                if incxx == 2048 && map_clip.is_none() && !use_alpha {
+                    // 1:1 unscaled horizontal span path (16 pixels per tile lookup).
+                    let px0 = (cx >> 11) as i32;
+                    let (k_start, k_end) = if wrap {
+                        (0usize, span_w)
+                    } else {
+                        let p64 = i64::from(px0);
+                        let mw64 = i64::from(params.map_w);
+                        (
+                            (-p64).clamp(0, span_w as i64) as usize,
+                            (mw64 - p64).clamp(0, span_w as i64) as usize,
+                        )
+                    };
+                    let mut k = k_start;
+                    while k < k_end {
+                        let mx = (px0.wrapping_add(k as i32) & w_mask) as usize;
+                        let fine_x = mx & 15;
+                        let run = (16 - fine_x).min(k_end - k);
+                        let (code, pal_base, fx, fy) = tile_cb(mx >> 4, ty);
+                        let wrapped = if gfx_pow2 { code & gfx_mask } else { code % gfx_count };
+                        let ly = if fy { 15 - fine_y } else { fine_y };
+                        let tile_line = &gfx_pixels[wrapped * tile_stride + ly * 16..][..16];
+                        let out_rgba = &mut dst_rgba[k..k + run];
+                        let out_prio = &mut dst_prio[k..k + run];
+                        if !fx {
+                            let src = &tile_line[fine_x..fine_x + run];
+                            if opaque {
+                                if update_prio {
+                                    for j in 0..run {
+                                        out_rgba[j] = fetch_pal(
+                                            palette,
+                                            pal_rgba,
+                                            pal_pow2,
+                                            pal_mask,
+                                            pal_base + usize::from(src[j]),
+                                        );
+                                        out_prio[j] = (out_prio[j] & prio_mask) | prio_val;
+                                    }
+                                } else {
+                                    for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                                        *dst = fetch_pal(
+                                            palette,
+                                            pal_rgba,
+                                            pal_pow2,
+                                            pal_mask,
+                                            pal_base + usize::from(pen),
+                                        );
+                                    }
+                                }
+                            } else if update_prio {
+                                for j in 0..run {
+                                    let pen = src[j];
+                                    if pen != 0 {
+                                        out_rgba[j] = fetch_pal(
+                                            palette,
+                                            pal_rgba,
+                                            pal_pow2,
+                                            pal_mask,
+                                            pal_base + usize::from(pen),
+                                        );
+                                        out_prio[j] = (out_prio[j] & prio_mask) | prio_val;
+                                    }
+                                }
+                            } else {
+                                for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                                    if pen != 0 {
+                                        *dst = fetch_pal(
+                                            palette,
+                                            pal_rgba,
+                                            pal_pow2,
+                                            pal_mask,
+                                            pal_base + usize::from(pen),
+                                        );
+                                    }
+                                }
+                            }
+                        } else {
+                            let start_px = 15 - fine_x;
+                            for j in 0..run {
+                                let pen = tile_line[start_px - j];
+                                if pen != 0 || opaque {
+                                    out_rgba[j] = fetch_pal(
+                                        palette,
+                                        pal_rgba,
+                                        pal_pow2,
+                                        pal_mask,
+                                        pal_base + usize::from(pen),
+                                    );
+                                    if update_prio {
+                                        out_prio[j] = (out_prio[j] & prio_mask) | prio_val;
+                                    }
+                                }
+                            }
+                        }
+                        k += run;
+                    }
+                    return;
+                }
+
+                // General horizontal zoom with per-tile caching along scanline.
+                let mut last_tx = usize::MAX;
+                let mut cur_row_off = 0usize;
+                let mut cur_fx = false;
+                let mut cur_pal_base = 0usize;
+
+                for k in 0..span_w {
+                    let px_raw = (cx >> 11) as i32;
+                    cx += incxx;
+                    if !wrap && (px_raw & !w_mask) != 0 {
+                        continue;
+                    }
+                    let mx = (px_raw & w_mask) as usize;
+                    if let Some((c_minx, c_maxx, _, _)) = map_clip
+                        && ((mx as i32) < c_minx || (mx as i32) > c_maxx)
+                    {
+                        continue;
+                    }
+                    let tx = mx >> 4;
+                    if tx != last_tx {
+                        last_tx = tx;
+                        let (code, pal_base, fx, fy) = tile_cb(tx, ty);
+                        let wrapped = if gfx_pow2 { code & gfx_mask } else { code % gfx_count };
+                        let ly = if fy { 15 - fine_y } else { fine_y };
+                        cur_row_off = wrapped * tile_stride + ly * 16;
+                        cur_fx = fx;
+                        cur_pal_base = pal_base;
+                    }
+                    let lx = if cur_fx { 15 - (mx & 15) } else { mx & 15 };
+                    let pen = gfx_pixels[cur_row_off + lx];
+                    if pen != 0 || opaque {
+                        let rgba = fetch_pal(
+                            palette,
+                            pal_rgba,
+                            pal_pow2,
+                            pal_mask,
+                            cur_pal_base + usize::from(pen),
+                        );
+                        if !use_alpha {
+                            dst_rgba[k] = rgba;
+                        } else {
+                            dst_rgba[k] = alpha_blend(dst_rgba[k], rgba, alpha, additive);
+                        }
+                        if update_prio {
+                            dst_prio[k] = (dst_prio[k] & prio_mask) | prio_val;
+                        }
+                    }
+                }
+                return;
+            }
+
+            // Rotated affine scanline with per-tile caching.
+            let mut last_key = usize::MAX;
+            let mut cur_tile_off = 0usize;
+            let mut cur_fx = false;
+            let mut cur_fy = false;
+            let mut cur_pal_base = 0usize;
+
+            for k in 0..span_w {
+                let px_raw = (cx >> 11) as i32;
+                let py_raw = (cy >> 11) as i32;
+                cx += incxx;
+                cy += incxy;
+                if !wrap && ((px_raw & !w_mask) != 0 || (py_raw & !h_mask) != 0) {
+                    continue;
+                }
+                let mx = (px_raw & w_mask) as usize;
+                let my = (py_raw & h_mask) as usize;
+                if let Some((c_minx, c_maxx, c_miny, c_maxy)) = map_clip {
+                    let ix = mx as i32;
+                    let iy = my as i32;
+                    if ix < c_minx || ix > c_maxx || iy < c_miny || iy > c_maxy {
+                        continue;
+                    }
+                }
+                let tx = mx >> 4;
+                let ty = my >> 4;
+                let key = (ty << 16) | tx;
+                if key != last_key {
+                    last_key = key;
+                    let (code, pal_base, fx, fy) = tile_cb(tx, ty);
+                    let wrapped = if gfx_pow2 { code & gfx_mask } else { code % gfx_count };
+                    cur_tile_off = wrapped * tile_stride;
+                    cur_fx = fx;
+                    cur_fy = fy;
+                    cur_pal_base = pal_base;
+                }
+                let lx = if cur_fx { 15 - (mx & 15) } else { mx & 15 };
+                let ly = if cur_fy { 15 - (my & 15) } else { my & 15 };
+                let pen = gfx_pixels[cur_tile_off + ly * 16 + lx];
+                if pen != 0 || opaque {
+                    let rgba = fetch_pal(
+                        palette,
+                        pal_rgba,
+                        pal_pow2,
+                        pal_mask,
+                        cur_pal_base + usize::from(pen),
+                    );
+                    if !use_alpha {
+                        dst_rgba[k] = rgba;
+                    } else {
+                        dst_rgba[k] = alpha_blend(dst_rgba[k], rgba, alpha, additive);
+                    }
+                    if update_prio {
+                        dst_prio[k] = (dst_prio[k] & prio_mask) | prio_val;
+                    }
+                }
+            }
+        };
+
+        let vx0 = clip_c.min_x + origin_x;
+        if (self.ctrl[7] & 0x0040) != 0 {
+            // Super mode (per-scanline affine parameters from linectrl)
+            for sy in clip_c.min_y..clip_c.max_y {
+                let vy = sy + origin_y;
+                let line_idx = (((vy - self.yoff) & 0x1FF) as usize) * 4;
+                let mut startx =
+                    i64::from(self.linectrl[line_idx].wrapping_add(self.ctrl[0]) as i16) * 256;
+                let mut starty =
+                    i64::from(self.linectrl[line_idx + 1].wrapping_add(self.ctrl[1]) as i16) * 256;
+                let mut incxx = i64::from(self.linectrl[line_idx + 2] as i16);
+                let mut incxy = i64::from(self.linectrl[line_idx + 3] as i16);
+                if (self.ctrl[6] & 0x8000) != 0 {
+                    incxx *= 256;
+                }
+                if (self.ctrl[6] & 0x0080) != 0 {
+                    incxy *= 256;
+                }
+                startx -= i64::from(self.xoff) * incxx;
+                starty -= i64::from(self.xoff) * incxy;
+
+                let cx = startx + i64::from(vx0) * incxx;
+                let cy = starty + i64::from(vx0) * incxy;
+                render_line(sy, cx, cy, incxx, incxy);
+            }
+        } else {
+            // Simple mode (whole-screen affine)
+            let mut startx = i64::from(self.ctrl[0] as i16) * 256;
+            let mut starty = i64::from(self.ctrl[1] as i16) * 256;
+            let mut incyx = i64::from(self.ctrl[2] as i16);
+            let mut incyy = i64::from(self.ctrl[3] as i16);
+            let mut incxx = i64::from(self.ctrl[4] as i16);
+            let mut incxy = i64::from(self.ctrl[5] as i16);
+            if (self.ctrl[6] & 0x4000) != 0 {
+                incyx *= 256;
+                incyy *= 256;
+            }
+            if (self.ctrl[6] & 0x0040) != 0 {
+                incxx *= 256;
+                incxy *= 256;
+            }
+            startx -= i64::from(self.yoff) * incyx + i64::from(self.xoff) * incxx;
+            starty -= i64::from(self.yoff) * incyy + i64::from(self.xoff) * incxy;
+
+            for sy in clip_c.min_y..clip_c.max_y {
+                let vy = sy + origin_y;
+                let cx = startx + i64::from(vy) * incyx + i64::from(vx0) * incxx;
+                let cy = starty + i64::from(vy) * incyy + i64::from(vx0) * incxy;
+                render_line(sy, cx, cy, incxx, incxy);
             }
         }
     }
@@ -457,12 +1150,24 @@ impl K053250 {
             return;
         }
         let buf_base = if self.page != 0 { 0x2800 } else { 0x2000 };
-        let w = surface.width as i32;
+        let w = surface.width as usize;
         let h = surface.height as i32;
-        let rom_len = self.unpacked_rom.len();
+        let origin_x = surface.origin_x;
+        let origin_y = surface.origin_y;
+        let rom = self.unpacked_rom.as_slice();
+        let rom_len = rom.len();
+        let rom_pow2 = rom_len.is_power_of_two();
+        let rom_mask = rom_len - 1;
+        let pal_rgba = palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let update_prio = !(prio_mask == 0xFF && prio_val == 0);
+        let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
+        let prio_buf = &mut surface.prio;
 
         for sy in 0..h {
-            let line = (sy + surface.origin_y - self.offy) as usize;
+            let line = (sy + origin_y - self.offy) as usize;
             if line >= 512 {
                 continue;
             }
@@ -480,19 +1185,28 @@ impl K053250 {
             }
             let src_line = usize::from(w0 & 0x0FFF);
             let scroll = i32::from(w2 as i16);
-            let color = colorbase + usize::from((w3 >> 8) & 0x0F);
-            let src_base = (src_line * 512) % rom_len;
+            let pal_base = (colorbase + usize::from((w3 >> 8) & 0x0F)) * 16;
+            let src_base =
+                if rom_pow2 { (src_line * 512) & rom_mask } else { (src_line * 512) % rom_len };
+            let row_start = (sy as usize) * w;
+            let dst_rgba = &mut fb_pixels[row_start..row_start + w];
+            let dst_prio = &mut prio_buf[row_start..row_start + w];
 
             for sx in 0..w {
-                let vx = sx + surface.origin_x - self.offx;
+                let vx = (sx as i32) + origin_x - self.offx;
                 let src_x = ((vx.wrapping_add(scroll)) * zoom) >> 6;
                 let tx = (src_x & 511) as usize;
-                let pen = self.unpacked_rom[(src_base + tx) % rom_len];
+                let r_idx =
+                    if rom_pow2 { (src_base + tx) & rom_mask } else { (src_base + tx) % rom_len };
+                let pen = rom[r_idx];
                 if pen == 0 {
                     continue;
                 }
-                let rgba = palette.get(color * 16 + usize::from(pen));
-                surface.put_tile_pixel(sx as usize, sy as usize, rgba, prio_val, prio_mask);
+                dst_rgba[sx] =
+                    fetch_pal(palette, pal_rgba, pal_pow2, pal_mask, pal_base + usize::from(pen));
+                if update_prio {
+                    dst_prio[sx] = (dst_prio[sx] & prio_mask) | prio_val;
+                }
             }
         }
     }

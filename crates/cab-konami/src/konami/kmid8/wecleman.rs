@@ -1896,55 +1896,98 @@ impl WeclemanDriver {
         }
 
         let is_wecleman = self.shared.variant == WeclemanVariant::Wecleman;
-        let fb = self.surface.fb.rgba_mut();
+        let palette = &self.shared.palette;
+        let pal_rgba = palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let (fb_pixels, _) = self.surface.fb.rgba_mut().as_chunks_mut::<4>();
         let shadowed = &mut self.surface.shadowed;
         let sprite_pixels = &self.sprite_pixels;
+        let pal_base = sprite.pal_base;
 
         let mut sy = y1;
-        while sy != y2 {
-            let row_idx = (src_f0y >> PRECISION_Y) as usize;
-            if (0..clip_max_y).contains(&sy) && row_idx < sprite.tile_height {
-                let row_base = sprite.gfx_offset + row_idx * sprite.line_offset;
-                let dst_row = (sy as usize) * SCREEN_W;
-                let mut src_fpx = src_f0x;
-                let mut sx = x1;
-                while sx != x2 {
-                    let col_idx = (src_fpx >> PRECISION_X) as usize;
-                    if col_idx >= sprite.tile_width {
-                        break;
-                    }
-                    let pix = sprite_pixels[row_base + col_idx];
-                    if (pix & 0x80) != 0 {
-                        break;
-                    }
-                    if pix != 0 && (0..clip_max_x).contains(&sx) {
-                        let px_idx = dst_row + (sx as usize);
-                        let off = px_idx * 4;
-                        if sprite.shadow_mode && pix == 0x0A {
-                            if is_wecleman {
-                                fb[off] = (fb[off] >> 1) & 0x7F;
-                                fb[off + 1] = (fb[off + 1] >> 1) & 0x7F;
-                                fb[off + 2] = (fb[off + 2] >> 1) & 0x7F;
-                            } else if shadowed[px_idx] == 0
-                                && (fb[off] != 0 || fb[off + 1] != 0 || fb[off + 2] != 0)
-                            {
-                                shadowed[px_idx] = 1;
-                                fb[off] >>= 2;
-                                fb[off + 1] >>= 2;
-                                fb[off + 2] >>= 2;
-                            }
-                        } else {
-                            let rgba = self.shared.palette.get(sprite.pal_base + usize::from(pix));
-                            fb[off..off + 4].copy_from_slice(&rgba);
+        if !sprite.shadow_mode {
+            while sy != y2 {
+                let row_idx = (src_f0y >> PRECISION_Y) as usize;
+                if (sy as u32) < (SCREEN_H as u32) && row_idx < sprite.tile_height {
+                    let row_base = sprite.gfx_offset + row_idx * sprite.line_offset;
+                    let dst_row = (sy as usize) * SCREEN_W;
+                    let mut src_fpx = src_f0x;
+                    let mut sx = x1;
+                    while sx != x2 {
+                        let col_idx = (src_fpx >> PRECISION_X) as usize;
+                        if col_idx >= sprite.tile_width {
+                            break;
+                        }
+                        let pix = sprite_pixels[row_base + col_idx];
+                        if (pix & 0x80) != 0 {
+                            break;
+                        }
+                        if pix != 0 && (sx as u32) < (SCREEN_W as u32) {
+                            let px_idx = dst_row + (sx as usize);
+                            let idx = pal_base + usize::from(pix);
+                            fb_pixels[px_idx] =
+                                if pal_pow2 { pal_rgba[idx & pal_mask] } else { palette.get(idx) };
                             shadowed[px_idx] = 0;
                         }
+                        src_fpx += src_fdx;
+                        sx += dx;
                     }
-                    src_fpx += src_fdx;
-                    sx += dx;
                 }
+                src_f0y += src_fdy;
+                sy += dy;
             }
-            src_f0y += src_fdy;
-            sy += dy;
+        } else {
+            while sy != y2 {
+                let row_idx = (src_f0y >> PRECISION_Y) as usize;
+                if (sy as u32) < (SCREEN_H as u32) && row_idx < sprite.tile_height {
+                    let row_base = sprite.gfx_offset + row_idx * sprite.line_offset;
+                    let dst_row = (sy as usize) * SCREEN_W;
+                    let mut src_fpx = src_f0x;
+                    let mut sx = x1;
+                    while sx != x2 {
+                        let col_idx = (src_fpx >> PRECISION_X) as usize;
+                        if col_idx >= sprite.tile_width {
+                            break;
+                        }
+                        let pix = sprite_pixels[row_base + col_idx];
+                        if (pix & 0x80) != 0 {
+                            break;
+                        }
+                        if pix != 0 && (sx as u32) < (SCREEN_W as u32) {
+                            let px_idx = dst_row + (sx as usize);
+                            if pix == 0x0A {
+                                let px = &mut fb_pixels[px_idx];
+                                if is_wecleman {
+                                    px[0] = (px[0] >> 1) & 0x7F;
+                                    px[1] = (px[1] >> 1) & 0x7F;
+                                    px[2] = (px[2] >> 1) & 0x7F;
+                                } else if shadowed[px_idx] == 0
+                                    && (px[0] != 0 || px[1] != 0 || px[2] != 0)
+                                {
+                                    shadowed[px_idx] = 1;
+                                    px[0] >>= 2;
+                                    px[1] >>= 2;
+                                    px[2] >>= 2;
+                                }
+                            } else {
+                                let idx = pal_base + usize::from(pix);
+                                fb_pixels[px_idx] = if pal_pow2 {
+                                    pal_rgba[idx & pal_mask]
+                                } else {
+                                    palette.get(idx)
+                                };
+                                shadowed[px_idx] = 0;
+                            }
+                        }
+                        src_fpx += src_fdx;
+                        sx += dx;
+                    }
+                }
+                src_f0y += src_fdy;
+                sy += dy;
+            }
         }
     }
 
@@ -1961,7 +2004,7 @@ impl WeclemanDriver {
     }
 
     fn draw_wecleman_road(&mut self, priority: u16) {
-        let fb = self.surface.fb.rgba_mut();
+        let (fb_pixels, _) = self.surface.fb.rgba_mut().as_chunks_mut::<4>();
         if priority == 0x02 {
             // Sky lines
             for sy in 0..SCREEN_H {
@@ -1971,11 +2014,8 @@ impl WeclemanDriver {
                 }
                 let pal_idx = usize::from(self.shared.roadram[sy + 512] & 0x0F) + 0x7F0;
                 let rgba = self.shared.palette.get(pal_idx);
-                let row_off = sy * SCREEN_W * 4;
-                for sx in 0..SCREEN_W {
-                    let off = row_off + sx * 4;
-                    fb[off..off + 4].copy_from_slice(&rgba);
-                }
+                let row_off = sy * SCREEN_W;
+                fb_pixels[row_off..row_off + SCREEN_W].fill(rgba);
             }
         } else if priority == 0x04 {
             // Road + raised mid/top curbs
@@ -2001,29 +2041,27 @@ impl WeclemanDriver {
                 let scrollx_base = i32::from(self.shared.roadram[sy + 256]) + (0x18 - 0xE00);
                 let pal_bank = usize::from((self.shared.roadram[sy + 512] << 3) & 8);
                 let fallback = road_rgb[pal_bank + 7].unwrap_or([0, 0, 0, 0xFF]);
+                let row_off = sy * SCREEN_W;
 
                 for sx in 0..SCREEN_W {
                     let scrollx = scrollx_base + (sx as i32);
-                    let dst_off = (sy * SCREEN_W + sx) * 4;
-                    if (0..512).contains(&scrollx) {
+                    if (scrollx as u32) < 512 {
                         let pix = usize::from(src_line[scrollx as usize] & 7);
                         let main_col = road_rgb[pal_bank + pix].unwrap_or([0, 0, 0, 0xFF]);
-                        fb[dst_off..dst_off + 4].copy_from_slice(&main_col);
+                        fb_pixels[row_off + sx] = main_col;
 
                         if sy >= mdy
                             && let Some(curb) = road_rgb[pal_bank + pix + 16]
                         {
-                            let coff = ((sy - mdy) * SCREEN_W + sx) * 4;
-                            fb[coff..coff + 4].copy_from_slice(&curb);
+                            fb_pixels[(sy - mdy) * SCREEN_W + sx] = curb;
                         }
                         if sy >= tdy
                             && let Some(curb) = road_rgb[pal_bank + pix + 32]
                         {
-                            let coff = ((sy - tdy) * SCREEN_W + sx) * 4;
-                            fb[coff..coff + 4].copy_from_slice(&curb);
+                            fb_pixels[(sy - tdy) * SCREEN_W + sx] = curb;
                         }
                     } else {
-                        fb[dst_off..dst_off + 4].copy_from_slice(&fallback);
+                        fb_pixels[row_off + sx] = fallback;
                     }
                 }
             }
@@ -2038,7 +2076,13 @@ impl WeclemanDriver {
         let base_y =
             i32::from(self.shared.txtram[if is_fg { 0x0F24 >> 1 } else { 0x0F26 >> 1 }] & 511);
         let row_scroll_base = if is_fg { 0x0F80 } else { 0x0F82 };
-        let fb = self.surface.fb.rgba_mut();
+        let pageram = &self.shared.pageram;
+        let palette = &self.shared.palette;
+        let pal_rgba = palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let (fb_pixels, _) = self.surface.fb.rgba_mut().as_chunks_mut::<4>();
 
         for sy in 0..SCREEN_H {
             let strip = sy >> 3;
@@ -2048,29 +2092,41 @@ impl WeclemanDriver {
             let inner_y = (tm_y & 7) as usize;
             let page_row = (ty >> 5) << 1;
             let local_row = (ty & 31) << 6;
-            let dst_row = sy * SCREEN_W;
+            let dst_row = &mut fb_pixels[sy * SCREEN_W..(sy + 1) * SCREEN_W];
 
-            for sx in 0..SCREEN_W {
+            let mut sx = 0usize;
+            while sx < SCREEN_W {
                 let tm_x = ((sx as i32) + scroll_x) & 1023;
                 let tx = (tm_x >> 3) as usize;
                 let inner_x = (tm_x & 7) as usize;
+                let span = (8 - inner_x).min(SCREEN_W - sx);
                 let page = pages[(tx >> 6) + page_row] as usize;
-                let mut code = self.shared.pageram[(tx & 63) + local_row + (page << 11)];
+                let mut code = pageram[(tx & 63) + local_row + (page << 11)];
                 if is_fg && (code == 0 || code == 0xFFFF) {
                     code = 0x20;
                 }
                 let tile = gfx.tile(usize::from(code & 0x0FFF));
                 if tile.len() < 64 {
+                    sx += span;
                     continue;
                 }
-                let pen = tile[inner_y * 8 + inner_x];
-                if pen == 0 {
-                    continue;
+                let pal_base = usize::from(((code >> 5) & 0x78) + (code >> 12)) * 8;
+                let src = &tile[inner_y * 8 + inner_x..inner_y * 8 + inner_x + span];
+                let dst = &mut dst_row[sx..sx + span];
+                if pal_pow2 {
+                    for (out, &pen) in dst.iter_mut().zip(src) {
+                        if pen != 0 {
+                            *out = pal_rgba[(pal_base + usize::from(pen)) & pal_mask];
+                        }
+                    }
+                } else {
+                    for (out, &pen) in dst.iter_mut().zip(src) {
+                        if pen != 0 {
+                            *out = palette.get(pal_base + usize::from(pen));
+                        }
+                    }
                 }
-                let color = usize::from(((code >> 5) & 0x78) + (code >> 12));
-                let rgba = self.shared.palette.get(color * 8 + usize::from(pen));
-                let off = (dst_row + sx) * 4;
-                fb[off..off + 4].copy_from_slice(&rgba);
+                sx += span;
             }
         }
     }
@@ -2139,58 +2195,93 @@ impl WeclemanDriver {
         let Some(ref gfx) = self.layers_gfx else {
             return;
         };
-        let fb = self.surface.fb.rgba_mut();
+        let txtram = &self.shared.txtram;
+        let palette = &self.shared.palette;
+        let pal_rgba = palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let (fb_pixels, _) = self.surface.fb.rgba_mut().as_chunks_mut::<4>();
+
         for sy in 0..SCREEN_H {
             let ty = sy >> 3;
             let inner_y = sy & 7;
             let row_txt = ty << 6;
-            let dst_row = sy * SCREEN_W;
-            for sx in 0..SCREEN_W {
+            let dst_row = &mut fb_pixels[sy * SCREEN_W..(sy + 1) * SCREEN_W];
+
+            let mut sx = 0usize;
+            while sx < SCREEN_W {
                 let tm_x = (sx + 176) & 511;
                 let tx = tm_x >> 3;
                 let inner_x = tm_x & 7;
-                let code = self.shared.txtram[row_txt | tx];
+                let span = (8 - inner_x).min(SCREEN_W - sx);
+                let code = txtram[row_txt | tx];
                 let tile = gfx.tile(usize::from(code & 0x0FFF));
                 if tile.len() < 64 {
+                    sx += span;
                     continue;
                 }
-                let pen = tile[inner_y * 8 + inner_x];
-                if pen == 0 {
-                    continue;
+                let pal_base = usize::from(((code >> 5) & 0x78) + (code >> 12)) * 8;
+                let src = &tile[inner_y * 8 + inner_x..inner_y * 8 + inner_x + span];
+                let dst = &mut dst_row[sx..sx + span];
+                if pal_pow2 {
+                    for (out, &pen) in dst.iter_mut().zip(src) {
+                        if pen != 0 {
+                            *out = pal_rgba[(pal_base + usize::from(pen)) & pal_mask];
+                        }
+                    }
+                } else {
+                    for (out, &pen) in dst.iter_mut().zip(src) {
+                        if pen != 0 {
+                            *out = palette.get(pal_base + usize::from(pen));
+                        }
+                    }
                 }
-                let color = usize::from(((code >> 5) & 0x78) + (code >> 12));
-                let rgba = self.shared.palette.get(color * 8 + usize::from(pen));
-                let off = (dst_row + sx) * 4;
-                fb[off..off + 4].copy_from_slice(&rgba);
+                sx += span;
             }
         }
     }
 
     fn draw_hotchase_road(&mut self) {
-        let fb = self.surface.fb.rgba_mut();
+        let roadram = &self.shared.roadram;
+        let palette = &self.shared.palette;
+        let road_gfx = &self.road_gfx;
+        let (fb_pixels, _) = self.surface.fb.rgba_mut().as_chunks_mut::<4>();
+
         for sy in 0..SCREEN_H {
-            let code = (u32::from(self.shared.roadram[sy * 2]) << 16)
-                | u32::from(self.shared.roadram[sy * 2 + 1]);
+            let code = (u32::from(roadram[sy * 2]) << 16) | u32::from(roadram[sy * 2 + 1]);
             let pal_base = 0x700 + ((((code >> 20) & 0x0F) as usize) << 4);
             let scrollx = (((code & 0x0007_FC00) >> 10) * 2) as i32;
             let tile_base = ((code & 0x1FF) as usize) * 16;
-            let row_off = sy * SCREEN_W;
+            let dst_row = &mut fb_pixels[sy * SCREEN_W..(sy + 1) * SCREEN_W];
+            let pal16 = palette.bank16(pal_base);
 
             for step in 0..16usize {
                 let sx_base = ((((step * 64) as i32).wrapping_sub(scrollx)) & 0x3FF) - (384 - 32);
-                let tile = self.road_gfx.tile(tile_base + step);
+                let tx0 = (-sx_base).max(0) as usize;
+                let tx1 = ((SCREEN_W as i32) - sx_base).clamp(0, 64) as usize;
+                if tx0 >= tx1 {
+                    continue;
+                }
+                let tile = road_gfx.tile(tile_base + step);
                 if tile.len() < 64 {
                     continue;
                 }
-                for (tx, &pen) in tile.iter().enumerate() {
-                    if pen == 0 {
-                        continue;
+                let dst_x0 = (sx_base + (tx0 as i32)) as usize;
+                let count = tx1 - tx0;
+                let src = &tile[tx0..tx1];
+                let dst = &mut dst_row[dst_x0..dst_x0 + count];
+                if let Some(p16) = pal16 {
+                    for (out, &pen) in dst.iter_mut().zip(src) {
+                        if pen != 0 {
+                            *out = p16[usize::from(pen) & 0x0F];
+                        }
                     }
-                    let sx = sx_base + (tx as i32);
-                    if (0..SCREEN_W as i32).contains(&sx) {
-                        let rgba = self.shared.palette.get(pal_base + usize::from(pen));
-                        let off = (row_off + (sx as usize)) * 4;
-                        fb[off..off + 4].copy_from_slice(&rgba);
+                } else {
+                    for (out, &pen) in dst.iter_mut().zip(src) {
+                        if pen != 0 {
+                            *out = palette.get(pal_base + usize::from(pen));
+                        }
                     }
                 }
             }

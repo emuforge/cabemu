@@ -19,7 +19,7 @@ pub mod k056832;
 pub mod misc;
 
 pub use k007121::{K005885, K007121, K007342, K007420};
-pub use k051316::{K051316, K053250, K053936};
+pub use k051316::{K051316, K053250, K053936, K053936DrawParams};
 pub use k051960::{K051960, K051960PlaneOrder};
 pub use k052109::K052109;
 pub use k053244::K053244;

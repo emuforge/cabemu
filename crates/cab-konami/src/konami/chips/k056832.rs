@@ -545,7 +545,16 @@ impl K056832 {
         let origin_x = surface.origin_x;
         let origin_y = surface.origin_y;
         let yextent = 2 * origin_y + h_i32;
-        let ay = dy_total.rem_euclid(map_h);
+        let map_w_pow2 = map_w > 0 && (map_w as u32).is_power_of_two();
+        let map_w_mask = map_w - 1;
+        let map_h_pow2 = map_h > 0 && (map_h as u32).is_power_of_two();
+        let map_h_mask = map_h - 1;
+        let ay = if map_h_pow2 { dy_total & map_h_mask } else { dy_total.rem_euclid(map_h) };
+        let pal_rgba = palette.rgba.as_slice();
+        let pal_len = pal_rgba.len();
+        let pal_pow2 = pal_len > 0 && pal_len.is_power_of_two();
+        let pal_mask = pal_len.wrapping_sub(1);
+        let update_prio = !(prio_mask == 0xFF && prio_val == 0);
 
         let (fb_pixels, _) = surface.fb.rgba_mut().as_chunks_mut::<4>();
         let prio_buf = &mut surface.prio;
@@ -553,17 +562,18 @@ impl K056832 {
         for sy in 0..h {
             let screen_y = sy as i32 + origin_y;
             let (page_r, local_y, sdat_y) = if flipy {
-                let page_y = (map_h - 1 - screen_y + ay).rem_euclid(map_h);
+                let raw_py = map_h - 1 - screen_y + ay;
+                let page_y =
+                    if map_h_pow2 { raw_py & map_h_mask } else { raw_py.rem_euclid(map_h) };
                 let pr = (page_y >> 8) as usize;
                 let ly = ((yextent - 1 - screen_y + ay) & 0xFF) as usize;
-                let sdy = if rowspan == 1 {
-                    (255 - screen_y).rem_euclid(256) as usize
-                } else {
-                    page_y as usize
-                };
+                let sdy =
+                    if rowspan == 1 { ((255 - screen_y) & 0xFF) as usize } else { page_y as usize };
                 (pr, ly, sdy)
             } else {
-                let world_y = screen_y.wrapping_add(dy_total).rem_euclid(map_h);
+                let raw_wy = screen_y.wrapping_add(dy_total);
+                let world_y =
+                    if map_h_pow2 { raw_wy & map_h_mask } else { raw_wy.rem_euclid(map_h) };
                 ((world_y >> 8) as usize, (world_y & 0xFF) as usize, world_y as usize)
             };
 
@@ -593,7 +603,9 @@ impl K056832 {
             while sx < w {
                 let sx_i32 = sx as i32;
                 let vx = if flipx { origin_x + w_i32 - 1 - sx_i32 } else { sx_i32 + origin_x };
-                let world_x = vx.wrapping_add(line_dx).rem_euclid(map_w);
+                let raw_wx = vx.wrapping_add(line_dx);
+                let world_x =
+                    if map_w_pow2 { raw_wx & map_w_mask } else { raw_wx.rem_euclid(map_w) };
                 let local_x = (world_x & 0x1FF) as usize;
                 let fine_x = local_x & 7;
                 let span = if flipx { (fine_x + 1).min(w - sx) } else { (8 - fine_x).min(w - sx) };
@@ -649,11 +661,17 @@ impl K056832 {
                     if step_forward {
                         let src = &tile_line[start_px..start_px + span];
                         if opaque {
-                            for k in 0..span {
-                                out_rgba[k] = pal16[usize::from(src[k]) & 0x0F];
-                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            if update_prio {
+                                for k in 0..span {
+                                    out_rgba[k] = pal16[usize::from(src[k]) & 0x0F];
+                                    out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                                }
+                            } else {
+                                for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                                    *dst = pal16[usize::from(pen) & 0x0F];
+                                }
                             }
-                        } else {
+                        } else if update_prio {
                             for k in 0..span {
                                 let pen = src[k];
                                 if pen != 0 {
@@ -661,14 +679,27 @@ impl K056832 {
                                     out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
                                 }
                             }
+                        } else {
+                            for (dst, &pen) in out_rgba.iter_mut().zip(src) {
+                                if pen != 0 {
+                                    *dst = pal16[usize::from(pen) & 0x0F];
+                                }
+                            }
                         }
                     } else if opaque {
-                        for k in 0..span {
-                            let pen = tile_line[start_px - k];
-                            out_rgba[k] = pal16[usize::from(pen) & 0x0F];
-                            out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                        if update_prio {
+                            for k in 0..span {
+                                let pen = tile_line[start_px - k];
+                                out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
+                        } else {
+                            for k in 0..span {
+                                let pen = tile_line[start_px - k];
+                                out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                            }
                         }
-                    } else {
+                    } else if update_prio {
                         for k in 0..span {
                             let pen = tile_line[start_px - k];
                             if pen != 0 {
@@ -676,14 +707,37 @@ impl K056832 {
                                 out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
                             }
                         }
+                    } else {
+                        for k in 0..span {
+                            let pen = tile_line[start_px - k];
+                            if pen != 0 {
+                                out_rgba[k] = pal16[usize::from(pen) & 0x0F];
+                            }
+                        }
+                    }
+                } else if step_forward {
+                    let src = &tile_line[start_px..start_px + span];
+                    for k in 0..span {
+                        let pen = src[k];
+                        if pen != 0 || opaque {
+                            let idx = pal_base + usize::from(pen);
+                            out_rgba[k] =
+                                if pal_pow2 { pal_rgba[idx & pal_mask] } else { palette.get(idx) };
+                            if update_prio {
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
+                        }
                     }
                 } else {
                     for k in 0..span {
-                        let px = if step_forward { start_px + k } else { start_px - k };
-                        let pen = tile_line[px];
+                        let pen = tile_line[start_px - k];
                         if pen != 0 || opaque {
-                            out_rgba[k] = palette.get(pal_base + usize::from(pen));
-                            out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            let idx = pal_base + usize::from(pen);
+                            out_rgba[k] =
+                                if pal_pow2 { pal_rgba[idx & pal_mask] } else { palette.get(idx) };
+                            if update_prio {
+                                out_prio[k] = (out_prio[k] & prio_mask) | prio_val;
+                            }
                         }
                     }
                 }

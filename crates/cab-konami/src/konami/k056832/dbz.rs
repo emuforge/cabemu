@@ -23,9 +23,9 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::common::{interleave_64_word, konami_sortlayers5};
 use crate::konami::chips::{
-    GfxBank, K053247, K053251, K053252, K053936, K055673Layout, K056832, K056832Bpp,
-    KonamiPalFormat, KonamiPalette, KonamiSurface, decode_xrgb555, k053246::K053247Sprite,
-    k056832::K056832Tile, state_u16_slice,
+    GfxBank, K053247, K053251, K053252, K053936, K053936DrawParams, K055673Layout, K056832,
+    K056832Bpp, KonamiPalFormat, KonamiPalette, KonamiSurface, decode_xrgb555,
+    k053246::K053247Sprite, k056832::K056832Tile, state_u16_slice,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, Region, VideoFrame};
 
@@ -808,30 +808,28 @@ impl DbzDriver {
                 let bg_ram = &self.board.bg_videoram[bg_idx];
                 let roz_gfx = &self.board.roz_gfx[bg_idx];
                 let pal = &self.board.palette;
-                self.board.k053936[psac_idx].zoom_draw(
+                self.board.k053936[psac_idx].zoom_draw_tiled(
                     &mut self.surface,
-                    full_clip,
-                    1024,
-                    512,
-                    prio_val,
-                    0xFF,
-                    |mx, my| {
-                        let tile_index = ((my >> 4) << 6) | (mx >> 4);
+                    roz_gfx,
+                    pal,
+                    K053936DrawParams {
+                        clip: full_clip,
+                        map_w: 1024,
+                        map_h: 512,
+                        map_clip: None,
+                        opaque,
+                        prio_val,
+                        prio_mask: 0xFF,
+                        alpha: 255,
+                        additive: false,
+                    },
+                    |tx, ty| {
+                        let tile_index = (ty << 6) | tx;
                         let attr = bg_ram[tile_index * 2];
                         let code = usize::from(bg_ram[tile_index * 2 + 1] & 0x7FFF);
                         let color = usize::from(attr & 0x000F) + cb;
                         let flip_x = (attr & 0x0080) != 0;
-                        let tile = roz_gfx.tile(code);
-                        if tile.len() < 256 {
-                            return None;
-                        }
-                        let tx = if flip_x { 15 - (mx & 15) } else { mx & 15 };
-                        let ty = my & 15;
-                        let pen = tile[ty * 16 + tx];
-                        if pen == 0 && !opaque {
-                            return None;
-                        }
-                        Some(pal.get(color * 16 + usize::from(pen)))
+                        (code, color * 16, flip_x, false)
                     },
                 );
             } else {
