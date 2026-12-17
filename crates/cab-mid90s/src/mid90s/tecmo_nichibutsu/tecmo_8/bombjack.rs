@@ -165,9 +165,11 @@ impl BombJackBoard {
             Variant::Calorie => {
                 let len = raw_main.len().min(0xC000);
                 main_rom[..len].copy_from_slice(&raw_main[..len]);
-                let (ops, _data) =
+                // The 317-0004 encrypts data reads as well as opcodes in $0000-$7FFF.
+                let (ops, data) =
                     decode_sega_z80("sega_317_0004", &main_rom[..0x8000], 0x8000, 0, 0);
                 opcode_rom = ops;
+                main_rom[..data.len().min(0x8000)].copy_from_slice(&data[..data.len().min(0x8000)]);
             }
             Variant::CalorieBootleg => {
                 // In `roms.rs`, `12.bin` (0x8000) is at 0x10000..0x18000 and `13.bin` (0x8000)
