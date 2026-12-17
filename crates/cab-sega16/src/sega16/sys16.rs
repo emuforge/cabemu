@@ -31,8 +31,7 @@ use crate::sega16::manifests_s16::{find_game_meta, find_rom_layout};
 use crate::sega16::rom_layout::{SegaGameMeta, unpack_set_roms};
 use crate::sega16::segaic16::{
     PaletteMode, SegaPalette, SegaTilemap, SpriteConfig, TileLayer, TilemapType, decode_tiles_3bpp,
-    decode_tiles_4bpp,
-    render_sprites_s16a, render_sprites_s16b,
+    decode_tiles_4bpp, render_sprites_s16a, render_sprites_s16b,
 };
 use crate::sega16::vdp315_5313::Vdp315_5313;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
@@ -2108,7 +2107,11 @@ impl S16BBoard {
             }
             // MAME keeps the 68000's regions (sprites, maincpu) as native 16-bit words and the BIOS
             // writes their bytes there, so a byte lands at `addr ^ 1` of the big-endian image.
-            let addr = if matches!(target, 0 | 3) { isg.data_addr as usize ^ 1 } else { isg.data_addr as usize };
+            let addr = if matches!(target, 0 | 3) {
+                isg.data_addr as usize ^ 1
+            } else {
+                isg.data_addr as usize
+            };
             let dst: Option<&mut Vec<u8>> = match target {
                 0 => Some(&mut self.sprite_rom),
                 1 => {
@@ -2840,7 +2843,6 @@ impl Mcs51Bus for S16BMcuBus<'_> {
     }
 }
 
-
 /// The System 16B sound board's output stage (MAME `nl_segas16b.cpp`): the YM3012 and uPD7759
 /// outputs meet in an inverting summer whose feedback is 47 kOhm || 1000 pF, a first-order
 /// low-pass at 3.39 kHz, and reach the amplifier through 2.2 uF coupling capacitors, which take
@@ -3185,8 +3187,7 @@ impl ArcadeDriver for SegaS16BDriver {
         // A frame is 400 x 262 pixel clocks at 25.1748 MHz / 4 (60.054 Hz), as MAME's screen;
         // it is not a whole number of cycles, so each CPU counts frames on its own clock.
         let rate = |cycles: u64, clock: u64| {
-            let (s, e) =
-                crate::frame::bounds_rate(cycles, clock, S16B_PIXEL_HZ, S16B_FRAME_CLOCKS);
+            let (s, e) = crate::frame::bounds_rate(cycles, clock, S16B_PIXEL_HZ, S16B_FRAME_CLOCKS);
             (s, e, e - (s + 1) as u64)
         };
         // The YM2151 makes a sample every 64 clocks of 4 MHz and the uPD7759 runs at 640 kHz;

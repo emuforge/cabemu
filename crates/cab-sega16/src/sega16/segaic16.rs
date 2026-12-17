@@ -222,10 +222,12 @@ pub fn decode_tiles_4bpp(rom: &[u8]) -> Vec<u8> {
     for tile in 0..num_tiles {
         for row in 0..8 {
             let at = tile * 8 + row;
-            let b = [rom[at], rom[plane_size + at], rom[plane_size * 2 + at], rom[plane_size * 3 + at]];
+            let b =
+                [rom[at], rom[plane_size + at], rom[plane_size * 2 + at], rom[plane_size * 3 + at]];
             for col in 0..8 {
                 let shift = 7 - col;
-                out[tile * 64 + row * 8 + col] = (0..4).fold(0, |p, n| p | (((b[n] >> shift) & 1) << n));
+                out[tile * 64 + row * 8 + col] =
+                    (0..4).fold(0, |p, n| p | (((b[n] >> shift) & 1) << n));
             }
         }
     }
@@ -554,7 +556,8 @@ impl SegaTilemap {
                 }
                 let pix = tiles_chunky[(code % num_tiles) * 64 + py * 8 + px];
                 if pix != 0 {
-                    dst_pen[row_base + sx] = self.colorbase + (color << self.color_shift) + u16::from(pix);
+                    dst_pen[row_base + sx] =
+                        self.colorbase + (color << self.color_shift) + u16::from(pix);
                     dst_pri[row_base + sx] = pri_mark;
                 }
             }

@@ -55,6 +55,12 @@ of five. An access to `$E000-$EFFF` holds the CPU until the next FIXST, every 3.
 (four 5 MHz pixel clocks). Both come from MAME `system1.cpp` and `system1_v.cpp`. A frame starts
 at VBLANK (line 224), with the main Z80's IRQ (held until taken) and the sound Z80's 224V IRQ.
 DIP switches default to MAME's settings for each set (`sys1_dips.tsv`).
+On the first PPI boards port A is a strobed output: a write takes /OBF (PC7) low, the sound Z80's
+NMI, and the sound board's read of the latch strobes /ACK (PC6), which takes it high again. On the
+i8751 boards (*Choplifter*, *Shooting Master*) the MCU's port 1 holds the Z80's /BUSREQ from power
+on (bit 6) and drives its /INT (bit 0, low for 5 machine cycles); the Z80's clock runs while it is
+held. *Star Jacker*, *Mister Viking*, *Water Match* and *Spatter* show 480 of the 512 dots, from dot
+16, as their monitors do (MAME `sys1ppis`, `sys1pios`).
 
 Main Z80 I/O ports decode the low 5 bits (`$00-$1F`): `$00-$03` P1 inputs,
 `$04-$07` P2 inputs, `$08-$0B` coin/start/service, `$0C/$0E` DIP bank A,
