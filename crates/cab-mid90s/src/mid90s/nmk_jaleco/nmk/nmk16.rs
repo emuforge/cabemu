@@ -1243,7 +1243,8 @@ impl Nmk16Driver {
         let test = p1.has(ArcadePad::TEST);
 
         // Default DIPs: Normal difficulty, 1C/1C, Demo Sounds ON, Flip OFF, Service OFF.
-        let mut dsw1 = self.mame_ports[2].unwrap_or(0xFFFF);
+        let mut dsw1 = self.mame_ports[2]
+            .unwrap_or(if self.spec.machine == Nmk16Machine::Manybloc { 0x0008 } else { 0xFFFF });
         let mut dsw2 = self.mame_ports[3].unwrap_or(0xFFFF);
         if self.config.free_play {
             // Most NMK16 games use DSW2 low/high bits = 0x00 for Free Play, powerins uses DSW1 bit 0 = 0.
@@ -1260,6 +1261,62 @@ impl Nmk16Driver {
         }
         self.dsw1 = dsw1;
         self.dsw2 = dsw2;
+
+        if self.spec.machine == Nmk16Machine::Manybloc {
+            self.in0 = 0x8000;
+            let mut i1 = 0x0000u16;
+            if p1.has(ArcadePad::START) {
+                i1 |= 0x0001;
+            }
+            if p1.has(ArcadePad::BTN1) {
+                i1 |= 0x0002;
+            }
+            if p1.has(ArcadePad::BTN2) {
+                i1 |= 0x0004;
+            }
+            if p1.has(ArcadePad::RIGHT) {
+                i1 |= 0x0008;
+            }
+            if p1.has(ArcadePad::LEFT) {
+                i1 |= 0x0010;
+            }
+            if p1.has(ArcadePad::DOWN) {
+                i1 |= 0x0020;
+            }
+            if p1.has(ArcadePad::UP) {
+                i1 |= 0x0040;
+            }
+            if p1.has(ArcadePad::COIN) {
+                i1 |= 0x0080;
+            }
+            if p2.has(ArcadePad::START) {
+                i1 |= 0x0100;
+            }
+            if p2.has(ArcadePad::BTN1) {
+                i1 |= 0x0200;
+            }
+            if p2.has(ArcadePad::BTN2) {
+                i1 |= 0x0400;
+            }
+            if p2.has(ArcadePad::RIGHT) {
+                i1 |= 0x0800;
+            }
+            if p2.has(ArcadePad::LEFT) {
+                i1 |= 0x1000;
+            }
+            if p2.has(ArcadePad::DOWN) {
+                i1 |= 0x2000;
+            }
+            if p2.has(ArcadePad::UP) {
+                i1 |= 0x4000;
+            }
+            if p2.has(ArcadePad::COIN) {
+                i1 |= 0x8000;
+            }
+            self.in1 = i1;
+            self.in2 = 0x0000;
+            return;
+        }
 
         match self.spec.input {
             Nmk16InputKind::Tharrier => {

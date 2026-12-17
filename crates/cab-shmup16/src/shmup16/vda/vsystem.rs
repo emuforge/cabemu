@@ -507,6 +507,7 @@ impl VsProfile {
 struct VsAudioState {
     sound_type: VsSoundType,
     z80_rom: Vec<u8>,
+    sound_bank_rom: Vec<u8>,
     z80_ram: Vec<u8>,
     z80_bank: u8,
     latch: u8,
@@ -544,6 +545,8 @@ impl VsAudioState {
             .or_else(|| rom_set.region("soundbank"))
             .map(<[u8]>::to_vec)
             .unwrap_or_default();
+        let sound_bank_rom =
+            rom_set.region("soundbank").map(<[u8]>::to_vec).unwrap_or_else(|| z80_rom.clone());
         let adpcm_a = rom_set.region("ymsnd:adpcma").map(<[u8]>::to_vec).unwrap_or_default();
         let adpcm_b = rom_set.region("ymsnd:adpcmb").map(<[u8]>::to_vec).unwrap_or_default();
         let mut oki_rom = rom_set.region("oki").map(<[u8]>::to_vec).unwrap_or_default();
@@ -563,6 +566,7 @@ impl VsAudioState {
         Self {
             sound_type: profile.sound_type,
             z80_rom,
+            sound_bank_rom,
             z80_ram: vec![0; 0x800],
             z80_bank: 0,
             latch: 0,
@@ -841,10 +845,10 @@ impl Z80Bus for VsAudioState {
                         usize::from(self.z80_bank & 3) * 0x8000
                     };
                     let idx = bank_base + usize::from(addr - 0x8000);
-                    if self.z80_rom.is_empty() {
+                    if self.sound_bank_rom.is_empty() {
                         0xFF
                     } else {
-                        self.z80_rom[idx % self.z80_rom.len()]
+                        self.sound_bank_rom[idx % self.sound_bank_rom.len()]
                     }
                 }
             },
@@ -1713,7 +1717,7 @@ impl VsHardware {
                 _ => 0xFFFF,
             },
             VSystemMachine::Spinlbrk => match a {
-                0x000000..=0x03FFFF => Self::read_rom_word(&self.main_rom, a as usize),
+                0x000000..=0x05FFFF => Self::read_rom_word(&self.main_rom, a as usize),
                 0x080000..=0x080FFF => {
                     Self::read_ram_word(&self.vram0, ((a - 0x080000) >> 1) as usize)
                 }
@@ -5139,13 +5143,13 @@ impl VSystemBoard {
                     Vec::new(),
                 ]
             }
-            VSystemMachine::PspikesB => [
-                decode_pspikesb_8x8(reg("gfx1")),
-                Vec::new(),
-                decode_pspikesb_16x16(reg("gfx2")),
-                Vec::new(),
-                Vec::new(),
-            ],
+            VSystemMachine::PspikesB => {
+                let mut g1 = decode_pspikesb_8x8(reg("gfx1"));
+                for p in &mut g1 {
+                    *p ^= 0x0F;
+                }
+                [g1, Vec::new(), decode_pspikesb_16x16(reg("gfx2")), Vec::new(), Vec::new()]
+            }
             VSystemMachine::Spikes91 => [
                 decode_pspikesb_8x8(reg("gfx1")),
                 Vec::new(),
@@ -5310,9 +5314,10 @@ impl ArcadeDriver for VSystemBoard {
         let m68k_cpf = ((self.hw.profile.m68k_clock_hz as f64 / refresh) as u64 * speed_pct) / 100;
         let z80_cpf = (self.hw.profile.z80_clock_hz as f64 / refresh) as u64;
 
-        // 64 fine interleaved slices per frame keep Z80 soundlatch handshakes,
-        // YM2610/YM2151/OPL2 timer IRQs, and dual-68k F1GP IPC tight and deterministic.
-        const SLICES: u64 = 64;
+        // 256 fine interleaved slices per frame with Z80 stepped first keep early
+        // power-on soundlatch NMIs (kickball, turbofrc) from landing before Z80 SP setup,
+        // and keep YM2610/YM2151/OPL2 timer IRQs and dual-68k F1GP IPC tight.
+        const SLICES: u64 = 256;
         let m68k_per_slice = (m68k_cpf / SLICES).max(1);
         let z80_per_slice = z80_cpf / SLICES;
         let slice_hz_den = ((refresh * (SLICES as f64)) * 100.0).round() as u64;
@@ -5336,17 +5341,17 @@ impl ArcadeDriver for VSystemBoard {
                 self.main_cpu.invalidate_irq_cache();
             }
 
+            if self.hw.profile.z80_clock_hz > 0 && z80_per_slice > 0 {
+                let target_z = self.z80_cpu.cycles() + z80_per_slice;
+                self.z80_cpu.run(&mut self.hw.audio, target_z);
+            }
+
             let target_m = self.main_cpu.cycles() + m68k_per_slice;
             self.main_cpu.run(&mut MainM68kBus(&mut self.hw), target_m);
 
             if self.hw.profile.has_sub_m68k {
                 let target_s = self.sub_cpu.cycles() + m68k_per_slice;
                 self.sub_cpu.run(&mut SubM68kBus(&mut self.hw), target_s);
-            }
-
-            if self.hw.profile.z80_clock_hz > 0 && z80_per_slice > 0 {
-                let target_z = self.z80_cpu.cycles() + z80_per_slice;
-                self.z80_cpu.run(&mut self.hw.audio, target_z);
             }
 
             self.hw.audio.step_slice(slice_hz_num, slice_hz_den, render_audio);

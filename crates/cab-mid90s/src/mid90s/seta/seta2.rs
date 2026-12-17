@@ -392,7 +392,7 @@ impl Seta2Hw {
                     let lo = u32::from(read_be16(&self.main_ram, 0xBA18));
                     let target = (hi << 16) | lo;
                     let idx = target.saturating_sub(2) as usize;
-                    u16::from(self.main_rom.get(idx).copied().unwrap_or(0))
+                    read_be16(&self.main_rom, idx)
                 }
                 0x800000..=0x87FFFE => self.read_video_map(a - 0x800000),
                 0x900000..=0x903FFE => self.x1snd.word_r(((a - 0x900000) >> 1) as usize),
@@ -914,6 +914,23 @@ impl Seta2Driver {
                 * 255.0) as u8;
             self.hw.gun2_pos = (u16::from(gy2) << 8) | u16::from(gx2);
 
+            // :BUTTONS at 0x400002 (P1 BTN1/2 = bits 0..1, P2 BTN1/2 = bits 4..5)
+            let mut btns = 0xFFFFu16;
+            if input.pointer.left || input.pads[0].has(ArcadePad::BTN1) {
+                btns &= !0x01;
+            }
+            if input.pointer.right || input.pads[0].has(ArcadePad::BTN2) {
+                btns &= !0x02;
+            }
+            if input.pads[1].has(ArcadePad::BTN1) {
+                btns &= !0x10;
+            }
+            if input.pads[1].has(ArcadePad::BTN2) {
+                btns &= !0x20;
+            }
+            self.hw.in_p1 = btns;
+
+            // :TRIGGER at 0x700000 (bit 7 = P1 START)
             let mut trig = 0xFFFFu16;
             if input.pointer.left || input.pads[0].has(ArcadePad::BTN1) {
                 trig &= !0x01;
@@ -921,14 +938,21 @@ impl Seta2Driver {
             if input.pads[1].has(ArcadePad::BTN1) {
                 trig &= !0x02;
             }
+            if input.pads[0].has(ArcadePad::START) {
+                trig &= !0x80;
+            }
             self.hw.gun_trigger = trig;
 
+            // :PUMP at 0x700002 (bit 7 = P2 START)
             let mut pump = 0xFFFFu16;
             if input.pointer.right || input.pads[0].has(ArcadePad::BTN2) {
                 pump &= !0x01;
             }
             if input.pads[1].has(ArcadePad::BTN2) {
                 pump &= !0x02;
+            }
+            if input.pads[1].has(ArcadePad::START) {
+                pump &= !0x80;
             }
             self.hw.gun_pump = pump;
         }

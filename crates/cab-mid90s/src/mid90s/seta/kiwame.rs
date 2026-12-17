@@ -384,7 +384,7 @@ impl KiwameDriver {
         for (p, &pad) in input.pads.iter().take(2).enumerate() {
             let base = p * 5;
             if pad.has(ArcadePad::START) {
-                self.hw.keys[base + 3] &= !0x01;
+                self.hw.keys[base] &= !0x20;
             }
             if pad.has(ArcadePad::BTN1) {
                 self.hw.keys[base] &= !0x01;

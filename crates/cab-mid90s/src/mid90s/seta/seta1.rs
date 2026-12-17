@@ -284,7 +284,6 @@ impl BoardSpec {
                 s.irq = IrqKind::Int1And2Hold;
                 s.sound = SoundKind::X1010Bank512k;
                 s.layers = LayerGfxKind::Dual6bppJjsquawk;
-                s.has_pit = true;
                 s.is_zombraid = true;
                 s.default_dsw = 0xFFFD;
             }
@@ -523,6 +522,9 @@ impl BoardSpec {
                 s.main_hz = 8_000_000;
                 s.is_wiggie = name == "wiggie";
                 s.is_superbar = name == "superbar";
+                if name == "wiggie" {
+                    s.default_dsw = 0xE9FF;
+                }
             }
             "wits" => {
                 s.map = MapKind::Wits;
@@ -555,6 +557,7 @@ impl BoardSpec {
                 s.l0_x = [0, -2];
                 s.l1_x = [0, -2];
                 s.joy_type1 = false;
+                s.default_dsw = 0xFF3F;
             }
             "setaroul" | "setaroula" | "setaroulm" => {
                 s.map = MapKind::Setaroul;
@@ -620,6 +623,8 @@ struct Seta1Hw {
     upd1: Upd4701,
     upd2: Upd4701,
     adc: Adc0834,
+    ds2430a: Ds2430a,
+    m68k_at: u64,
 
     vregs: u8,
     samples_bank: u8,
@@ -736,6 +741,9 @@ impl Seta1Hw {
         let mut oki = Oki6295::new(true);
         oki.set_pin7(true);
 
+        let mut ds2430a = Ds2430a::new(rom_set.region("eeprom").unwrap_or(&[]));
+        ds2430a.reset_protocol();
+
         let mut hw = Self {
             spec,
             main_rom,
@@ -764,6 +772,8 @@ impl Seta1Hw {
             upd1: Upd4701::new(),
             upd2: Upd4701::new(),
             adc: Adc0834::new(),
+            ds2430a,
+            m68k_at: 0,
             vregs: 0,
             samples_bank: 0,
             oki_bank: 0,
@@ -822,6 +832,8 @@ impl Seta1Hw {
         self.upd1.reset();
         self.upd2.reset();
         self.adc.reset();
+        self.ds2430a.reset_protocol();
+        self.m68k_at = 0;
         self.vregs = 0;
         self.samples_bank = 0;
         self.oki_bank = 0;
@@ -1748,7 +1760,7 @@ impl Seta1Hw {
             }
             0xC00000 if (mask & 0x00FF) != 0 => {
                 self.soundlatch = (data & 0xFF) as u8;
-                self.z80_nmi_pending = true;
+                self.z80_int_line = true;
             }
             _ => {}
         }
@@ -1843,7 +1855,11 @@ impl Seta1Hw {
             0xB00008 if matches!(m, MapKind::Thunderlbl | MapKind::Wiggie) => {
                 if (mask & 0xFF00) != 0 {
                     self.soundlatch = (data >> 8) as u8;
-                    self.z80_nmi_pending = true;
+                    if m == MapKind::Wiggie {
+                        self.z80_int_line = true;
+                    } else {
+                        self.z80_nmi_pending = true;
+                    }
                 }
             }
             0xB0000C if m == MapKind::Thunderlbl => {
@@ -2070,7 +2086,13 @@ impl Seta1Hw {
         match a {
             0x000000..=0x07FFFE => read_be16(&self.main_rom, a as usize),
             0x400000..=0x40FFFE => read_be16(&self.main_ram, (a - 0x400000) as usize),
-            0x610000 => self.in_coins,
+            0x610000 => {
+                let mut v = self.in_coins & 0x007F;
+                if self.ds2430a.read_line(self.m68k_at) {
+                    v |= 0x0080;
+                }
+                v
+            }
             0x610002 => 0xFFFF,
             0x610004 => self.in_p1,
             0x630000..=0x630002 => self.seta_dsw_r(((a - 0x630000) >> 1) as usize),
@@ -2091,6 +2113,12 @@ impl Seta1Hw {
         match a {
             0x400000..=0x40FFFE => {
                 write_be16(&mut self.main_ram, (a - 0x400000) as usize, data, mask)
+            }
+            0x620002 => {
+                if (mask & 0x00FF) != 0 {
+                    // Bit 5 active-high pulls the open-drain DS2430A 1-wire line low.
+                    self.ds2430a.write_line((data & 0x20) == 0, self.m68k_at);
+                }
             }
             0x640400..=0x640FFE => {
                 let idx = ((a - 0x640400) >> 1) as usize;
@@ -2285,11 +2313,12 @@ impl Seta1Hw {
                         self.x1_buf.push(r);
                     }
                 }
-                // YM3438 @ 8 MHz -> 8_000_000 / 144 = 55_555 Hz
+                // YM3438 @ 8 MHz -> 8_000_000 / 144 = 55_555 Hz; timer IRQ drives Z80 /NMI
                 let fm_rate = 8_000_000u64 / 144;
                 self.audio_frac_fm += main_cycles * fm_rate;
                 let nf = self.audio_frac_fm / main_hz;
                 self.audio_frac_fm %= main_hz;
+                let prev_irq = (self.ym3438.status & 0x03) != 0;
                 if render_audio {
                     for _ in 0..nf {
                         let (l, r) = self.ym3438.step_sample_stereo();
@@ -2298,6 +2327,10 @@ impl Seta1Hw {
                     }
                 } else if nf > 0 {
                     self.ym3438.step_timers_only(nf as u32);
+                }
+                let now_irq = (self.ym3438.status & 0x03) != 0;
+                if !prev_irq && now_irq {
+                    self.z80_nmi_pending = true;
                 }
             }
             SoundKind::Z80Ym2151 | SoundKind::Z80Ym2151Oki => {
@@ -2333,16 +2366,19 @@ impl Seta1Hw {
 }
 
 impl Bus68k for Seta1Hw {
-    fn read_byte(&mut self, addr: u32, _at: u64) -> u8 {
+    fn read_byte(&mut self, addr: u32, at: u64) -> u8 {
+        self.m68k_at = at;
         let w = self.read_68k_word(addr & !1);
         if (addr & 1) == 0 { (w >> 8) as u8 } else { (w & 0xFF) as u8 }
     }
 
-    fn read_word(&mut self, addr: u32, _at: u64) -> u16 {
+    fn read_word(&mut self, addr: u32, at: u64) -> u16 {
+        self.m68k_at = at;
         self.read_68k_word(addr)
     }
 
-    fn write_byte(&mut self, addr: u32, val: u8, _at: u64) {
+    fn write_byte(&mut self, addr: u32, val: u8, at: u64) {
+        self.m68k_at = at;
         if (addr & 1) == 0 {
             self.write_68k_word(addr & !1, u16::from(val) << 8, 0xFF00);
         } else {
@@ -2350,7 +2386,8 @@ impl Bus68k for Seta1Hw {
         }
     }
 
-    fn write_word(&mut self, addr: u32, val: u16, _at: u64) {
+    fn write_word(&mut self, addr: u32, val: u16, at: u64) {
+        self.m68k_at = at;
         self.write_68k_word(addr, val, 0xFFFF);
     }
 
@@ -2391,7 +2428,10 @@ impl BusZ80 for Seta1Hw {
                 0x0000..=0x7FFF => self.z80_rom.get(usize::from(address)).copied().unwrap_or(0xFF),
                 0x8000..=0x87FF => self.z80_ram[usize::from(address - 0x8000)],
                 0x9800 => self.oki.read_status(),
-                0xA000 => self.soundlatch,
+                0xA000 => {
+                    self.z80_int_line = false;
+                    self.soundlatch
+                }
                 _ => 0xFF,
             },
             _ => 0xFF,
@@ -2428,7 +2468,7 @@ impl BusZ80 for Seta1Hw {
         let p = (port & 0xFF) as u8;
         match self.spec.sound {
             SoundKind::Z80Ym3438X1010 => match p {
-                0x00..=0x03 => 0,
+                0x00..=0x03 => self.ym3438.status & 0x03,
                 0xC0 => self.soundlatch,
                 _ => 0xFF,
             },
@@ -2444,11 +2484,11 @@ impl BusZ80 for Seta1Hw {
     fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
         let p = (port & 0xFF) as u8;
         match self.spec.sound {
-            SoundKind::Z80Ym3438X1010 => {
-                if p <= 3 {
-                    self.ym3438.write_port(p, value);
-                }
-            }
+            SoundKind::Z80Ym3438X1010 => match p {
+                0x00..=0x03 => self.ym3438.write_port(p, value),
+                0x80 if (value & 0x20) == 0 => self.z80_int_line = false,
+                _ => {}
+            },
             SoundKind::Z80Ym2151 if p <= 1 => {
                 self.ym2151.write_port(p, value);
             }
@@ -2461,10 +2501,18 @@ impl BusZ80 for Seta1Hw {
         self.z80_int_line
     }
 
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        if self.z80_int_line { at } else { u64::MAX }
+    }
+
     fn nmi(&mut self, _at: u64) -> bool {
         let p = self.z80_nmi_pending;
         self.z80_nmi_pending = false;
         p
+    }
+
+    fn next_nmi(&mut self, at: u64) -> u64 {
+        if self.z80_nmi_pending { at } else { u64::MAX }
     }
 }
 
@@ -2490,6 +2538,8 @@ impl Stateful for Seta1Hw {
         self.upd1.state(io);
         self.upd2.state(io);
         self.adc.state(io);
+        self.ds2430a.state(io);
+        self.m68k_at.state(io);
         self.vregs.state(io);
         self.samples_bank.state(io);
         self.oki_bank.state(io);
@@ -3174,6 +3224,14 @@ impl ArcadeDriver for Seta1Driver {
             };
             let cyc = target.saturating_sub(prev);
             prev = target;
+
+            if let Some(ref mut z80) = self.z80 {
+                // Z80 sound CPU @ 4 MHz (stepped before 68k so reset SP setup runs before early NMIs)
+                let z_cyc = (cyc * 4_000_000) / u64::from(spec.main_hz);
+                let z_target = z80.cycles() + z_cyc;
+                z80.run(&mut self.hw, z_target);
+            }
+
             crate::trace::run_m68k(&mut self.maincpu, &mut self.hw, target, |_| true);
 
             if spec.has_pit {
@@ -3183,13 +3241,6 @@ impl ArcadeDriver for Seta1Driver {
                 if fires > 0 {
                     self.hw.assert_irq(4);
                 }
-            }
-
-            if let Some(ref mut z80) = self.z80 {
-                // Z80 sound CPU @ 4 MHz
-                let z_cyc = (cyc * 4_000_000) / u64::from(spec.main_hz);
-                let z_target = z80.cycles() + z_cyc;
-                z80.run(&mut self.hw, z_target);
             }
 
             self.hw.step_audio(cyc, render_audio);
@@ -3343,21 +3394,31 @@ fn reconstruct_region(rom_set: &LoadedRomSet, name: &str, conts: &[ContinueChunk
 }
 
 /// Reassembles a 24-bit 6bpp GFX region from either `_b0` + `_w1` or `_p0` + `_p1` + `_p2` or plain region.
+/// Falls back to `user1` when a board (e.g. `kamenrid`, `magspeed`, `madshark`, `madsharkbl`)
+/// shares a single tilemap ROM region across both X1-012 layers.
 fn load_layer_rom(rom_set: &LoadedRomSet, base: &str) -> Vec<u8> {
-    let b0_name = format!("{base}_b0");
-    let w1_name = format!("{base}_w1");
-    if let (Some(b0), Some(w1)) = (rom_set.region(&b0_name), rom_set.region(&w1_name)) {
-        return interleave_24bit_byte_word_swap(b0, w1);
+    for prefix in [base, "user1"] {
+        let b0_name = format!("{prefix}_b0");
+        let w1_name = format!("{prefix}_w1");
+        if let (Some(b0), Some(w1)) = (rom_set.region(&b0_name), rom_set.region(&w1_name)) {
+            return interleave_24bit_byte_word_swap(b0, w1);
+        }
+        let p0_name = format!("{prefix}_p0");
+        let p1_name = format!("{prefix}_p1");
+        let p2_name = format!("{prefix}_p2");
+        if let (Some(p0), Some(p1), Some(p2)) =
+            (rom_set.region(&p0_name), rom_set.region(&p1_name), rom_set.region(&p2_name))
+        {
+            return interleave_24bit_three_bytes(p0, p1, p2);
+        }
+        if let Some(plain) = rom_set.region(prefix) {
+            return plain.to_vec();
+        }
     }
-    let p0_name = format!("{base}_p0");
-    let p1_name = format!("{base}_p1");
-    let p2_name = format!("{base}_p2");
-    if let (Some(p0), Some(p1), Some(p2)) =
-        (rom_set.region(&p0_name), rom_set.region(&p1_name), rom_set.region(&p2_name))
-    {
-        return interleave_24bit_three_bytes(p0, p1, p2);
+    if let Some(gt) = rom_set.region("gfxtemp") {
+        return gt.to_vec();
     }
-    rom_set.region(base).map(<[u8]>::to_vec).unwrap_or_default()
+    Vec::new()
 }
 
 fn decode_seta1_sprites(spec: BoardSpec, rom: &[u8]) -> TileSet {
@@ -3545,6 +3606,202 @@ fn write_be16(mem: &mut [u8], off: usize, data: u16, mask: u16) {
         let b = next.to_be_bytes();
         mem[off] = b[0];
         mem[off + 1] = b[1];
+    }
+}
+
+/// Minimal Dallas DS2430A 1-Wire 256-bit EEPROM for `crazyfgt` protection.
+///
+/// Timings are in 16 MHz 68000 cycles (1 us = 16 cycles):
+/// - Reset pulse: master pulls line low for >= 250 us (>= 4000 cycles).
+/// - Presence pulse: slave pulls line low from +15..+240 us (+240..+3840 cycles) after release.
+/// - Write bit: low < 30 us (< 480 cycles) = 1, low >= 30 us = 0 (LSB first).
+/// - Read bit: master pulls low briefly and releases; slave returns the next output bit (LSB first).
+struct Ds2430a {
+    eeprom: [u8; 32],
+    rom_id: [u8; 8],
+    scratchpad: [u8; 32],
+    line_high: bool,
+    low_at: u64,
+    presence_start: u64,
+    presence_end: u64,
+    phase: u8, // 0=idle, 1=rom_cmd, 2=mem_cmd, 3=recv_addr, 4=send_rom, 5=send_mem, 6=send_scratch, 7=write_scratch, 8=send_app
+    shift_byte: u8,
+    bit_idx: u8,
+    addr: u8,
+    out_bit: bool,
+}
+
+impl Ds2430a {
+    fn new(init: &[u8]) -> Self {
+        let mut eeprom = [0xFFu8; 32];
+        let mut rom_id = [0x14, b'S', b'B', b'S', b'I', b'N', b'O', 0xBD];
+        if init.len() >= 32 {
+            eeprom.copy_from_slice(&init[..32]);
+        }
+        if init.len() >= 40 {
+            rom_id.copy_from_slice(&init[32..40]);
+        }
+        Self {
+            eeprom,
+            rom_id,
+            scratchpad: [0xFF; 32],
+            line_high: true,
+            low_at: 0,
+            presence_start: 0,
+            presence_end: 0,
+            phase: 0,
+            shift_byte: 0,
+            bit_idx: 0,
+            addr: 0,
+            out_bit: true,
+        }
+    }
+
+    fn reset_protocol(&mut self) {
+        self.line_high = true;
+        self.low_at = 0;
+        self.presence_start = 0;
+        self.presence_end = 0;
+        self.phase = 0;
+        self.shift_byte = 0;
+        self.bit_idx = 0;
+        self.addr = 0;
+        self.out_bit = true;
+    }
+
+    fn write_line(&mut self, high: bool, at: u64) {
+        if high == self.line_high {
+            return;
+        }
+        self.line_high = high;
+        if !high {
+            self.low_at = at;
+            // In send phases, latch the current output bit when master starts the read slot.
+            match self.phase {
+                4 => {
+                    let b = self.rom_id.get(usize::from(self.addr)).copied().unwrap_or(0xFF);
+                    self.out_bit = ((b >> self.bit_idx) & 1) != 0;
+                    self.advance_send(8);
+                }
+                5 => {
+                    let b = self.eeprom.get(usize::from(self.addr & 0x1F)).copied().unwrap_or(0xFF);
+                    self.out_bit = ((b >> self.bit_idx) & 1) != 0;
+                    self.advance_send(32);
+                }
+                6 => {
+                    let b =
+                        self.scratchpad.get(usize::from(self.addr & 0x1F)).copied().unwrap_or(0xFF);
+                    self.out_bit = ((b >> self.bit_idx) & 1) != 0;
+                    self.advance_send(32);
+                }
+                8 => {
+                    self.out_bit = true;
+                    self.advance_send(8);
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // Rising edge (master released line).
+        let low_dur = at.saturating_sub(self.low_at);
+        if low_dur >= 4_000 {
+            // 1-Wire reset pulse (>= 250 us): schedule presence pulse and await ROM command.
+            self.presence_start = at + 240;
+            self.presence_end = at + 3_840;
+            self.phase = 1;
+            self.shift_byte = 0;
+            self.bit_idx = 0;
+            self.addr = 0;
+            self.out_bit = true;
+            return;
+        }
+
+        // Write slot for receive phases: short low (< 30 us) = 1, long low = 0.
+        if matches!(self.phase, 1 | 2 | 3 | 7) {
+            let bit = u8::from(low_dur < 480);
+            self.shift_byte |= bit << self.bit_idx;
+            self.bit_idx += 1;
+            if self.bit_idx == 8 {
+                let byte = self.shift_byte;
+                self.shift_byte = 0;
+                self.bit_idx = 0;
+                match self.phase {
+                    1 => match byte {
+                        0x33 => {
+                            // Read ROM (8 bytes)
+                            self.addr = 0;
+                            self.phase = 4;
+                        }
+                        0xCC => {
+                            // Skip ROM -> memory function command
+                            self.phase = 2;
+                        }
+                        _ => self.phase = 0,
+                    },
+                    2 => match byte {
+                        0xF0 => self.phase = 3, // Read Memory (follows 1-byte address)
+                        0xAA => self.phase = 3, // Read Scratchpad (follows 1-byte address)
+                        0x0F => self.phase = 3, // Write Scratchpad
+                        0xC3 => self.phase = 3, // Read Application Register
+                        0x55 => {
+                            // Copy Scratchpad (validation key follows, accept any)
+                            self.eeprom.copy_from_slice(&self.scratchpad);
+                            self.phase = 0;
+                        }
+                        _ => self.phase = 0,
+                    },
+                    3 => {
+                        self.addr = byte;
+                        // Determine target phase based on last mem cmd? Default to Read Memory (5).
+                        self.phase = 5;
+                    }
+                    7 => {
+                        self.scratchpad[usize::from(self.addr & 0x1F)] = byte;
+                        self.addr = self.addr.wrapping_add(1);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn advance_send(&mut self, limit: u8) {
+        self.bit_idx += 1;
+        if self.bit_idx == 8 {
+            self.bit_idx = 0;
+            self.addr = self.addr.wrapping_add(1);
+            if self.addr >= limit {
+                self.phase = 0;
+            }
+        }
+    }
+
+    fn read_line(&self, at: u64) -> bool {
+        if !self.line_high {
+            return false;
+        }
+        if at >= self.presence_start && at < self.presence_end {
+            return false;
+        }
+        self.out_bit
+    }
+}
+
+impl Stateful for Ds2430a {
+    fn state(&mut self, io: &mut StateIo) {
+        self.eeprom.state(io);
+        self.rom_id.state(io);
+        self.scratchpad.state(io);
+        self.line_high.state(io);
+        self.low_at.state(io);
+        self.presence_start.state(io);
+        self.presence_end.state(io);
+        self.phase.state(io);
+        self.shift_byte.state(io);
+        self.bit_idx.state(io);
+        self.addr.state(io);
+        self.out_bit.state(io);
     }
 }
 

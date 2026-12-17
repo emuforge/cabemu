@@ -1258,7 +1258,7 @@ impl SnowBrosBoard {
 
         if cfg.variant == SnowVariant::FourInOne {
             for (i, b) in main_rom.iter_mut().enumerate() {
-                if (i & 1) != 0 {
+                if (i & 1) == 0 {
                     let v = *b;
                     *b = (v & 0x3F) | ((v & 0x40) << 1) | ((v & 0x80) >> 1);
                 }

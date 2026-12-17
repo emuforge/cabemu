@@ -581,10 +581,13 @@ impl DdragonHw {
                 let off_in_bank = usize::from(addr - 0x4000);
                 if self.variant == DdragonVariant::Darktowr && bank == 4 {
                     if self.is_tstrike {
-                        if self.main_pc_snapshot == 0x9ACE {
+                        // `main_pc_snapshot` captures PC before `LDA 1, X` executes
+                        // (0x9ACC / 0x9AE2), whereas MAME observes the post-fetch PC
+                        // (0x9ACE / 0x9AE4).
+                        if self.main_pc_snapshot == 0x9ACC {
                             return 0x00;
                         }
-                        if self.main_pc_snapshot == 0x9AE4 {
+                        if self.main_pc_snapshot == 0x9AE2 {
                             return 0x63;
                         }
                         return self.main_ram[0x0BE1];
