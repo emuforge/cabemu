@@ -531,19 +531,51 @@ impl M107State {
         }
     }
 
-    fn render_scanline(&self, y_out: usize, fb: &mut [u8], pri_buf: &mut [u8]) {
-        let row_rgba = y_out * SCREEN_W * 4;
-        let row_pri = y_out * SCREEN_W;
-        let bg0 = self.palette_rgba[0];
-        for x in 0..SCREEN_W {
-            let p = row_rgba + x * 4;
-            fb[p..p + 4].copy_from_slice(&bg0);
-            pri_buf[row_pri + x] = 0;
+    #[inline(always)]
+    fn blit_tile_span(
+        dst: &mut [[u8; 4]],
+        pri: &mut [u8],
+        pens: impl Iterator<Item = u8>,
+        pal: &[[u8; 4]],
+        opaque: bool,
+        set_pri: bool,
+    ) {
+        if opaque {
+            if set_pri {
+                pri.fill(1);
+            }
+            for (d, pen) in dst.iter_mut().zip(pens) {
+                *d = pal[usize::from(pen)];
+            }
+        } else if set_pri {
+            for ((d, p), pen) in dst.iter_mut().zip(pri.iter_mut()).zip(pens) {
+                if pen != 0 {
+                    *p = 1;
+                    *d = pal[usize::from(pen)];
+                }
+            }
+        } else {
+            for (d, pen) in dst.iter_mut().zip(pens) {
+                if pen != 0 {
+                    *d = pal[usize::from(pen)];
+                }
+            }
         }
+    }
+
+    fn render_scanline(&self, y_out: usize, fb: &mut [u8], pri_buf: &mut [u8]) {
+        let row_pri = y_out * SCREEN_W;
+        let fb_row = &mut fb.as_chunks_mut::<4>().0[row_pri..row_pri + SCREEN_W];
+        let pri_row = &mut pri_buf[row_pri..row_pri + SCREEN_W];
+        fb_row.fill(self.palette_rgba[0]);
+        pri_row.fill(0);
         if self.num_tiles == 0 {
             return;
         }
 
+        let num_tiles = self.num_tiles;
+        let pow2 = num_tiles.is_power_of_two();
+        let tile_mask = num_tiles - 1;
         let screen_y = y_out as i32 + VIS_MIN_Y;
         let layer3_disabled = (self.control[0x0B] & 0x80) != 0;
 
@@ -599,42 +631,60 @@ impl M107State {
                 base_scrollx
             };
 
-            for x_out in 0..SCREEN_W {
-                let screen_x = x_out as i32 + VIS_MIN_X;
-                let map_x = (screen_x + scrollx - scrolldx) & 511;
+            let ty_base = ty * 64;
+            let x_bias = VIS_MIN_X + scrollx - scrolldx;
+            let set_pri = want_cat == 1;
+            let mut x_out = 0usize;
+            while x_out < SCREEN_W {
+                let map_x = (x_out as i32 + x_bias) & 511;
                 let tx = (map_x >> 3) as usize;
                 let px = (map_x & 7) as usize;
+                let run = (8 - px).min(SCREEN_W - x_out);
 
-                let tile_idx = ty * 64 + tx;
-                let w_idx = (vram_base + tile_idx * 2) & 0x7FFE;
+                let w_idx = (vram_base + (ty_base + tx) * 2) & 0x7FFE;
                 let b_idx = w_idx * 2;
-                let code_w = u16::from_le_bytes([self.vram[b_idx], self.vram[b_idx + 1]]);
                 let attr_w = u16::from_le_bytes([self.vram[b_idx + 2], self.vram[b_idx + 3]]);
 
                 let cat = ((attr_w >> 9) & 1) as u8;
                 if cat != want_cat {
+                    x_out += run;
                     continue;
                 }
 
-                let tile =
-                    (usize::from(code_w) | (usize::from(attr_w & 0x1000) << 4)) % self.num_tiles;
+                let code_w = u16::from_le_bytes([self.vram[b_idx], self.vram[b_idx + 1]]);
+                let raw_tile = usize::from(code_w) | (usize::from(attr_w & 0x1000) << 4);
+                let tile = if pow2 { raw_tile & tile_mask } else { raw_tile % num_tiles };
                 let color = usize::from(attr_w & 0x7F);
                 let fx = (attr_w & 0x0400) != 0;
                 let fy = (attr_w & 0x0800) != 0;
 
-                let sx = if fx { 7 - px } else { px };
                 let sy = if fy { 7 - py } else { py };
-                let pen = self.tiles[tile * 64 + sy * 8 + sx];
+                let tile_row = &self.tiles[tile * 64 + sy * 8..tile * 64 + sy * 8 + 8];
+                let pal_base = (color * 16) & 0x7FF;
+                let pal = &self.palette_rgba[pal_base..pal_base + 16];
+                let dst = &mut fb_row[x_out..x_out + run];
+                let pri = &mut pri_row[x_out..x_out + run];
 
-                if pen == 0 && !opaque {
-                    continue;
+                if fx {
+                    Self::blit_tile_span(
+                        dst,
+                        pri,
+                        tile_row[8 - px - run..8 - px].iter().copied().rev(),
+                        pal,
+                        opaque,
+                        set_pri,
+                    );
+                } else {
+                    Self::blit_tile_span(
+                        dst,
+                        pri,
+                        tile_row[px..px + run].iter().copied(),
+                        pal,
+                        opaque,
+                        set_pri,
+                    );
                 }
-                if want_cat == 1 {
-                    pri_buf[row_pri + x_out] = 1;
-                }
-                let pal_idx = (color * 16 + usize::from(pen)) & 0x7FF;
-                let dst = row_rgba + x_out * 4;
-                fb[dst..dst + 4].copy_from_slice(&self.palette_rgba[pal_idx]);
+                x_out += run;
             }
         }
     }
@@ -652,7 +702,6 @@ impl M107State {
         sy: i32,
         behind_hi_tile: bool,
     ) {
-        let spr = tile_idx % self.num_sprites;
         let base_x = sx - VIS_MIN_X;
         let base_y = sy - VIS_MIN_Y;
         if base_x + 16 <= 0
@@ -662,34 +711,54 @@ impl M107State {
         {
             return;
         }
+        let spr = if self.num_sprites.is_power_of_two() {
+            tile_idx & (self.num_sprites - 1)
+        } else {
+            tile_idx % self.num_sprites
+        };
         let src_base = spr * 256;
-        for py in 0..16i32 {
-            let dy = base_y + py;
-            if !(0..SCREEN_H as i32).contains(&dy) {
-                continue;
-            }
-            let spy = if fy { 15 - py } else { py } as usize;
-            let row_p = (dy as usize) * SCREEN_W;
-            let row_r = row_p * 4;
-            for px in 0..16i32 {
-                let dx = base_x + px;
-                if !(0..SCREEN_W as i32).contains(&dx) {
-                    continue;
-                }
-                let dxu = dx as usize;
-                let spx = if fx { 15 - px } else { px } as usize;
-                let pen = self.sprites[src_base + spy * 16 + spx];
-                // The first sprite to cover a pixel keeps it, hidden behind a high tile or not
-                // (MAME `prio_transpen` marks the pixel 31).
-                let pri = pri_buf[row_p + dxu];
-                if pen != 0 && pri != 2 {
-                    pri_buf[row_p + dxu] = 2;
-                    if behind_hi_tile && pri != 0 {
-                        continue;
+        let pal_base = (color * 16) & 0x7FF;
+        let pal = &self.palette_rgba[pal_base..pal_base + 16];
+        let py_start = (-base_y).max(0) as usize;
+        let py_end = (SCREEN_H as i32 - base_y).min(16) as usize;
+        let px_start = (-base_x).max(0) as usize;
+        let px_end = (SCREEN_W as i32 - base_x).min(16) as usize;
+        let dst_x = (base_x + px_start as i32) as usize;
+        let span = px_end - px_start;
+        let fb_px = fb.as_chunks_mut::<4>().0;
+
+        for py in py_start..py_end {
+            let dy = (base_y + py as i32) as usize;
+            let spy = if fy { 15 - py } else { py };
+            let src_row = &self.sprites[src_base + spy * 16..src_base + spy * 16 + 16];
+            let row_off = dy * SCREEN_W + dst_x;
+            let dst_slice = &mut fb_px[row_off..row_off + span];
+            let pri_slice = &mut pri_buf[row_off..row_off + span];
+            if fx {
+                for ((d, p), &pen) in dst_slice
+                    .iter_mut()
+                    .zip(pri_slice.iter_mut())
+                    .zip(src_row[16 - px_end..16 - px_start].iter().rev())
+                {
+                    let pri = *p;
+                    if pen != 0 && pri != 2 {
+                        *p = 2;
+                        if !behind_hi_tile || pri == 0 {
+                            *d = pal[usize::from(pen)];
+                        }
                     }
-                    let pal_idx = (color * 16 + usize::from(pen)) & 0x7FF;
-                    let dst = row_r + dxu * 4;
-                    fb[dst..dst + 4].copy_from_slice(&self.palette_rgba[pal_idx]);
+                }
+            } else {
+                for ((d, p), &pen) in
+                    dst_slice.iter_mut().zip(pri_slice.iter_mut()).zip(&src_row[px_start..px_end])
+                {
+                    let pri = *p;
+                    if pen != 0 && pri != 2 {
+                        *p = 2;
+                        if !behind_hi_tile || pri == 0 {
+                            *d = pal[usize::from(pen)];
+                        }
+                    }
                 }
             }
         }

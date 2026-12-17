@@ -112,9 +112,11 @@ impl GfxSheet {
         if self.count == 0 {
             return &[];
         }
-        let idx = code % self.count;
+        let idx =
+            if self.count.is_power_of_two() { code & (self.count - 1) } else { code % self.count };
         let sz = self.tile_w * self.tile_h;
-        &self.pixels[idx * sz..(idx + 1) * sz]
+        let off = idx * sz;
+        &self.pixels[off..off + sz]
     }
 }
 
@@ -196,22 +198,32 @@ pub fn descramble_legionnaire_fore(rom: &mut [u8]) {
 /// priority and alpha-blending composition (`sei25x_rise1x_spr.cpp` `draw_raw`).
 ///
 /// Each plotted pixel stores `(pri << 14) | (color << 4) | pen`; empty pixels hold `0xFFFF`.
+/// Returns a 4-bit mask where bit `pri` (`0..4`) is set if at least one non-transparent pixel
+/// was plotted with that priority.
 pub fn draw_sei25x_raw(
     sprite_bitmap: &mut [u16],
     width: usize,
     height: usize,
     spriteram: &[u16],
     gfx: &GfxSheet,
-) {
+) -> u8 {
     sprite_bitmap.fill(0xFFFF);
-    if gfx.count == 0 || spriteram.len() < 4 {
-        return;
+    if gfx.count == 0 || spriteram.len() < 4 || width == 0 || height == 0 {
+        return 0;
     }
+    let count = gfx.count;
+    let count_pow2 = count.is_power_of_two();
+    let count_mask = count - 1;
+    let w_i32 = width as i32;
+    let h_i32 = height as i32;
+    let mut used_layers = 0u8;
+
     let mut i = spriteram.len() & !3;
     while i >= 4 {
         i -= 4;
         let mut code = usize::from(spriteram[i + 1]);
-        if (code % gfx.count) == 0 {
+        let wrapped = if count_pow2 { code & count_mask } else { code % count };
+        if wrapped == 0 {
             continue;
         }
         let attr = spriteram[i];
@@ -230,40 +242,64 @@ pub fn draw_sei25x_raw(
             y -= 0x200;
         }
         let raw_hi = (pri << 14) | (color << 4);
+        let pri_bit = 1u8 << pri;
 
         for ax in 0..sizex {
             let sx = if flipx { x + 16 * ((sizex - ax - 1) as i32) } else { x + 16 * (ax as i32) };
+            if sx >= w_i32 || sx + 16 <= 0 {
+                code += sizey;
+                continue;
+            }
+            let tx_start = (-sx).max(0) as usize;
+            let tx_end = (w_i32 - sx).min(16) as usize;
+            let dst_x = (sx + tx_start as i32) as usize;
+            let span = tx_end - tx_start;
+
             for ay in 0..sizey {
                 let sy =
                     if flipy { y + 16 * ((sizey - ay - 1) as i32) } else { y + 16 * (ay as i32) };
-                let tile = gfx.tile(code);
+                let cur_code = code;
                 code += 1;
-                if sx >= width as i32 || sy >= height as i32 || sx + 16 <= 0 || sy + 16 <= 0 {
+                if sy >= h_i32 || sy + 16 <= 0 {
                     continue;
                 }
-                for ty in 0..16i32 {
-                    let py = sy + ty;
-                    if py < 0 || py >= height as i32 {
-                        continue;
-                    }
-                    let src_y = if flipy { 15 - ty } else { ty } as usize;
-                    let src_row = src_y * 16;
-                    let dst_row = (py as usize) * width;
-                    for tx in 0..16i32 {
-                        let px = sx + tx;
-                        if px < 0 || px >= width as i32 {
-                            continue;
+                let tile = gfx.tile(cur_code);
+                let ty_start = (-sy).max(0) as usize;
+                let ty_end = (h_i32 - sy).min(16) as usize;
+                let mut plotted = false;
+
+                for ty in ty_start..ty_end {
+                    let py = (sy + ty as i32) as usize;
+                    let src_y = if flipy { 15 - ty } else { ty };
+                    let src_row = &tile[src_y * 16..src_y * 16 + 16];
+                    let dst_off = py * width + dst_x;
+                    let dst_slice = &mut sprite_bitmap[dst_off..dst_off + span];
+                    if flipx {
+                        for (dst, &pen) in dst_slice
+                            .iter_mut()
+                            .zip(src_row[16 - tx_end..16 - tx_start].iter().rev())
+                        {
+                            if pen != 15 {
+                                *dst = raw_hi | u16::from(pen);
+                                plotted = true;
+                            }
                         }
-                        let src_x = if flipx { 15 - tx } else { tx } as usize;
-                        let pen = tile[src_row + src_x];
-                        if pen != 15 {
-                            sprite_bitmap[dst_row + (px as usize)] = raw_hi | u16::from(pen);
+                    } else {
+                        for (dst, &pen) in dst_slice.iter_mut().zip(&src_row[tx_start..tx_end]) {
+                            if pen != 15 {
+                                *dst = raw_hi | u16::from(pen);
+                                plotted = true;
+                            }
                         }
                     }
+                }
+                if plotted {
+                    used_layers |= pri_bit;
                 }
             }
         }
     }
+    used_layers
 }
 
 /// Renders SEI25x / RISE1x sprites directly with MAME priority-mask comparison (`xsedae`).
@@ -277,14 +313,25 @@ pub fn draw_sei25x_prio(
     gfx: &GfxSheet,
     palette: &[[u8; 4]],
 ) {
-    if gfx.count == 0 || spriteram.len() < 4 {
+    if gfx.count == 0 || spriteram.len() < 4 || width == 0 || height == 0 || palette.is_empty() {
         return;
     }
+    let count = gfx.count;
+    let count_pow2 = count.is_power_of_two();
+    let count_mask = count - 1;
+    let pal_len = palette.len();
+    let pal_pow2 = pal_len.is_power_of_two();
+    let pal_mask = pal_len - 1;
+    let w_i32 = width as i32;
+    let h_i32 = height as i32;
+    let rgba_px = rgba.as_chunks_mut::<4>().0;
+
     // MAME pmask check: pixel is drawn if ((1 << primap[p]) & pri_mask) == 0; then primap |= 0x80.
     // xsedae pri_callback: 0 -> 0xE (2|4|8), 1 -> 0xC (4|8), 2 -> 0x8, 3 -> 0x0
     for i in (0..(spriteram.len() & !3)).step_by(4) {
         let mut code = usize::from(spriteram[i + 1]);
-        if (code % gfx.count) == 0 {
+        let wrapped = if count_pow2 { code & count_mask } else { code % count };
+        if wrapped == 0 {
             continue;
         }
         let attr = spriteram[i];
@@ -312,40 +359,77 @@ pub fn draw_sei25x_prio(
 
         for ax in 0..sizex {
             let sx = if flipx { x + 16 * ((sizex - ax - 1) as i32) } else { x + 16 * (ax as i32) };
+            if sx >= w_i32 || sx + 16 <= 0 {
+                code += sizey;
+                continue;
+            }
+            let tx_start = (-sx).max(0) as usize;
+            let tx_end = (w_i32 - sx).min(16) as usize;
+            let dst_x = (sx + tx_start as i32) as usize;
+            let span = tx_end - tx_start;
+
             for ay in 0..sizey {
                 let sy =
                     if flipy { y + 16 * ((sizey - ay - 1) as i32) } else { y + 16 * (ay as i32) };
-                let tile = gfx.tile(code);
+                let cur_code = code;
                 code += 1;
-                if sx >= width as i32 || sy >= height as i32 || sx + 16 <= 0 || sy + 16 <= 0 {
+                if sy >= h_i32 || sy + 16 <= 0 {
                     continue;
                 }
-                for ty in 0..16i32 {
-                    let py = sy + ty;
-                    if py < 0 || py >= height as i32 {
-                        continue;
-                    }
-                    let src_y = if flipy { 15 - ty } else { ty } as usize;
-                    let src_row = src_y * 16;
-                    let dst_row = (py as usize) * width;
-                    for tx in 0..16i32 {
-                        let px = sx + tx;
-                        if px < 0 || px >= width as i32 {
-                            continue;
-                        }
-                        let src_x = if flipx { 15 - tx } else { tx } as usize;
-                        let pen = tile[src_row + src_x];
-                        if pen == 15 {
-                            continue;
-                        }
-                        let idx = dst_row + (px as usize);
-                        let p = primap[idx];
-                        if (p & 0x80) == 0 {
-                            if (p & block_bits) == 0 {
-                                let c = palette[(pal_base + usize::from(pen)) % palette.len()];
-                                rgba[idx * 4..idx * 4 + 4].copy_from_slice(&c);
+                let tile = gfx.tile(cur_code);
+                let ty_start = (-sy).max(0) as usize;
+                let ty_end = (h_i32 - sy).min(16) as usize;
+
+                for ty in ty_start..ty_end {
+                    let py = (sy + ty as i32) as usize;
+                    let src_y = if flipy { 15 - ty } else { ty };
+                    let src_row = &tile[src_y * 16..src_y * 16 + 16];
+                    let dst_off = py * width + dst_x;
+                    let dst_slice = &mut rgba_px[dst_off..dst_off + span];
+                    let pri_slice = &mut primap[dst_off..dst_off + span];
+                    if flipx {
+                        for ((dst, pri_slot), &pen) in dst_slice
+                            .iter_mut()
+                            .zip(pri_slice.iter_mut())
+                            .zip(src_row[16 - tx_end..16 - tx_start].iter().rev())
+                        {
+                            if pen != 15 {
+                                let p = *pri_slot;
+                                if (p & 0x80) == 0 {
+                                    if (p & block_bits) == 0 {
+                                        let pi = pal_base + usize::from(pen);
+                                        let c = if pal_pow2 {
+                                            palette[pi & pal_mask]
+                                        } else {
+                                            palette[pi % pal_len]
+                                        };
+                                        *dst = c;
+                                    }
+                                    *pri_slot = p | 0x80;
+                                }
                             }
-                            primap[idx] = p | 0x80;
+                        }
+                    } else {
+                        for ((dst, pri_slot), &pen) in dst_slice
+                            .iter_mut()
+                            .zip(pri_slice.iter_mut())
+                            .zip(&src_row[tx_start..tx_end])
+                        {
+                            if pen != 15 {
+                                let p = *pri_slot;
+                                if (p & 0x80) == 0 {
+                                    if (p & block_bits) == 0 {
+                                        let pi = pal_base + usize::from(pen);
+                                        let c = if pal_pow2 {
+                                            palette[pi & pal_mask]
+                                        } else {
+                                            palette[pi % pal_len]
+                                        };
+                                        *dst = c;
+                                    }
+                                    *pri_slot = p | 0x80;
+                                }
+                            }
                         }
                     }
                 }
@@ -377,9 +461,16 @@ pub fn draw_sei0211_sprites(
     grainbow_pri_mode: bool,
     godzilla_bank_mode: bool,
 ) {
-    if gfx.count == 0 || spriteram.len() < 4 {
+    if gfx.count == 0 || spriteram.len() < 4 || width == 0 || height == 0 || palette.is_empty() {
         return;
     }
+    let pal_len = palette.len();
+    let pal_pow2 = pal_len.is_power_of_two();
+    let pal_mask = pal_len - 1;
+    let w_i32 = width as i32;
+    let h_i32 = height as i32;
+    let rgba_px = rgba.as_chunks_mut::<4>().0;
+
     for i in (0..(spriteram.len() & !3)).step_by(4) {
         let attr = spriteram[i];
         if (attr & 0x8000) == 0 {
@@ -425,41 +516,79 @@ pub fn draw_sei0211_sprites(
 
         for ax in 0..sizex {
             let sx = if flipx { x + 16 * ((sizex - ax - 1) as i32) } else { x + 16 * (ax as i32) };
+            if sx >= w_i32 || sx + 16 <= 0 {
+                code += sizey;
+                continue;
+            }
+            let tx_start = (-sx).max(0) as usize;
+            let tx_end = (w_i32 - sx).min(16) as usize;
+            let dst_x = (sx + tx_start as i32) as usize;
+            let span = tx_end - tx_start;
+
             for ay in 0..sizey {
                 let sy =
                     if flipy { y + 16 * ((sizey - ay - 1) as i32) } else { y + 16 * (ay as i32) };
-                let tile = gfx.tile(code);
+                let cur_code = code;
                 code += 1;
-                if sx >= width as i32 || sy >= height as i32 || sx + 16 <= 0 || sy + 16 <= 0 {
+                if sy >= h_i32 || sy + 16 <= 0 {
                     continue;
                 }
-                for ty in 0..16i32 {
-                    let py = sy + ty;
-                    if py < 0 || py >= height as i32 {
-                        continue;
-                    }
-                    let src_y = if flipy { 15 - ty } else { ty } as usize;
-                    let src_row = src_y * 16;
-                    let dst_row = (py as usize) * width;
-                    for tx in 0..16i32 {
-                        let px = sx + tx;
-                        if px < 0 || px >= width as i32 {
-                            continue;
-                        }
-                        let src_x = if flipx { 15 - tx } else { tx } as usize;
-                        let pen = tile[src_row + src_x];
-                        if pen == 15 {
-                            continue;
-                        }
-                        let idx = dst_row + (px as usize);
-                        let p = primap[idx];
-                        if (p & 0x80) == 0 {
-                            let bit = 1u32 << (p & 0x0F);
-                            if (bit & pri_mask) == 0 {
-                                let c = palette[(pal_base + usize::from(pen)) % palette.len()];
-                                rgba[idx * 4..idx * 4 + 4].copy_from_slice(&c);
+                let tile = gfx.tile(cur_code);
+                let ty_start = (-sy).max(0) as usize;
+                let ty_end = (h_i32 - sy).min(16) as usize;
+
+                for ty in ty_start..ty_end {
+                    let py = (sy + ty as i32) as usize;
+                    let src_y = if flipy { 15 - ty } else { ty };
+                    let src_row = &tile[src_y * 16..src_y * 16 + 16];
+                    let dst_off = py * width + dst_x;
+                    let dst_slice = &mut rgba_px[dst_off..dst_off + span];
+                    let pri_slice = &mut primap[dst_off..dst_off + span];
+                    if flipx {
+                        for ((dst, pri_slot), &pen) in dst_slice
+                            .iter_mut()
+                            .zip(pri_slice.iter_mut())
+                            .zip(src_row[16 - tx_end..16 - tx_start].iter().rev())
+                        {
+                            if pen != 15 {
+                                let p = *pri_slot;
+                                if (p & 0x80) == 0 {
+                                    let bit = 1u32 << (p & 0x0F);
+                                    if (bit & pri_mask) == 0 {
+                                        let pi = pal_base + usize::from(pen);
+                                        let c = if pal_pow2 {
+                                            palette[pi & pal_mask]
+                                        } else {
+                                            palette[pi % pal_len]
+                                        };
+                                        *dst = c;
+                                    }
+                                    *pri_slot = p | 0x80;
+                                }
                             }
-                            primap[idx] = p | 0x80;
+                        }
+                    } else {
+                        for ((dst, pri_slot), &pen) in dst_slice
+                            .iter_mut()
+                            .zip(pri_slice.iter_mut())
+                            .zip(&src_row[tx_start..tx_end])
+                        {
+                            if pen != 15 {
+                                let p = *pri_slot;
+                                if (p & 0x80) == 0 {
+                                    let bit = 1u32 << (p & 0x0F);
+                                    if (bit & pri_mask) == 0 {
+                                        let pi = pal_base + usize::from(pen);
+                                        let c = if pal_pow2 {
+                                            palette[pi & pal_mask]
+                                        } else {
+                                            palette[pi % pal_len]
+                                        };
+                                        *dst = c;
+                                    }
+                                    *pri_slot = p | 0x80;
+                                }
+                            }
                         }
                     }
                 }

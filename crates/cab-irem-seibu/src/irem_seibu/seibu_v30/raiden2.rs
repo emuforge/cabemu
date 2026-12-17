@@ -154,6 +154,7 @@ pub(crate) struct Raiden2Video {
     pub use_blending: bool,
     pub spri_order: [i8; 5],
     pub blend_active: [bool; 0x800],
+    blend_row_any: [bool; 0x80],
 
     pub back_data: Vec<u16>, // 0x400 words
     pub fore_data: Vec<u16>, // 0x400 words
@@ -191,9 +192,12 @@ impl Raiden2Video {
         sprites_gfx: GfxSheet,
     ) -> Self {
         let mut blend_active = [false; 0x800];
+        let mut blend_row_any = [false; 0x80];
         for &idx in blend_table {
-            if usize::from(idx) < blend_active.len() {
-                blend_active[usize::from(idx)] = true;
+            let i = usize::from(idx);
+            if i < blend_active.len() {
+                blend_active[i] = true;
+                blend_row_any[i >> 4] = true;
             }
         }
         Self {
@@ -202,6 +206,7 @@ impl Raiden2Video {
             use_blending,
             spri_order,
             blend_active,
+            blend_row_any,
             back_data: vec![0; 0x400],
             fore_data: vec![0; 0x400],
             mid_data: vec![0; 0x400],
@@ -272,21 +277,19 @@ impl Raiden2Video {
         }
     }
 
-    fn blend_sprite_layer(&self, rgba: &mut [u8], layer: i8) {
-        if layer < 0 {
+    fn blend_sprite_layer(&self, rgba: &mut [u8], layer: i8, used_layers: u8) {
+        if !(0..4).contains(&layer) || (used_layers & (1u8 << layer)) == 0 {
             return;
         }
         let target = (layer as u16) << 14;
-        for (idx, &val) in self.sprite_bitmap.iter().enumerate() {
+        for (dst, &val) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&self.sprite_bitmap) {
             if (val & 0xC000) == target && (val & 0x000F) != 0x000F {
                 let pen = usize::from(val & 0x07FF);
                 let src = self.palette_rgba[pen];
-                let off = idx * 4;
                 if self.blend_active[pen] {
-                    let dst = [rgba[off], rgba[off + 1], rgba[off + 2], 0xFF];
-                    rgba[off..off + 4].copy_from_slice(&alpha_blend_50(dst, src));
+                    *dst = alpha_blend_50(*dst, src);
                 } else {
-                    rgba[off..off + 4].copy_from_slice(&src);
+                    *dst = src;
                 }
             }
         }
@@ -302,62 +305,99 @@ impl Raiden2Video {
         scroll_x: i32,
         scroll_y: i32,
     ) {
+        if self.tiles_gfx.count == 0 {
+            return;
+        }
         let pal_base_group = 0x400 + (pal_group << 8);
+        let bank_bits = (bank as usize) << 12;
+        let w = self.width;
+        let rgba_px = rgba.as_chunks_mut::<4>().0;
         for sy in 0..self.height {
             let map_y = (sy as i32).wrapping_add(scroll_y) & 511;
-            let tile_row = (map_y >> 4) as usize;
-            let fine_y = (map_y & 15) as usize;
-            let dst_row = sy * self.width;
-            for sx in 0..self.width {
+            let tile_row_base = ((map_y >> 4) as usize) * 32;
+            let fine_y_off = ((map_y & 15) as usize) * 16;
+            let dst_row = &mut rgba_px[sy * w..(sy + 1) * w];
+            let mut sx = 0usize;
+            while sx < w {
                 let map_x = (sx as i32).wrapping_add(scroll_x) & 511;
                 let tile_col = (map_x >> 4) as usize;
                 let fine_x = (map_x & 15) as usize;
-                let entry = vram[tile_row * 32 + tile_col];
-                let code = usize::from(entry & 0x0FFF) | ((bank as usize) << 12);
+                let run = (16 - fine_x).min(w - sx);
+                let entry = vram[tile_row_base + tile_col];
+                let code = usize::from(entry & 0x0FFF) | bank_bits;
                 let color = usize::from(entry >> 12);
                 let tile = self.tiles_gfx.tile(code);
-                let pen = tile[fine_y * 16 + fine_x];
-                if pen == 15 {
-                    continue;
-                }
-                let pal_idx = (pal_base_group + color * 16 + usize::from(pen)) & 0x7FF;
-                let src = self.palette_rgba[pal_idx];
-                let off = (dst_row + sx) * 4;
-                if self.blend_active[pal_idx] {
-                    let dst = [rgba[off], rgba[off + 1], rgba[off + 2], 0xFF];
-                    rgba[off..off + 4].copy_from_slice(&alpha_blend_50(dst, src));
+                let src_span = &tile[fine_y_off + fine_x..fine_y_off + fine_x + run];
+                let pal_base = (pal_base_group + color * 16) & 0x7FF;
+                let pal = &self.palette_rgba[pal_base..pal_base + 16];
+                if self.blend_row_any[pal_base >> 4] {
+                    let blend = &self.blend_active[pal_base..pal_base + 16];
+                    for (dst, &pen) in dst_row[sx..sx + run].iter_mut().zip(src_span) {
+                        if pen != 15 {
+                            let p = usize::from(pen);
+                            let src = pal[p];
+                            if blend[p] {
+                                *dst = alpha_blend_50(*dst, src);
+                            } else {
+                                *dst = src;
+                            }
+                        }
+                    }
                 } else {
-                    rgba[off..off + 4].copy_from_slice(&src);
+                    for (dst, &pen) in dst_row[sx..sx + run].iter_mut().zip(src_span) {
+                        if pen != 15 {
+                            *dst = pal[usize::from(pen)];
+                        }
+                    }
                 }
+                sx += run;
             }
         }
     }
 
     fn draw_text_blend(&self, rgba: &mut [u8]) {
+        if self.chars_gfx.count == 0 {
+            return;
+        }
+        let tx_bank_bits = (self.tx_bank as usize) << 12;
+        let w = self.width;
+        let rgba_px = rgba.as_chunks_mut::<4>().0;
         for sy in 0..self.height {
-            let tile_row = (sy >> 3) & 31;
-            let fine_y = sy & 7;
-            let dst_row = sy * self.width;
-            for sx in 0..self.width {
+            let tile_row_base = ((sy >> 3) & 31) * 64;
+            let fine_y_off = (sy & 7) * 8;
+            let dst_row = &mut rgba_px[sy * w..(sy + 1) * w];
+            let mut sx = 0usize;
+            while sx < w {
                 let tile_col = (sx >> 3) & 63;
-                let fine_x = sx & 7;
-                let entry = self.text_data[tile_row * 64 + tile_col];
-                let code = usize::from(entry & 0x0FFF) | ((self.tx_bank as usize) << 12);
+                let run = 8usize.min(w - sx);
+                let entry = self.text_data[tile_row_base + tile_col];
+                let code = usize::from(entry & 0x0FFF) | tx_bank_bits;
                 let color = usize::from((entry >> 12) & 0x0F);
                 let tile = self.chars_gfx.tile(code);
-                let pen = tile[fine_y * 8 + fine_x];
-                if pen == 15 {
-                    continue;
-                }
-                let pal_idx = (0x700 + color * 16 + usize::from(pen)) & 0x7FF;
-                let src = self.palette_rgba[pal_idx];
-                let off = (dst_row + sx) * 4;
-                if self.blend_active[pal_idx] {
-                    let dst = [rgba[off], rgba[off + 1], rgba[off + 2], 0xFF];
-                    rgba[off..off + 4].copy_from_slice(&alpha_blend_50(dst, src));
+                let src_span = &tile[fine_y_off..fine_y_off + run];
+                let pal_base = (0x700 + color * 16) & 0x7FF;
+                let pal = &self.palette_rgba[pal_base..pal_base + 16];
+                if self.blend_row_any[pal_base >> 4] {
+                    let blend = &self.blend_active[pal_base..pal_base + 16];
+                    for (dst, &pen) in dst_row[sx..sx + run].iter_mut().zip(src_span) {
+                        if pen != 15 {
+                            let p = usize::from(pen);
+                            let src = pal[p];
+                            if blend[p] {
+                                *dst = alpha_blend_50(*dst, src);
+                            } else {
+                                *dst = src;
+                            }
+                        }
+                    }
                 } else {
-                    rgba[off..off + 4].copy_from_slice(&src);
+                    for (dst, &pen) in dst_row[sx..sx + run].iter_mut().zip(src_span) {
+                        if pen != 15 {
+                            *dst = pal[usize::from(pen)];
+                        }
+                    }
                 }
+                sx += run;
             }
         }
     }
@@ -374,28 +414,79 @@ impl Raiden2Video {
         scroll_y: i32,
         prio_bit: u8,
     ) {
+        if self.tiles_gfx.count == 0 {
+            return;
+        }
         let pal_base_group = 0x400 + (pal_group << 8);
+        let bank_bits = (bank as usize) << 12;
+        let w = self.width;
+        let rgba_px = rgba.as_chunks_mut::<4>().0;
         for sy in 0..self.height {
             let map_y = (sy as i32).wrapping_add(scroll_y) & 511;
-            let tile_row = (map_y >> 4) as usize;
-            let fine_y = (map_y & 15) as usize;
-            let dst_row = sy * self.width;
-            for sx in 0..self.width {
+            let tile_row_base = ((map_y >> 4) as usize) * 32;
+            let fine_y_off = ((map_y & 15) as usize) * 16;
+            let row_start = sy * w;
+            let dst_row = &mut rgba_px[row_start..row_start + w];
+            let pri_row = &mut primap[row_start..row_start + w];
+            let mut sx = 0usize;
+            while sx < w {
                 let map_x = (sx as i32).wrapping_add(scroll_x) & 511;
                 let tile_col = (map_x >> 4) as usize;
                 let fine_x = (map_x & 15) as usize;
-                let entry = vram[tile_row * 32 + tile_col];
-                let code = usize::from(entry & 0x0FFF) | ((bank as usize) << 12);
+                let run = (16 - fine_x).min(w - sx);
+                let entry = vram[tile_row_base + tile_col];
+                let code = usize::from(entry & 0x0FFF) | bank_bits;
                 let color = usize::from(entry >> 12);
                 let tile = self.tiles_gfx.tile(code);
-                let pen = tile[fine_y * 16 + fine_x];
-                if pen == 15 {
-                    continue;
+                let src_span = &tile[fine_y_off + fine_x..fine_y_off + fine_x + run];
+                let pal_base = (pal_base_group + color * 16) & 0x7FF;
+                let pal = &self.palette_rgba[pal_base..pal_base + 16];
+                for ((dst, pri), &pen) in
+                    dst_row[sx..sx + run].iter_mut().zip(&mut pri_row[sx..sx + run]).zip(src_span)
+                {
+                    if pen != 15 {
+                        *pri |= prio_bit;
+                        *dst = pal[usize::from(pen)];
+                    }
                 }
-                let idx = dst_row + sx;
-                primap[idx] |= prio_bit;
-                let pal_idx = (pal_base_group + color * 16 + usize::from(pen)) & 0x7FF;
-                rgba[idx * 4..idx * 4 + 4].copy_from_slice(&self.palette_rgba[pal_idx]);
+                sx += run;
+            }
+        }
+    }
+
+    fn draw_text_prio(&self, rgba: &mut [u8], primap: &mut [u8]) {
+        if self.chars_gfx.count == 0 {
+            return;
+        }
+        let tx_bank_bits = (self.tx_bank as usize) << 12;
+        let w = self.width;
+        let rgba_px = rgba.as_chunks_mut::<4>().0;
+        for sy in 0..self.height {
+            let tile_row_base = ((sy >> 3) & 31) * 64;
+            let fine_y_off = (sy & 7) * 8;
+            let row_start = sy * w;
+            let dst_row = &mut rgba_px[row_start..row_start + w];
+            let pri_row = &mut primap[row_start..row_start + w];
+            let mut sx = 0usize;
+            while sx < w {
+                let tile_col = (sx >> 3) & 63;
+                let run = 8usize.min(w - sx);
+                let entry = self.text_data[tile_row_base + tile_col];
+                let code = usize::from(entry & 0x0FFF) | tx_bank_bits;
+                let color = usize::from((entry >> 12) & 0x0F);
+                let tile = self.chars_gfx.tile(code);
+                let src_span = &tile[fine_y_off..fine_y_off + run];
+                let pal_base = (0x700 + color * 16) & 0x7FF;
+                let pal = &self.palette_rgba[pal_base..pal_base + 16];
+                for ((dst, pri), &pen) in
+                    dst_row[sx..sx + run].iter_mut().zip(&mut pri_row[sx..sx + run]).zip(src_span)
+                {
+                    if pen != 15 {
+                        *pri |= 8;
+                        *dst = pal[usize::from(pen)];
+                    }
+                }
+                sx += run;
             }
         }
     }
@@ -412,40 +503,42 @@ impl Raiden2Video {
         let fg_sy = i32::from(self.crtc.scroll[5]);
 
         if self.use_blending {
-            let spr_on = (en & 0x10) == 0;
-            if spr_on {
-                draw_sei25x_raw(
+            let used_layers = if (en & 0x10) == 0 {
+                let mask = draw_sei25x_raw(
                     &mut self.sprite_bitmap,
                     self.width,
                     self.height,
                     &self.spriteram_buf,
                     &self.sprites_gfx,
                 );
-                self.blend_sprite_layer(rgba, self.spri_order[0]);
-            }
+                self.blend_sprite_layer(rgba, self.spri_order[0], mask);
+                mask
+            } else {
+                0
+            };
             if (en & 0x01) == 0 {
                 self.draw_tilemap_16_blend(rgba, &self.back_data, self.bg_bank, 0, bg_sx, bg_sy);
             }
-            if spr_on {
-                self.blend_sprite_layer(rgba, self.spri_order[1]);
+            if used_layers != 0 {
+                self.blend_sprite_layer(rgba, self.spri_order[1], used_layers);
             }
             if (en & 0x02) == 0 {
                 self.draw_tilemap_16_blend(rgba, &self.mid_data, self.mid_bank, 2, mid_sx, mid_sy);
             }
-            if spr_on {
-                self.blend_sprite_layer(rgba, self.spri_order[2]);
+            if used_layers != 0 {
+                self.blend_sprite_layer(rgba, self.spri_order[2], used_layers);
             }
             if (en & 0x04) == 0 {
                 self.draw_tilemap_16_blend(rgba, &self.fore_data, self.fg_bank, 1, fg_sx, fg_sy);
             }
-            if spr_on {
-                self.blend_sprite_layer(rgba, self.spri_order[3]);
+            if used_layers != 0 {
+                self.blend_sprite_layer(rgba, self.spri_order[3], used_layers);
             }
             if (en & 0x08) == 0 {
                 self.draw_text_blend(rgba);
             }
-            if spr_on {
-                self.blend_sprite_layer(rgba, self.spri_order[4]);
+            if used_layers != 0 {
+                self.blend_sprite_layer(rgba, self.spri_order[4], used_layers);
             }
         } else {
             self.primap.fill(0);
@@ -487,27 +580,7 @@ impl Raiden2Video {
                 );
             }
             if (en & 0x08) == 0 {
-                for sy in 0..self.height {
-                    let tile_row = (sy >> 3) & 31;
-                    let fine_y = sy & 7;
-                    let dst_row = sy * self.width;
-                    for sx in 0..self.width {
-                        let tile_col = (sx >> 3) & 63;
-                        let fine_x = sx & 7;
-                        let entry = self.text_data[tile_row * 64 + tile_col];
-                        let code = usize::from(entry & 0x0FFF) | ((self.tx_bank as usize) << 12);
-                        let color = usize::from((entry >> 12) & 0x0F);
-                        let tile = self.chars_gfx.tile(code);
-                        let pen = tile[fine_y * 8 + fine_x];
-                        if pen == 15 {
-                            continue;
-                        }
-                        let idx = dst_row + sx;
-                        primap[idx] |= 8;
-                        let pal_idx = (0x700 + color * 16 + usize::from(pen)) & 0x7FF;
-                        rgba[idx * 4..idx * 4 + 4].copy_from_slice(&self.palette_rgba[pal_idx]);
-                    }
-                }
+                self.draw_text_prio(rgba, &mut primap);
             }
             if (en & 0x10) == 0 {
                 draw_sei25x_prio(

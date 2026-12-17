@@ -600,6 +600,10 @@ impl RaidenDriver {
         prio_bit: u8,
         flip: bool,
     ) {
+        if gfx.count == 0 {
+            return;
+        }
+        let rgba_px = rgba.as_chunks_mut::<4>().0;
         for sy in 0..SCREEN_H {
             let screen_y = sy as i32 + VIS_Y0;
             let map_y = if flip {
@@ -608,30 +612,87 @@ impl RaidenDriver {
                 screen_y.wrapping_add(scroll_y) & 511
             };
             let tile_row = (map_y >> 4) as usize;
-            let fine_y = (map_y & 15) as usize;
-            let dst_row = sy * SCREEN_W;
+            let fine_y_off = ((map_y & 15) as usize) * 16;
+            let row_start = sy * SCREEN_W;
+            let dst_row = &mut rgba_px[row_start..row_start + SCREEN_W];
+            let pri_row = &mut primap[row_start..row_start + SCREEN_W];
 
-            for sx in 0..SCREEN_W {
-                let map_x = if flip {
-                    (255 - sx as i32).wrapping_add(scroll_x) & 511
-                } else {
-                    (sx as i32).wrapping_add(scroll_x) & 511
-                };
-                let tile_col = (map_x >> 4) as usize;
-                let fine_x = (map_x & 15) as usize;
-                // TILEMAP_SCAN_COLS: 32 cols x 32 rows -> col * 32 + row
-                let entry = vram[tile_col * 32 + tile_row];
-                let code = usize::from(entry & 0x0FFF);
-                let color = usize::from(entry >> 12);
-                let tile = gfx.tile(code);
-                let pen = tile[fine_y * 16 + fine_x];
-                if transparent == Some(pen) {
-                    continue;
+            let mut sx = 0usize;
+            if flip {
+                while sx < SCREEN_W {
+                    let map_x = (255 - sx as i32).wrapping_add(scroll_x) & 511;
+                    let tile_col = (map_x >> 4) as usize;
+                    let fine_x = (map_x & 15) as usize;
+                    let run = (fine_x + 1).min(SCREEN_W - sx);
+                    // TILEMAP_SCAN_COLS: 32 cols x 32 rows -> col * 32 + row
+                    let entry = vram[tile_col * 32 + tile_row];
+                    let code = usize::from(entry & 0x0FFF);
+                    let color = usize::from(entry >> 12);
+                    let tile = gfx.tile(code);
+                    let src_iter =
+                        tile[fine_y_off + fine_x + 1 - run..fine_y_off + fine_x + 1].iter().rev();
+                    let pal_base = (pal_offset + color * 16) & 0x7FF;
+                    let pal = &palette[pal_base..pal_base + 16];
+                    if let Some(tpen) = transparent {
+                        for ((dst, pri), &pen) in dst_row[sx..sx + run]
+                            .iter_mut()
+                            .zip(&mut pri_row[sx..sx + run])
+                            .zip(src_iter)
+                        {
+                            if pen != tpen {
+                                *pri |= prio_bit;
+                                *dst = pal[usize::from(pen)];
+                            }
+                        }
+                    } else {
+                        for ((dst, pri), &pen) in dst_row[sx..sx + run]
+                            .iter_mut()
+                            .zip(&mut pri_row[sx..sx + run])
+                            .zip(src_iter)
+                        {
+                            *pri |= prio_bit;
+                            *dst = pal[usize::from(pen)];
+                        }
+                    }
+                    sx += run;
                 }
-                let idx = dst_row + sx;
-                primap[idx] |= prio_bit;
-                let c = palette[(pal_offset + color * 16 + usize::from(pen)) & 0x7FF];
-                rgba[idx * 4..idx * 4 + 4].copy_from_slice(&c);
+            } else {
+                while sx < SCREEN_W {
+                    let map_x = (sx as i32).wrapping_add(scroll_x) & 511;
+                    let tile_col = (map_x >> 4) as usize;
+                    let fine_x = (map_x & 15) as usize;
+                    let run = (16 - fine_x).min(SCREEN_W - sx);
+                    // TILEMAP_SCAN_COLS: 32 cols x 32 rows -> col * 32 + row
+                    let entry = vram[tile_col * 32 + tile_row];
+                    let code = usize::from(entry & 0x0FFF);
+                    let color = usize::from(entry >> 12);
+                    let tile = gfx.tile(code);
+                    let src_span = &tile[fine_y_off + fine_x..fine_y_off + fine_x + run];
+                    let pal_base = (pal_offset + color * 16) & 0x7FF;
+                    let pal = &palette[pal_base..pal_base + 16];
+                    if let Some(tpen) = transparent {
+                        for ((dst, pri), &pen) in dst_row[sx..sx + run]
+                            .iter_mut()
+                            .zip(&mut pri_row[sx..sx + run])
+                            .zip(src_span)
+                        {
+                            if pen != tpen {
+                                *pri |= prio_bit;
+                                *dst = pal[usize::from(pen)];
+                            }
+                        }
+                    } else {
+                        for ((dst, pri), &pen) in dst_row[sx..sx + run]
+                            .iter_mut()
+                            .zip(&mut pri_row[sx..sx + run])
+                            .zip(src_span)
+                        {
+                            *pri |= prio_bit;
+                            *dst = pal[usize::from(pen)];
+                        }
+                    }
+                    sx += run;
+                }
             }
         }
     }
@@ -675,37 +736,58 @@ impl RaidenDriver {
             );
         }
 
-        if self.board.tx_enabled {
+        let rgba_px = rgba.as_chunks_mut::<4>().0;
+
+        if self.board.tx_enabled && self.text_gfx.count != 0 {
             let scan_cols = self.board.variant.text_scan_cols();
             for sy in 0..SCREEN_H {
                 let screen_y = sy as i32 + VIS_Y0;
                 let map_y = if flip { 255 - screen_y } else { screen_y } as usize;
                 let tile_row = (map_y >> 3) & 31;
-                let fine_y = map_y & 7;
-                let dst_row = sy * SCREEN_W;
-                for sx in 0..SCREEN_W {
-                    let map_x = if flip { 255 - sx } else { sx };
-                    let tile_col = (map_x >> 3) & 31;
-                    let fine_x = map_x & 7;
+                let fine_y_off = (map_y & 7) * 8;
+                let row_start = sy * SCREEN_W;
+                let dst_row = &mut rgba_px[row_start..row_start + SCREEN_W];
+                let pri_row = &mut self.primap[row_start..row_start + SCREEN_W];
+                for sx_tile in 0..(SCREEN_W / 8) {
+                    let sx = sx_tile * 8;
+                    let tile_col = if flip { 31 - sx_tile } else { sx_tile };
                     let t_idx =
                         if scan_cols { tile_col * 32 + tile_row } else { tile_row * 32 + tile_col };
                     let entry = self.board.textram[t_idx];
                     let code = usize::from((entry & 0xFF) | ((entry >> 6) & 0x300));
                     let color = usize::from((entry >> 8) & 0x0F);
                     let tile = self.text_gfx.tile(code);
-                    let pen = tile[fine_y * 8 + fine_x];
-                    if pen == 15 {
-                        continue;
+                    let src_row = &tile[fine_y_off..fine_y_off + 8];
+                    let pal_base = (768 + color * 16) & 0x7FF;
+                    let pal = &self.board.palette_rgba[pal_base..pal_base + 16];
+                    if flip {
+                        for ((dst, pri), &pen) in dst_row[sx..sx + 8]
+                            .iter_mut()
+                            .zip(&mut pri_row[sx..sx + 8])
+                            .zip(src_row.iter().rev())
+                        {
+                            if pen != 15 {
+                                *pri |= 4;
+                                *dst = pal[usize::from(pen)];
+                            }
+                        }
+                    } else {
+                        for ((dst, pri), &pen) in dst_row[sx..sx + 8]
+                            .iter_mut()
+                            .zip(&mut pri_row[sx..sx + 8])
+                            .zip(src_row)
+                        {
+                            if pen != 15 {
+                                *pri |= 4;
+                                *dst = pal[usize::from(pen)];
+                            }
+                        }
                     }
-                    let idx = dst_row + sx;
-                    self.primap[idx] |= 4;
-                    let c = self.board.palette_rgba[(768 + color * 16 + usize::from(pen)) & 0x7FF];
-                    rgba[idx * 4..idx * 4 + 4].copy_from_slice(&c);
                 }
             }
         }
 
-        if self.board.sp_enabled {
+        if self.board.sp_enabled && self.spr_gfx.count != 0 {
             let sprites = &self.board.spriteram_buf;
             for offs in (0..sprites.len()).step_by(4) {
                 let w0 = sprites[offs];
@@ -736,35 +818,58 @@ impl RaidenDriver {
                 }
                 y -= VIS_Y0;
 
+                if x >= SCREEN_W as i32 || y >= SCREEN_H as i32 || x + 16 <= 0 || y + 16 <= 0 {
+                    continue;
+                }
+
                 let tile = self.spr_gfx.tile(code);
-                let pal_base = 512 + color * 16;
-                for ty in 0..16i32 {
-                    let py = y + ty;
-                    if py < 0 || py >= SCREEN_H as i32 {
-                        continue;
-                    }
-                    let src_y = if flipy { 15 - ty } else { ty } as usize;
-                    let src_row = src_y * 16;
-                    let dst_row = (py as usize) * SCREEN_W;
-                    for tx in 0..16i32 {
-                        let px = x + tx;
-                        if px < 0 || px >= SCREEN_W as i32 {
-                            continue;
-                        }
-                        let src_x = if flipx { 15 - tx } else { tx } as usize;
-                        let pen = tile[src_row + src_x];
-                        if pen == 15 {
-                            continue;
-                        }
-                        let idx = dst_row + (px as usize);
-                        let p = self.primap[idx];
-                        if (p & 0x80) == 0 {
-                            if (p & block_bits) == 0 {
-                                let c =
-                                    self.board.palette_rgba[(pal_base + usize::from(pen)) & 0x7FF];
-                                rgba[idx * 4..idx * 4 + 4].copy_from_slice(&c);
+                let pal_base = (512 + color * 16) & 0x7FF;
+                let pal = &self.board.palette_rgba[pal_base..pal_base + 16];
+                let ty_start = (-y).max(0) as usize;
+                let ty_end = (SCREEN_H as i32 - y).min(16) as usize;
+                let tx_start = (-x).max(0) as usize;
+                let tx_end = (SCREEN_W as i32 - x).min(16) as usize;
+                let dst_x = (x + tx_start as i32) as usize;
+                let span = tx_end - tx_start;
+
+                for ty in ty_start..ty_end {
+                    let py = (y + ty as i32) as usize;
+                    let src_y = if flipy { 15 - ty } else { ty };
+                    let src_row = &tile[src_y * 16..src_y * 16 + 16];
+                    let row_off = py * SCREEN_W + dst_x;
+                    let dst_slice = &mut rgba_px[row_off..row_off + span];
+                    let pri_slice = &mut self.primap[row_off..row_off + span];
+                    if flipx {
+                        for ((dst, pri), &pen) in dst_slice
+                            .iter_mut()
+                            .zip(pri_slice.iter_mut())
+                            .zip(src_row[16 - tx_end..16 - tx_start].iter().rev())
+                        {
+                            if pen != 15 {
+                                let p = *pri;
+                                if (p & 0x80) == 0 {
+                                    if (p & block_bits) == 0 {
+                                        *dst = pal[usize::from(pen)];
+                                    }
+                                    *pri = p | 0x80;
+                                }
                             }
-                            self.primap[idx] = p | 0x80;
+                        }
+                    } else {
+                        for ((dst, pri), &pen) in dst_slice
+                            .iter_mut()
+                            .zip(pri_slice.iter_mut())
+                            .zip(&src_row[tx_start..tx_end])
+                        {
+                            if pen != 15 {
+                                let p = *pri;
+                                if (p & 0x80) == 0 {
+                                    if (p & block_bits) == 0 {
+                                        *dst = pal[usize::from(pen)];
+                                    }
+                                    *pri = p | 0x80;
+                                }
+                            }
                         }
                     }
                 }
