@@ -229,6 +229,10 @@ fn draw_boogwing_layer_indexed(
 
     let screen_w = SCREEN_W as usize;
     let screen_h = SCREEN_H as usize;
+    let col_mask_tiles = layer.size.cols() - 1;
+    let row_mask_tiles = layer.size.rows() - 1;
+    let flipx_en = (layer.control1 & 0x01) != 0;
+    let flipy_en = (layer.control1 & 0x02) != 0;
 
     for sy in 0..screen_h {
         let vy = if flip { (screen_h - 1 - sy) as i32 + VIS_Y_TOP } else { sy as i32 + VIS_Y_TOP };
@@ -241,6 +245,91 @@ fn draw_boogwing_layer_indexed(
         };
         let base_x = i32::from(layer.scrollx) + row_off;
         let row_dst = sy * screen_w;
+
+        if !col_en && !flip {
+            let row = (src_y >> 4) & row_mask_tiles;
+            let fine_y = src_y & 15;
+            let mut sx = 0usize;
+            while sx < screen_w {
+                let src_x = (base_x + sx as i32) as usize & w_mask;
+                let col = (src_x >> 4) & col_mask_tiles;
+                let fine_x = src_x & 15;
+                let run = (16 - fine_x).min(screen_w - sx);
+
+                let vram_idx = layer.vram_index(col, row, false);
+                let raw = layer.vram[vram_idx & 0x1FFF];
+                let mut colour = u32::from((raw >> 12) & 0x0F);
+                let mut fx = false;
+                let mut fy = false;
+                if (raw & 0x8000) != 0 {
+                    if flipx_en {
+                        fx = true;
+                        colour &= 0x07;
+                    }
+                    if flipy_en {
+                        fy = true;
+                        colour &= 0x07;
+                    }
+                }
+                let tile = (u32::from(raw & 0x0FFF) + bank_offset) as usize;
+                let final_col = (colour & layer.colour_mask) + layer.colour_bank;
+                let pal_hi = pal_base.wrapping_add((final_col << col_shift) as u16);
+                let py = if fy { 15 - fine_y } else { fine_y };
+                let pixels = gfx.tile(tile);
+                if pixels.is_empty() {
+                    if opaque {
+                        let d_off = row_dst + sx;
+                        dst[d_off..d_off + run].fill(pal_hi);
+                        if write_prio {
+                            pri_buf[d_off..d_off + run].fill(priority);
+                        }
+                    }
+                } else {
+                    let row_pix = &pixels[py * 16..(py + 1) * 16];
+                    if opaque {
+                        let d_off = row_dst + sx;
+                        if !fx {
+                            for k in 0..run {
+                                let pen = row_pix[fine_x + k];
+                                dst[d_off + k] = pal_hi | u16::from(pen);
+                            }
+                        } else {
+                            for k in 0..run {
+                                let pen = row_pix[15 - (fine_x + k)];
+                                dst[d_off + k] = pal_hi | u16::from(pen);
+                            }
+                        }
+                        if write_prio {
+                            pri_buf[d_off..d_off + run].fill(priority);
+                        }
+                    } else if !fx {
+                        for k in 0..run {
+                            let pen = row_pix[fine_x + k];
+                            if pen != 0 {
+                                let idx = row_dst + sx + k;
+                                dst[idx] = pal_hi | u16::from(pen);
+                                if write_prio {
+                                    pri_buf[idx] = priority;
+                                }
+                            }
+                        }
+                    } else {
+                        for k in 0..run {
+                            let pen = row_pix[15 - (fine_x + k)];
+                            if pen != 0 {
+                                let idx = row_dst + sx + k;
+                                dst[idx] = pal_hi | u16::from(pen);
+                                if write_prio {
+                                    pri_buf[idx] = priority;
+                                }
+                            }
+                        }
+                    }
+                }
+                sx += run;
+            }
+            continue;
+        }
 
         for sx in 0..screen_w {
             let vx = if flip { (screen_w - 1 - sx) as i32 } else { sx as i32 };
@@ -297,6 +386,14 @@ fn draw_boogwing_combine_indexed(
 
     let screen_w = SCREEN_W as usize;
     let screen_h = SCREEN_H as usize;
+    let col_mask0 = layer0.size.cols() - 1;
+    let row_mask0 = layer0.size.rows() - 1;
+    let col_mask1 = layer1.size.cols() - 1;
+    let row_mask1 = layer1.size.rows() - 1;
+    let fx0_en = (layer0.control1 & 0x01) != 0;
+    let fy0_en = (layer0.control1 & 0x02) != 0;
+    let fx1_en = (layer1.control1 & 0x01) != 0;
+    let fy1_en = (layer1.control1 & 0x02) != 0;
 
     for sy in 0..screen_h {
         let vy = if flip { (screen_h - 1 - sy) as i32 + VIS_Y_TOP } else { sy as i32 + VIS_Y_TOP };
@@ -309,6 +406,84 @@ fn draw_boogwing_combine_indexed(
         };
         let base_x = i32::from(layer0.scrollx) + row_off;
         let row_dst = sy * screen_w;
+
+        if !col_en && !flip {
+            let row0 = (src_y >> 4) & row_mask0;
+            let row1 = (src_y >> 4) & row_mask1;
+            let fine_y = src_y & 15;
+            let mut sx = 0usize;
+            while sx < screen_w {
+                let src_x = (base_x + sx as i32) as usize & w_mask;
+                let fine_x = src_x & 15;
+                let run = (16 - fine_x).min(screen_w - sx);
+
+                let raw0 =
+                    layer0.vram[layer0.vram_index((src_x >> 4) & col_mask0, row0, false) & 0x1FFF];
+                let mut c0 = u32::from((raw0 >> 12) & 0x0F);
+                let mut fx0 = false;
+                let mut fy0 = false;
+                if (raw0 & 0x8000) != 0 {
+                    if fx0_en {
+                        fx0 = true;
+                        c0 &= 0x07;
+                    }
+                    if fy0_en {
+                        fy0 = true;
+                        c0 &= 0x07;
+                    }
+                }
+                let col0 = (c0 & layer0.colour_mask) + layer0.colour_bank;
+                let pix0 = gfx.tile((u32::from(raw0 & 0x0FFF) + bank0) as usize);
+                let py0 = if fy0 { 15 - fine_y } else { fine_y };
+
+                let raw1 =
+                    layer1.vram[layer1.vram_index((src_x >> 4) & col_mask1, row1, false) & 0x1FFF];
+                let mut c1 = u32::from((raw1 >> 12) & 0x0F);
+                let mut fx1 = false;
+                let mut fy1 = false;
+                if (raw1 & 0x8000) != 0 {
+                    if fx1_en {
+                        fx1 = true;
+                        c1 &= 0x07;
+                    }
+                    if fy1_en {
+                        fy1 = true;
+                        c1 &= 0x07;
+                    }
+                }
+                let col1 = (c1 & layer1.colour_mask) + layer1.colour_bank;
+                let pix1 = gfx.tile((u32::from(raw1 & 0x0FFF) + bank1) as usize);
+                let py1 = if fy1 { 15 - fine_y } else { fine_y };
+
+                let p0_base = 0x300u16.wrapping_add((col0 << 4) as u16);
+                let p1_base = 0x300u16.wrapping_add((col1 << 4) as u16);
+                let row_pix0 = if pix0.is_empty() { &[] } else { &pix0[py0 * 16..(py0 + 1) * 16] };
+                let row_pix1 = if pix1.is_empty() { &[] } else { &pix1[py1 * 16..(py1 + 1) * 16] };
+
+                for k in 0..run {
+                    let fx_k = fine_x + k;
+                    let pen0 = if row_pix0.is_empty() {
+                        0
+                    } else {
+                        row_pix0[if fx0 { 15 - fx_k } else { fx_k }]
+                    };
+                    let pen1 = if row_pix1.is_empty() {
+                        0
+                    } else {
+                        row_pix1[if fx1 { 15 - fx_k } else { fx_k }]
+                    };
+                    if opaque || pen0 != 0 || pen1 != 0 {
+                        let p0 = p0_base | u16::from(pen0);
+                        let p1 = p1_base | u16::from(pen1);
+                        let idx = row_dst + sx + k;
+                        dst[idx] = p0 | ((p1 & 0x0F) << 4);
+                        pri_buf[idx] = priority;
+                    }
+                }
+                sx += run;
+            }
+            continue;
+        }
 
         for sx in 0..screen_w {
             let vx = if flip { (screen_w - 1 - sx) as i32 } else { sx as i32 };
