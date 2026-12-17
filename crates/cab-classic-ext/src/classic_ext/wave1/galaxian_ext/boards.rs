@@ -2627,9 +2627,28 @@ impl ArcadeDriver for GalaxianExtDriver {
                     SoundMode::Konami(_) => {
                         if let Some(sb) = &mut self.sound_board {
                             sb.bus.soundlatch = self.main.sound_latch_out;
-                            if self.main.sound_irq_pulse {
-                                sb.bus.trigger_irq();
-                                self.main.sound_irq_pulse = false;
+                            let pulse = std::mem::take(&mut self.main.sound_irq_pulse);
+                            match sb.bus.kind {
+                                // Checkman: a command pulses the sound CPU's NMI, and VBLANK
+                                // holds its IRQ (`galaxian.cpp` checkman_sound_command_w,
+                                // checkman).
+                                KonamiSoundKind::CheckmanSingleAy => {
+                                    sb.bus.nmi_pending |= pulse;
+                                    if slice == 0 && start >= 0 {
+                                        sb.bus.trigger_irq();
+                                    }
+                                }
+                                // Checkmaj and Dingo: the same command NMI, the latch read through
+                                // the AY's port A, and an IRQ every 8 lines (checkmaj_irq0_gen).
+                                KonamiSoundKind::CheckmajSingleAy => {
+                                    sb.bus.nmi_pending |= pulse;
+                                    let lines = |s: u64| s * 264 / SLICES;
+                                    if (lines(slice)..lines(slice + 1)).any(|l| l % 8 == 0) {
+                                        sb.bus.trigger_irq();
+                                    }
+                                }
+                                _ if pulse => sb.bus.trigger_irq(),
+                                _ => {}
                             }
                             let snd_cyc = snd_base + u64::from(slice < snd_rem);
                             sb.step_slice(snd_cyc, ticks, &mut self.native_audio);

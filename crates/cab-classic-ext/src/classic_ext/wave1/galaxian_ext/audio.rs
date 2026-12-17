@@ -703,6 +703,9 @@ pub struct KonamiSoundBus {
     pub prev_control: u8,
     /// Latched `/INT` request pending for sound Z80.
     pub irq_pending: bool,
+    /// An NMI edge not yet taken (Checkman's sound command). Not saved: it is taken within the
+    /// slice that raises it.
+    pub nmi_pending: bool,
     /// Up to 3 AY-3-8910 PSGs.
     pub ay: [Ym2149; 3],
     /// Latched register addresses for the 3 AY-3-8910 PSGs.
@@ -740,6 +743,7 @@ impl KonamiSoundBus {
             soundlatch: 0,
             prev_control: 0,
             irq_pending: false,
+            nmi_pending: false,
             ay: [Ym2149::ay38910(), Ym2149::ay38910(), Ym2149::ay38910()],
             ay_addr: [0; 3],
             ay_count,
@@ -1041,6 +1045,10 @@ impl Bus for KonamiSoundBus {
     fn acknowledge(&mut self, _at: u64) -> u8 {
         self.irq_pending = false;
         0xFF
+    }
+
+    fn nmi(&mut self, _at: u64) -> bool {
+        std::mem::take(&mut self.nmi_pending)
     }
 }
 
