@@ -159,27 +159,32 @@ fn m62_res_net_4bit(val: u8) -> u8 {
     ((v / 5.0) * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// Computes resistor-DAC voltage for `battroad` foreground PROM (no pulldown).
+/// Computes resistor-DAC voltage for `battroad` foreground PROM (no pulldown),
+/// matching MAME `compute_res_net` with `RES_NET_VCC_5V | RES_NET_VIN_TTL_OUT`.
 fn battroad_res_net(val: u8, resistors: &[f64]) -> u8 {
-    if val == 0 {
-        return 0;
-    }
+    const V_OH: f64 = 4.0;
+    const V_OL: f64 = 0.05;
+    const R_TTL_HI: f64 = 50.0;
+    const VCC: f64 = 5.0;
+
     let mut g_tot = 0.0;
     let mut i_tot = 0.0;
     for (bit, &r) in resistors.iter().enumerate() {
         if (val & (1 << bit)) != 0 {
-            let g = 1.0 / (r + 130.0);
+            let g = 1.0 / (r + R_TTL_HI);
             g_tot += g;
-            i_tot += 3.4 * g;
+            i_tot += V_OH * g;
         } else {
-            g_tot += 1.0 / r;
+            let g = 1.0 / r;
+            g_tot += g;
+            i_tot += V_OL * g;
         }
     }
     if g_tot == 0.0 {
         return 0;
     }
     let v = i_tot / g_tot;
-    ((v / 3.4) * 255.0).round().clamp(0.0, 255.0) as u8
+    ((v * 255.0 / VCC) + 0.4).floor().clamp(0.0, 255.0) as u8
 }
 
 fn decode_m62_prom_palette(prom: &[u8]) -> Vec<[u8; 4]> {
