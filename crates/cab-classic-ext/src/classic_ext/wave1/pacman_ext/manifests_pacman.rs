@@ -12869,7 +12869,7 @@ pub static VANVAN_DESC: RomSetDesc = RomSetDesc {
     manufacturer: "Sanritsu",
     driver_id: "pacman_ext",
     screen: ScreenSpec {
-        width: 288,
+        width: 256,
         height: 224,
         refresh_hz: 60.606061,
         orientation: Orientation::Rotate270,
@@ -12980,7 +12980,7 @@ pub static VANVANB_DESC: RomSetDesc = RomSetDesc {
     manufacturer: "Sanritsu (Karateco license?)",
     driver_id: "pacman_ext",
     screen: ScreenSpec {
-        width: 288,
+        width: 256,
         height: 224,
         refresh_hz: 60.606061,
         orientation: Orientation::Rotate270,
@@ -13091,7 +13091,7 @@ pub static VANVANK_DESC: RomSetDesc = RomSetDesc {
     manufacturer: "Sanritsu (Karateco license?)",
     driver_id: "pacman_ext",
     screen: ScreenSpec {
-        width: 288,
+        width: 256,
         height: 224,
         refresh_hz: 60.606061,
         orientation: Orientation::Rotate270,

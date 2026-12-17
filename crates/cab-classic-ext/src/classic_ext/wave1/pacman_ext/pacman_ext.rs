@@ -1286,6 +1286,8 @@ pub struct PacmanExtDriver {
     rocktrv2_prot: [u8; 4],
     superabc_bank: u8,
     fb: Framebuffer,
+    /// Cropped `256 x 224` output framebuffer for Van-Van Car (`set_visarea(2*8, 34*8-1, 0, 28*8-1)`).
+    crop_fb: Option<Framebuffer>,
     mixer: AudioMixer,
     config: DriverConfig,
 }
@@ -1450,6 +1452,7 @@ impl PacmanExtDriver {
             rocktrv2_prot: [0; 4],
             superabc_bank: 0,
             fb: Framebuffer::new(fb_w, fb_h),
+            crop_fb: (profile.board == BoardKind::Vanvan).then(|| Framebuffer::new(256, 224)),
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             config: *config,
         })
@@ -2076,6 +2079,16 @@ impl PacmanExtDriver {
                 self.flip_screen,
             );
         }
+
+        if let Some(crop) = &mut self.crop_fb {
+            let src = self.fb.rgba();
+            let dst = crop.rgba_mut();
+            for y in 0..224usize {
+                let src_off = (y * 288 + 16) * 4;
+                let dst_off = y * 256 * 4;
+                dst[dst_off..dst_off + 256 * 4].copy_from_slice(&src[src_off..src_off + 256 * 4]);
+            }
+        }
     }
 }
 
@@ -2105,7 +2118,7 @@ impl ArcadeDriver for PacmanExtDriver {
                 "Sanritsu Dream Shopper (Z80 @ 3.072 MHz, AY-3-8910, 288x224 Rotate270)".to_owned()
             }
             BoardKind::Vanvan => {
-                "Sanritsu Van-Van Car (Z80 @ 3.072 MHz, 2x SN76496, 288x224 Rotate270)".to_owned()
+                "Sanritsu Van-Van Car (Z80 @ 3.072 MHz, 2x SN76496, 256x224 Rotate270)".to_owned()
             }
             BoardKind::Crushs => {
                 "Sidam Crush Roller (Z80 @ 3.072 MHz, AY-3-8912, 288x224 Rotate90)".to_owned()
@@ -2337,7 +2350,8 @@ impl ArcadeDriver for PacmanExtDriver {
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
-        VideoFrame { width: self.fb.width(), height: self.fb.height(), rgba: self.fb.rgba() }
+        let fb = self.crop_fb.as_ref().unwrap_or(&self.fb);
+        VideoFrame { width: fb.width(), height: fb.height(), rgba: fb.rgba() }
     }
 
     fn audio_samples(&self) -> &[i16] {
