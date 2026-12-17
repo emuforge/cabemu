@@ -107,7 +107,9 @@ impl AudioMixer {
     /// buffer with a band-limited windowed-sinc filter, so content above the output's Nyquist
     /// frequency is removed rather than folded down (aliasing makes linear interpolation of a
     /// 55-62 kHz FM chip bright). The source's last samples are kept for the next frame, per
-    /// call in the frame's order; the output lags the source by `HALF_TAPS` source samples.
+    /// call in the frame's order; the output lags the source by half the filter's taps. The
+    /// filter spans `TAPS` output samples whatever the ratio, so a chip far above the output rate
+    /// keeps a narrow transition band and its audible top end.
     fn mix_band_limited(&mut self, src: &[i16], channels: usize, gain_q8: i32) {
         let dst_frames = self.accum.len() / 2;
         let src_frames = src.len() / channels;
@@ -120,17 +122,27 @@ impl AudioMixer {
             self.slots.resize_with(slot_idx + 1, Slot::default);
         }
         let slot = &mut self.slots[slot_idx];
-        if slot.channels != channels {
-            *slot = Slot { channels, hist: vec![0; TAPS * 2], ..Slot::default() };
-        }
         // Cutoff in cycles per source sample: below the lower of the two Nyquist frequencies.
         let ratio = dst_frames as f64 / src_frames as f64;
         let cutoff_milli = ((0.5 * ratio.min(1.0) * 0.92) * 1000.0) as u32;
-        if slot.cutoff_milli != cutoff_milli {
-            slot.cutoff_milli = cutoff_milli;
-            slot.kernel = kernel(f64::from(cutoff_milli) / 1000.0);
+        let taps = (((HALF_TAPS as f64 / ratio.min(1.0)).ceil() as usize) * 2).min(MAX_TAPS);
+        if slot.channels != channels {
+            *slot = Slot { channels, ..Slot::default() };
         }
-        // History (TAPS frames, stereo) followed by this frame's source, as stereo i32.
+        if slot.taps != taps {
+            // A source whose length moves the ratio keeps its last samples (zeros before them).
+            let keep = slot.hist.len().min(taps * 2);
+            let mut hist = vec![0; taps * 2 - keep];
+            hist.extend_from_slice(&slot.hist[slot.hist.len() - keep..]);
+            slot.hist = hist;
+            slot.taps = taps;
+            slot.kernel.clear();
+        }
+        if slot.cutoff_milli != cutoff_milli || slot.kernel.is_empty() {
+            slot.cutoff_milli = cutoff_milli;
+            slot.kernel = kernel(f64::from(cutoff_milli) / 1000.0, taps);
+        }
+        // History (`taps` frames, stereo) followed by this frame's source, as stereo i32.
         let mut buf = std::mem::take(&mut slot.buf);
         buf.clear();
         buf.extend_from_slice(&slot.hist);
@@ -143,10 +155,10 @@ impl AudioMixer {
         let step_q16 = ((src_frames as u64) << 16) / (dst_frames as u64);
         let mut pos_q16 = 0u64;
         for i in 0..dst_frames {
-            // Source position `pos` lagged by HALF_TAPS; its taps start TAPS frames before it.
+            // Source position `pos` lagged by half the taps; its taps start `taps` frames before it.
             let base = (pos_q16 >> 16) as usize;
             let phase = ((pos_q16 & 0xFFFF) as usize * PHASES) >> 16;
-            let k = &slot.kernel[phase * TAPS..(phase + 1) * TAPS];
+            let k = &slot.kernel[phase * taps..(phase + 1) * taps];
             let mut l = 0i64;
             let mut r = 0i64;
             for (t, &c) in k.iter().enumerate() {
@@ -162,7 +174,7 @@ impl AudioMixer {
             self.accum[i * 2 + 1] = self.accum[i * 2 + 1].saturating_add(sr);
             pos_q16 += step_q16;
         }
-        let keep = TAPS * 2;
+        let keep = taps * 2;
         slot.hist.clear();
         slot.hist.extend_from_slice(&buf[buf.len() - keep..]);
         slot.buf = buf;
@@ -219,15 +231,18 @@ impl AudioMixer {
     }
 }
 
-/// Taps of the resampling filter, and the fractional positions its table holds.
+/// Output samples the resampling filter spans, the most taps it may have, and the fractional
+/// positions its table holds.
 const TAPS: usize = 16;
 const HALF_TAPS: usize = TAPS / 2;
+const MAX_TAPS: usize = 1024;
 const PHASES: usize = 64;
 
 /// One resampled source's state: its last frames and its filter.
 #[derive(Clone, Debug, Default)]
 struct Slot {
     channels: usize,
+    taps: usize,
     cutoff_milli: u32,
     kernel: Vec<i32>,
     hist: Vec<i32>,
@@ -235,21 +250,22 @@ struct Slot {
 }
 
 /// A Blackman-windowed sinc low-pass at `cutoff` cycles per source sample, `PHASES` rows of
-/// `TAPS` Q15 taps (each row sums to 1.0); row `p` interpolates `p / PHASES` of a sample on.
-fn kernel(cutoff: f64) -> Vec<i32> {
-    let mut out = Vec::with_capacity(PHASES * TAPS);
+/// `taps` Q15 taps (each row sums to 1.0); row `p` interpolates `p / PHASES` of a sample on.
+fn kernel(cutoff: f64, taps: usize) -> Vec<i32> {
+    let half = (taps / 2) as f64;
+    let mut out = Vec::with_capacity(PHASES * taps);
     for p in 0..PHASES {
         let frac = p as f64 / PHASES as f64;
-        let row: Vec<f64> = (0..TAPS)
+        let row: Vec<f64> = (0..taps)
             .map(|t| {
-                let d = t as f64 - (HALF_TAPS as f64 - 1.0) - frac;
+                let d = t as f64 - (half - 1.0) - frac;
                 let x = 2.0 * cutoff * d;
                 let sinc = if x.abs() < 1e-9 {
                     1.0
                 } else {
                     (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
                 };
-                let w = (d / HALF_TAPS as f64).clamp(-1.0, 1.0);
+                let w = (d / half).clamp(-1.0, 1.0);
                 let n = 0.5 + 0.5 * w;
                 let blackman = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * n).cos()
                     + 0.08 * (4.0 * std::f64::consts::PI * n).cos();
@@ -267,7 +283,8 @@ impl Stateful for Slot {
         self.cutoff_milli.state(io);
         self.hist.state(io);
         if io.loading() {
-            // The filter is rebuilt from the cutoff on the next frame.
+            // The history is `taps` stereo frames; the filter is rebuilt on the next frame.
+            self.taps = self.hist.len() / 2;
             self.cutoff_milli = u32::MAX;
             self.kernel.clear();
         }
