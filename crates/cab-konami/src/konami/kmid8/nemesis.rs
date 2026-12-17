@@ -1912,10 +1912,10 @@ impl NemesisState {
         (code, color)
     }
 
-    /// Renders one scanline of one tilemap layer for a specific tile category (`0..=3`)
-    /// with MAME-compatible `prio |= pri_val` semantics.
+    /// Renders one scanline of one tilemap layer for a tile layer half (`0` = categories 0..=1,
+    /// `1` = categories 2..=3) in 8-pixel tile spans with MAME-compatible `prio |= pri_val` semantics.
     #[allow(clippy::too_many_arguments)]
-    fn draw_tilemap_line(
+    fn draw_tilemap_line_half(
         &self,
         surface: &mut KonamiSurface,
         layer: usize,
@@ -1923,28 +1923,29 @@ impl NemesisState {
         fb_y: usize,
         scrollx: i32,
         yscrolls: &[u16; 64],
-        wanted_cat: u8,
-        prio_val: u8,
+        wanted_half: u8,
     ) {
         let flipx = self.flipx;
         let flipy = self.flipy;
+        let row_start = fb_y * (surface.width as usize);
+        let rgba_row = &mut surface.fb.rgba_mut()[row_start * 4..(row_start + 256) * 4];
+        let prio_row = &mut surface.prio[row_start..row_start + 256];
 
-        for sx in 0..256usize {
-            // Compute pixel X in pixmap space and logical tilemap space.
-            let pixmap_x = if flipx {
-                ((sx as i32) - scrollx).rem_euclid(512) as usize
-            } else {
-                ((sx as i32) + scrollx).rem_euclid(512) as usize
-            };
+        let mut sx = 0usize;
+        while sx < 256 {
+            let pixmap_x =
+                if flipx { ((sx as i32) - scrollx) & 511 } else { ((sx as i32) + scrollx) & 511 }
+                    as usize;
+            let span = (8 - (pixmap_x & 7)).min(256 - sx);
             let col_scroll_idx = (pixmap_x >> 3) & 0x3F;
             let scrolly = i32::from(yscrolls[col_scroll_idx] & 0xFF);
 
             let map_x = if flipx { 511 - pixmap_x } else { pixmap_x };
             let pixmap_y = if flipy {
-                ((screen_y as i32) - scrolly).rem_euclid(256) as usize
+                ((screen_y as i32) - scrolly) & 255
             } else {
-                ((screen_y as i32) + scrolly).rem_euclid(256) as usize
-            };
+                ((screen_y as i32) + scrolly) & 255
+            } as usize;
             let map_y = if flipy { 255 - pixmap_y } else { pixmap_y };
 
             let tile_col = (map_x >> 3) & 0x3F;
@@ -1952,39 +1953,59 @@ impl NemesisState {
             let tile_idx = (tile_row << 6) | tile_col;
             let (code, color) = self.tile_words(layer, tile_idx);
 
+            // Tiles with (code & 0xF800) == 0 use the blank transparent pen_data.
+            if (code & 0xF800) == 0 {
+                sx += span;
+                continue;
+            }
+
             let mask = ((code >> 12) & 1) as u8;
             let mut tile_layer = ((code >> 14) & 1) as u8;
             if mask != 0 && tile_layer == 0 {
                 tile_layer = 1;
             }
-            let category = mask | (tile_layer << 1);
-            if category != wanted_cat {
+            if tile_layer != wanted_half {
+                sx += span;
                 continue;
             }
 
-            // Tiles with (code & 0xF800) == 0 use the blank transparent pen_data.
-            if (code & 0xF800) == 0 {
-                continue;
-            }
-
+            let prio_val = if mask == 0 { 1u8 } else { 2u8 };
             let tile_flipx = (color & 0x0080) != 0;
             let tile_flipy = (code & 0x0800) != 0;
-            let px = if tile_flipx { 7 - (map_x & 7) } else { map_x & 7 };
             let py = if tile_flipy { 7 - (map_y & 7) } else { map_y & 7 };
 
             let char_code = usize::from(code & 0x07FF);
-            let byte_off = ((char_code << 5) + (py << 2) + (px >> 1)) & 0xFFFF;
-            let byte = self.char_ram[byte_off];
-            let pen = if (px & 1) == 0 { (byte >> 4) & 0x0F } else { byte & 0x0F };
-
+            let row_off = ((char_code << 5) + (py << 2)) & 0xFFFC;
+            let b0 = self.char_ram[row_off];
+            let b1 = self.char_ram[row_off + 1];
+            let b2 = self.char_ram[row_off + 2];
+            let b3 = self.char_ram[row_off + 3];
             let opaque = (code & 0x2000) == 0 || (code & 0xC000) == 0x4000;
-            if pen == 0 && !opaque {
+
+            if !opaque && (b0 | b1 | b2 | b3) == 0 {
+                sx += span;
                 continue;
             }
 
-            let pal_idx = (usize::from(color & 0x007F) << 4) | usize::from(pen);
-            let rgba = self.palette.get(pal_idx);
-            surface.put_tile_pixel(sx, fb_y, rgba, prio_val, 0xFF);
+            let pal_base = usize::from(color & 0x007F) << 4;
+            let mfx0 = map_x & 7;
+            let px0 = if tile_flipx { 7 - mfx0 } else { mfx0 };
+            let step_rev = flipx ^ tile_flipx;
+            let row_bytes = [b0, b1, b2, b3];
+
+            for k in 0..span {
+                let px = if step_rev { px0 - k } else { px0 + k };
+                let byte = row_bytes[px >> 1];
+                let pen = if (px & 1) == 0 { (byte >> 4) & 0x0F } else { byte & 0x0F };
+                if pen != 0 || opaque {
+                    let rgba = self.palette.get(pal_base | usize::from(pen));
+                    let dst = sx + k;
+                    let off = dst * 4;
+                    rgba_row[off..off + 4].copy_from_slice(&rgba);
+                    prio_row[dst] |= prio_val;
+                }
+            }
+            sx += span;
         }
     }
 
@@ -2155,16 +2176,11 @@ impl NemesisState {
                 + (i32::from(self.xscroll_val(1, 0x100 + offset_y) & 0x0001) << 8))
                 - flip_adj;
 
-            // Categories 0, 1 (layer 0) then 2, 3 (layer 1), tilemap 1 before tilemap 0.
-            self.draw_tilemap_line(surface, 1, screen_y, fb_y, sx1, &yscroll1, 0, 1);
-            self.draw_tilemap_line(surface, 1, screen_y, fb_y, sx1, &yscroll1, 1, 2);
-            self.draw_tilemap_line(surface, 0, screen_y, fb_y, sx0, &yscroll0, 0, 1);
-            self.draw_tilemap_line(surface, 0, screen_y, fb_y, sx0, &yscroll0, 1, 2);
-
-            self.draw_tilemap_line(surface, 1, screen_y, fb_y, sx1, &yscroll1, 2, 1);
-            self.draw_tilemap_line(surface, 1, screen_y, fb_y, sx1, &yscroll1, 3, 2);
-            self.draw_tilemap_line(surface, 0, screen_y, fb_y, sx0, &yscroll0, 2, 1);
-            self.draw_tilemap_line(surface, 0, screen_y, fb_y, sx0, &yscroll0, 3, 2);
+            // Categories 0..=1 (half 0) then 2..=3 (half 1), tilemap 1 before tilemap 0.
+            self.draw_tilemap_line_half(surface, 1, screen_y, fb_y, sx1, &yscroll1, 0);
+            self.draw_tilemap_line_half(surface, 0, screen_y, fb_y, sx0, &yscroll0, 0);
+            self.draw_tilemap_line_half(surface, 1, screen_y, fb_y, sx1, &yscroll1, 1);
+            self.draw_tilemap_line_half(surface, 0, screen_y, fb_y, sx0, &yscroll0, 1);
         }
 
         self.draw_sprites(surface);
