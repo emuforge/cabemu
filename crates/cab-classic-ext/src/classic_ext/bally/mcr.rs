@@ -2753,6 +2753,7 @@ mod tests {
             steer_pos: [0.0; 2],
             gas_pos: [0.0; 2],
             dpoker_coin_status: 0,
+            dpoker_coin_timer: 0,
             dpoker_prev_coin: false,
             frame_counter: 0,
             config: DriverConfig::default(),

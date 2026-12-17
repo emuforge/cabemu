@@ -1407,11 +1407,8 @@ impl ZaxxonBoard {
         let tilemap_dat = load_unpacked_region(rom_set, "tilemap_dat", 0x4000);
         let proms = rom_set.region("proms").unwrap_or(&[]);
 
-        let pal_entries = if variant == SegaClassicVariant::Congo && proms.len() >= 512 {
-            512
-        } else {
-            256
-        };
+        let pal_entries =
+            if variant == SegaClassicVariant::Congo && proms.len() >= 512 { 512 } else { 256 };
         let mut palette = Palette::new(pal_entries);
         for i in 0..pal_entries {
             let rgba = sega_rgb332(proms.get(i).copied().unwrap_or(0));
@@ -1683,7 +1680,7 @@ impl ZaxxonBoard {
             let map_mask = half_map - 1;
             let colorbase = usize::from(self.bg_color) + usize::from(self.congo_color_bank) * 256;
             let flipmask = if self.flip_screen { 0xFFusize } else { 0x00 };
-            let flipoffs = if self.flip_screen { 0x38 + 7 } else { 0x40 - 1 };
+            let flipoffs = 0x3Fusize;
             let bg_scroll = ((usize::from(self.bg_position) << 1) ^ 0xFFF) + 1;
             for fy in 0..224usize {
                 let y = fy + 16;
@@ -1853,7 +1850,8 @@ impl ZaxxonZ80Bus<'_> {
 
 impl Z80Bus for ZaxxonZ80Bus<'_> {
     fn fetch(&mut self, address: u16, at: u64) -> u8 {
-        if !self.board.main_opcodes.is_empty() && usize::from(address) < self.board.main_opcodes.len()
+        if !self.board.main_opcodes.is_empty()
+            && usize::from(address) < self.board.main_opcodes.len()
         {
             return self.board.main_opcodes[usize::from(address)];
         }
@@ -2465,10 +2463,7 @@ fn buckrog_rgb10(i: usize) -> [u8; 4] {
 }
 
 fn bitswap4(v: u8, b3: u8, b2: u8, b1: u8, b0: u8) -> u8 {
-    (((v >> b3) & 1) << 3)
-        | (((v >> b2) & 1) << 2)
-        | (((v >> b1) & 1) << 1)
-        | ((v >> b0) & 1)
+    (((v >> b3) & 1) << 3) | (((v >> b2) & 1) << 2) | (((v >> b1) & 1) << 1) | ((v >> b0) & 1)
 }
 
 struct TurboBoard {
@@ -2785,8 +2780,7 @@ impl TurboBoard {
         let vref = 5.0 * 1e3 / (3.8e3 + 1e3 + vr1);
         let vco_cv = (2.2e3 * iout + vref).clamp(0.0, 5.0);
         let vco_freq = 10.0f64.powf(
-            -0.989_294_2 * cext.log10() - 0.030_969_7 * vco_cv * vco_cv
-                + 0.344_079_975 * vco_cv
+            -0.989_294_2 * cext.log10() - 0.030_969_7 * vco_cv * vco_cv + 0.344_079_975 * vco_cv
                 - 4.086_395_841,
         );
         ((vco_freq / 5.0e6) * 16_777_216.0).clamp(0.0, f64::from(u32::MAX)) as u32
@@ -2903,8 +2897,11 @@ impl TurboBoard {
                             lst &= !(1 << level);
                             sprlive &= !(1 << level);
                         }
-                        spr_off[level] =
-                            if (off & 0x8000) != 0 { off.wrapping_sub(1) } else { off.wrapping_add(1) };
+                        spr_off[level] = if (off & 0x8000) != 0 {
+                            off.wrapping_sub(1)
+                        } else {
+                            off.wrapping_add(1)
+                        };
                         spr_frac[level] -= 0x0100_0000;
                     }
                 }
@@ -3034,8 +3031,8 @@ impl TurboBoard {
         }
 
         for x in 0..256usize {
-            let mut he = u16::from(self.sprite_pos[x * 2])
-                | (u16::from(self.sprite_pos[x * 2 + 1]) << 8);
+            let mut he =
+                u16::from(self.sprite_pos[x * 2]) | (u16::from(self.sprite_pos[x * 2 + 1]) << 8);
             he &= ve;
             lst |= (he | (he >> 8)) as u8;
 
@@ -3082,10 +3079,9 @@ impl TurboBoard {
                 0
             };
             let s = sprbits >> (mux & 7);
-            let cd = ((s & 1)
-                | (((s >> 8) & 1) << 1)
-                | (((s >> 16) & 1) << 2)
-                | (((s >> 24) & 1) << 3)) as u8;
+            let cd =
+                ((s & 1) | (((s >> 8) & 1) << 1) | (((s >> 16) & 1) << 2) | (((s >> 24) & 1) << 3))
+                    as u8;
             let finalbits = if (mux & 0x08) != 0 { cd } else { forebits };
             let pal_offs = usize::from(finalbits & 0x0F)
                 | (usize::from(mux & 0x08) << 1)
@@ -3145,18 +3141,15 @@ impl TurboBoard {
             return;
         }
 
-        let bg_raw = self
-            .bgcolorrom
-            .get(y | (usize::from(self.buck_mov & 0x1F) << 8))
-            .copied()
-            .unwrap_or(0);
+        let bg_raw =
+            self.bgcolorrom.get(y | (usize::from(self.buck_mov & 0x1F) << 8)).copied().unwrap_or(0);
         let bg_pal = usize::from(bg_raw & 0xC0)
             | (usize::from(bg_raw & 0x30) << 4)
             | (usize::from(bg_raw & 0x0F) << 2);
 
         for x in 0..256usize {
-            let mut he = u16::from(self.sprite_pos[x * 2])
-                | (u16::from(self.sprite_pos[x * 2 + 1]) << 8);
+            let mut he =
+                u16::from(self.sprite_pos[x * 2]) | (u16::from(self.sprite_pos[x * 2 + 1]) << 8);
             he &= ve;
             lst |= (he | (he >> 8)) as u8;
 
@@ -3199,18 +3192,18 @@ impl TurboBoard {
             // Lowest set bit of `plb` (matching `countl_zero(bitswap<8>(plb, 0..7))`).
             let mux = if plb == 0 { 0x0Fu8 } else { plb.trailing_zeros() as u8 };
             let s = sprbits >> (mux & 7);
-            let cd = ((s & 1)
-                | (((s >> 8) & 1) << 1)
-                | (((s >> 16) & 1) << 2)
-                | (((s >> 24) & 1) << 3)) as usize;
+            let cd =
+                ((s & 1) | (((s >> 8) & 1) << 1) | (((s >> 16) & 1) << 2) | (((s >> 24) & 1) << 3))
+                    as usize;
 
             let palbits = if (forebits & 0x80) == 0 {
                 (usize::from(forebits & 0x3C) << 2)
                     | (usize::from(forebits & 0x06) << 1)
                     | usize::from(forebits & 0x01)
             } else if (mux & 0x08) == 0 {
-                let offs =
-                    (cd & 0x0F) | (usize::from(mux & 7) << 4) | (usize::from(self.buck_obch & 7) << 7);
+                let offs = (cd & 0x0F)
+                    | (usize::from(mux & 7) << 4)
+                    | (usize::from(self.buck_obch & 7) << 7);
                 usize::from(pr5199[offs & 0x3FF])
             } else if (forebits & 0x40) == 0 {
                 (usize::from(forebits & 0x3C) << 2)
@@ -3232,7 +3225,8 @@ struct TurboZ80Bus<'a> {
 
 impl Z80Bus for TurboZ80Bus<'_> {
     fn fetch(&mut self, address: u16, at: u64) -> u8 {
-        if !self.board.main_opcodes.is_empty() && usize::from(address) < self.board.main_opcodes.len()
+        if !self.board.main_opcodes.is_empty()
+            && usize::from(address) < self.board.main_opcodes.len()
         {
             return self.board.main_opcodes[usize::from(address)];
         }
@@ -3542,7 +3536,9 @@ impl ArcadeDriver for TurboBoard {
 
             if line < 224 {
                 match self.variant {
-                    SegaClassicVariant::Subroc3d => self.render_subroc3d_scanline(line, render_video),
+                    SegaClassicVariant::Subroc3d => {
+                        self.render_subroc3d_scanline(line, render_video)
+                    }
                     SegaClassicVariant::BuckRog => self.render_buckrog_scanline(line, render_video),
                     _ => self.render_turbo_scanline(line, render_video),
                 }
