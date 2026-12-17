@@ -142,41 +142,85 @@ impl AudioMixer {
             slot.cutoff_milli = cutoff_milli;
             slot.kernel = kernel(f64::from(cutoff_milli) / 1000.0, taps);
         }
-        // History (`taps` frames, stereo) followed by this frame's source, as stereo i32.
+        // Fast path: if both filter history and incoming audio are silent, output is zero.
+        if slot.hist.iter().all(|&x| x == 0) && src.iter().all(|&x| x == 0) {
+            return;
+        }
+        // History (`taps` frames) followed by this frame's source, stored planar so the
+        // inner FIR dot product operates on contiguous slices without per-tap bounds checks.
         let mut buf = std::mem::take(&mut slot.buf);
         buf.clear();
-        buf.extend_from_slice(&slot.hist);
-        for f in 0..src_frames {
-            let (l, r) =
-                if channels == 2 { (src[f * 2], src[f * 2 + 1]) } else { (src[f], src[f]) };
-            buf.push(i32::from(l));
-            buf.push(i32::from(r));
-        }
+        let total = taps + src_frames;
         let step_q16 = ((src_frames as u64) << 16) / (dst_frames as u64);
+        let gain = i64::from(gain_q8);
         let mut pos_q16 = 0u64;
-        for i in 0..dst_frames {
-            // Source position `pos` lagged by half the taps; its taps start `taps` frames before it.
-            let base = (pos_q16 >> 16) as usize;
-            let phase = ((pos_q16 & 0xFFFF) as usize * PHASES) >> 16;
-            let k = &slot.kernel[phase * taps..(phase + 1) * taps];
-            let mut l = 0i64;
-            let mut r = 0i64;
-            for (t, &c) in k.iter().enumerate() {
-                let j = (base + t + 1) * 2;
-                l += i64::from(buf[j]) * i64::from(c);
-                r += i64::from(buf[j + 1]) * i64::from(c);
+
+        if channels == 1 {
+            buf.reserve(total);
+            for pair in slot.hist.as_chunks::<2>().0 {
+                buf.push(pair[0]);
             }
-            let sl = (((l >> 15) * i64::from(gain_q8)) >> 8)
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            let sr = (((r >> 15) * i64::from(gain_q8)) >> 8)
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            self.accum[i * 2] = self.accum[i * 2].saturating_add(sl);
-            self.accum[i * 2 + 1] = self.accum[i * 2 + 1].saturating_add(sr);
-            pos_q16 += step_q16;
+            for &s in &src[..src_frames] {
+                buf.push(i32::from(s));
+            }
+            for pair in self.accum.as_chunks_mut::<2>().0 {
+                let base = (pos_q16 >> 16) as usize;
+                let phase = ((pos_q16 & 0xFFFF) as usize * PHASES) >> 16;
+                let k = &slot.kernel[phase * taps..(phase + 1) * taps];
+                let win = &buf[base + 1..base + 1 + taps];
+                let mut l = 0i64;
+                for (&c, &s) in k.iter().zip(win.iter()) {
+                    l += i64::from(s) * i64::from(c);
+                }
+                let sl = (((l >> 15) * gain) >> 8).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                    as i32;
+                pair[0] = pair[0].saturating_add(sl);
+                pair[1] = pair[1].saturating_add(sl);
+                pos_q16 += step_q16;
+            }
+            slot.hist.clear();
+            for &s in &buf[total - taps..] {
+                slot.hist.push(s);
+                slot.hist.push(s);
+            }
+        } else {
+            buf.resize(total * 2, 0);
+            let (buf_l, buf_r) = buf.split_at_mut(total);
+            for (i, pair) in slot.hist.as_chunks::<2>().0.iter().enumerate() {
+                buf_l[i] = pair[0];
+                buf_r[i] = pair[1];
+            }
+            for (i, pair) in src.as_chunks::<2>().0.iter().take(src_frames).enumerate() {
+                buf_l[taps + i] = i32::from(pair[0]);
+                buf_r[taps + i] = i32::from(pair[1]);
+            }
+            for pair in self.accum.as_chunks_mut::<2>().0 {
+                let base = (pos_q16 >> 16) as usize;
+                let phase = ((pos_q16 & 0xFFFF) as usize * PHASES) >> 16;
+                let k = &slot.kernel[phase * taps..(phase + 1) * taps];
+                let win_l = &buf_l[base + 1..base + 1 + taps];
+                let win_r = &buf_r[base + 1..base + 1 + taps];
+                let mut l = 0i64;
+                let mut r = 0i64;
+                for ((&c, &sl_s), &sr_s) in k.iter().zip(win_l.iter()).zip(win_r.iter()) {
+                    let kc = i64::from(c);
+                    l += i64::from(sl_s) * kc;
+                    r += i64::from(sr_s) * kc;
+                }
+                let sl = (((l >> 15) * gain) >> 8).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                    as i32;
+                let sr = (((r >> 15) * gain) >> 8).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                    as i32;
+                pair[0] = pair[0].saturating_add(sl);
+                pair[1] = pair[1].saturating_add(sr);
+                pos_q16 += step_q16;
+            }
+            slot.hist.clear();
+            for (&sl_s, &sr_s) in buf_l[total - taps..].iter().zip(buf_r[total - taps..].iter()) {
+                slot.hist.push(sl_s);
+                slot.hist.push(sr_s);
+            }
         }
-        let keep = taps * 2;
-        slot.hist.clear();
-        slot.hist.extend_from_slice(&buf[buf.len() - keep..]);
         slot.buf = buf;
     }
     /// Clamps accumulated samples into `i16` stereo output, optionally applying the
