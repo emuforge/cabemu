@@ -19,7 +19,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
-use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
+use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_ym2413::Opll;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
@@ -378,18 +378,19 @@ struct IqblockState {
 
     // Pre-decoded planar graphics ROMs.
     bg_tiles: Vec<u8>,
+    bg_tile_empty: Vec<bool>,
     bg_tile_count: usize,
     fg_tiles: Vec<u8>,
     fg_tile_count: usize,
 
     // Mutable board RAM and video/palette memory.
-    ram: Vec<u8>,        // 0x1000 bytes (0xF000..=0xFFFF)
-    bg_vram: Vec<u8>,    // 0x1000 bytes (I/O 0x7000..=0x7FFF)
-    fg_vram: Vec<u8>,    // 0x0200 bytes (I/O 0x6800..=0x69FF)
-    fg_scroll: [u8; 64], // I/O 0x6000..=0x603F
-    palette_lo: Vec<u8>, // 0x0400 bytes (I/O 0x2000..=0x23FF)
-    palette_hi: Vec<u8>, // 0x0400 bytes (I/O 0x2800..=0x2BFF)
-    palette: Palette,    // 1024 entries
+    ram: Vec<u8>,                       // 0x1000 bytes (0xF000..=0xFFFF)
+    bg_vram: Vec<u8>,                   // 0x1000 bytes (I/O 0x7000..=0x7FFF)
+    fg_vram: Vec<u8>,                   // 0x0200 bytes (I/O 0x6800..=0x69FF)
+    fg_scroll: [u8; 64],                // I/O 0x6000..=0x603F
+    palette_lo: Vec<u8>,                // 0x0400 bytes (I/O 0x2000..=0x23FF)
+    palette_hi: Vec<u8>,                // 0x0400 bytes (I/O 0x2800..=0x2BFF)
+    palette_rgba: Box<[[u8; 4]; 1024]>, // Cached RGBA8888 palette (1024 entries)
 
     // Intel 8255A PPI state and video/IRQ latches.
     video_enable: bool,
@@ -431,6 +432,8 @@ impl IqblockState {
             .region("bgtiles")
             .ok_or_else(|| "iqblock: missing 'bgtiles' ROM region".to_owned())?;
         let (bg_tiles, bg_tile_count) = decode_bg_tiles(raw_bgtiles);
+        let bg_tile_empty =
+            bg_tiles.as_chunks::<64>().0.iter().map(|tile| tile.iter().all(|&p| p == 0)).collect();
 
         let raw_fgtiles = rom_set
             .region("fgtiles")
@@ -445,6 +448,7 @@ impl IqblockState {
             prog_rom,
             bgmaps_rom,
             bg_tiles,
+            bg_tile_empty,
             bg_tile_count,
             fg_tiles,
             fg_tile_count,
@@ -454,7 +458,7 @@ impl IqblockState {
             fg_scroll: [0u8; 64],
             palette_lo: vec![0u8; 0x0400],
             palette_hi: vec![0u8; 0x0400],
-            palette: Palette::new(1024),
+            palette_rgba: Box::new([[0, 0, 0, 0xFF]; 1024]),
             video_enable: false,
             ppi_ctrl: 0x9B, // 8255A power-on default: all ports configured as input.
             ppi_port_c_out: 0,
@@ -491,8 +495,7 @@ impl IqblockState {
     #[inline]
     fn update_palette_entry(&mut self, idx: usize) {
         let raw = u16::from(self.palette_lo[idx]) | (u16::from(self.palette_hi[idx]) << 8);
-        let [r, g, b, _] = xbgr555_to_rgba(raw);
-        self.palette.set_rgb(idx, r, g, b);
+        self.palette_rgba[idx] = xbgr555_to_rgba(raw);
     }
 
     fn rebuild_palette(&mut self) {
@@ -856,30 +859,47 @@ impl IqblockBoard {
         if !self.state.video_enable {
             return;
         }
-        let rgba = self.fb.rgba_mut();
+        let rgba_pixels = self.fb.rgba_mut().as_chunks_mut::<4>().0;
         let w = SCREEN_W as usize;
         let h = SCREEN_H as usize;
         let fg_count = self.state.fg_tile_count;
+        let fg_pow2 = fg_count.is_power_of_two();
+        let fg_mask = fg_count - 1;
         let bg_count = self.state.bg_tile_count;
+        let bg_pow2 = bg_count.is_power_of_two();
+        let bg_mask = bg_count - 1;
         let is_iqblock = self.state.variant == IqblockVariant::Iqblock;
+        let pal = &*self.state.palette_rgba;
+        let fg_tiles = &self.state.fg_tiles;
+        let bg_tiles = &self.state.bg_tiles;
+        let bg_empty = &self.state.bg_tile_empty;
+        let fg_vram = &self.state.fg_vram;
+        let fg_scroll = &self.state.fg_scroll;
+        let bg_vram = &self.state.bg_vram;
 
         // Pass 1: Opaque FG tilemap (64x8 tiles of 8x32 4bpp, 64 per-column Y-scroll).
         for y in 0..h {
-            let dst_row = y * w * 4;
-            for col in 0..64 {
-                let sy = (y + usize::from(self.state.fg_scroll[col])) & 0xFF;
+            let dst_row = y * w;
+            for (col, &scroll_y) in fg_scroll.iter().enumerate() {
+                let sy = (y + usize::from(scroll_y)) & 0xFF;
                 let tile_row = sy >> 5;
                 let py = sy & 31;
-                let entry = self.state.fg_vram[tile_row * 64 + col];
-                let code = usize::from(entry & 0x7F) % fg_count;
+                let entry = fg_vram[tile_row * 64 + col];
+                let raw_code = usize::from(entry & 0x7F);
+                let code = if fg_pow2 {
+                    raw_code & fg_mask
+                } else if raw_code < fg_count {
+                    raw_code
+                } else {
+                    raw_code % fg_count
+                };
                 let pal_base = if (entry & 0x80) != 0 { 3 * 16 } else { 0 };
+                let pal_slice = &pal[pal_base..pal_base + 16];
                 let src_row = code * 256 + py * 8;
-                let dst_col = dst_row + col * 8 * 4;
-                for px in 0..8 {
-                    let pen = usize::from(self.state.fg_tiles[src_row + px]);
-                    let color = self.state.palette.get(pal_base + pen);
-                    let off = dst_col + px * 4;
-                    rgba[off..off + 4].copy_from_slice(&color);
+                let src_span = &fg_tiles[src_row..src_row + 8];
+                let dst_span = &mut rgba_pixels[dst_row + col * 8..dst_row + col * 8 + 8];
+                for (d, &pen) in dst_span.iter_mut().zip(src_span) {
+                    *d = pal_slice[usize::from(pen & 0x0F)];
                 }
             }
         }
@@ -889,25 +909,35 @@ impl IqblockBoard {
             let row_base_y = tile_row * 8;
             for col in 0..64 {
                 let tile_idx = tile_row * 64 + col;
-                let raw = u16::from(self.state.bg_vram[tile_idx])
-                    | (u16::from(self.state.bg_vram[tile_idx + 0x800]) << 8);
+                let raw =
+                    u16::from(bg_vram[tile_idx]) | (u16::from(bg_vram[tile_idx + 0x800]) << 8);
                 let (code, color_code) = if is_iqblock {
                     (usize::from(raw & 0x1FFF), 2 * usize::from(raw >> 13) + 1)
                 } else {
                     (usize::from(raw & 0x3FFF), 4 * usize::from(raw >> 14) + 3)
                 };
-                let tile_num = code % bg_count;
+                let tile_num = if bg_pow2 {
+                    code & bg_mask
+                } else if code < bg_count {
+                    code
+                } else {
+                    code % bg_count
+                };
+                if bg_empty[tile_num] {
+                    continue;
+                }
                 let pal_base = color_code * 64;
+                let pal_slice = &pal[pal_base..pal_base + 64];
                 let tile_src = tile_num * 64;
+                let col_x = col * 8;
                 for py in 0..8 {
                     let src_row = tile_src + py * 8;
-                    let dst_col = ((row_base_y + py) * w + col * 8) * 4;
-                    for px in 0..8 {
-                        let pen = self.state.bg_tiles[src_row + px];
+                    let src_span = &bg_tiles[src_row..src_row + 8];
+                    let dst_off = (row_base_y + py) * w + col_x;
+                    let dst_span = &mut rgba_pixels[dst_off..dst_off + 8];
+                    for (d, &pen) in dst_span.iter_mut().zip(src_span) {
                         if pen != 0 {
-                            let color = self.state.palette.get(pal_base + usize::from(pen));
-                            let off = dst_col + px * 4;
-                            rgba[off..off + 4].copy_from_slice(&color);
+                            *d = pal_slice[usize::from(pen & 0x3F)];
                         }
                     }
                 }

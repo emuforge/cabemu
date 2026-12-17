@@ -1201,12 +1201,13 @@ impl Igs011Chip {
             return;
         }
 
-        let mut z = (u32::from(self.blitter.gfx_hi & 0x7F) << 16) | u32::from(self.blitter.gfx_lo);
+        let mut z_base =
+            (u32::from(self.blitter.gfx_hi & 0x7F) << 16) | u32::from(self.blitter.gfx_lo);
         let clear_pen = if src4 { (self.blitter.pen as u8) | 0xF0 } else { self.blitter.pen as u8 };
 
         let has_gfx_hi = !self.gfx_hi.is_empty();
         let trans_pen = if src4 {
-            z <<= 1;
+            z_base <<= 1;
             if has_gfx_hi && (self.blitter.gfx_hi & 0x80) != 0 { 0x1F } else { 0x0F }
         } else if has_gfx_hi {
             0x1F
@@ -1220,10 +1221,6 @@ impl Igs011Chip {
             - if (self.blitter.y & 0x100) != 0 { 0x200 } else { 0 };
         let xsize = i32::from(self.blitter.w & 0x1FF) + 1;
         let ysize = i32::from(self.blitter.h & 0x0FF) + 1;
-        let xend = if flipx { xstart - xsize } else { xstart + xsize };
-        let yend = if flipy { ystart - ysize } else { ystart + ysize };
-        let xinc = if flipx { -1 } else { 1 };
-        let yinc = if flipy { -1 } else { 1 };
 
         let gfx_len = self.gfx.len();
         let gfx_hi_len = self.gfx_hi.len();
@@ -1231,49 +1228,142 @@ impl Igs011Chip {
             return;
         }
 
-        let dest = &mut self.layer_ram[buffer as usize];
-        let mut y = ystart;
-        while y != yend {
-            let y_ok = (0..256).contains(&y);
-            let row_off = if y_ok { (y as usize) << 9 } else { 0 };
-            let mut x = xstart;
-            while x != xend {
-                if y_ok && (0..512).contains(&x) {
-                    let mut pen = 0u8;
-                    if !clear {
-                        if src4 {
-                            let idx = ((z >> 1) as usize) % gfx_len;
-                            pen = (self.gfx[idx] >> ((z & 1) << 2)) & 0x0F;
-                        } else {
-                            pen = self.gfx[(z as usize) % gfx_len];
-                        }
-                        if has_gfx_hi {
-                            let hi_byte = self.gfx_hi[((z >> 3) as usize) % gfx_hi_len];
-                            let hi_bit = (hi_byte >> (z & 7)) & 1;
-                            pen = (pen & 0x0F) | (hi_bit << 4);
-                        }
-                    }
+        // Clip Y iteration range [yi_start, yi_end) to visible layer height [0, 256).
+        let (yi_start, yi_end) = if !flipy {
+            ((-ystart).clamp(0, ysize), (256 - ystart).clamp(0, ysize))
+        } else {
+            ((ystart - 255).clamp(0, ysize), (ystart + 1).clamp(0, ysize))
+        };
+        if yi_start >= yi_end {
+            return;
+        }
 
-                    if clear || pen != trans_pen || opaque {
-                        let val = if clear {
-                            clear_pen
-                        } else if pen != trans_pen {
-                            pen | pen_hi
-                        } else {
-                            0xFF
-                        };
-                        let dest_idx = row_off | (x as usize);
-                        if dst4 {
-                            dest[dest_idx] = (dest[dest_idx] & mask) | ((val & 0x0F) << shift);
-                        } else {
-                            dest[dest_idx] = val;
-                        }
+        // Clip X iteration range [xi_start, xi_end) to visible layer width [0, 512).
+        let (xi_start, xi_end) = if !flipx {
+            ((-xstart).clamp(0, xsize), (512 - xstart).clamp(0, xsize))
+        } else {
+            ((xstart - 511).clamp(0, xsize), (xstart + 1).clamp(0, xsize))
+        };
+        if xi_start >= xi_end {
+            return;
+        }
+
+        let x_count = (xi_end - xi_start) as usize;
+        let x_lo =
+            if !flipx { (xstart + xi_start) as usize } else { (xstart - (xi_end - 1)) as usize };
+        let x_hi = x_lo + x_count;
+
+        let dest = &mut self.layer_ram[buffer as usize];
+        if clear {
+            let clear_bits = (clear_pen & 0x0F) << shift;
+            for yi in yi_start..yi_end {
+                let y = if !flipy { (ystart + yi) as usize } else { (ystart - yi) as usize };
+                let row_span = &mut dest[(y << 9) + x_lo..(y << 9) + x_hi];
+                if !dst4 {
+                    row_span.fill(clear_pen);
+                } else {
+                    for d in row_span {
+                        *d = (*d & mask) | clear_bits;
                     }
                 }
-                z = z.wrapping_add(1);
-                x += xinc;
             }
-            y += yinc;
+            return;
+        }
+
+        let gfx = &self.gfx;
+        let gfx_hi = &self.gfx_hi;
+        let gfx_pow2 = gfx_len.is_power_of_two();
+        let gfx_mask = gfx_len - 1;
+        let gfx_hi_pow2 = gfx_hi_len.is_power_of_two();
+        let gfx_hi_mask = gfx_hi_len.saturating_sub(1);
+        let xsize_u32 = xsize as u32;
+        let xi_start_u32 = xi_start as u32;
+
+        // Fast path for standard 8bpp-to-8bpp blits without 5th-bit gfx_hi (drgnwrld, lhb, xymg).
+        if !has_gfx_hi && gfx_pow2 && !src4 && !dst4 {
+            for yi in yi_start..yi_end {
+                let y = if !flipy { (ystart + yi) as usize } else { (ystart - yi) as usize };
+                let row_span = &mut dest[(y << 9) + x_lo..(y << 9) + x_hi];
+                let mut z = z_base
+                    .wrapping_add((yi as u32).wrapping_mul(xsize_u32))
+                    .wrapping_add(xi_start_u32);
+                if opaque {
+                    // trans_pen is 0xFF and (0xFF | pen_hi) == 0xFF, so every pixel is pen | pen_hi.
+                    if !flipx {
+                        for d in row_span.iter_mut() {
+                            *d = gfx[(z as usize) & gfx_mask] | pen_hi;
+                            z = z.wrapping_add(1);
+                        }
+                    } else {
+                        for d in row_span.iter_mut().rev() {
+                            *d = gfx[(z as usize) & gfx_mask] | pen_hi;
+                            z = z.wrapping_add(1);
+                        }
+                    }
+                } else if !flipx {
+                    for d in row_span.iter_mut() {
+                        let pen = gfx[(z as usize) & gfx_mask];
+                        if pen != 0xFF {
+                            *d = pen | pen_hi;
+                        }
+                        z = z.wrapping_add(1);
+                    }
+                } else {
+                    for d in row_span.iter_mut().rev() {
+                        let pen = gfx[(z as usize) & gfx_mask];
+                        if pen != 0xFF {
+                            *d = pen | pen_hi;
+                        }
+                        z = z.wrapping_add(1);
+                    }
+                }
+            }
+            return;
+        }
+
+        // General path supporting 4bpp src/dst, 5th-bit gfx_hi, and non-power-of-two ROM lengths.
+        let blit_pixel = |d: &mut u8, z: u32| {
+            let mut pen = if src4 {
+                let half = (z >> 1) as usize;
+                let idx = if gfx_pow2 { half & gfx_mask } else { half % gfx_len };
+                (gfx[idx] >> ((z & 1) << 2)) & 0x0F
+            } else {
+                let raw = z as usize;
+                let idx = if gfx_pow2 { raw & gfx_mask } else { raw % gfx_len };
+                gfx[idx]
+            };
+            if has_gfx_hi {
+                let eighth = (z >> 3) as usize;
+                let hi_idx = if gfx_hi_pow2 { eighth & gfx_hi_mask } else { eighth % gfx_hi_len };
+                let hi_bit = (gfx_hi[hi_idx] >> (z & 7)) & 1;
+                pen = (pen & 0x0F) | (hi_bit << 4);
+            }
+            if pen != trans_pen || opaque {
+                let val = if pen != trans_pen { pen | pen_hi } else { 0xFF };
+                if dst4 {
+                    *d = (*d & mask) | ((val & 0x0F) << shift);
+                } else {
+                    *d = val;
+                }
+            }
+        };
+
+        for yi in yi_start..yi_end {
+            let y = if !flipy { (ystart + yi) as usize } else { (ystart - yi) as usize };
+            let row_span = &mut dest[(y << 9) + x_lo..(y << 9) + x_hi];
+            let mut z =
+                z_base.wrapping_add((yi as u32).wrapping_mul(xsize_u32)).wrapping_add(xi_start_u32);
+            if !flipx {
+                for d in row_span.iter_mut() {
+                    blit_pixel(d, z);
+                    z = z.wrapping_add(1);
+                }
+            } else {
+                for d in row_span.iter_mut().rev() {
+                    blit_pixel(d, z);
+                    z = z.wrapping_add(1);
+                }
+            }
         }
     }
 
@@ -1291,44 +1381,118 @@ impl Igs011Chip {
             return;
         }
 
-        let mut layerpix = [0xFFu8; 8];
-        for y in 0..SCREEN_H {
-            let row_base = y << 9;
-            let dst_row = y * SCREEN_W * 4;
-            for x in 0..SCREEN_W {
-                let scr_addr = row_base | x;
-                let mut pri_addr = 0xFFusize;
-                let mut l = 0usize;
-                let mut i = 0usize;
-                while i < hibpp_layers {
-                    let p = self.layer_ram[i][scr_addr];
-                    i += 1;
-                    layerpix[l] = p;
-                    if p != 0xFF {
-                        pri_addr &= !(1 << l);
-                    }
-                    l += 1;
+        let mut pri_lut = [0u8; 256];
+        for (dst, &src) in pri_lut.iter_mut().zip(pri_ram.iter()) {
+            *dst = (src & 7) as u8;
+        }
+
+        const PIXELS: usize = SCREEN_W * SCREEN_H;
+        let r0 = &self.layer_ram[0][..PIXELS];
+        let r1 = &self.layer_ram[1][..PIXELS];
+        let r2 = &self.layer_ram[2][..PIXELS];
+        let r3 = &self.layer_ram[3][..PIXELS];
+        let out_pixels = &mut out_rgba.as_chunks_mut::<4>().0[..PIXELS];
+
+        match hibpp_layers {
+            4 => {
+                for (i, dst) in out_pixels.iter_mut().enumerate() {
+                    let p0 = r0[i];
+                    let p1 = r1[i];
+                    let p2 = r2[i];
+                    let p3 = r3[i];
+                    let pri_addr = 0xF0
+                        | usize::from(p0 == 0xFF)
+                        | (usize::from(p1 == 0xFF) << 1)
+                        | (usize::from(p2 == 0xFF) << 2)
+                        | (usize::from(p3 == 0xFF) << 3);
+                    let pri = usize::from(pri_lut[pri_addr] & 7);
+                    let packed = u64::from_le_bytes([p0, p1, p2, p3, 0xFF, 0xFF, 0xFF, 0xFF]);
+                    let pix = ((packed >> (pri * 8)) & 0xFF) as usize;
+                    *dst = palette_rgba[(pri << 8) | pix];
                 }
-                while i < 4 {
-                    let pixdata = self.layer_ram[i][scr_addr];
-                    i += 1;
-                    let p0 = pixdata & 0x0F;
-                    layerpix[l] = p0;
-                    if p0 != 0x0F {
-                        pri_addr &= !(1 << l);
-                    }
-                    l += 1;
-                    let p1 = (pixdata >> 4) & 0x0F;
-                    layerpix[l] = p1;
-                    if p1 != 0x0F {
-                        pri_addr &= !(1 << l);
-                    }
-                    l += 1;
+            }
+            3 => {
+                for (i, dst) in out_pixels.iter_mut().enumerate() {
+                    let p0 = r0[i];
+                    let p1 = r1[i];
+                    let p2 = r2[i];
+                    let b3 = r3[i];
+                    let l3 = b3 & 0x0F;
+                    let l4 = b3 >> 4;
+                    let pri_addr = 0xE0
+                        | usize::from(p0 == 0xFF)
+                        | (usize::from(p1 == 0xFF) << 1)
+                        | (usize::from(p2 == 0xFF) << 2)
+                        | (usize::from(l3 == 0x0F) << 3)
+                        | (usize::from(l4 == 0x0F) << 4);
+                    let pri = usize::from(pri_lut[pri_addr] & 7);
+                    let packed = u64::from_le_bytes([p0, p1, p2, l3, l4, 0xFF, 0xFF, 0xFF]);
+                    let pix = ((packed >> (pri * 8)) & 0xFF) as usize;
+                    *dst = palette_rgba[(pri << 8) | pix];
                 }
-                let pri = usize::from(pri_ram[pri_addr] & 7);
-                let pen = usize::from(layerpix[pri]) | (pri << 8);
-                let dst = dst_row + x * 4;
-                out_rgba[dst..dst + 4].copy_from_slice(&palette_rgba[pen]);
+            }
+            2 => {
+                for (i, dst) in out_pixels.iter_mut().enumerate() {
+                    let p0 = r0[i];
+                    let p1 = r1[i];
+                    let b2 = r2[i];
+                    let b3 = r3[i];
+                    let l2 = b2 & 0x0F;
+                    let l3 = b2 >> 4;
+                    let l4 = b3 & 0x0F;
+                    let l5 = b3 >> 4;
+                    let pri_addr = 0xC0
+                        | usize::from(p0 == 0xFF)
+                        | (usize::from(p1 == 0xFF) << 1)
+                        | (usize::from(l2 == 0x0F) << 2)
+                        | (usize::from(l3 == 0x0F) << 3)
+                        | (usize::from(l4 == 0x0F) << 4)
+                        | (usize::from(l5 == 0x0F) << 5);
+                    let pri = usize::from(pri_lut[pri_addr] & 7);
+                    let packed = u64::from_le_bytes([p0, p1, l2, l3, l4, l5, 0xFF, 0xFF]);
+                    let pix = ((packed >> (pri * 8)) & 0xFF) as usize;
+                    *dst = palette_rgba[(pri << 8) | pix];
+                }
+            }
+            1 => {
+                for (i, dst) in out_pixels.iter_mut().enumerate() {
+                    let p0 = r0[i];
+                    let b1 = r1[i];
+                    let b2 = r2[i];
+                    let b3 = r3[i];
+                    let l1 = b1 & 0x0F;
+                    let l2 = b1 >> 4;
+                    let l3 = b2 & 0x0F;
+                    let l4 = b2 >> 4;
+                    let l5 = b3 & 0x0F;
+                    let l6 = b3 >> 4;
+                    let pri_addr = 0x80
+                        | usize::from(p0 == 0xFF)
+                        | (usize::from(l1 == 0x0F) << 1)
+                        | (usize::from(l2 == 0x0F) << 2)
+                        | (usize::from(l3 == 0x0F) << 3)
+                        | (usize::from(l4 == 0x0F) << 4)
+                        | (usize::from(l5 == 0x0F) << 5)
+                        | (usize::from(l6 == 0x0F) << 6);
+                    let pri = usize::from(pri_lut[pri_addr] & 7);
+                    let packed = u64::from_le_bytes([p0, l1, l2, l3, l4, l5, l6, 0xFF]);
+                    let pix = ((packed >> (pri * 8)) & 0xFF) as usize;
+                    *dst = palette_rgba[(pri << 8) | pix];
+                }
+            }
+            _ => {
+                // hibpp_layers == 0: 8 x 4bpp layers packed as two nibbles per layer_ram byte.
+                for (i, dst) in out_pixels.iter_mut().enumerate() {
+                    let packed = u32::from_le_bytes([r0[i], r1[i], r2[i], r3[i]]);
+                    let a = packed & (packed >> 1);
+                    let m = a & (a >> 2) & 0x1111_1111;
+                    let t = (m | (m >> 3)) & 0x0303_0303;
+                    let t = (t | (t >> 6)) & 0x000F_000F;
+                    let pri_addr = ((t | (t >> 12)) & 0xFF) as usize;
+                    let pri = usize::from(pri_lut[pri_addr] & 7);
+                    let pix = ((packed >> (pri * 4)) & 0x0F) as usize;
+                    *dst = palette_rgba[(pri << 8) | pix];
+                }
             }
         }
     }

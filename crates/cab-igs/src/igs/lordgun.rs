@@ -1445,6 +1445,43 @@ fn decode_tiles_32x32x6(rom: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Tile transparency classification precomputed once from immutable ROM data.
+const TILE_ALL_TRANS: u8 = 0;
+const TILE_MIXED: u8 = 1;
+const TILE_ALL_OPAQUE: u8 = 2;
+
+/// Priority-RAM low 3-bit value to composited layer index (`0..=4`).
+const PRI2LAYER: [u8; 8] = [0, 0, 0, 4, 3, 0, 1, 2];
+
+/// Classifies each decoded chunky tile as all-transparent (`0x3F`), all-opaque, or mixed.
+fn classify_tiles(tiles: &[u8], tile_pixels: usize) -> Vec<u8> {
+    let num_tiles = tiles.len() / tile_pixels;
+    let mut flags = Vec::with_capacity(num_tiles);
+    for chunk in tiles.chunks_exact(tile_pixels) {
+        let mut has_opaque = false;
+        let mut has_trans = false;
+        for &pen in chunk {
+            if pen == 0x3F {
+                has_trans = true;
+            } else {
+                has_opaque = true;
+            }
+            if has_opaque && has_trans {
+                break;
+            }
+        }
+        let flag = if !has_opaque {
+            TILE_ALL_TRANS
+        } else if !has_trans {
+            TILE_ALL_OPAQUE
+        } else {
+            TILE_MIXED
+        };
+        flags.push(flag);
+    }
+    flags
+}
+
 /// Converts a 16-bit `xBGR_444` palette entry (`0x0BGR`) to RGBA8888.
 #[inline]
 const fn xbgr444_to_rgba(word: u16) -> [u8; 4] {
@@ -1483,13 +1520,18 @@ struct LordgunState {
     oki2_rom: Vec<u8>,
     ymf_rom: Vec<u8>,
     tiles0_8x8: Vec<u8>,
+    tiles0_8x8_flags: Vec<u8>,
     tiles1_16x16: Vec<u8>,
+    tiles1_16x16_flags: Vec<u8>,
     tiles1_32x32: Vec<u8>,
+    tiles1_32x32_flags: Vec<u8>,
     sprites_16x16: Vec<u8>,
+    sprites_16x16_flags: Vec<u8>,
 
     // Main 68000 RAM & video RAM.
     work_ram: Vec<u8>,      // 0x200000..=0x20FFFF (64 KiB)
     priority_ram: Vec<u16>, // 0x210000..=0x21FFFF (32K words)
+    pri_lut: Vec<u8>,       // Cached PRI2LAYER[priority_ram[i] & 7] (32 KiB)
     vram0: Vec<u16>,        // 0x300000..=0x30FFFF (32K words, 256x64 8x8 tiles)
     vram1: Vec<u16>,        // 0x310000..=0x313FFF (8K words, 128x32 16x16 tiles)
     vram2: Vec<u16>,        // 0x314000..=0x314FFF (2K words, 64x16 32x32 tiles)
@@ -1567,9 +1609,13 @@ impl LordgunState {
         }
 
         let tiles0_8x8 = decode_tiles_8x8x6(tiles0_raw);
+        let tiles0_8x8_flags = classify_tiles(&tiles0_8x8, 64);
         let tiles1_16x16 = decode_tiles_16x16x6(tiles1_raw);
+        let tiles1_16x16_flags = classify_tiles(&tiles1_16x16, 256);
         let tiles1_32x32 = decode_tiles_32x32x6(tiles1_raw);
+        let tiles1_32x32_flags = classify_tiles(&tiles1_32x32, 1024);
         let sprites_16x16 = decode_tiles_16x16x6(sprites_raw);
+        let sprites_16x16_flags = classify_tiles(&sprites_16x16, 256);
 
         Ok(Self {
             rom_set: rom_set.desc,
@@ -1581,11 +1627,16 @@ impl LordgunState {
             oki2_rom,
             ymf_rom,
             tiles0_8x8,
+            tiles0_8x8_flags,
             tiles1_16x16,
+            tiles1_16x16_flags,
             tiles1_32x32,
+            tiles1_32x32_flags,
             sprites_16x16,
+            sprites_16x16_flags,
             work_ram: vec![0; 0x10000],
             priority_ram: vec![0; 0x8000],
+            pri_lut: vec![0; 0x8000],
             vram0: vec![0; 0x8000],
             vram1: vec![0; 0x2000],
             vram2: vec![0; 0x0800],
@@ -1634,6 +1685,7 @@ impl LordgunState {
     fn reset(&mut self) {
         self.work_ram.fill(0);
         self.priority_ram.fill(0);
+        self.pri_lut.fill(0);
         self.vram0.fill(0);
         self.vram1.fill(0);
         self.vram2.fill(0);
@@ -1679,6 +1731,12 @@ impl LordgunState {
     fn rebuild_palette(&mut self) {
         for (i, &w) in self.palette_ram.iter().enumerate() {
             self.palette_rgba[i] = xbgr444_to_rgba(w);
+        }
+    }
+
+    fn rebuild_pri_lut(&mut self) {
+        for (dst, &w) in self.pri_lut.iter_mut().zip(self.priority_ram.iter()) {
+            *dst = PRI2LAYER[usize::from(w & 7)];
         }
     }
 
@@ -2174,7 +2232,9 @@ impl LordgunState {
             }
             0x21_0000..=0x21_FFFE => {
                 let idx = ((a - 0x21_0000) >> 1) as usize;
-                self.priority_ram[idx] = (self.priority_ram[idx] & !mask) | (data & mask);
+                let val = (self.priority_ram[idx] & !mask) | (data & mask);
+                self.priority_ram[idx] = val;
+                self.pri_lut[idx] = PRI2LAYER[usize::from(val & 7)];
             }
             0x30_0000..=0x30_FFFE => {
                 let idx = ((a - 0x30_0000) >> 1) as usize;
@@ -2504,74 +2564,122 @@ impl Z80Bus for LordgunZ80Bus<'_> {
 // Video Rendering (`lordgun_v.cpp`)
 // ---------------------------------------------------------------------------
 
-/// Renders one scrolling tilemap layer into `dst`, packing `(pri << 11) | (color_group << 6) | pen`.
-#[allow(clippy::too_many_arguments)]
-fn render_tilemap(
-    vram: &[u16],
-    tiles: &[u8],
-    tile_size: usize,
-    cols: usize,
-    rows: usize,
+struct TilemapView<'a> {
+    vram: &'a [u16],
+    tiles: &'a [u8],
+    tile_flags: &'a [u8],
     color_base: u16,
     scroll_x: u16,
     scroll_y: u16,
-    rowscroll: Option<&[u16]>,
-    dst: &mut [u16],
+    rowscroll: Option<&'a [u16]>,
+}
+
+/// Renders one scanline of a scrolling tilemap layer into `dst_line`, packing
+/// `(pri << 11) | (color_group << 6) | pen` for opaque pixels and `TRANS_PEN` for pen `0x3F`.
+#[inline(always)]
+fn render_tilemap_row<const TILE_SIZE: usize, const COLS: usize, const ROWS: usize>(
+    tm: &TilemapView<'_>,
+    y: usize,
+    dst_line: &mut [u16; SCREEN_W as usize],
 ) {
-    dst.fill(TRANS_PEN);
-    let tile_pixels = tile_size * tile_size;
-    let num_tiles = tiles.len() / tile_pixels;
+    let tile_pixels = TILE_SIZE * TILE_SIZE;
+    let num_tiles = tm.tiles.len() / tile_pixels;
     if num_tiles == 0 {
+        dst_line.fill(TRANS_PEN);
         return;
     }
-    let map_w_mask = cols * tile_size - 1;
-    let map_h_mask = rows * tile_size - 1;
-    let tile_shift = tile_size.trailing_zeros();
-    let tile_mask = tile_size - 1;
+    let num_tiles_pow2 = num_tiles.is_power_of_two();
+    let tile_count_mask = num_tiles - 1;
+    let map_w_mask = COLS * TILE_SIZE - 1;
+    let map_h_mask = ROWS * TILE_SIZE - 1;
+    let tile_shift = TILE_SIZE.trailing_zeros();
+    let tile_mask = TILE_SIZE - 1;
 
-    for y in 0..SCREEN_H as usize {
-        let map_y = (y + usize::from(scroll_y)) & map_h_mask;
-        let tile_row = map_y >> tile_shift;
-        let py_raw = map_y & tile_mask;
-        let row_sx = match rowscroll {
-            Some(rs) => scroll_x.wrapping_add(rs[map_y * 2 + 1]),
-            None => scroll_x,
+    let map_y = (y + usize::from(tm.scroll_y)) & map_h_mask;
+    let tile_row = map_y >> tile_shift;
+    let py_raw = map_y & tile_mask;
+    let row_sx = match tm.rowscroll {
+        Some(rs) => tm.scroll_x.wrapping_add(rs[map_y * 2 + 1]),
+        None => tm.scroll_x,
+    };
+    let row_vram = tile_row * COLS;
+
+    let mut x = 0usize;
+    let mut map_x = usize::from(row_sx) & map_w_mask;
+    while x < SCREEN_W as usize {
+        let tile_col = map_x >> tile_shift;
+        let px_raw = map_x & tile_mask;
+        let span = (TILE_SIZE - px_raw).min(SCREEN_W as usize - x);
+
+        let tile_index = row_vram + tile_col;
+        let attr = tm.vram[tile_index * 2];
+        let raw_code = usize::from(tm.vram[tile_index * 2 + 1]);
+        let code = if num_tiles_pow2 {
+            raw_code & tile_count_mask
+        } else if raw_code < num_tiles {
+            raw_code
+        } else {
+            raw_code % num_tiles
         };
-        let row_vram = tile_row * cols;
-        let dst_row = y * SCREEN_W as usize;
 
-        for x in 0..SCREEN_W as usize {
-            let map_x = (x + usize::from(row_sx)) & map_w_mask;
-            let tile_col = map_x >> tile_shift;
-            let px_raw = map_x & tile_mask;
-
-            let tile_index = row_vram + tile_col;
-            let attr = vram[tile_index * 2];
-            let code = usize::from(vram[tile_index * 2 + 1]) % num_tiles;
-
+        let dst_span = &mut dst_line[x..x + span];
+        let flag = tm.tile_flags[code];
+        if flag == TILE_ALL_TRANS {
+            dst_span.fill(TRANS_PEN);
+        } else {
             // TILE_FLIPXY(attr >> 14): bit 15 = Flip X, bit 14 = Flip Y.
             let flip_x = (attr & 0x8000) != 0;
             let flip_y = (attr & 0x4000) != 0;
-            let px = if flip_x { tile_mask - px_raw } else { px_raw };
             let py = if flip_y { tile_mask - py_raw } else { py_raw };
+            let color = ((attr & 0x0030) >> 4) + tm.color_base;
+            let pri = (attr & 0x0E00) >> 9;
+            let attr_hi = (pri << 11) | (color << 6);
 
-            let pen = tiles[code * tile_pixels + py * tile_size + px];
-            if pen != 0x3F {
-                let color = ((attr & 0x0030) >> 4) + color_base;
-                let pri = (attr & 0x0E00) >> 9;
-                dst[dst_row + x] = (pri << 11) | (color << 6) | u16::from(pen);
+            let row_start = code * tile_pixels + py * TILE_SIZE;
+            if !flip_x {
+                let src_span = &tm.tiles[row_start + px_raw..row_start + px_raw + span];
+                if flag == TILE_ALL_OPAQUE {
+                    for (d, &pen) in dst_span.iter_mut().zip(src_span) {
+                        *d = attr_hi | u16::from(pen);
+                    }
+                } else {
+                    for (d, &pen) in dst_span.iter_mut().zip(src_span) {
+                        *d = if pen != 0x3F { attr_hi | u16::from(pen) } else { TRANS_PEN };
+                    }
+                }
+            } else {
+                let end = TILE_SIZE - px_raw;
+                let start = end - span;
+                let src_span = &tm.tiles[row_start + start..row_start + end];
+                if flag == TILE_ALL_OPAQUE {
+                    for (d, &pen) in dst_span.iter_mut().zip(src_span.iter().rev()) {
+                        *d = attr_hi | u16::from(pen);
+                    }
+                } else {
+                    for (d, &pen) in dst_span.iter_mut().zip(src_span.iter().rev()) {
+                        *d = if pen != 0x3F { attr_hi | u16::from(pen) } else { TRANS_PEN };
+                    }
+                }
             }
         }
+
+        x += span;
+        map_x = (map_x + span) & map_w_mask;
     }
 }
 
 /// Renders up to 256 multi-tile 16x16 sprites into `dst` (`draw_sprites` in `lordgun_v.cpp`).
-fn render_sprites(spriteram: &[u16], tiles: &[u8], dst: &mut [u16]) {
+fn render_sprites(spriteram: &[u16], tiles: &[u8], tile_flags: &[u8], dst: &mut [u16]) {
     dst.fill(TRANS_PEN);
     let num_tiles = tiles.len() / 256;
     if num_tiles == 0 {
         return;
     }
+    let num_tiles_pow2 = num_tiles.is_power_of_two();
+    let tile_count_mask = num_tiles - 1;
+    let screen_w = SCREEN_W as i32;
+    let screen_h = SCREEN_H as i32;
+    let stride = SCREEN_W as usize;
 
     for entry in spriteram.as_chunks::<4>().0 {
         let raw_sy = entry[0];
@@ -2584,10 +2692,6 @@ fn render_sprites(spriteram: &[u16], tiles: &[u8], dst: &mut [u16]) {
             break;
         }
 
-        let flip_x = (attr & 0x8000) != 0;
-        let flip_y = (attr & 0x4000) != 0;
-        let pri = (attr & 0x0E00) >> 9;
-        let color = (attr & 0x00F0) >> 4;
         let nx = i32::from(attr & 0x000F) + 1;
         let ny = i32::from((raw_sy >> 12) & 0x000F) + 1;
 
@@ -2597,6 +2701,16 @@ fn render_sprites(spriteram: &[u16], tiles: &[u8], dst: &mut [u16]) {
             sy -= 0x1000;
         }
 
+        // Skip sprites completely outside the visible screen.
+        if sx + nx * 16 <= 0 || sx >= screen_w || sy + ny * 16 <= 0 || sy >= screen_h {
+            continue;
+        }
+
+        let flip_x = (attr & 0x8000) != 0;
+        let flip_y = (attr & 0x4000) != 0;
+        let pri = (attr & 0x0E00) >> 9;
+        let color = (attr & 0x00F0) >> 4;
+
         let (x0, x1, dx) = if flip_x { (nx - 1, -1, -1) } else { (0, nx, 1) };
         let (y0, y1, dy) = if flip_y { (ny - 1, -1, -1) } else { (0, ny, 1) };
         let packed_hi = (pri << 11) | (color << 6);
@@ -2604,32 +2718,71 @@ fn render_sprites(spriteram: &[u16], tiles: &[u8], dst: &mut [u16]) {
         let mut ty = y0;
         while ty != y1 {
             let draw_y = sy + ty * 16;
+            if draw_y + 16 <= 0 || draw_y >= screen_h {
+                code = code.wrapping_add(1);
+                ty += dy;
+                continue;
+            }
+            let py_start = (-draw_y).max(0) as usize;
+            let py_end = (screen_h - draw_y).min(16) as usize;
+
             let mut tx = x0;
             while tx != x1 {
                 let draw_x = sx + tx * 16;
-                if draw_x + 16 > 0
-                    && draw_x < SCREEN_W as i32
-                    && draw_y + 16 > 0
-                    && draw_y < SCREEN_H as i32
-                {
-                    let tile_base = (code as usize % num_tiles) * 256;
-                    for py in 0..16i32 {
-                        let screen_y = draw_y + py;
-                        if !(0..SCREEN_H as i32).contains(&screen_y) {
-                            continue;
-                        }
-                        let src_y = if flip_y { 15 - py } else { py } as usize;
-                        let src_row = tile_base + src_y * 16;
-                        let dst_row = (screen_y as usize) * SCREEN_W as usize;
-                        for px in 0..16i32 {
-                            let screen_x = draw_x + px;
-                            if !(0..SCREEN_W as i32).contains(&screen_x) {
-                                continue;
-                            }
-                            let src_x = if flip_x { 15 - px } else { px } as usize;
-                            let pen = tiles[src_row + src_x];
-                            if pen != 0x3F {
-                                dst[dst_row + screen_x as usize] = packed_hi | u16::from(pen);
+                if draw_x + 16 > 0 && draw_x < screen_w {
+                    let raw_code = code as usize;
+                    let tile_idx = if num_tiles_pow2 {
+                        raw_code & tile_count_mask
+                    } else if raw_code < num_tiles {
+                        raw_code
+                    } else {
+                        raw_code % num_tiles
+                    };
+                    let flag = tile_flags[tile_idx];
+                    if flag != TILE_ALL_TRANS {
+                        let px_start = (-draw_x).max(0) as usize;
+                        let px_end = (screen_w - draw_x).min(16) as usize;
+                        let span = px_end - px_start;
+                        let dst_x0 = (draw_x + px_start as i32) as usize;
+                        let tile_base = tile_idx * 256;
+
+                        for py in py_start..py_end {
+                            let screen_y = (draw_y + py as i32) as usize;
+                            let dst_off = screen_y * stride + dst_x0;
+                            let dst_span = &mut dst[dst_off..dst_off + span];
+                            let src_y = if flip_y { 15 - py } else { py };
+                            let src_row = tile_base + src_y * 16;
+
+                            if !flip_x {
+                                let src_span = &tiles[src_row + px_start..src_row + px_end];
+                                if flag == TILE_ALL_OPAQUE {
+                                    for (d, &pen) in dst_span.iter_mut().zip(src_span) {
+                                        *d = packed_hi | u16::from(pen);
+                                    }
+                                } else {
+                                    for (d, &pen) in dst_span.iter_mut().zip(src_span) {
+                                        if pen != 0x3F {
+                                            *d = packed_hi | u16::from(pen);
+                                        }
+                                    }
+                                }
+                            } else {
+                                let end = 16 - px_start;
+                                let start = end - span;
+                                let src_span = &tiles[src_row + start..src_row + end];
+                                if flag == TILE_ALL_OPAQUE {
+                                    for (d, &pen) in dst_span.iter_mut().zip(src_span.iter().rev())
+                                    {
+                                        *d = packed_hi | u16::from(pen);
+                                    }
+                                } else {
+                                    for (d, &pen) in dst_span.iter_mut().zip(src_span.iter().rev())
+                                    {
+                                        if pen != 0x3F {
+                                            *d = packed_hi | u16::from(pen);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -2653,7 +2806,7 @@ pub struct LordgunBoard {
     audio_cpu: Z80Cpu,
     state: LordgunState,
     fb: Framebuffer,
-    layer_bufs: [Vec<u16>; 5],
+    sprite_buf: Vec<u16>,
     mixer: AudioMixer,
 }
 
@@ -2670,7 +2823,7 @@ impl LordgunBoard {
             audio_cpu: crate::z80::power_on(),
             state,
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
-            layer_bufs: std::array::from_fn(|_| vec![TRANS_PEN; pixels]),
+            sprite_buf: vec![TRANS_PEN; pixels],
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         };
         board.reset();
@@ -2683,117 +2836,104 @@ impl LordgunBoard {
             return;
         }
 
-        // Layer 0: 8x8, 256x64, color_base = 0x10 + 4 * ((0 + 1) & 3) = 0x14.
-        render_tilemap(
-            &self.state.vram0,
-            &self.state.tiles0_8x8,
-            8,
-            0x100,
-            0x40,
-            0x14,
-            self.state.scroll_x[0],
-            self.state.scroll_y[0],
-            None,
-            &mut self.layer_bufs[0],
-        );
-
-        // Layer 1: 16x16, 128x32, color_base = 0x18, with per-line rowscroll.
-        render_tilemap(
-            &self.state.vram1,
-            &self.state.tiles1_16x16,
-            16,
-            0x80,
-            0x20,
-            0x18,
-            self.state.scroll_x[1],
-            self.state.scroll_y[1],
-            Some(&self.state.scrollram),
-            &mut self.layer_bufs[1],
-        );
-
-        // Layer 2: 32x32, 64x16, color_base = 0x1C.
-        render_tilemap(
-            &self.state.vram2,
-            &self.state.tiles1_32x32,
-            32,
-            0x40,
-            0x10,
-            0x1C,
-            self.state.scroll_x[2],
-            self.state.scroll_y[2],
-            None,
-            &mut self.layer_bufs[2],
-        );
-
-        // Layer 3: 8x8, 64x32, color_base = 0x10.
-        render_tilemap(
-            &self.state.vram3,
-            &self.state.tiles0_8x8,
-            8,
-            0x40,
-            0x20,
-            0x10,
-            self.state.scroll_x[3],
-            self.state.scroll_y[3],
-            None,
-            &mut self.layer_bufs[3],
-        );
-
         // Layer 4: Sprites (16x16).
-        render_sprites(&self.state.spriteram, &self.state.sprites_16x16, &mut self.layer_bufs[4]);
+        render_sprites(
+            &self.state.spriteram,
+            &self.state.sprites_16x16,
+            &self.state.sprites_16x16_flags,
+            &mut self.sprite_buf,
+        );
 
-        // Priority RAM compositing (`screen_update` in `lordgun_v.cpp`).
-        const PRI2LAYER: [usize; 8] = [0, 0, 0, 4, 3, 0, 1, 2];
-        let rgba = self.fb.rgba_mut();
-        let l0 = &self.layer_bufs[0];
-        let l1 = &self.layer_bufs[1];
-        let l2 = &self.layer_bufs[2];
-        let l3 = &self.layer_bufs[3];
-        let l4 = &self.layer_bufs[4];
-        let pri_ram = &self.state.priority_ram;
-        let pal = &self.state.palette_rgba;
+        // Layer 0: 8x8, 256x64, color_base = 0x10 + 4 * ((0 + 1) & 3) = 0x14.
+        let tm0 = TilemapView {
+            vram: &self.state.vram0,
+            tiles: &self.state.tiles0_8x8,
+            tile_flags: &self.state.tiles0_8x8_flags,
+            color_base: 0x14,
+            scroll_x: self.state.scroll_x[0],
+            scroll_y: self.state.scroll_y[0],
+            rowscroll: None,
+        };
+        // Layer 1: 16x16, 128x32, color_base = 0x18, with per-line rowscroll.
+        let tm1 = TilemapView {
+            vram: &self.state.vram1,
+            tiles: &self.state.tiles1_16x16,
+            tile_flags: &self.state.tiles1_16x16_flags,
+            color_base: 0x18,
+            scroll_x: self.state.scroll_x[1],
+            scroll_y: self.state.scroll_y[1],
+            rowscroll: Some(&self.state.scrollram),
+        };
+        // Layer 2: 32x32, 64x16, color_base = 0x1C.
+        let tm2 = TilemapView {
+            vram: &self.state.vram2,
+            tiles: &self.state.tiles1_32x32,
+            tile_flags: &self.state.tiles1_32x32_flags,
+            color_base: 0x1C,
+            scroll_x: self.state.scroll_x[2],
+            scroll_y: self.state.scroll_y[2],
+            rowscroll: None,
+        };
+        // Layer 3: 8x8, 64x32, color_base = 0x10.
+        let tm3 = TilemapView {
+            vram: &self.state.vram3,
+            tiles: &self.state.tiles0_8x8,
+            tile_flags: &self.state.tiles0_8x8_flags,
+            color_base: 0x10,
+            scroll_x: self.state.scroll_x[3],
+            scroll_y: self.state.scroll_y[3],
+            rowscroll: None,
+        };
 
-        for i in 0..(SCREEN_W * SCREEN_H) as usize {
-            let p0 = l0[i];
-            let p1 = l1[i];
-            let p2 = l2[i];
-            let p3 = l3[i];
-            let p4 = l4[i];
+        // Render tilemaps and composite scanline-by-scanline to keep all 4 tilemap rows in L1 cache.
+        let mut l0 = [TRANS_PEN; SCREEN_W as usize];
+        let mut l1 = [TRANS_PEN; SCREEN_W as usize];
+        let mut l2 = [TRANS_PEN; SCREEN_W as usize];
+        let mut l3 = [TRANS_PEN; SCREEN_W as usize];
 
-            let mut pri_addr = 0usize;
-            if p0 == TRANS_PEN {
-                pri_addr |= 1;
-            }
-            if p1 == TRANS_PEN {
-                pri_addr |= 1 << 1;
-            }
-            if p2 == TRANS_PEN {
-                pri_addr |= 1 << 2;
-            }
-            if p4 == TRANS_PEN {
-                pri_addr |= 1 << 3;
-            }
-            if p3 == TRANS_PEN {
-                pri_addr |= 1 << 4;
-            }
+        let pri_lut: &[u8; 0x8000] = self.state.pri_lut.as_slice().try_into().unwrap();
+        let pal: &[[u8; 4]; 0x0800] = self.state.palette_rgba.as_slice().try_into().unwrap();
+        let sprite_buf = &self.sprite_buf;
+        let rgba_pixels = self.fb.rgba_mut().as_chunks_mut::<4>().0;
+        let row_w = SCREEN_W as usize;
 
-            pri_addr |= usize::from(p1 >> 11) << 5;
-            pri_addr |= usize::from(p4 >> 11) << 8;
-            pri_addr |= usize::from(p0 >> 11) << 11;
-            pri_addr |= usize::from(p3 >> 11) << 14;
-            pri_addr &= 0x7FFF;
+        for y in 0..SCREEN_H as usize {
+            render_tilemap_row::<8, 0x100, 0x40>(&tm0, y, &mut l0);
+            render_tilemap_row::<16, 0x80, 0x20>(&tm1, y, &mut l1);
+            render_tilemap_row::<32, 0x40, 0x10>(&tm2, y, &mut l2);
+            render_tilemap_row::<8, 0x40, 0x20>(&tm3, y, &mut l3);
 
-            let chosen = PRI2LAYER[usize::from(pri_ram[pri_addr] & 7)];
-            let pen = match chosen {
-                0 => p0,
-                1 => p1,
-                2 => p2,
-                3 => p3,
-                _ => p4,
-            };
-            let color = pal[usize::from(pen & 0x7FF)];
-            let base = i * 4;
-            rgba[base..base + 4].copy_from_slice(&color);
+            let row_start = y * row_w;
+            let l4 = &sprite_buf[row_start..row_start + row_w];
+            let out_row = &mut rgba_pixels[row_start..row_start + row_w];
+
+            for (x, dst_px) in out_row.iter_mut().enumerate() {
+                let p0 = l0[x];
+                let p1 = l1[x];
+                let p2 = l2[x];
+                let p3 = l3[x];
+                let p4 = l4[x];
+
+                let pri_addr = (usize::from(p0 == TRANS_PEN)
+                    | (usize::from(p1 == TRANS_PEN) << 1)
+                    | (usize::from(p2 == TRANS_PEN) << 2)
+                    | (usize::from(p4 == TRANS_PEN) << 3)
+                    | (usize::from(p3 == TRANS_PEN) << 4)
+                    | (usize::from(p1 >> 11) << 5)
+                    | (usize::from(p4 >> 11) << 8)
+                    | (usize::from(p0 >> 11) << 11)
+                    | (usize::from(p3 >> 11) << 14))
+                    & 0x7FFF;
+
+                let pen = match pri_lut[pri_addr] {
+                    1 => p1,
+                    2 => p2,
+                    3 => p3,
+                    4 => p4,
+                    _ => p0,
+                };
+                *dst_px = pal[usize::from(pen & 0x7FF)];
+            }
         }
     }
 }
@@ -2955,6 +3095,7 @@ impl ArcadeDriver for LordgunBoard {
             self.mixer.state(io);
             if io.loading() {
                 self.state.rebuild_palette();
+                self.state.rebuild_pri_lut();
             }
         });
     }
