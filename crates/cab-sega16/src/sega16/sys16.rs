@@ -1538,7 +1538,9 @@ impl ArcadeDriver for SegaS16ADriver {
         self.board.video_control = 0;
         self.board.read_port = 0;
         self.board.mj_input_num = 0;
-        self.soundcpu.reset();
+        let cycles = self.soundcpu.cycles();
+        self.soundcpu = crate::z80::power_on();
+        self.soundcpu.set_cycles(cycles);
         self.mcu.reset();
         self.mixer.reset();
         self.reset_maincpu();
@@ -3171,7 +3173,9 @@ impl ArcadeDriver for SegaS16BDriver {
         if let Some(isg) = self.board.isgsm.as_mut() {
             isg.reset();
         }
-        self.soundcpu.reset();
+        let cycles = self.soundcpu.cycles();
+        self.soundcpu = crate::z80::power_on();
+        self.soundcpu.set_cycles(cycles);
         self.mcu.reset();
         self.mixer.reset();
         self.out_stage = S16bOutputStage::default();
@@ -4349,7 +4353,9 @@ impl ArcadeDriver for SegaS18Driver {
         self.board.lghost_select = 0;
         self.board.lghost_adc_chan = 0;
         self.board.lghost_adc_shift = 0;
-        self.soundcpu.reset();
+        let cycles = self.soundcpu.cycles();
+        self.soundcpu = crate::z80::power_on();
+        self.soundcpu.set_cycles(cycles);
         self.mcu.reset();
         self.mixer.reset();
         self.reset_maincpu();

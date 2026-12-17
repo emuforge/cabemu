@@ -844,6 +844,8 @@ struct HangOnState {
     adc_select: u8,
     sound_latch: u8,
     sound_mute: bool,
+    /// The sound Z80 cycle the YM2203's BUSY flag ends at.
+    ym_busy_until: u64,
     sound_reset_held: bool,
     sound_reset_edge: bool,
     z80_nmi_line: bool,
@@ -1650,7 +1652,10 @@ impl Z80Bus for HangOnZ80Bus<'_> {
                 0xC000..=0xCFFF => self.0.sound_ram[usize::from(addr & 0x7FF)],
                 0xD000..=0xDFFF => {
                     self.0.catch_up_sound(at);
-                    self.0.ym2203.read_port((addr & 1) as u8)
+                    // BUSY (bit 7) holds for 32 x 6 YM clocks after a data write: 192 cycles of the
+                    // Z80, which shares the YM's 4 MHz (MAME ymfm `ymfm_set_busy_end`).
+                    let busy = if at < self.0.ym_busy_until { 0x80 } else { 0 };
+                    (self.0.ym2203.read_port((addr & 1) as u8) & 0x7F) | busy
                 }
                 0xE000..=0xEFFF => {
                     self.0.catch_up_sound(at);
@@ -1675,6 +1680,9 @@ impl Z80Bus for HangOnZ80Bus<'_> {
             HangOnSoundKind::Ym2203Discrete => match addr {
                 0xC000..=0xCFFF => self.0.sound_ram[usize::from(addr & 0x7FF)] = val,
                 0xD000..=0xDFFF => {
+                    if addr & 1 != 0 {
+                        self.0.ym_busy_until = at + 192;
+                    }
                     self.0.catch_up_sound(at);
                     self.0.ym2203.write_port((addr & 1) as u8, val);
                 }
@@ -1740,7 +1748,8 @@ impl Z80Bus for HangOnZ80Bus<'_> {
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        at.saturating_add(64)
+        // The YM's timers can fire at any of its samples: ask at each instruction.
+        at
     }
 
     fn nmi(&mut self, _at: u64) -> bool {
@@ -1928,6 +1937,7 @@ impl SegaHangOnBoard {
             adc_select: 0,
             sound_latch: 0,
             sound_mute: false,
+            ym_busy_until: 0,
             sound_reset_held: false,
             sound_reset_edge: false,
             z80_nmi_line: false,
@@ -2151,7 +2161,9 @@ impl ArcadeDriver for SegaHangOnBoard {
             self.maincpu.reset(&mut bus);
         }
         self.reset_subcpu();
-        self.soundcpu.reset();
+        let cycles = self.soundcpu.cycles();
+        self.soundcpu = crate::z80::power_on();
+        self.soundcpu.set_cycles(cycles);
         self.state.fm_cycle = self.soundcpu.cycles();
         self.state.pcm_cycle = self.soundcpu.cycles();
         self.mcu.reset();
@@ -2269,7 +2281,7 @@ impl ArcadeDriver for SegaHangOnBoard {
                 }
                 if !self.state.sound_reset_held {
                     let mut zbus = HangOnZ80Bus(&mut self.state);
-                    self.soundcpu.run(&mut zbus, z80_tgt);
+                    crate::trace::run_z80_as("soundcpu", &mut self.soundcpu, &mut zbus, z80_tgt);
                     self.state.catch_up_sound(self.soundcpu.cycles());
                 } else {
                     self.state.catch_up_sound(z80_tgt);
@@ -3522,7 +3534,9 @@ impl ArcadeDriver for SegaOutRunBoard {
             let mut sbus = OutRunSubBus(&mut self.state);
             self.subcpu.reset(&mut sbus);
         }
-        self.soundcpu.reset();
+        let cycles = self.soundcpu.cycles();
+        self.soundcpu = crate::z80::power_on();
+        self.soundcpu.set_cycles(cycles);
         self.state.ym_cycle = self.soundcpu.cycles();
         self.state.pcm_cycle = self.soundcpu.cycles();
     }
@@ -5117,7 +5131,9 @@ impl ArcadeDriver for SegaXBoard {
             let mut sbus = XBoardSubBus(&mut self.state);
             self.subcpu.reset(&mut sbus);
         }
-        self.soundcpu.reset();
+        let cycles = self.soundcpu.cycles();
+        self.soundcpu = crate::z80::power_on();
+        self.soundcpu.set_cycles(cycles);
         self.state.ym_cycle = self.soundcpu.cycles();
         self.state.pcm_cycle = self.soundcpu.cycles();
     }
@@ -6387,7 +6403,9 @@ impl ArcadeDriver for SegaYBoard {
             let mut bus = YBoardSubYBus(&mut self.state);
             self.suby.reset(&mut bus);
         }
-        self.soundcpu.reset();
+        let cycles = self.soundcpu.cycles();
+        self.soundcpu = crate::z80::power_on();
+        self.soundcpu.set_cycles(cycles);
         self.state.ym_cycle = self.soundcpu.cycles();
         self.state.pcm_cycle = self.soundcpu.cycles();
     }
