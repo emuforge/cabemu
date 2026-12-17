@@ -72,9 +72,9 @@ fn bitswap8(v: u8, b7: u8, b6: u8, b5: u8, b4: u8, b3: u8, b2: u8, b1: u8, b0: u
 // Driver 1: Phoenix / Pleiads / Survival (`phoenix/phoenix.cpp`)
 // ============================================================================
 
-/// Computes the 4 normalized RGB channel output levels for the Phoenix / Pleiads / Survival
-/// open-collector resistor network (`phoenix_v.cpp`: pullup 100 ohm, pulldown 270 ohm,
-/// PROM 0 low bit `r_low` ohm, PROM 1 high bit 1 ohm, normalized to `0..=255`).
+/// Computes the 4 raw (pre-normalization) RGB channel output levels for the Phoenix / Pleiads /
+/// Survival open-collector resistor network (`phoenix_v.cpp`: pullup 100 ohm, pulldown 270 ohm,
+/// PROM 0 low bit `r_low` ohm, PROM 1 high bit 1 ohm).
 fn phoenix_res_net_levels(r_low: f64) -> [u8; 4] {
     let mut raw = [0u8; 4];
     for (inputs, slot) in raw.iter_mut().enumerate() {
@@ -91,14 +91,7 @@ fn phoenix_res_net_levels(r_low: f64) -> [u8; 4] {
         let v_out = v / r_total;
         *slot = (v_out * 255.0 / 5.0 + 0.4) as u8;
     }
-    let min_v = raw.iter().copied().min().unwrap_or(0);
-    let max_v = raw.iter().copied().max().unwrap_or(255);
-    let span = f64::from(max_v.saturating_sub(min_v)).max(1.0);
-    let mut norm = [0u8; 4];
-    for i in 0..4 {
-        norm[i] = ((f64::from(raw[i] - min_v) * 255.0) / span).round().clamp(0.0, 255.0) as u8;
-    }
-    norm
+    raw
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +205,7 @@ impl PhoenixBoard {
             let b_idx = usize::from(((p0 >> 1) & 1) | (((p1 >> 1) & 1) << 1));
             *slot = [levels[r_idx], levels[g_idx], levels[b_idx]];
         }
+        crate::resnet::normalize(&mut raw_rgb);
         for i in 0..256usize {
             let col = if variant == PhxCcVariant::Pleiads {
                 usize::from(bitswap8(i as u8, 7, 6, 5, 1, 0, 4, 3, 2))
@@ -950,7 +944,7 @@ struct CcDcBlocker {
 impl CcDcBlocker {
     #[inline]
     fn process(&mut self, x: f32) -> f32 {
-        let y = x - self.prev_in + 0.995 * self.prev_out;
+        let y = x - self.prev_in + 0.999 * self.prev_out;
         self.prev_in = x;
         self.prev_out = y;
         y
@@ -1042,6 +1036,12 @@ enum CcHwKind {
     /// 0x6000, a colour gradient behind the playfield, and a sound Z80 with two AY-3-8910s
     /// (`cclimber.cpp` yamato).
     Yamato,
+    /// SNK's Tangram Q: Crazy Climber's video with 3 KiB RAM at 0x6000, system inputs at 0x8000,
+    /// DSW2/sound latch at 0xB000, DSW1 at 0xB800, and a sound Z80 with two memory-mapped AYs.
+    TangramQ,
+    /// Jaleco's Top Roller: 3 banks of 315-5018 encrypted ROM at 0x0000..0x5FFF, fixed ROM at
+    /// 0xC000..0xFFFF, background tilemap (gfx3) at 0x8C00/0x9400, and standard Crazy Climber audio.
+    TopRollr,
 }
 
 struct CClimberBoard {
@@ -1060,14 +1060,21 @@ struct CClimberBoard {
     sampler: CClimberSamplePlayer,
     main_rom: Vec<u8>,
     decrypted_opcodes: Option<Vec<u8>>,
+    /// Top Roller's 3x 24 KiB decrypted ROM banks (`(opcodes, data)`).
+    toprollr_opcodes: Vec<u8>,
+    toprollr_data: Vec<u8>,
     audio_rom: Vec<u8>,
     samples_rom: Vec<u8>,
     gfx1: Vec<u8>,
     gfx2: Vec<u8>,
+    gfx3: Vec<u8>,
     palette: Palette,
     ckong_ram: Vec<u8>,
     /// Yamato's colour gradient ROM.
     gradient: Vec<u8>,
+    /// Top Roller's 1 KiB background tilemap VRAM (`0x8C00..=0x8FFF`) and color RAM (`0x9400..=0x97FF`).
+    toprollr_bg_vram: Vec<u8>,
+    toprollr_bg_cram: Vec<u8>,
     /// The 74LS259 main latch as written (Yamato's gradient bank reads bits 3, 5 and 6).
     mainlatch: u8,
     /// Yamato's second sound latch.
@@ -1116,6 +1123,8 @@ impl CClimberBoard {
             "swimmer" | "swimmera" | "swimmerb" | "guzzler" | "guzzlers" => CcHwKind::Swimmer,
             "au" => CcHwKind::Au,
             "yamato" | "yamatoa" | "yamatou" => CcHwKind::Yamato,
+            "tangramq" => CcHwKind::TangramQ,
+            "toprollr" => CcHwKind::TopRollr,
             _ => CcHwKind::Standard,
         };
         let is_guzzler = matches!(shortname, "guzzler" | "guzzlers");
@@ -1199,6 +1208,32 @@ impl CClimberBoard {
             }
         }
 
+        // Top Roller: 3x 24 KiB banks in `user1`, each encrypted with Sega 315-5018.
+        let mut toprollr_opcodes = Vec::new();
+        let mut toprollr_data = Vec::new();
+        if hw_kind == CcHwKind::TopRollr {
+            let user1 = rom_set.region("user1").unwrap_or(&[]);
+            toprollr_opcodes.resize(0x12000, 0xFF);
+            toprollr_data.resize(0x12000, 0xFF);
+            for bank in 0..3usize {
+                let start = bank * 0x6000;
+                let end = (start + 0x6000).min(user1.len());
+                if start < end {
+                    let mut slice = vec![0u8; 0x6000];
+                    slice[..end - start].copy_from_slice(&user1[start..end]);
+                    let (op, dt) = cab_sega16::sega16::crypt315::decode_sega_z80(
+                        "sega_315_5018",
+                        &slice,
+                        0x6000,
+                        0,
+                        0,
+                    );
+                    toprollr_opcodes[start..start + 0x6000].copy_from_slice(&op[..0x6000]);
+                    toprollr_data[start..start + 0x6000].copy_from_slice(&dt[..0x6000]);
+                }
+            }
+        }
+
         let audio_rom = rom_set.region("audiocpu").unwrap_or(&[]).to_vec();
         let samples_rom = rom_set.region("cclimber_audio:samples").unwrap_or(&[]).to_vec();
         let gfx1 = if rom_set.region("tile").is_some() {
@@ -1211,6 +1246,7 @@ impl CClimberBoard {
         } else {
             load_unpacked_region(rom_set, "gfx2", 0)
         };
+        let gfx3 = load_unpacked_region(rom_set, "gfx3", 0);
         let proms = rom_set.region("proms").unwrap_or(&[]);
 
         let palette = Self::build_palette(hw_kind, proms);
@@ -1231,13 +1267,18 @@ impl CClimberBoard {
             sampler: CClimberSamplePlayer::default(),
             main_rom,
             decrypted_opcodes,
+            toprollr_opcodes,
+            toprollr_data,
             audio_rom,
             samples_rom,
             gfx1,
             gfx2,
+            gfx3,
             palette,
             ckong_ram: vec![0u8; if hw_kind == CcHwKind::Yamato { 0x1000 } else { 0xC00 }],
             gradient: rom_set.region("gradient").unwrap_or(&[]).to_vec(),
+            toprollr_bg_vram: vec![0u8; 0x400],
+            toprollr_bg_cram: vec![0u8; 0x400],
             mainlatch: 0,
             sound_latch2: 0,
             ports: crate::ports::Ports::find(
@@ -1327,7 +1368,19 @@ impl CClimberBoard {
                 }
                 palette
             }
-            CcHwKind::Standard | CcHwKind::CannonBall => {
+            CcHwKind::TopRollr => {
+                // Top Roller uses {1000, 470, 220} ohm weights on all 3 channels (B uses 470/220 -> 0,71,151,222).
+                const TOPROLLR_B_LUT: [u8; 4] = [0, 71, 151, 222];
+                let mut palette = Palette::new(256);
+                for (i, &v) in proms.iter().take(0xA0).enumerate() {
+                    let r = CCLIMBER_RG_LUT[usize::from(v & 0x07)];
+                    let g = CCLIMBER_RG_LUT[usize::from((v >> 3) & 0x07)];
+                    let b = TOPROLLR_B_LUT[usize::from((v >> 6) & 0x03)];
+                    palette.set_rgb(i, r, g, b);
+                }
+                palette
+            }
+            CcHwKind::Standard | CcHwKind::CannonBall | CcHwKind::TangramQ => {
                 let mut palette = Palette::new(256);
                 for (i, &v) in proms.iter().take(0x60).enumerate() {
                     let r = CCLIMBER_RG_LUT[usize::from(v & 0x07)];
@@ -1416,6 +1469,76 @@ impl CClimberBoard {
                     d2 |= 0x08;
                 }
                 self.dsw2 = d2;
+                return;
+            }
+            CcHwKind::TangramQ => {
+                let encode_tq = |pad: ArcadePad, axis_x: i16| -> u8 {
+                    let mut r = 0u8;
+                    if pad.has(ArcadePad::BTN1) {
+                        r |= 0x02;
+                    }
+                    if pad.has(ArcadePad::RIGHT) || axis_x > 10_000 {
+                        r |= 0x04;
+                    }
+                    if pad.has(ArcadePad::LEFT) || axis_x < -10_000 {
+                        r |= 0x08;
+                    }
+                    r
+                };
+                self.in_p1 = encode_tq(p1, ax[0]);
+                self.in_p2 = encode_tq(p2, input.axes[1][0]);
+                let mut sys = 0xFFu8;
+                if p1.has(ArcadePad::COIN) {
+                    sys &= !0x20;
+                }
+                if p2.has(ArcadePad::COIN) {
+                    sys &= !0x08;
+                }
+                if p1.has(ArcadePad::START) {
+                    sys &= !0x04;
+                }
+                if p2.has(ArcadePad::START) {
+                    sys &= !0x02;
+                }
+                self.in_sys = sys;
+                return;
+            }
+            CcHwKind::TopRollr => {
+                let encode_tr = |pad: ArcadePad, axis_x: i16, axis_y: i16| -> u8 {
+                    let mut r = 0u8;
+                    if pad.has(ArcadePad::BTN1) {
+                        r |= 0x08;
+                    }
+                    if pad.has(ArcadePad::UP) || axis_y > 10_000 {
+                        r |= 0x10;
+                    }
+                    if pad.has(ArcadePad::DOWN) || axis_y < -10_000 {
+                        r |= 0x20;
+                    }
+                    if pad.has(ArcadePad::LEFT) || axis_x < -10_000 {
+                        r |= 0x40;
+                    }
+                    if pad.has(ArcadePad::RIGHT) || axis_x > 10_000 {
+                        r |= 0x80;
+                    }
+                    r
+                };
+                self.in_p1 = encode_tr(p1, ax[0], ax[1]);
+                self.in_p2 = encode_tr(p2, input.axes[1][0], input.axes[1][1]);
+                let mut sys = 0xFFu8;
+                if p2.has(ArcadePad::COIN) {
+                    sys &= !0x01;
+                }
+                if p1.has(ArcadePad::COIN) {
+                    sys &= !0x02;
+                }
+                if p1.has(ArcadePad::START) {
+                    sys &= !0x04;
+                }
+                if p2.has(ArcadePad::START) {
+                    sys &= !0x08;
+                }
+                self.in_sys = sys;
                 return;
             }
             CcHwKind::Standard | CcHwKind::CannonBall | CcHwKind::Yamato => {}
@@ -1624,8 +1747,11 @@ impl CClimberBoard {
     }
 
     fn bigsprite_ctrl(&self) -> [u8; 4] {
-        let base =
-            if matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au) { 0xFC } else { 0xDC };
+        let base = match self.hw_kind {
+            CcHwKind::Swimmer | CcHwKind::Au => 0xFC,
+            CcHwKind::TopRollr => 0x1DC,
+            _ => 0xDC,
+        };
         [
             self.attr_ram[base],
             self.attr_ram[base + 1],
@@ -1660,9 +1786,11 @@ impl CClimberBoard {
         let (pal_base, colors_per_pal) = match self.hw_kind {
             CcHwKind::Swimmer => (0x100 + (bs_color & 0x03) * 8, 8usize),
             CcHwKind::Au => (bs_color * 8, 8usize),
-            CcHwKind::Standard | CcHwKind::CannonBall | CcHwKind::Yamato => {
-                (64 + bs_color * 4, 4usize)
-            }
+            CcHwKind::Standard
+            | CcHwKind::CannonBall
+            | CcHwKind::Yamato
+            | CcHwKind::TangramQ
+            | CcHwKind::TopRollr => (64 + bs_color * 4, 4usize),
         };
         let _ = colors_per_pal;
 
@@ -1719,23 +1847,27 @@ impl CClimberBoard {
                 let third = self.gfx1.len() / 3;
                 (0usize, third, (third / 32).max(1))
             }
-            CcHwKind::Standard | CcHwKind::Yamato => {
+            CcHwKind::Standard | CcHwKind::Yamato | CcHwKind::TangramQ | CcHwKind::TopRollr => {
                 let half = self.gfx1.len() / 2;
                 (0usize, half, (half / 32).max(1))
             }
         };
         let colors_per_pal = if is_3bpp { 8usize } else { 4usize };
         let pal_bank = if is_3bpp && self.palette_bank { 16usize } else { 0usize };
+        let sprite_len = if self.hw_kind == CcHwKind::TopRollr { 0x60usize } else { 0x20usize };
 
-        for offs in (0..32usize).step_by(4).rev() {
+        for offs in (0..sprite_len).step_by(4).rev() {
+            if self.hw_kind == CcHwKind::TopRollr && (0x20..0x40).contains(&offs) {
+                continue;
+            }
             let b0 = self.attr_ram[0x80 + offs];
             let b1 = self.attr_ram[0x80 + offs + 1];
             let raw_y = self.attr_ram[0x80 + offs + 2];
             let raw_x = self.attr_ram[0x80 + offs + 3];
 
-            // Crazy Climber's sprites sit one pixel right; Swimmer's and Yamato's do not
+            // Crazy Climber's sprites sit one pixel right; Swimmer's, Yamato's and Top Roller's do not
             // (`cclimber_draw_sprites`, `toprollr_draw_sprites`).
-            let exact_x = is_3bpp || self.hw_kind == CcHwKind::Yamato;
+            let exact_x = is_3bpp || matches!(self.hw_kind, CcHwKind::Yamato | CcHwKind::TopRollr);
             let mut sx = if exact_x { i32::from(raw_x) } else { i32::from(raw_x) + 1 };
             let mut sy = 240 - i32::from(raw_y);
             let mut flipx = (b0 & 0x40) != 0;
@@ -1833,6 +1965,41 @@ impl CClimberBoard {
         }
     }
 
+    /// Top Roller's scrolled background tilemap (`gfx3`, `0x8C00..=0x8FFF` / `0x9400..=0x97FF`).
+    fn draw_toprollr_bg(&mut self) {
+        let plane_stride = self.gfx3.len() / 2;
+        if plane_stride == 0 {
+            return;
+        }
+        let num_tiles = (plane_stride / 8).max(1);
+        let (x_min, x_max) = if self.flip_x { (24usize, 216usize) } else { (40usize, 232usize) };
+        let bg_scroll_x = usize::from(self.toprollr_bg_vram[0]);
+        for fy in 0..224usize {
+            let my = fy + 16;
+            for fx in x_min..x_max {
+                let raw_x = if self.flip_x { 255 - fx } else { fx };
+                let sx = raw_x.wrapping_add(bg_scroll_x) & 0xFF;
+                let tx = sx >> 3;
+                let px = sx & 7;
+                let sy = if self.flip_y { 255 - my } else { my };
+                let ty = sy >> 3;
+                let py = sy & 7;
+                let idx = ty * 32 + tx;
+                let attr = self.toprollr_bg_cram[idx];
+                let code = ((usize::from(attr & 0x40) << 2)
+                    | usize::from(self.toprollr_bg_vram[idx]))
+                    % num_tiles;
+                let color = usize::from(attr & 0x0F);
+                let bit = px;
+                let b0 = self.gfx3.get(code * 8 + py).copied().unwrap_or(0);
+                let b1 = self.gfx3.get(plane_stride + code * 8 + py).copied().unwrap_or(0);
+                let pix = (((b0 >> bit) & 1) << 1) | ((b1 >> bit) & 1);
+                let pen = 0x60 + color * 4 + usize::from(pix);
+                self.fb.put_pixel_prio(fx as i32, fy as i32, self.palette.get(pen), 0);
+            }
+        }
+    }
+
     fn render_frame(&mut self) {
         if self.hw_kind == CcHwKind::Swimmer {
             self.update_swimmer_bgcolor();
@@ -1843,6 +2010,8 @@ impl CClimberBoard {
         self.fb.clear(bg_color);
         if self.hw_kind == CcHwKind::Yamato {
             self.draw_yamato_gradient();
+        } else if self.hw_kind == CcHwKind::TopRollr {
+            self.draw_toprollr_bg();
         }
         if self.hw_kind == CcHwKind::Swimmer && self.sidebg_enabled {
             let side_color = self.palette.get(0x120);
@@ -1874,6 +2043,19 @@ struct CClimberZ80Bus<'a> {
 
 impl Z80Bus for CClimberZ80Bus<'_> {
     fn fetch(&mut self, address: u16, at: u64) -> u8 {
+        if self.board.hw_kind == CcHwKind::TopRollr && address < 0x6000 {
+            let base = if address < 0x4000 {
+                usize::from((self.board.mainlatch >> 5) & 3).min(2) * 0x6000
+            } else {
+                0
+            };
+            return self
+                .board
+                .toprollr_opcodes
+                .get(base + usize::from(address))
+                .copied()
+                .unwrap_or(0xFF);
+        }
         let top = if self.board.hw_kind == CcHwKind::Yamato { 0x8000 } else { 0x6000 };
         if address < top
             && let Some(ref dec) = self.board.decrypted_opcodes
@@ -1885,7 +2067,17 @@ impl Z80Bus for CClimberZ80Bus<'_> {
 
     fn read(&mut self, address: u16, _at: u64) -> u8 {
         let is_swimmer = matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
+        let is_toprollr = self.board.hw_kind == CcHwKind::TopRollr;
+        let is_tangramq = self.board.hw_kind == CcHwKind::TangramQ;
         match address {
+            0x0000..=0x5FFF if is_toprollr => {
+                let base = if address < 0x4000 {
+                    usize::from((self.board.mainlatch >> 5) & 3).min(2) * 0x6000
+                } else {
+                    0
+                };
+                self.board.toprollr_data.get(base + usize::from(address)).copied().unwrap_or(0xFF)
+            }
             0x6000..=0x6FFF if self.board.hw_kind == CcHwKind::Yamato => {
                 self.board.ckong_ram[usize::from(address - 0x6000)]
             }
@@ -1899,6 +2091,7 @@ impl Z80Bus for CClimberZ80Bus<'_> {
                 self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
             }
             0x6000..=0x6BFF => self.board.ckong_ram[usize::from(address - 0x6000)],
+            0x8000..=0x87FF if is_tangramq => self.board.in_sys,
             // Crazy Climber has 1 KiB of work RAM at 0x8000, Swimmer 2 KiB (`cclimber.cpp`).
             0x8000..=0x83FF => self.board.ram[usize::from(address - 0x8000)],
             0x8400..=0x87FF if is_swimmer => self.board.ram[usize::from(address - 0x8000)],
@@ -1912,6 +2105,13 @@ impl Z80Bus for CClimberZ80Bus<'_> {
                 }
             }
             0x8C00..=0x8FFF if is_swimmer => self.board.bigsprite_ram[usize::from(address & 0xFF)],
+            0x8C00..=0x8FFF if is_toprollr => {
+                self.board.toprollr_bg_vram[usize::from(address - 0x8C00)]
+            }
+            0x9000..=0x93FF if is_toprollr => self.board.video_ram[usize::from(address - 0x9000)],
+            0x9400..=0x97FF if is_toprollr => {
+                self.board.toprollr_bg_cram[usize::from(address - 0x9400)]
+            }
             0x9000..=0x97FF => self.board.video_ram[usize::from(address & 0x3FF)],
             0x9800..=0x9BFF => self.board.attr_ram[usize::from(address - 0x9800)],
             0x9C00..=0x9FFF => self.board.color_ram[usize::from(address - 0x9C00)],
@@ -1929,16 +2129,27 @@ impl Z80Bus for CClimberZ80Bus<'_> {
                     self.board.in_p2
                 }
             }
-            0xB000..=0xB7FF => self.board.dsw,
+            0xB000..=0xB7FF => {
+                if is_tangramq {
+                    self.board.dsw2
+                } else {
+                    self.board.dsw
+                }
+            }
             0xB800..=0xBFFF => {
                 if is_swimmer {
                     self.board.dsw2
+                } else if is_tangramq {
+                    self.board.dsw
                 } else {
                     self.board.in_sys
                 }
             }
             0xC000..=0xC7FF if self.board.is_guzzler || self.board.hw_kind == CcHwKind::Au => {
                 self.board.guzzler_ram[usize::from(address - 0xC000)]
+            }
+            0xC000..=0xFFFF if is_toprollr => {
+                self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
             }
             0xE000..=0xFFFF if self.board.is_guzzler => {
                 self.board.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
@@ -1949,6 +2160,8 @@ impl Z80Bus for CClimberZ80Bus<'_> {
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
         let is_swimmer = matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
+        let is_toprollr = self.board.hw_kind == CcHwKind::TopRollr;
+        let is_tangramq = self.board.hw_kind == CcHwKind::TangramQ;
         match address {
             0x6000..=0x6FFF if self.board.hw_kind == CcHwKind::Yamato => {
                 self.board.ckong_ram[usize::from(address - 0x6000)] = value;
@@ -1956,7 +2169,9 @@ impl Z80Bus for CClimberZ80Bus<'_> {
             0x6000..=0x6BFF if !is_swimmer => {
                 self.board.ckong_ram[usize::from(address - 0x6000)] = value;
             }
-            0x8000..=0x83FF => self.board.ram[usize::from(address - 0x8000)] = value,
+            0x8000..=0x83FF if !is_tangramq => {
+                self.board.ram[usize::from(address - 0x8000)] = value
+            }
             0x8400..=0x87FF if is_swimmer => self.board.ram[usize::from(address - 0x8000)] = value,
             0x8800..=0x8BFF => {
                 if is_swimmer {
@@ -1967,6 +2182,15 @@ impl Z80Bus for CClimberZ80Bus<'_> {
             }
             0x8C00..=0x8FFF if is_swimmer => {
                 self.board.bigsprite_ram[usize::from(address & 0xFF)] = value;
+            }
+            0x8C00..=0x8FFF if is_toprollr => {
+                self.board.toprollr_bg_vram[usize::from(address - 0x8C00)] = value;
+            }
+            0x9000..=0x93FF if is_toprollr => {
+                self.board.video_ram[usize::from(address - 0x9000)] = value;
+            }
+            0x9400..=0x97FF if is_toprollr => {
+                self.board.toprollr_bg_cram[usize::from(address - 0x9400)] = value;
             }
             0x9000..=0x97FF => self.board.video_ram[usize::from(address & 0x3FF)] = value,
             0x9800..=0x9BFF => self.board.attr_ram[usize::from(address - 0x9800)] = value,
@@ -2004,7 +2228,7 @@ impl Z80Bus for CClimberZ80Bus<'_> {
                     4 => {
                         if self.board.hw_kind == CcHwKind::Swimmer {
                             self.board.palette_bank = high;
-                        } else if !is_swimmer {
+                        } else if !is_swimmer && !is_tangramq {
                             self.board.sampler.set_trigger(high);
                         }
                     }
@@ -2016,6 +2240,10 @@ impl Z80Bus for CClimberZ80Bus<'_> {
                 self.board.audio_int_pending = true;
             }
             0xA800 => self.board.sampler.sample_rate = value,
+            0xB000..=0xB7FF if is_tangramq => {
+                self.board.sound_latch = value;
+                self.board.audio_int_pending = true;
+            }
             0xB000 => self.board.sampler.sample_volume = value,
             0xB800..=0xBFFF if self.board.hw_kind == CcHwKind::Swimmer => {
                 self.board.bgcolor = value;
@@ -2031,9 +2259,10 @@ impl Z80Bus for CClimberZ80Bus<'_> {
     }
 
     fn input(&mut self, port: u16, _at: u64) -> u8 {
-        if !matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au)
-            && self.board.hw_kind != CcHwKind::Yamato
-            && (port & 0xFF) == 0x0C
+        if !matches!(
+            self.board.hw_kind,
+            CcHwKind::Swimmer | CcHwKind::Au | CcHwKind::Yamato | CcHwKind::TangramQ
+        ) && (port & 0xFF) == 0x0C
         {
             self.board.ay.read(self.board.ay_addr)
         } else {
@@ -2050,7 +2279,7 @@ impl Z80Bus for CClimberZ80Bus<'_> {
             }
             return 0;
         }
-        if !matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au) {
+        if !matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au | CcHwKind::TangramQ) {
             match port & 0xFF {
                 0x08 => self.board.ay_addr = value & 0x0F,
                 0x09 => {
@@ -2091,7 +2320,11 @@ impl Z80Bus for SwimmerAudioBus<'_> {
             0x2000..=0x2FFF => self.board.audio_ram[usize::from(address & 0x3FF)],
             0x3000..=0x3FFF => {
                 self.board.audio_int_pending = false;
-                self.board.sound_latch
+                let v = self.board.sound_latch;
+                if self.board.hw_kind == CcHwKind::Au {
+                    self.board.sound_latch = 0;
+                }
+                v
             }
             0x4000..=0x4FFF => {
                 self.board.audio_nmi_line = false;
@@ -2155,11 +2388,13 @@ impl ArcadeDriver for CClimberBoard {
         self.update_inputs(input);
         let is_swimmer = matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
         let yamato = self.hw_kind == CcHwKind::Yamato;
-        // Swimmer's boards and Yamato have a sound Z80 and two AY-3-8910s.
-        let two_ay = is_swimmer || yamato;
+        let tangramq = self.hw_kind == CcHwKind::TangramQ;
+        let is_3mhz = matches!(self.hw_kind, CcHwKind::Yamato | CcHwKind::TopRollr);
+        // Swimmer's boards, Yamato, and Tangram Q have a sound Z80 and two AY-3-8910s.
+        let two_ay = is_swimmer || yamato || tangramq;
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
-        // 3.072 MHz / 60 Hz; Yamato's Z80 runs at 3 MHz.
-        let main_frame_cycles = (if yamato { 50_000 } else { 51_200 } * speed_pct) / 100;
+        // 3.072 MHz / 60 Hz; Yamato's and Top Roller's Z80s run at 3 MHz.
+        let main_frame_cycles = (if is_3mhz { 50_000 } else { 51_200 } * speed_pct) / 100;
         let out_samples = ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round()
             as usize)
             .max(1);
@@ -2167,28 +2402,28 @@ impl ArcadeDriver for CClimberBoard {
         self.sample_buf.clear();
 
         // AY-3-8910 clock per frame:
-        // - Standard: 1.536 MHz / 60 Hz = 25_600 clocks -> 800 blocks of 4 x 8 clocks (48_000 Hz exact).
+        // - Standard / Au / Tangram Q: 1.536 MHz / 60 Hz = 25_600 clocks -> 800 blocks of 4 x 8 clocks.
         // - Swimmer:  2.000 MHz / 60 Hz = 33_333 clocks -> 1042 blocks of 4 x 8 clocks.
-        // - Yamato:   1.5 MHz / 60 Hz = 25_000 clocks -> 781 blocks of 4 x 8 clocks.
-        let ay_blocks_total: usize = if yamato {
+        // - Yamato / Top Roller: 1.5 MHz / 60 Hz = 25_000 clocks -> 781 blocks of 4 x 8 clocks.
+        let ay_blocks_total: usize = if is_3mhz {
             781
-        } else if is_swimmer {
+        } else if self.hw_kind == CcHwKind::Swimmer {
             1042
         } else {
             800
         };
         // Crazy Climber runs at 60 Hz, Swimmer's boards at 60.57 Hz (`cclimber.cpp`); both
         // with a 3.072 MHz Z80. The frame starts as VBLANK starts, with its NMI.
-        let main_clock = (if yamato { 3_000_000 } else { 3_072_000 } * speed_pct) / 100;
+        let main_clock = (if is_3mhz { 3_000_000 } else { 3_072_000 } * speed_pct) / 100;
         let (fstart, fend) = if is_swimmer {
             crate::frame::bounds_rate(self.z80.cycles(), main_clock, 6057, 100)
         } else {
             crate::frame::bounds(self.z80.cycles(), main_frame_cycles)
         };
         let frame_len = (fend as i64 - fstart) as u64;
-        // Swimmer's sound Z80 runs at 2 MHz, Au's at 3.072 MHz, Yamato's at 1.5 MHz.
+        // Swimmer's sound Z80 runs at 2 MHz, Au/TangramQ at 3.072 MHz, Yamato's at 1.5 MHz.
         let audio_clock: u64 = match self.hw_kind {
-            CcHwKind::Au => 3_072_000,
+            CcHwKind::Au | CcHwKind::TangramQ => 3_072_000,
             CcHwKind::Yamato => 1_500_000,
             _ => 2_000_000,
         };
@@ -2196,7 +2431,9 @@ impl ArcadeDriver for CClimberBoard {
             if self.nmi_mask {
                 self.nmi_pending = true;
             }
-            if self.hw_kind == CcHwKind::Au && !self.audio_nmi_line {
+            if self.hw_kind == CcHwKind::Au {
+                self.audio_nmi_pending = true;
+            } else if tangramq && !self.audio_nmi_line {
                 self.audio_nmi_line = true;
                 self.audio_nmi_pending = true;
             }
@@ -2210,7 +2447,7 @@ impl ArcadeDriver for CClimberBoard {
             };
             let mut z80 = self.z80;
             let mut bus = CClimberZ80Bus { board: self };
-            z80.run(&mut bus, target);
+            crate::trace::run_z80(&mut z80, &mut bus, target);
             self.z80 = z80;
 
             if yamato {
@@ -2218,6 +2455,12 @@ impl ArcadeDriver for CClimberBoard {
                     (u128::from(target) * u128::from(audio_clock) / u128::from(main_clock)) as u64;
                 let mut az80 = self.audio_z80;
                 az80.run(&mut YamatoAudioBus { board: self }, atarget);
+                self.audio_z80 = az80;
+            } else if tangramq {
+                let atarget =
+                    (u128::from(target) * u128::from(audio_clock) / u128::from(main_clock)) as u64;
+                let mut az80 = self.audio_z80;
+                az80.run(&mut TangramQAudioBus { board: self }, atarget);
                 self.audio_z80 = az80;
             } else if is_swimmer {
                 let atarget =
@@ -2252,8 +2495,8 @@ impl ArcadeDriver for CClimberBoard {
                             self.ay2.clock_many(8);
                             sum += self.ay.output() + self.ay2.output();
                         }
-                        // Dual AY-3-8910 at 0.25 speaker route each (`cclimber.cpp:2698`).
-                        let centered = self.ay_dc.process((sum * 0.25) * 2_730.0);
+                        // Dual AY-3-8910 speaker mix.
+                        let centered = self.ay_dc.process((sum * 0.25) * 5_460.0);
                         self.ay_buf.push(centered.clamp(-32_768.0, 32_767.0) as i16);
                     } else {
                         for _ in 0..4 {
@@ -2299,6 +2542,10 @@ impl ArcadeDriver for CClimberBoard {
         self.ay_dc.reset();
         self.sampler = CClimberSamplePlayer::default();
         self.ckong_ram.fill(0);
+        self.toprollr_bg_vram.fill(0);
+        self.toprollr_bg_cram.fill(0);
+        self.mainlatch = 0;
+        self.sound_latch2 = 0;
         self.ram.fill(0);
         self.guzzler_ram.fill(0);
         self.audio_ram.fill(0);
@@ -2331,6 +2578,8 @@ impl ArcadeDriver for CClimberBoard {
         self.config = *config;
         self.dsw = match self.hw_kind {
             CcHwKind::Swimmer | CcHwKind::Au | CcHwKind::Yamato => 0x00,
+            CcHwKind::TangramQ => 0x8E,
+            CcHwKind::TopRollr => 0x80,
             CcHwKind::CannonBall => 0x07, // Scores + Progression Bars + Upright (`cclimber.cpp:1899`)
             CcHwKind::Standard => {
                 if self.variant == PhxCcVariant::CKong {
@@ -2344,9 +2593,12 @@ impl ArcadeDriver for CClimberBoard {
                 }
             }
         };
+        if self.hw_kind == CcHwKind::TangramQ {
+            self.dsw2 = 0xFF;
+        }
     }
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CCLM", 3, |io, v| {
+        io.section(*b"CCLM", 4, |io, v| {
             self.z80.state(io);
             self.audio_z80.state(io);
             self.ay.state(io);
@@ -2381,6 +2633,10 @@ impl ArcadeDriver for CClimberBoard {
                 self.mainlatch.state(io);
                 self.sound_latch2.state(io);
             }
+            if v >= 4 {
+                self.toprollr_bg_vram.state(io);
+                self.toprollr_bg_cram.state(io);
+            }
             if io.loading() && self.hw_kind == CcHwKind::Au {
                 let snapshot = self.au_pal_ram.clone();
                 for (i, &b) in snapshot.iter().enumerate() {
@@ -2390,7 +2646,7 @@ impl ArcadeDriver for CClimberBoard {
         });
     }
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        if self.hw_kind == CcHwKind::Yamato {
+        if matches!(self.hw_kind, CcHwKind::Yamato | CcHwKind::TangramQ | CcHwKind::TopRollr) {
             return Some(&mut self.ckong_ram);
         }
         let len =
@@ -2468,6 +2724,62 @@ impl Z80Bus for YamatoAudioBus<'_> {
     }
 }
 
+/// Tangram Q's sound Z80 (`s1.a6`): IM 1 IRQ reads the sound latch at `0x4000`,
+/// NMI ticks the music sequencer (acked at `0xA000`), and two AY-3-8910s sit at
+/// `0x8000/0x8001` and `0x8008/0x8009`.
+struct TangramQAudioBus<'a> {
+    board: &'a mut CClimberBoard,
+}
+
+impl Z80Bus for TangramQAudioBus<'_> {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        match address {
+            0x0000..=0x1FFF => {
+                self.board.audio_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+            }
+            0x4000..=0x4FFF => {
+                self.board.audio_int_pending = false;
+                self.board.sound_latch
+            }
+            0xE000..=0xE3FF => self.board.audio_ram[usize::from(address - 0xE000)],
+            _ => 0xFF,
+        }
+    }
+
+    fn write(&mut self, address: u16, value: u8, _at: u64) {
+        match address {
+            0x8000 => self.board.ay_addr = value & 0x0F,
+            0x8001 => self.board.ay.write(self.board.ay_addr, value),
+            0x8008 => self.board.ay2_addr = value & 0x0F,
+            0x8009 => self.board.ay2.write(self.board.ay2_addr, value),
+            0xA000..=0xAFFF => {
+                self.board.audio_nmi_line = false;
+                self.board.audio_nmi_pending = false;
+            }
+            0xE000..=0xE3FF => self.board.audio_ram[usize::from(address - 0xE000)] = value,
+            _ => {}
+        }
+    }
+
+    fn input(&mut self, _port: u16, _at: u64) -> u8 {
+        0xFF
+    }
+
+    fn output(&mut self, _port: u16, _value: u8, _at: u64) -> u32 {
+        0
+    }
+
+    fn int(&mut self, _at: u64) -> bool {
+        self.board.audio_int_pending
+    }
+
+    fn nmi(&mut self, _at: u64) -> bool {
+        let p = self.board.audio_nmi_pending;
+        self.board.audio_nmi_pending = false;
+        p
+    }
+}
+
 #[cfg(test)]
 mod cclimber_tests {
     use super::*;
@@ -2540,13 +2852,18 @@ mod cclimber_tests {
             sampler: CClimberSamplePlayer::default(),
             main_rom: vec![0u8; 0x6000],
             decrypted_opcodes: None,
+            toprollr_opcodes: Vec::new(),
+            toprollr_data: Vec::new(),
             audio_rom: Vec::new(),
             samples_rom: Vec::new(),
             gfx1,
             gfx2,
+            gfx3: Vec::new(),
             palette,
             ckong_ram: vec![0u8; 0xC00],
             gradient: Vec::new(),
+            toprollr_bg_vram: vec![0u8; 0x400],
+            toprollr_bg_cram: vec![0u8; 0x400],
             mainlatch: 0,
             sound_latch2: 0,
             ports: None,
