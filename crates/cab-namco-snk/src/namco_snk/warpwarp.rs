@@ -677,7 +677,7 @@ impl WarpwarpDriver {
         let test = input.service_active || p1.has(ArcadePad::TEST);
 
         if !self.variant.is_color_board() {
-            let mut sw0 = 0xFFu8;
+            let mut sw0 = if self.variant == WarpVariant::Kaitei { 0xADu8 } else { 0xFFu8 };
             if p1.has(ArcadePad::COIN) {
                 sw0 &= !0x01;
             }
@@ -690,31 +690,40 @@ impl WarpwarpDriver {
             if p2.has(ArcadePad::START) {
                 sw0 &= !0x08;
             }
-            if p1.has(ArcadePad::BTN1) || input.pointer.left {
+            if self.variant != WarpVariant::Kaitei
+                && (p1.has(ArcadePad::BTN1) || input.pointer.left)
+            {
                 sw0 &= !0x10;
             }
             if test {
                 sw0 &= !0x20;
             }
 
-            let mut sw1 = 0xFFu8;
+            let mut sw1 = if self.variant == WarpVariant::Kaitei { 0xBFu8 } else { 0xFFu8 };
             if self.variant == WarpVariant::Kaitei {
                 if p1.has(ArcadePad::RIGHT) {
-                    sw1 &= !0x02;
+                    sw1 &= !0x01;
                 }
                 if p1.has(ArcadePad::LEFT) {
+                    sw1 &= !0x02;
+                }
+                if p1.has(ArcadePad::BTN1) || input.pointer.left {
                     sw1 &= !0x04;
                 }
                 if p2.has(ArcadePad::RIGHT) {
-                    sw1 &= !0x10;
+                    sw1 &= !0x08;
                 }
                 if p2.has(ArcadePad::LEFT) {
+                    sw1 &= !0x10;
+                }
+                if p2.has(ArcadePad::BTN1) {
                     sw1 &= !0x20;
                 }
             }
 
             let dsw = match self.variant {
                 WarpVariant::Sos => 0x2A,
+                WarpVariant::Kaitei => 0xBF,
                 _ => 0x10,
             };
 
@@ -946,6 +955,24 @@ impl ArcadeDriver for WarpwarpDriver {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
+            if self.variant.is_color_board() && self.snd_buf.len() >= 4 {
+                // Boxcar-average 192 kHz -> 48 kHz and apply gentle 2-tap smoothing before
+                // resampling to 44.1 kHz to suppress ultrasonic square-wave aliasing.
+                let decimated_len = self.snd_buf.len() / 4;
+                let mut prev = 0i32;
+                for i in 0..decimated_len {
+                    let base = i * 4;
+                    let avg = (i32::from(self.snd_buf[base])
+                        + i32::from(self.snd_buf[base + 1])
+                        + i32::from(self.snd_buf[base + 2])
+                        + i32::from(self.snd_buf[base + 3]))
+                        >> 2;
+                    let smooth = (avg + prev) >> 1;
+                    prev = avg;
+                    self.snd_buf[i] = smooth as i16;
+                }
+                self.snd_buf.truncate(decimated_len);
+            }
             self.mixer.mix_resampled_mono(&self.snd_buf, 224);
             self.mixer.finish_frame(false);
         } else {
@@ -1046,16 +1073,15 @@ fn build_palette(variant: WarpVariant) -> Vec<[u8; 4]> {
         | WarpVariant::CutieQ
         | WarpVariant::WarpWarp
         | WarpVariant::WarpWarpR => {
-            // Resistor weights: RG [1600, 820, 390] || 150, B [820, 390] || 150, ball [220] || 150
+            // Exact resistor-network weights: RG [1600, 820, 390] || 150, B [820, 390] || 150,
+            // normalized against ball [220] || 150 = 255.
+            const RG_LUT: [u8; 8] = [0, 35, 69, 105, 146, 181, 215, 250];
+            const B_LUT: [u8; 4] = [0, 73, 154, 228];
             let mut pal = vec![black; 0x201];
             for i in 0..256usize {
-                let r = ((i & 1) as u8 * 0x24)
-                    + (((i >> 1) & 1) as u8 * 0x49)
-                    + (((i >> 2) & 1) as u8 * 0x92);
-                let g = (((i >> 3) & 1) as u8 * 0x24)
-                    + (((i >> 4) & 1) as u8 * 0x49)
-                    + (((i >> 5) & 1) as u8 * 0x92);
-                let b = (((i >> 6) & 1) as u8 * 0x52) + (((i >> 7) & 1) as u8 * 0xAD);
+                let r = RG_LUT[i & 7];
+                let g = RG_LUT[(i >> 3) & 7];
+                let b = B_LUT[(i >> 6) & 3];
                 pal[i << 1] = black;
                 pal[(i << 1) | 1] = [r, g, b, 0xFF];
             }
