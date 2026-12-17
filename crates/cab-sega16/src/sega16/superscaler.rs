@@ -664,23 +664,6 @@ fn run_m68k_to<B: M68kBus>(
     }
 }
 
-/// Renders palette indices (`pen_buf`) and effect flags (`0=normal, 1=effect, 2=shadow, 3=hilight`)
-/// into packed RGBA8888 output.
-fn resolve_palette_rgba(palette: &SegaPalette, pen_buf: &[u16], eff_buf: &[u8], rgba: &mut [u8]) {
-    let pal_len = palette.raw.len().max(1);
-    for (i, (&pen, &eff)) in pen_buf.iter().zip(eff_buf.iter()).enumerate() {
-        let idx = usize::from(pen) % pal_len;
-        let c = match eff {
-            0 => palette.normal[idx],
-            1 => palette.effect[idx],
-            2 => palette.shadow[idx],
-            _ => palette.hilight[idx],
-        };
-        let dst = i * 4;
-        rgba[dst..dst + 4].copy_from_slice(&c);
-    }
-}
-
 /// Computes `cycles_per_frame` scaled by `cpu_speed_percent`.
 #[inline]
 fn scaled_cycles(base: u64, pct: u32) -> u64 {
@@ -707,22 +690,100 @@ fn read_rom_u64_be(rom: &[u8], qw_index: usize) -> u64 {
     }
 }
 
-/// Renders Y-Board 64-bit sprites (`315-5305`) into a 512x512 indirect bitmap with the
-/// hardware `0x600` X/Y origin applied to both sprite coordinates and rotation scanline extents
-/// (`sega16sp.cpp` `sega_yboard_sprite_device::draw`, `set_local_origin(0x600, 0x600)`).
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn draw_yboard_512_line<const FLIP: bool, const X_POS: bool>(
+    mut offs: u16,
+    mut x: i32,
+    minx: i32,
+    maxx: i32,
+    zoom: i32,
+    pix_lut: &[u16; 16],
+    dst_row: &mut [u16; 512],
+    mut read_qword: impl FnMut(u16) -> u64,
+) {
+    let mut xacc = 0i32;
+    let zero_trans = pix_lut[0] == 0xFFFF;
+
+    while if X_POS { x <= maxx } else { x >= minx } {
+        offs = if FLIP { offs.wrapping_sub(1) } else { offs.wrapping_add(1) };
+        let pixels = read_qword(offs);
+        if pixels == 0 && zero_trans {
+            if xacc < 0x2000 {
+                let steps = (0x1FFF - xacc) / zoom + 1;
+                if X_POS {
+                    x += steps;
+                } else {
+                    x -= steps;
+                }
+                xacc += steps * zoom - 0x2000;
+            } else {
+                xacc -= 0x2000;
+            }
+            continue;
+        }
+        let last_pix = if FLIP { (pixels >> 60) as usize } else { (pixels & 0xF) as usize };
+        let mut p = pixels;
+        for _ in 0..16 {
+            let pix = if FLIP {
+                let v = (p & 0xF) as usize;
+                p >>= 4;
+                v
+            } else {
+                let v = (p >> 60) as usize;
+                p <<= 4;
+                v
+            };
+            let val = pix_lut[pix];
+            if xacc < 0x200 {
+                if xacc + zoom >= 0x200 {
+                    if val != 0xFFFF && x >= minx && x <= maxx {
+                        dst_row[x as usize] = val;
+                    }
+                    if X_POS {
+                        x += 1;
+                    } else {
+                        x -= 1;
+                    }
+                    xacc += zoom - 0x200;
+                } else {
+                    let steps = (0x1FF - xacc) / zoom + 1;
+                    if val != 0xFFFF {
+                        let (lo, hi) = if X_POS {
+                            (x.max(minx), (x + steps - 1).min(maxx))
+                        } else {
+                            ((x - steps + 1).max(minx), x.min(maxx))
+                        };
+                        if lo <= hi {
+                            dst_row[lo as usize..=hi as usize].fill(val);
+                        }
+                    }
+                    if X_POS {
+                        x += steps;
+                    } else {
+                        x -= steps;
+                    }
+                    xacc += steps * zoom - 0x200;
+                }
+            } else {
+                xacc -= 0x200;
+            }
+        }
+        if last_pix == 0x0F {
+            break;
+        }
+    }
+}
+
+/// Renders Y-Board 64-bit sprites (`315-5305`) into a pre-cleared 512x512 indirect bitmap
+/// with the hardware `0x600` X/Y origin applied to both sprite coordinates and rotation
+/// scanline extents (`sega16sp.cpp` `sega_yboard_sprite_device::draw`, `set_local_origin(0x600, 0x600)`).
 fn render_yboard_sprites_512(
     spriteram: &[u16],
     sprite_rom: &[u8],
     rotate_buf: &[u16; 0x400],
     dst_512: &mut [u16],
 ) {
-    for y in 0..512usize {
-        if (rotate_buf[y & !1] & 0xC000) == 0 {
-            let row = y * 512;
-            dst_512[row..row + 512].fill(0xFFFF);
-        }
-    }
-
     let num_banks = (sprite_rom.len() / 0x80000).max(1);
     let max_entries = spriteram.len() / 8;
     if max_entries == 0 {
@@ -758,57 +819,159 @@ fn render_yboard_sprites_512(
         let top = i32::from(d2 & 0xFFF) - 0x600;
         let ydelta = if (d5 & 0x4000) != 0 { 1i32 } else { -1i32 };
         let flip = ((!d5) >> 13) & 1 != 0;
-        let xdelta = if (d5 & 0x1000) != 0 { 1i32 } else { -1i32 };
+        let x_pos = (d5 & 0x1000) != 0;
         let zoom = i32::from(d5 & 0x7FF).max(1);
         let colpri = (d6 << 1) & 0xFE00;
         let pitch = (d6 & 0xFF) as u8 as i8;
-        let rom_qw_base = bank * 0x10000;
+
+        let (mut y, yend, skip) = if ydelta > 0 {
+            if top >= 512 || top + height <= 0 {
+                continue;
+            }
+            let s = (-top).max(0);
+            (top + s, (top + height).min(512), s)
+        } else {
+            if top < 0 || top - height + 1 >= 512 {
+                continue;
+            }
+            let s = (top - 511).max(0);
+            (top - s, (top - height).max(-1), s)
+        };
+
+        let mut pix_lut = [0xFFFFu16; 16];
+        for (p, entry) in pix_lut.iter_mut().enumerate() {
+            let ind = spriteram.get(ind_base + p).copied().unwrap_or(0x1FF);
+            if ind < 0x1FE {
+                *entry = colpri | ind;
+            }
+        }
 
         let mut yacc = 0i32;
-        let ytarget = top + ydelta * height;
-        let mut y = top;
-        while y != ytarget {
-            if (0..512).contains(&y) {
-                let yu = y as usize;
-                let minx_raw = rotate_buf[yu & !1];
-                if (minx_raw & 0x8000) != 0 && ydelta < 0 {
-                    break;
-                }
-                if (minx_raw & 0x4000) != 0 && ydelta > 0 {
-                    break;
-                }
-                if (minx_raw & 0xC000) == 0 {
-                    let minx = (i32::from(minx_raw) - 0x600).max(0);
-                    let maxx = (i32::from(rotate_buf[yu | 1]) - 0x600).min(511);
-                    if minx <= maxx {
-                        let row = yu * 512;
-                        let mut x = xpos;
-                        let mut xacc = 0i32;
-                        let mut offs =
-                            if !flip { addr.wrapping_sub(1) } else { addr.wrapping_add(1) };
+        if skip > 0 {
+            let total = skip * zoom;
+            addr = addr.wrapping_add((i32::from(pitch) * (total >> 9)) as u16);
+            yacc = total & 0x1FF;
+        }
 
-                        while (xdelta > 0 && x <= maxx) || (xdelta < 0 && x >= minx) {
-                            offs = if !flip { offs.wrapping_add(1) } else { offs.wrapping_sub(1) };
-                            let pixels =
-                                read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(offs));
-                            let mut last_pix = 0usize;
-                            for step in 0..16 {
-                                let shift = if !flip { 60 - step * 4 } else { step * 4 };
-                                let pix = ((pixels >> shift) & 0xF) as usize;
-                                last_pix = pix;
-                                let ind = spriteram.get(ind_base + pix).copied().unwrap_or(0x1FF);
-                                while xacc < 0x200 {
-                                    if x >= minx && x <= maxx && ind < 0x1FE {
-                                        dst_512[row + x as usize] = colpri | ind;
-                                    }
-                                    x += xdelta;
-                                    xacc += zoom;
-                                }
-                                xacc -= 0x200;
-                            }
-                            if last_pix == 0x0F {
-                                break;
-                            }
+        let rom_qw_base = bank * 0x10000;
+        let bank_qwords: Option<&[[u8; 8]; 0x10000]> = sprite_rom
+            .get(bank * 0x80000..(bank + 1) * 0x80000)
+            .and_then(|s| s.as_chunks::<8>().0.try_into().ok());
+
+        while y != yend {
+            let yu = y as usize;
+            let minx_raw = rotate_buf[yu & !1];
+            if (minx_raw & 0x8000) != 0 && ydelta < 0 {
+                break;
+            }
+            if (minx_raw & 0x4000) != 0 && ydelta > 0 {
+                break;
+            }
+            if (minx_raw & 0xC000) == 0 {
+                let minx = (i32::from(minx_raw) - 0x600).max(0);
+                let maxx = (i32::from(rotate_buf[yu | 1]) - 0x600).min(511);
+                if minx <= maxx {
+                    let row = yu * 512;
+                    let dst_row: &mut [u16; 512] =
+                        (&mut dst_512[row..row + 512]).try_into().unwrap();
+                    let start = if !flip { addr.wrapping_sub(1) } else { addr.wrapping_add(1) };
+
+                    match (flip, x_pos, bank_qwords) {
+                        (false, true, Some(bq)) => {
+                            draw_yboard_512_line::<false, true>(
+                                start,
+                                xpos,
+                                minx,
+                                maxx,
+                                zoom,
+                                &pix_lut,
+                                dst_row,
+                                |o| u64::from_be_bytes(bq[usize::from(o)]),
+                            );
+                        }
+                        (false, false, Some(bq)) => {
+                            draw_yboard_512_line::<false, false>(
+                                start,
+                                xpos,
+                                minx,
+                                maxx,
+                                zoom,
+                                &pix_lut,
+                                dst_row,
+                                |o| u64::from_be_bytes(bq[usize::from(o)]),
+                            );
+                        }
+                        (true, true, Some(bq)) => {
+                            draw_yboard_512_line::<true, true>(
+                                start,
+                                xpos,
+                                minx,
+                                maxx,
+                                zoom,
+                                &pix_lut,
+                                dst_row,
+                                |o| u64::from_be_bytes(bq[usize::from(o)]),
+                            );
+                        }
+                        (true, false, Some(bq)) => {
+                            draw_yboard_512_line::<true, false>(
+                                start,
+                                xpos,
+                                minx,
+                                maxx,
+                                zoom,
+                                &pix_lut,
+                                dst_row,
+                                |o| u64::from_be_bytes(bq[usize::from(o)]),
+                            );
+                        }
+                        (false, true, None) => {
+                            draw_yboard_512_line::<false, true>(
+                                start,
+                                xpos,
+                                minx,
+                                maxx,
+                                zoom,
+                                &pix_lut,
+                                dst_row,
+                                |o| read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(o)),
+                            );
+                        }
+                        (false, false, None) => {
+                            draw_yboard_512_line::<false, false>(
+                                start,
+                                xpos,
+                                minx,
+                                maxx,
+                                zoom,
+                                &pix_lut,
+                                dst_row,
+                                |o| read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(o)),
+                            );
+                        }
+                        (true, true, None) => {
+                            draw_yboard_512_line::<true, true>(
+                                start,
+                                xpos,
+                                minx,
+                                maxx,
+                                zoom,
+                                &pix_lut,
+                                dst_row,
+                                |o| read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(o)),
+                            );
+                        }
+                        (true, false, None) => {
+                            draw_yboard_512_line::<true, false>(
+                                start,
+                                xpos,
+                                minx,
+                                maxx,
+                                zoom,
+                                &pix_lut,
+                                dst_row,
+                                |o| read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(o)),
+                            );
                         }
                     }
                 }
@@ -1868,7 +2031,6 @@ struct SegaHangOnBoard {
     mixer: AudioMixer,
     pen_buf: Vec<u16>,
     pri_buf: Vec<u8>,
-    eff_buf: Vec<u8>,
     spr_buf: Vec<u16>,
     rgba: Vec<u8>,
 }
@@ -2021,7 +2183,6 @@ impl SegaHangOnBoard {
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             pen_buf: vec![0; PIXELS],
             pri_buf: vec![0; PIXELS],
-            eff_buf: vec![0; PIXELS],
             spr_buf: vec![0xFFFF; PIXELS],
             rgba: vec![0; PIXELS * 4],
         };
@@ -2074,50 +2235,25 @@ impl SegaHangOnBoard {
 
         self.pen_buf.fill(0);
         self.pri_buf.fill(0);
-        self.eff_buf.fill(0);
 
         self.state.road.draw(SCREEN_W, SCREEN_H, false, &mut self.pen_buf);
 
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Background,
-            Some(0),
-            false,
             0x01,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Background,
-            Some(1),
-            false,
             0x02,
             &mut self.pen_buf,
             &mut self.pri_buf,
         );
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Foreground,
-            Some(0),
-            false,
             0x02,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Foreground,
-            Some(1),
-            false,
             0x04,
             &mut self.pen_buf,
             &mut self.pri_buf,
@@ -2125,63 +2261,63 @@ impl SegaHangOnBoard {
 
         self.state.road.draw(SCREEN_W, SCREEN_H, true, &mut self.pen_buf);
 
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Text,
-            Some(0),
-            false,
             0x08,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Text,
-            Some(1),
-            false,
             0x08,
             &mut self.pen_buf,
             &mut self.pri_buf,
         );
 
+        let norm_pal: &[[u8; 4]; 2048] = self.state.palette.normal.as_slice().try_into().unwrap();
+        let dst_pixels = self.rgba.as_chunks_mut::<4>().0;
         if !self.state.sharrier_video {
-            let eff_code = if self.state.shadow { 2u8 } else { 3u8 };
-            for i in 0..PIXELS {
-                let pix = self.spr_buf[i];
+            let eff_pal: &[[u8; 4]; 2048] = if self.state.shadow {
+                self.state.palette.shadow.as_slice().try_into().unwrap()
+            } else {
+                self.state.palette.hilight.as_slice().try_into().unwrap()
+            };
+            for (dst, (&pen, (&pri, &pix))) in dst_pixels
+                .iter_mut()
+                .zip(self.pen_buf.iter().zip(self.pri_buf.iter().zip(self.spr_buf.iter())))
+            {
                 if pix != 0xFFFF {
                     let priority = (pix >> 10) & 3;
-                    if (1u8 << priority) > self.pri_buf[i] {
+                    if (1u8 << priority) > pri {
                         if (pix & 0x3F0) == 0x3F0 {
-                            self.eff_buf[i] = eff_code;
+                            *dst = eff_pal[usize::from(pen) & 0x7FF];
                         } else {
-                            self.pen_buf[i] = 0x400 | (pix & 0x3FF);
-                            self.eff_buf[i] = 0;
+                            *dst = norm_pal[usize::from(0x400 | (pix & 0x3FF))];
                         }
+                        continue;
                     }
                 }
+                *dst = norm_pal[usize::from(pen) & 0x7FF];
             }
         } else {
-            for i in 0..PIXELS {
-                let pix = self.spr_buf[i];
+            let eff_pal: &[[u8; 4]; 2048] =
+                self.state.palette.effect.as_slice().try_into().unwrap();
+            for (dst, (&pen, (&pri, &pix))) in dst_pixels
+                .iter_mut()
+                .zip(self.pen_buf.iter().zip(self.pri_buf.iter().zip(self.spr_buf.iter())))
+            {
                 if pix != 0xFFFF {
                     let priority = ((pix >> 9) & 2) | 1;
-                    if (1u8 << priority) > self.pri_buf[i] {
+                    if (1u8 << priority) > pri {
                         if (pix & 0x80F) == 0x00A {
-                            self.eff_buf[i] = 1;
+                            *dst = eff_pal[usize::from(pen) & 0x7FF];
                         } else {
-                            self.pen_buf[i] = 0x400 | (pix & 0x3FF);
-                            self.eff_buf[i] = 0;
+                            *dst = norm_pal[usize::from(0x400 | (pix & 0x3FF))];
                         }
+                        continue;
                     }
                 }
+                *dst = norm_pal[usize::from(pen) & 0x7FF];
             }
         }
-
-        resolve_palette_rgba(&self.state.palette, &self.pen_buf, &self.eff_buf, &mut self.rgba);
     }
 }
 
@@ -3263,7 +3399,6 @@ struct SegaOutRunBoard {
     mixer: AudioMixer,
     pen_buf: Vec<u16>,
     pri_buf: Vec<u8>,
-    eff_buf: Vec<u8>,
     spr_buf: Vec<u16>,
     rgba: Vec<u8>,
 }
@@ -3409,7 +3544,6 @@ impl SegaOutRunBoard {
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             pen_buf: vec![0; PIXELS],
             pri_buf: vec![0; PIXELS],
-            eff_buf: vec![0; PIXELS],
             spr_buf: vec![0xFFFF; PIXELS],
             rgba: vec![0; PIXELS * 4],
         };
@@ -3448,50 +3582,25 @@ impl SegaOutRunBoard {
 
         self.pen_buf.fill(0);
         self.pri_buf.fill(0);
-        self.eff_buf.fill(0);
 
         self.state.road.draw(SCREEN_W, SCREEN_H, false, &mut self.pen_buf);
 
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Background,
-            Some(0),
-            false,
             0x01,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Background,
-            Some(1),
-            false,
             0x02,
             &mut self.pen_buf,
             &mut self.pri_buf,
         );
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Foreground,
-            Some(0),
-            false,
             0x02,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Foreground,
-            Some(1),
-            false,
             0x04,
             &mut self.pen_buf,
             &mut self.pri_buf,
@@ -3500,62 +3609,57 @@ impl SegaOutRunBoard {
         self.state.road.draw(SCREEN_W, SCREEN_H, true, &mut self.pen_buf);
 
         let text_lo_pri = if self.state.shangon_video { 0x08 } else { 0x04 };
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Text,
-            Some(0),
-            false,
             text_lo_pri,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Text,
-            Some(1),
-            false,
             0x08,
             &mut self.pen_buf,
             &mut self.pri_buf,
         );
 
+        let norm_pal: &[[u8; 4]; 4096] = self.state.palette.normal.as_slice().try_into().unwrap();
+        let eff_pal: &[[u8; 4]; 4096] = self.state.palette.effect.as_slice().try_into().unwrap();
+        let dst_pixels = self.rgba.as_chunks_mut::<4>().0;
         if self.state.shangon_video {
-            for i in 0..PIXELS {
-                let pix = self.spr_buf[i];
+            for (dst, (&pen, (&pri, &pix))) in dst_pixels
+                .iter_mut()
+                .zip(self.pen_buf.iter().zip(self.pri_buf.iter().zip(self.spr_buf.iter())))
+            {
                 if pix != 0xFFFF {
                     let priority = (pix >> 10) & 3;
-                    if (1u8 << priority) > self.pri_buf[i] {
+                    if (1u8 << priority) > pri {
                         if (pix & 0x03F0) == 0x03F0 {
-                            self.eff_buf[i] = 1;
+                            *dst = eff_pal[usize::from(pen) & 0xFFF];
                         } else {
-                            self.pen_buf[i] = 0x400 | (pix & 0x3FF);
-                            self.eff_buf[i] = 0;
+                            *dst = norm_pal[usize::from(0x400 | (pix & 0x3FF))];
                         }
+                        continue;
                     }
                 }
+                *dst = norm_pal[usize::from(pen) & 0xFFF];
             }
         } else {
-            for i in 0..PIXELS {
-                let pix = self.spr_buf[i];
+            for (dst, (&pen, (&pri, &pix))) in dst_pixels
+                .iter_mut()
+                .zip(self.pen_buf.iter().zip(self.pri_buf.iter().zip(self.spr_buf.iter())))
+            {
                 if pix != 0xFFFF {
                     let priority = (pix >> 12) & 3;
-                    if (1u8 << priority) > self.pri_buf[i] {
+                    if (1u8 << priority) > pri {
                         if (pix & 0x400F) == 0x400A {
-                            self.eff_buf[i] = 1;
+                            *dst = eff_pal[usize::from(pen) & 0xFFF];
                         } else {
-                            self.pen_buf[i] = 0x800 | (pix & 0x7FF);
-                            self.eff_buf[i] = 0;
+                            *dst = norm_pal[usize::from(0x800 | (pix & 0x7FF))];
                         }
+                        continue;
                     }
                 }
+                *dst = norm_pal[usize::from(pen) & 0xFFF];
             }
         }
-
-        resolve_palette_rgba(&self.state.palette, &self.pen_buf, &self.eff_buf, &mut self.rgba);
     }
 }
 
@@ -4901,7 +5005,6 @@ struct SegaXBoard {
     mixer: AudioMixer,
     pen_buf: Vec<u16>,
     pri_buf: Vec<u8>,
-    eff_buf: Vec<u8>,
     spr_buf: Vec<u16>,
     rgba: Vec<u8>,
 }
@@ -5032,7 +5135,6 @@ impl SegaXBoard {
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             pen_buf: vec![0; PIXELS],
             pri_buf: vec![0; PIXELS],
-            eff_buf: vec![0; PIXELS],
             spr_buf: vec![0xFFFF; PIXELS],
             rgba: vec![0; PIXELS * 4],
         };
@@ -5060,53 +5162,28 @@ impl SegaXBoard {
 
         self.pen_buf.fill(0);
         self.pri_buf.fill(0);
-        self.eff_buf.fill(0);
 
         self.state.road.draw(SCREEN_W, SCREEN_H, false, &mut self.pen_buf);
         if self.state.road_priority == 0 {
             self.state.road.draw(SCREEN_W, SCREEN_H, true, &mut self.pen_buf);
         }
 
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Background,
-            Some(0),
-            false,
             0x01,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Background,
-            Some(1),
-            false,
             0x02,
             &mut self.pen_buf,
             &mut self.pri_buf,
         );
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Foreground,
-            Some(0),
-            false,
             0x02,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Foreground,
-            Some(1),
-            false,
             0x04,
             &mut self.pen_buf,
             &mut self.pri_buf,
@@ -5116,45 +5193,37 @@ impl SegaXBoard {
             self.state.road.draw(SCREEN_W, SCREEN_H, true, &mut self.pen_buf);
         }
 
-        self.state.tilemap.draw_layer(
+        self.state.tilemap.draw_layer_dual_pri(
             &self.state.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Text,
-            Some(0),
-            false,
             0x04,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        self.state.tilemap.draw_layer(
-            &self.state.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Text,
-            Some(1),
-            false,
             0x08,
             &mut self.pen_buf,
             &mut self.pri_buf,
         );
 
-        for i in 0..PIXELS {
-            let pix = self.spr_buf[i];
+        let norm_pal: &[[u8; 4]; 8192] = self.state.palette.normal.as_slice().try_into().unwrap();
+        let eff_pal: &[[u8; 4]; 8192] = self.state.palette.effect.as_slice().try_into().unwrap();
+        let dst_pixels = self.rgba.as_chunks_mut::<4>().0;
+        for (dst, (&pen, (&pri, &pix))) in dst_pixels
+            .iter_mut()
+            .zip(self.pen_buf.iter().zip(self.pri_buf.iter().zip(self.spr_buf.iter())))
+        {
             if pix != 0xFFFF {
                 let priority = (pix >> 12) & 3;
-                if (1u8 << priority) > self.pri_buf[i] {
+                if (1u8 << priority) > pri {
                     if (pix & 0x400F) == 0x400A {
-                        self.eff_buf[i] = 1;
+                        *dst = eff_pal[usize::from(pen) & 0x1FFF];
                     } else {
-                        self.pen_buf[i] = pix & 0xFFF;
-                        self.eff_buf[i] = 0;
+                        *dst = norm_pal[usize::from(pix & 0xFFF)];
                     }
+                    continue;
                 }
             }
+            *dst = norm_pal[usize::from(pen) & 0x1FFF];
         }
-
-        resolve_palette_rgba(&self.state.palette, &self.pen_buf, &self.eff_buf, &mut self.rgba);
     }
 }
 
@@ -6261,7 +6330,6 @@ struct SegaYBoard {
     y_bitmap_512: Vec<u16>,
     pen_buf: Vec<u16>,
     pri_buf: Vec<u8>,
-    eff_buf: Vec<u8>,
     spr_buf: Vec<u16>,
     rgba: Vec<u8>,
 }
@@ -6371,7 +6439,6 @@ impl SegaYBoard {
             y_bitmap_512: vec![0xFFFF; 512 * 512],
             pen_buf: vec![0; PIXELS],
             pri_buf: vec![0; PIXELS],
-            eff_buf: vec![0; PIXELS],
             spr_buf: vec![0xFFFF; PIXELS],
             rgba: vec![0; PIXELS * 4],
         };
@@ -6404,7 +6471,6 @@ impl SegaYBoard {
             &mut self.spr_buf,
         );
 
-        self.eff_buf.fill(0);
         self.state.rotate.draw(
             SCREEN_W,
             SCREEN_H,
@@ -6413,22 +6479,26 @@ impl SegaYBoard {
             &mut self.pri_buf,
         );
 
-        for i in 0..PIXELS {
-            let pix = self.spr_buf[i];
+        let norm_pal: &[[u8; 4]; 8192] = self.state.palette.normal.as_slice().try_into().unwrap();
+        let eff_pal: &[[u8; 4]; 8192] = self.state.palette.effect.as_slice().try_into().unwrap();
+        let dst_pixels = self.rgba.as_chunks_mut::<4>().0;
+        for (dst, (&pen, (&pri, &pix))) in dst_pixels
+            .iter_mut()
+            .zip(self.pen_buf.iter().zip(self.pri_buf.iter().zip(self.spr_buf.iter())))
+        {
             if pix != 0xFFFF {
                 let priority = ((pix >> 11) & 0x1E) as u8;
-                if priority < (self.pri_buf[i] & 0x1F) {
+                if priority < (pri & 0x1F) {
                     if (pix & 0x0F) == 0x0E {
-                        self.eff_buf[i] = 1;
+                        *dst = eff_pal[usize::from(pen) & 0x1FFF];
                     } else {
-                        self.pen_buf[i] = 0x800 | (pix & 0x7FF);
-                        self.eff_buf[i] = 0;
+                        *dst = norm_pal[usize::from(0x800 | (pix & 0x7FF))];
                     }
+                    continue;
                 }
             }
+            *dst = norm_pal[usize::from(pen) & 0x1FFF];
         }
-
-        resolve_palette_rgba(&self.state.palette, &self.pen_buf, &self.eff_buf, &mut self.rgba);
     }
 }
 

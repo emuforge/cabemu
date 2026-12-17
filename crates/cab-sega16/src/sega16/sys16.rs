@@ -473,97 +473,39 @@ fn composite_s16_frame(
         return;
     }
 
-    pen_buf.fill(0);
-    pri_buf.fill(0);
-
-    // Background opaque pass (priority 0)
-    tilemap.draw_layer(
-        tiles_chunky,
-        SCREEN_W,
-        SCREEN_H,
-        TileLayer::Background,
-        Some(0),
-        true,
-        0x00,
-        pen_buf,
-        pri_buf,
-    );
-    tilemap.draw_layer(
-        tiles_chunky,
-        SCREEN_W,
-        SCREEN_H,
-        TileLayer::Background,
-        Some(1),
-        true,
-        0x00,
-        pen_buf,
-        pri_buf,
-    );
-    // Background non-transparent pass (priority 0x01 / 0x02)
-    tilemap.draw_layer(
-        tiles_chunky,
-        SCREEN_W,
-        SCREEN_H,
-        TileLayer::Background,
-        Some(0),
-        false,
-        0x01,
-        pen_buf,
-        pri_buf,
-    );
-    tilemap.draw_layer(
-        tiles_chunky,
-        SCREEN_W,
-        SCREEN_H,
-        TileLayer::Background,
-        Some(1),
-        false,
-        0x02,
-        pen_buf,
-        pri_buf,
-    );
+    if tiles_chunky.len() < 64 {
+        pen_buf.fill(0);
+        pri_buf.fill(0);
+    } else {
+        // Background opaque + non-transparent priority (0x00 / 0x01 / 0x02) in one pass
+        tilemap.draw_bg_opaque_and_pri(
+            tiles_chunky,
+            SCREEN_W,
+            SCREEN_H,
+            0x01,
+            0x02,
+            pen_buf,
+            pri_buf,
+        );
+    }
     // Foreground pass (priority 0x02 / 0x04)
-    tilemap.draw_layer(
+    tilemap.draw_layer_dual_pri(
         tiles_chunky,
         SCREEN_W,
         SCREEN_H,
         TileLayer::Foreground,
-        Some(0),
-        false,
         0x02,
-        pen_buf,
-        pri_buf,
-    );
-    tilemap.draw_layer(
-        tiles_chunky,
-        SCREEN_W,
-        SCREEN_H,
-        TileLayer::Foreground,
-        Some(1),
-        false,
         0x04,
         pen_buf,
         pri_buf,
     );
     // Text pass (priority 0x04 / 0x08)
-    tilemap.draw_layer(
+    tilemap.draw_layer_dual_pri(
         tiles_chunky,
         SCREEN_W,
         SCREEN_H,
         TileLayer::Text,
-        Some(0),
-        false,
         0x04,
-        pen_buf,
-        pri_buf,
-    );
-    tilemap.draw_layer(
-        tiles_chunky,
-        SCREEN_W,
-        SCREEN_H,
-        TileLayer::Text,
-        Some(1),
-        false,
         0x08,
         pen_buf,
         pri_buf,
@@ -575,28 +517,45 @@ fn composite_s16_frame(
         render_sprites_s16b(spriteram, sprite_rom, sprite_cfg, SCREEN_W, SCREEN_H, spr_buf);
     }
 
-    let pal_len = palette.raw.len() as u16;
-    for i in 0..(SCREEN_W * SCREEN_H) {
-        let mut pen = pen_buf[i];
-        let mut shadow_effect = false;
-        let spix = spr_buf[i];
-        if spix != 0xFFFF {
-            let spri = ((spix >> 10) & 3) as u8;
-            if (1u8 << spri) > pri_buf[i] {
-                if (spix & 0x03F0) == 0x03F0 {
-                    shadow_effect = true;
-                } else {
-                    pen = sprite_pal_base | (spix & 0x03FF);
+    let pal_len = palette.raw.len();
+    let pal_mask = pal_len - 1;
+    let norm_pal = &palette.normal[..pal_len];
+    let eff_pal = &palette.effect[..pal_len];
+    let dst_pixels = rgba_out.as_chunks_mut::<4>().0;
+    if pal_len.is_power_of_two() {
+        for (dst, (&bg_pen, (&pri, &spix))) in
+            dst_pixels.iter_mut().zip(pen_buf.iter().zip(pri_buf.iter().zip(spr_buf.iter())))
+        {
+            if spix != 0xFFFF {
+                let spri = ((spix >> 10) & 3) as u8;
+                if (1u8 << spri) > pri {
+                    if (spix & 0x03F0) == 0x03F0 {
+                        *dst = eff_pal[usize::from(bg_pen) & pal_mask];
+                    } else {
+                        *dst = norm_pal[usize::from(sprite_pal_base | (spix & 0x03FF)) & pal_mask];
+                    }
+                    continue;
                 }
             }
+            *dst = norm_pal[usize::from(bg_pen) & pal_mask];
         }
-        let color = if shadow_effect {
-            palette.color_effect((pen % pal_len) as usize)
-        } else {
-            palette.color_normal((pen % pal_len) as usize)
-        };
-        let o = i * 4;
-        rgba_out[o..o + 4].copy_from_slice(&color);
+    } else {
+        for (dst, (&bg_pen, (&pri, &spix))) in
+            dst_pixels.iter_mut().zip(pen_buf.iter().zip(pri_buf.iter().zip(spr_buf.iter())))
+        {
+            if spix != 0xFFFF {
+                let spri = ((spix >> 10) & 3) as u8;
+                if (1u8 << spri) > pri {
+                    if (spix & 0x03F0) == 0x03F0 {
+                        *dst = eff_pal[usize::from(bg_pen) % pal_len];
+                    } else {
+                        *dst = norm_pal[usize::from(sprite_pal_base | (spix & 0x03FF)) % pal_len];
+                    }
+                    continue;
+                }
+            }
+            *dst = norm_pal[usize::from(bg_pen) % pal_len];
+        }
     }
 }
 
@@ -4183,90 +4142,76 @@ impl SegaS18Driver {
         let vdppri = if (self.board.vdp_mixing & 1) != 0 { 1u8 << vdplayer } else { 0 };
         let vdp_on = self.board.vdp_enable;
 
-        self.pen_buf.fill(0);
-        self.pri_buf.fill(0);
-
         let draw_vdp_layer =
             |vdp_pens: &[u8], vdp_flags: &[u8], pen_buf: &mut [u16], pri_buf: &mut [u8]| {
-                for i in 0..(SCREEN_W * SCREEN_H) {
-                    if (vdp_flags[i] & 1) != 0 && (vdp_pens[i] & 0x0F) != 0 {
-                        pen_buf[i] = 0x1000 | u16::from(vdp_pens[i] & 0x3F);
-                        pri_buf[i] |= vdppri;
+                for ((&vf, &vp), (dp, dr)) in vdp_flags
+                    .iter()
+                    .zip(vdp_pens.iter())
+                    .zip(pen_buf.iter_mut().zip(pri_buf.iter_mut()))
+                {
+                    if (vf & 1) != 0 && (vp & 0x0F) != 0 {
+                        *dp = 0x1000 | u16::from(vp & 0x3F);
+                        *dr |= vdppri;
                     }
                 }
             };
 
         let tm = &self.board.tilemap;
-        tm.draw_layer(
-            &self.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Background,
-            Some(0),
-            true,
-            0x00,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        tm.draw_layer(
-            &self.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Background,
-            Some(1),
-            true,
-            0x00,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        if vdp_on && vdplayer == 0 {
+        if !(vdp_on && vdplayer == 0) {
+            if self.tiles_chunky.len() < 64 {
+                self.pen_buf.fill(0);
+                self.pri_buf.fill(0);
+            } else {
+                tm.draw_bg_opaque_and_pri(
+                    &self.tiles_chunky,
+                    SCREEN_W,
+                    SCREEN_H,
+                    0x01,
+                    0x02,
+                    &mut self.pen_buf,
+                    &mut self.pri_buf,
+                );
+            }
+        } else {
+            if self.tiles_chunky.len() < 64 {
+                self.pen_buf.fill(0);
+                self.pri_buf.fill(0);
+            } else {
+                tm.draw_layer(
+                    &self.tiles_chunky,
+                    SCREEN_W,
+                    SCREEN_H,
+                    TileLayer::Background,
+                    None,
+                    true,
+                    0x00,
+                    &mut self.pen_buf,
+                    &mut self.pri_buf,
+                );
+            }
             draw_vdp_layer(&self.vdp_pens, &self.vdp_flags, &mut self.pen_buf, &mut self.pri_buf);
+            tm.draw_layer_dual_pri(
+                &self.tiles_chunky,
+                SCREEN_W,
+                SCREEN_H,
+                TileLayer::Background,
+                0x01,
+                0x02,
+                &mut self.pen_buf,
+                &mut self.pri_buf,
+            );
         }
 
-        tm.draw_layer(
-            &self.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Background,
-            Some(0),
-            false,
-            0x01,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        tm.draw_layer(
-            &self.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Background,
-            Some(1),
-            false,
-            0x02,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
         if vdp_on && vdplayer == 1 {
             draw_vdp_layer(&self.vdp_pens, &self.vdp_flags, &mut self.pen_buf, &mut self.pri_buf);
         }
 
-        tm.draw_layer(
+        tm.draw_layer_dual_pri(
             &self.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Foreground,
-            Some(0),
-            false,
             0x02,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        tm.draw_layer(
-            &self.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Foreground,
-            Some(1),
-            false,
             0x04,
             &mut self.pen_buf,
             &mut self.pri_buf,
@@ -4275,24 +4220,12 @@ impl SegaS18Driver {
             draw_vdp_layer(&self.vdp_pens, &self.vdp_flags, &mut self.pen_buf, &mut self.pri_buf);
         }
 
-        tm.draw_layer(
+        tm.draw_layer_dual_pri(
             &self.tiles_chunky,
             SCREEN_W,
             SCREEN_H,
             TileLayer::Text,
-            Some(0),
-            false,
             0x04,
-            &mut self.pen_buf,
-            &mut self.pri_buf,
-        );
-        tm.draw_layer(
-            &self.tiles_chunky,
-            SCREEN_W,
-            SCREEN_H,
-            TileLayer::Text,
-            Some(1),
-            false,
             0x08,
             &mut self.pen_buf,
             &mut self.pri_buf,
@@ -4310,40 +4243,70 @@ impl SegaS18Driver {
             &mut self.spr_buf,
         );
 
-        let pal_len = self.board.palette.raw.len() as u16;
+        let norm_pal: &[[u8; 4]; 2048] = self.board.palette.normal.as_slice().try_into().unwrap();
+        let eff_pal: &[[u8; 4]; 2048] = self.board.palette.effect.as_slice().try_into().unwrap();
         let gray = self.board.grayscale_enable;
-        for i in 0..(SCREEN_W * SCREEN_H) {
-            let mut pen = self.pen_buf[i];
-            let mut shadow_effect = false;
-            let spix = self.spr_buf[i];
-            if spix != 0xFFFF {
-                let spri = ((spix >> 10) & 3) as u8;
-                if (1u8 << spri) > self.pri_buf[i] {
-                    if (spix & 0x03F0) == 0x03F0 {
-                        shadow_effect = true;
-                    } else {
-                        pen = 0x400 | (spix & 0x03FF);
+        let dst_pixels = self.rgba.as_chunks_mut::<4>().0;
+
+        if !vdp_on && !gray {
+            for (dst, (&bg_pen, (&pri, &spix))) in dst_pixels
+                .iter_mut()
+                .zip(self.pen_buf.iter().zip(self.pri_buf.iter().zip(self.spr_buf.iter())))
+            {
+                if spix != 0xFFFF {
+                    let spri = ((spix >> 10) & 3) as u8;
+                    if (1u8 << spri) > pri {
+                        if (spix & 0x03F0) == 0x03F0 {
+                            *dst = eff_pal[usize::from(bg_pen) & 0x7FF];
+                        } else {
+                            *dst = norm_pal[usize::from(0x400 | (spix & 0x03FF))];
+                        }
+                        continue;
                     }
                 }
+                *dst = norm_pal[usize::from(bg_pen) & 0x7FF];
             }
-
-            let mut color = if (pen & 0x1000) != 0 {
-                self.board.vdp.cram_rgba((pen & 0x3F) as usize)
-            } else if shadow_effect {
-                self.board.palette.color_effect((pen % pal_len) as usize)
-            } else {
-                self.board.palette.color_normal((pen % pal_len) as usize)
-            };
-
-            if gray {
-                let luma = ((u16::from(color[0]) * 77
-                    + u16::from(color[1]) * 150
-                    + u16::from(color[2]) * 29)
-                    >> 8) as u8;
-                color = [luma, luma, luma, 255];
+        } else {
+            let mut vdp_pal = [[0u8; 4]; 64];
+            if vdp_on {
+                for (i, entry) in vdp_pal.iter_mut().enumerate() {
+                    *entry = self.board.vdp.cram_rgba(i);
+                }
             }
-            let o = i * 4;
-            self.rgba[o..o + 4].copy_from_slice(&color);
+            for (dst, (&bg_pen, (&pri, &spix))) in dst_pixels
+                .iter_mut()
+                .zip(self.pen_buf.iter().zip(self.pri_buf.iter().zip(self.spr_buf.iter())))
+            {
+                let mut pen = bg_pen;
+                let mut shadow_effect = false;
+                if spix != 0xFFFF {
+                    let spri = ((spix >> 10) & 3) as u8;
+                    if (1u8 << spri) > pri {
+                        if (spix & 0x03F0) == 0x03F0 {
+                            shadow_effect = true;
+                        } else {
+                            pen = 0x400 | (spix & 0x03FF);
+                        }
+                    }
+                }
+
+                let mut color = if (pen & 0x1000) != 0 {
+                    vdp_pal[usize::from(pen & 0x3F)]
+                } else if shadow_effect {
+                    eff_pal[usize::from(pen) & 0x7FF]
+                } else {
+                    norm_pal[usize::from(pen) & 0x7FF]
+                };
+
+                if gray {
+                    let luma = ((u16::from(color[0]) * 77
+                        + u16::from(color[1]) * 150
+                        + u16::from(color[2]) * 29)
+                        >> 8) as u8;
+                    color = [luma, luma, luma, 255];
+                }
+                *dst = color;
+            }
         }
     }
 }

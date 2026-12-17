@@ -71,6 +71,7 @@ pub struct SegaPalette {
     /// Precomputed always-highlight RGBA8888 entries.
     pub hilight: Vec<[u8; 4]>,
     mode: PaletteMode,
+    pow2_mask: usize,
     lut_normal: [u8; 32],
     lut_shadow: [u8; 32],
     lut_hilight: [u8; 32],
@@ -81,6 +82,7 @@ impl SegaPalette {
     #[must_use]
     pub fn new(entries: usize, mode: PaletteMode) -> Self {
         let (lut_normal, lut_shadow, lut_hilight) = build_resistor_tables();
+        let pow2_mask = if entries.is_power_of_two() { entries - 1 } else { 0 };
         Self {
             raw: vec![0; entries],
             normal: vec![[0, 0, 0, 255]; entries],
@@ -88,10 +90,16 @@ impl SegaPalette {
             shadow: vec![[0, 0, 0, 255]; entries],
             hilight: vec![[0, 0, 0, 255]; entries],
             mode,
+            pow2_mask,
             lut_normal,
             lut_shadow,
             lut_hilight,
         }
+    }
+
+    #[inline(always)]
+    fn wrap_idx(&self, idx: usize) -> usize {
+        if self.pow2_mask != 0 { idx & self.pow2_mask } else { idx % self.raw.len() }
     }
 
     /// Clears all palette entries to black.
@@ -104,13 +112,13 @@ impl SegaPalette {
     #[inline]
     #[must_use]
     pub fn read_word(&self, word_offset: usize) -> u16 {
-        self.raw[word_offset % self.raw.len()]
+        self.raw[self.wrap_idx(word_offset)]
     }
 
     /// Writes a 16-bit word (with byte-enable `mask`) and updates RGBA lookup entries.
     #[inline]
     pub fn write_word(&mut self, word_offset: usize, data: u16, mask: u16) {
-        let idx = word_offset % self.raw.len();
+        let idx = self.wrap_idx(word_offset);
         let val = (self.raw[idx] & !mask) | (data & mask);
         self.raw[idx] = val;
         self.update_entry(idx, val);
@@ -150,21 +158,21 @@ impl SegaPalette {
     #[inline]
     #[must_use]
     pub fn color_normal(&self, pen: usize) -> [u8; 4] {
-        self.normal[pen % self.normal.len()]
+        self.normal[self.wrap_idx(pen)]
     }
 
     /// Looks up a shadow/highlight effect RGBA color by pen index.
     #[inline]
     #[must_use]
     pub fn color_effect(&self, pen: usize) -> [u8; 4] {
-        self.effect[pen % self.effect.len()]
+        self.effect[self.wrap_idx(pen)]
     }
 
     /// Looks up a forced-shadow RGBA color by pen index.
     #[inline]
     #[must_use]
     pub fn color_shadow(&self, pen: usize) -> [u8; 4] {
-        self.shadow[pen % self.shadow.len()]
+        self.shadow[self.wrap_idx(pen)]
     }
 }
 
@@ -398,70 +406,6 @@ impl SegaTilemap {
         self.textram[idx] = (self.textram[idx] & !mask) | (data & mask);
     }
 
-    #[inline(always)]
-    fn decode_bg_tile(&self, data: u16) -> (usize, u16, u8) {
-        match self.kind {
-            TilemapType::HangOn | TilemapType::Sys16A => {
-                let code = usize::from(((data >> 1) & 0x1000) | (data & 0x0FFF));
-                let color = (data >> 5) & 0x7F;
-                let pri = ((data >> 12) & 1) as u8;
-                (code, color, pri)
-            }
-            TilemapType::Sys16B => {
-                let raw_code = usize::from(data & 0x1FFF);
-                let code = if self.bank_size.is_power_of_two() {
-                    let shift = self.bank_size.trailing_zeros();
-                    let bank_idx = (raw_code >> shift).min(self.num_banks - 1);
-                    (usize::from(self.banks[bank_idx]) << shift) | (raw_code & (self.bank_size - 1))
-                } else {
-                    let bank_idx = (raw_code / self.bank_size).min(self.num_banks - 1);
-                    usize::from(self.banks[bank_idx]) * self.bank_size + (raw_code % self.bank_size)
-                };
-                let color = (data >> 6) & 0x7F;
-                let pri = ((data >> 15) & 1) as u8;
-                (code, color, pri)
-            }
-            TilemapType::Sys16BAlt => {
-                let raw_code = usize::from(data & 0x1FFF);
-                let code = if self.bank_size.is_power_of_two() {
-                    let shift = self.bank_size.trailing_zeros();
-                    let bank_idx = (raw_code >> shift).min(self.num_banks - 1);
-                    (usize::from(self.banks[bank_idx]) << shift) | (raw_code & (self.bank_size - 1))
-                } else {
-                    let bank_idx = (raw_code / self.bank_size).min(self.num_banks - 1);
-                    usize::from(self.banks[bank_idx]) * self.bank_size + (raw_code % self.bank_size)
-                };
-                let color = (data >> 5) & 0x7F;
-                let pri = ((data >> 15) & 1) as u8;
-                (code, color, pri)
-            }
-        }
-    }
-
-    #[inline]
-    fn decode_text_tile(&self, data: u16) -> (usize, u16, u8) {
-        match self.kind {
-            TilemapType::HangOn | TilemapType::Sys16A => {
-                let code = usize::from(data & 0xFF);
-                let color = (data >> 8) & 0x07;
-                let pri = ((data >> 11) & 1) as u8;
-                (code, color, pri)
-            }
-            TilemapType::Sys16B => {
-                let code = usize::from(self.banks[0]) * self.bank_size + usize::from(data & 0x1FF);
-                let color = (data >> 9) & 0x07;
-                let pri = ((data >> 15) & 1) as u8;
-                (code, color, pri)
-            }
-            TilemapType::Sys16BAlt => {
-                let code = usize::from(self.banks[0]) * self.bank_size + usize::from(data & 0xFF);
-                let color = (data >> 8) & 0x07;
-                let pri = ((data >> 15) & 1) as u8;
-                (code, color, pri)
-            }
-        }
-    }
-
     /// Draws one tilemap layer (`Foreground`, `Background`, or `Text`) into `dst_pen` and `dst_pri`.
     ///
     /// - `pri_filter`: `Some(0)` draws only low-priority tiles, `Some(1)` draws only high-priority
@@ -481,22 +425,85 @@ impl SegaTilemap {
         dst_pen: &mut [u16],
         dst_pri: &mut [u8],
     ) {
+        self.draw_layer_mode(
+            tiles_chunky,
+            width,
+            height,
+            layer,
+            TilePriMode::Single { filter: pri_filter, opaque, mark: pri_mark },
+            dst_pen,
+            dst_pri,
+        );
+    }
+
+    /// Draws both low-priority (`pri == 0`, marked with `pri_mark_lo`) and high-priority
+    /// (`pri == 1`, marked with `pri_mark_hi`) non-transparent pixels of `layer` in one pass.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_layer_dual_pri(
+        &self,
+        tiles_chunky: &[u8],
+        width: usize,
+        height: usize,
+        layer: TileLayer,
+        pri_mark_lo: u8,
+        pri_mark_hi: u8,
+        dst_pen: &mut [u16],
+        dst_pri: &mut [u8],
+    ) {
+        self.draw_layer_mode(
+            tiles_chunky,
+            width,
+            height,
+            layer,
+            TilePriMode::Dual { mark_lo: pri_mark_lo, mark_hi: pri_mark_hi },
+            dst_pen,
+            dst_pri,
+        );
+    }
+
+    /// Draws the Background layer opaque (`pix == 0` gets priority `0x00`) while marking
+    /// non-transparent pixels with `pri_mark_lo` (`pri == 0`) or `pri_mark_hi` (`pri == 1`)
+    /// in a single pass.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bg_opaque_and_pri(
+        &self,
+        tiles_chunky: &[u8],
+        width: usize,
+        height: usize,
+        pri_mark_lo: u8,
+        pri_mark_hi: u8,
+        dst_pen: &mut [u16],
+        dst_pri: &mut [u8],
+    ) {
+        self.draw_layer_mode(
+            tiles_chunky,
+            width,
+            height,
+            TileLayer::Background,
+            TilePriMode::OpaqueDual { mark_lo: pri_mark_lo, mark_hi: pri_mark_hi },
+            dst_pen,
+            dst_pri,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_layer_mode(
+        &self,
+        tiles_chunky: &[u8],
+        width: usize,
+        height: usize,
+        layer: TileLayer,
+        mode: TilePriMode,
+        dst_pen: &mut [u16],
+        dst_pri: &mut [u8],
+    ) {
         let num_tiles = tiles_chunky.len() / 64;
         if num_tiles == 0 || !self.display_enable {
             return;
         }
 
         if layer == TileLayer::Text {
-            self.draw_text(
-                tiles_chunky,
-                num_tiles,
-                width,
-                height,
-                pri_filter,
-                pri_mark,
-                dst_pen,
-                dst_pri,
-            );
+            self.draw_text(tiles_chunky, num_tiles, width, height, mode, dst_pen, dst_pri);
             return;
         }
 
@@ -509,9 +516,7 @@ impl SegaTilemap {
                     width,
                     height,
                     which,
-                    pri_filter,
-                    opaque,
-                    pri_mark,
+                    mode,
                     dst_pen,
                     dst_pri,
                 );
@@ -523,9 +528,7 @@ impl SegaTilemap {
                     width,
                     height,
                     which,
-                    pri_filter,
-                    opaque,
-                    pri_mark,
+                    mode,
                     dst_pen,
                     dst_pri,
                 );
@@ -540,8 +543,7 @@ impl SegaTilemap {
         num_tiles: usize,
         width: usize,
         height: usize,
-        pri_filter: Option<u8>,
-        pri_mark: u8,
+        mode: TilePriMode,
         dst_pen: &mut [u16],
         dst_pri: &mut [u8],
     ) {
@@ -552,6 +554,8 @@ impl SegaTilemap {
         let colorbase = self.colorbase;
         let color_shift = self.color_shift;
         let flip = self.flip;
+        let kind = self.kind;
+        let text_bank_base = usize::from(self.banks[0]) * self.bank_size;
 
         for sy in 0..height {
             let map_y = if flip { (height - 1 - sy) % 224 } else { sy % 224 };
@@ -560,7 +564,8 @@ impl SegaTilemap {
             let row_base = sy * width;
             let dst_pen_row = &mut dst_pen[row_base..row_base + width];
             let dst_pri_row = &mut dst_pri[row_base..row_base + width];
-            let text_row = &self.textram[tile_y * 64..tile_y * 64 + 64];
+            let text_row: &[u16; 64] =
+                self.textram[tile_y * 64..tile_y * 64 + 64].try_into().unwrap();
 
             let mut sx = 0usize;
             while sx < width {
@@ -571,33 +576,69 @@ impl SegaTilemap {
                 let span = if flip { (px + 1).min(width - sx) } else { (8 - px).min(width - sx) };
 
                 let data = text_row[tile_x];
-                let (code, color, pri) = self.decode_text_tile(data);
-                if let Some(want) = pri_filter
-                    && pri != want
-                {
+                let (code, color, pri) = match kind {
+                    TilemapType::HangOn | TilemapType::Sys16A => {
+                        (usize::from(data & 0xFF), (data >> 8) & 0x07, ((data >> 11) & 1) as u8)
+                    }
+                    TilemapType::Sys16B => (
+                        text_bank_base + usize::from(data & 0x1FF),
+                        (data >> 9) & 0x07,
+                        ((data >> 15) & 1) as u8,
+                    ),
+                    TilemapType::Sys16BAlt => (
+                        text_bank_base + usize::from(data & 0xFF),
+                        (data >> 8) & 0x07,
+                        ((data >> 15) & 1) as u8,
+                    ),
+                };
+                let pri_mark = match mode {
+                    TilePriMode::Single { filter, mark, .. } => {
+                        if let Some(want) = filter
+                            && pri != want
+                        {
+                            sx += span;
+                            continue;
+                        }
+                        mark
+                    }
+                    TilePriMode::Dual { mark_lo, mark_hi }
+                    | TilePriMode::OpaqueDual { mark_lo, mark_hi } => {
+                        if pri == 0 {
+                            mark_lo
+                        } else {
+                            mark_hi
+                        }
+                    }
+                };
+                let tile_idx = if num_tiles_pow2 { code & tile_mask } else { code % num_tiles };
+                let tile_off = tile_idx * 64 + py * 8;
+                let tile_row: [u8; 8] = tiles_chunky[tile_off..tile_off + 8].try_into().unwrap();
+                if u64::from_ne_bytes(tile_row) == 0 {
                     sx += span;
                     continue;
                 }
-                let tile_idx = if num_tiles_pow2 { code & tile_mask } else { code % num_tiles };
-                let tile_off = tile_idx * 64 + py * 8;
-                let tile_row = &tiles_chunky[tile_off..tile_off + 8];
                 let pen_base = colorbase + (color << color_shift);
+                let dst_p = &mut dst_pen_row[sx..sx + span];
+                let dst_r = &mut dst_pri_row[sx..sx + span];
 
                 if !flip {
-                    let src = &tile_row[px..px + span];
-                    for k in 0..span {
-                        let pix = src[k];
+                    for ((dp, dr), &pix) in
+                        dst_p.iter_mut().zip(dst_r.iter_mut()).zip(&tile_row[px..px + span])
+                    {
                         if pix != 0 {
-                            dst_pen_row[sx + k] = pen_base + u16::from(pix);
-                            dst_pri_row[sx + k] = pri_mark;
+                            *dp = pen_base + u16::from(pix);
+                            *dr = pri_mark;
                         }
                     }
                 } else {
-                    for k in 0..span {
-                        let pix = tile_row[px - k];
+                    for ((dp, dr), &pix) in dst_p
+                        .iter_mut()
+                        .zip(dst_r.iter_mut())
+                        .zip(tile_row[px + 1 - span..=px].iter().rev())
+                    {
                         if pix != 0 {
-                            dst_pen_row[sx + k] = pen_base + u16::from(pix);
-                            dst_pri_row[sx + k] = pri_mark;
+                            *dp = pen_base + u16::from(pix);
+                            *dr = pri_mark;
                         }
                     }
                 }
@@ -614,9 +655,7 @@ impl SegaTilemap {
         width: usize,
         height: usize,
         which: usize,
-        pri_filter: Option<u8>,
-        opaque: bool,
-        pri_mark: u8,
+        mode: TilePriMode,
         dst_pen: &mut [u16],
         dst_pri: &mut [u8],
     ) {
@@ -654,9 +693,7 @@ impl SegaTilemap {
                     pages,
                     eff_xscroll,
                     base_yscroll,
-                    pri_filter,
-                    opaque,
-                    pri_mark,
+                    mode,
                     dst_pen_row,
                     dst_pri_row,
                 );
@@ -678,9 +715,7 @@ impl SegaTilemap {
                         pages,
                         eff_xscroll,
                         eff_yscroll,
-                        pri_filter,
-                        opaque,
-                        pri_mark,
+                        mode,
                         dst_pen_row,
                         dst_pri_row,
                     );
@@ -698,9 +733,7 @@ impl SegaTilemap {
         width: usize,
         height: usize,
         which: usize,
-        pri_filter: Option<u8>,
-        opaque: bool,
-        pri_mark: u8,
+        mode: TilePriMode,
         dst_pen: &mut [u16],
         dst_pri: &mut [u8],
     ) {
@@ -740,9 +773,7 @@ impl SegaTilemap {
                     eff_pages,
                     eff_xscroll,
                     usize::from(eff_y_raw & 0x1FF),
-                    pri_filter,
-                    opaque,
-                    pri_mark,
+                    mode,
                     dst_pen_row,
                     dst_pri_row,
                 );
@@ -763,9 +794,7 @@ impl SegaTilemap {
                         eff_pages,
                         eff_xscroll,
                         usize::from(eff_y_raw & 0x1FF),
-                        pri_filter,
-                        opaque,
-                        pri_mark,
+                        mode,
                         dst_pen_row,
                         dst_pri_row,
                     );
@@ -789,9 +818,7 @@ impl SegaTilemap {
         pages: u16,
         xscroll: usize,
         yscroll: usize,
-        pri_filter: Option<u8>,
-        opaque: bool,
-        pri_mark: u8,
+        mode: TilePriMode,
         dst_pen_row: &mut [u16],
         dst_pri_row: &mut [u8],
     ) {
@@ -806,13 +833,22 @@ impl SegaTilemap {
         let tile_mask = num_tiles.wrapping_sub(1);
         let colorbase = self.colorbase;
         let color_shift = self.color_shift;
+        let kind = self.kind;
+        let bank_size = self.bank_size;
+        let bank_pow2 = bank_size.is_power_of_two();
+        let bank_shift = bank_size.trailing_zeros();
+        let bank_mask = bank_size.wrapping_sub(1);
+        let max_bank = self.num_banks - 1;
 
         // Precompute the two horizontal page bases for this scanline (`vx >> 9` is 0 or 1).
         let raw_p0 = usize::from((pages >> (page_y * 4)) & 0x0F);
         let raw_p1 = usize::from((pages >> ((page_y | 1) * 4)) & 0x0F);
         let p0 = if num_pages_pow2 { raw_p0 & page_mask } else { raw_p0 % self.num_pages };
         let p1 = if num_pages_pow2 { raw_p1 & page_mask } else { raw_p1 % self.num_pages };
-        let page_bases = [(p0 << 11) + ty_row, (p1 << 11) + ty_row];
+        let row0: &[u16; 64] =
+            self.tileram[(p0 << 11) + ty_row..(p0 << 11) + ty_row + 64].try_into().unwrap();
+        let row1: &[u16; 64] =
+            self.tileram[(p1 << 11) + ty_row..(p1 << 11) + ty_row + 64].try_into().unwrap();
 
         let mut sx = sx_start;
         while sx < sx_end {
@@ -820,58 +856,125 @@ impl SegaTilemap {
             let px = vx & 7;
             let span = if flip { (px + 1).min(sx_end - sx) } else { (8 - px).min(sx_end - sx) };
 
-            let data = self.tileram[page_bases[vx >> 9] + ((vx & 0x1FF) >> 3)];
-            let (code, color, pri) = self.decode_bg_tile(data);
-            if let Some(want) = pri_filter
-                && pri != want
-            {
+            let tile_row_ram = if (vx & 0x200) == 0 { row0 } else { row1 };
+            let data = tile_row_ram[(vx & 0x1FF) >> 3];
+            let (code, color, pri) = match kind {
+                TilemapType::HangOn | TilemapType::Sys16A => (
+                    usize::from(((data >> 1) & 0x1000) | (data & 0x0FFF)),
+                    (data >> 5) & 0x7F,
+                    ((data >> 12) & 1) as u8,
+                ),
+                TilemapType::Sys16B => {
+                    let raw_code = usize::from(data & 0x1FFF);
+                    let code = if bank_pow2 {
+                        let bank_idx = (raw_code >> bank_shift).min(max_bank);
+                        (usize::from(self.banks[bank_idx]) << bank_shift) | (raw_code & bank_mask)
+                    } else {
+                        let bank_idx = (raw_code / bank_size).min(max_bank);
+                        usize::from(self.banks[bank_idx]) * bank_size + (raw_code % bank_size)
+                    };
+                    (code, (data >> 6) & 0x7F, ((data >> 15) & 1) as u8)
+                }
+                TilemapType::Sys16BAlt => {
+                    let raw_code = usize::from(data & 0x1FFF);
+                    let code = if bank_pow2 {
+                        let bank_idx = (raw_code >> bank_shift).min(max_bank);
+                        (usize::from(self.banks[bank_idx]) << bank_shift) | (raw_code & bank_mask)
+                    } else {
+                        let bank_idx = (raw_code / bank_size).min(max_bank);
+                        usize::from(self.banks[bank_idx]) * bank_size + (raw_code % bank_size)
+                    };
+                    (code, (data >> 5) & 0x7F, ((data >> 15) & 1) as u8)
+                }
+            };
+
+            let (opaque, opaque_dual, pri_mark) = match mode {
+                TilePriMode::Single { filter, opaque, mark } => {
+                    if let Some(want) = filter
+                        && pri != want
+                    {
+                        sx += span;
+                        continue;
+                    }
+                    (opaque, false, mark)
+                }
+                TilePriMode::Dual { mark_lo, mark_hi } => {
+                    (false, false, if pri == 0 { mark_lo } else { mark_hi })
+                }
+                TilePriMode::OpaqueDual { mark_lo, mark_hi } => {
+                    (true, true, if pri == 0 { mark_lo } else { mark_hi })
+                }
+            };
+
+            let tile_idx = if num_tiles_pow2 { code & tile_mask } else { code % num_tiles };
+            let tile_off = tile_idx * 64 + py_off;
+            let tile_row: [u8; 8] = tiles_chunky[tile_off..tile_off + 8].try_into().unwrap();
+            let row_zero = u64::from_ne_bytes(tile_row) == 0;
+            if row_zero {
+                if opaque {
+                    let pen_base = colorbase + (color << color_shift);
+                    dst_pen_row[sx..sx + span].fill(pen_base);
+                    dst_pri_row[sx..sx + span].fill(if opaque_dual { 0 } else { pri_mark });
+                }
                 sx += span;
                 continue;
             }
-            let tile_idx = if num_tiles_pow2 { code & tile_mask } else { code % num_tiles };
-            let tile_off = tile_idx * 64 + py_off;
-            let tile_row = &tiles_chunky[tile_off..tile_off + 8];
+
             let pen_base = colorbase + (color << color_shift);
+            let dst_p = &mut dst_pen_row[sx..sx + span];
+            let dst_r = &mut dst_pri_row[sx..sx + span];
 
             if !flip {
                 let src = &tile_row[px..px + span];
-                if opaque {
-                    let dst_p = &mut dst_pen_row[sx..sx + span];
-                    for k in 0..span {
-                        dst_p[k] = pen_base + u16::from(src[k]);
+                if opaque_dual {
+                    for ((dp, dr), &pix) in dst_p.iter_mut().zip(dst_r.iter_mut()).zip(src) {
+                        *dp = pen_base + u16::from(pix);
+                        *dr = if pix != 0 { pri_mark } else { 0 };
                     }
-                    dst_pri_row[sx..sx + span].fill(pri_mark);
+                } else if opaque {
+                    for (dp, &pix) in dst_p.iter_mut().zip(src) {
+                        *dp = pen_base + u16::from(pix);
+                    }
+                    dst_r.fill(pri_mark);
                 } else {
-                    let dst_p = &mut dst_pen_row[sx..sx + span];
-                    let dst_r = &mut dst_pri_row[sx..sx + span];
-                    for k in 0..span {
-                        let pix = src[k];
+                    for ((dp, dr), &pix) in dst_p.iter_mut().zip(dst_r.iter_mut()).zip(src) {
                         if pix != 0 {
-                            dst_p[k] = pen_base + u16::from(pix);
-                            dst_r[k] = pri_mark;
+                            *dp = pen_base + u16::from(pix);
+                            *dr = pri_mark;
                         }
                     }
                 }
-            } else if opaque {
-                let dst_p = &mut dst_pen_row[sx..sx + span];
-                for k in 0..span {
-                    dst_p[k] = pen_base + u16::from(tile_row[px - k]);
-                }
-                dst_pri_row[sx..sx + span].fill(pri_mark);
             } else {
-                let dst_p = &mut dst_pen_row[sx..sx + span];
-                let dst_r = &mut dst_pri_row[sx..sx + span];
-                for k in 0..span {
-                    let pix = tile_row[px - k];
-                    if pix != 0 {
-                        dst_p[k] = pen_base + u16::from(pix);
-                        dst_r[k] = pri_mark;
+                let src_rev = tile_row[px + 1 - span..=px].iter().rev();
+                if opaque_dual {
+                    for ((dp, dr), &pix) in dst_p.iter_mut().zip(dst_r.iter_mut()).zip(src_rev) {
+                        *dp = pen_base + u16::from(pix);
+                        *dr = if pix != 0 { pri_mark } else { 0 };
+                    }
+                } else if opaque {
+                    for (dp, &pix) in dst_p.iter_mut().zip(src_rev) {
+                        *dp = pen_base + u16::from(pix);
+                    }
+                    dst_r.fill(pri_mark);
+                } else {
+                    for ((dp, dr), &pix) in dst_p.iter_mut().zip(dst_r.iter_mut()).zip(src_rev) {
+                        if pix != 0 {
+                            *dp = pen_base + u16::from(pix);
+                            *dr = pri_mark;
+                        }
                     }
                 }
             }
             sx += span;
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum TilePriMode {
+    Single { filter: Option<u8>, opaque: bool, mark: u8 },
+    Dual { mark_lo: u8, mark_hi: u8 },
+    OpaqueDual { mark_lo: u8, mark_hi: u8 },
 }
 
 impl Stateful for SegaTilemap {
@@ -960,6 +1063,54 @@ fn read_rom_u64_be(rom: &[u8], qword_idx: usize) -> u64 {
     }
 }
 
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn draw_s16a_line<const REV: bool>(
+    mut cur: u16,
+    mut x: i32,
+    xdelta: i32,
+    colpri: u16,
+    dst_row: &mut [u16],
+    mut read_word: impl FnMut(u16) -> u16,
+) -> u16 {
+    let width = dst_row.len();
+    let w_i32 = width as i32;
+    let x_pos = xdelta > 0;
+    for iter in 0..512 {
+        if (x_pos && x >= w_i32) || (!x_pos && x < 0) {
+            for _ in iter..512 {
+                cur = if REV { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+                let pixels = read_word(cur);
+                let last_pix = if REV { pixels >> 12 } else { pixels & 0xF };
+                if last_pix == 15 {
+                    break;
+                }
+            }
+            break;
+        }
+        cur = if REV { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+        let pixels = read_word(cur);
+        if pixels == 0 {
+            x += 4 * xdelta;
+            continue;
+        }
+        let shifts = if REV { [0u32, 4, 8, 12] } else { [12u32, 8, 4, 0] };
+        let mut last_pix = 0u16;
+        for shift in shifts {
+            let pix = (pixels >> shift) & 0xF;
+            last_pix = pix;
+            if (x as u32) < (width as u32) && pix != 0 && pix != 15 {
+                dst_row[x as usize] = colpri | pix;
+            }
+            x += xdelta;
+        }
+        if last_pix == 15 {
+            break;
+        }
+    }
+    cur
+}
+
 /// Renders System 16A sprites (`315-5011` / `315-5012`) into `dst` (0xFFFF = transparent).
 ///
 /// Output format per pixel: `----ppcc cccc llll` (bits 10..11 = pri, 4..9 = color, 0..3 = pixel).
@@ -972,8 +1123,12 @@ pub fn render_sprites_s16a(
     dst: &mut [u16],
 ) {
     dst.fill(0xFFFF);
+    if width == 0 || height == 0 {
+        return;
+    }
     let num_banks = (sprite_rom.len() / 0x10000).max(1);
     let count = spriteram.len() / 8;
+    let h_i32 = height as i32;
 
     for i in 0..count {
         let base = i * 8;
@@ -994,68 +1149,150 @@ pub fn render_sprites_s16a(
         if top >= bottom || bank_mapped == 255 {
             continue;
         }
-        let bank = usize::from(bank_mapped) % num_banks;
-        let rom_word_base = bank * 0x8000;
-
-        let (mut y_top, mut y_bot, mut xpos, xdelta) = if cfg.flip {
+        let (mut y_top, mut y_bot, xpos, xdelta) = if cfg.flip {
             (224 - bottom, 224 - top, 320 - xpos_raw + cfg.xorigin, -1i32)
         } else {
             (top, bottom, xpos_raw - cfg.xorigin, 1i32)
         };
         y_top -= cfg.yorigin;
         y_bot -= cfg.yorigin;
-        let _ = &mut xpos;
+        if y_bot <= 0 || y_top >= h_i32 {
+            continue;
+        }
+
+        let bank = usize::from(bank_mapped) % num_banks;
+        let rom_word_base = bank * 0x8000;
+        let bank_words: Option<&[[u8; 2]; 0x8000]> = sprite_rom
+            .get(bank * 0x10000..(bank + 1) * 0x10000)
+            .and_then(|s| s.as_chunks::<2>().0.try_into().ok());
 
         for y in y_top..y_bot {
             addr = addr.wrapping_add(pitch as u16);
-            if y < 0 || y >= height as i32 {
+            if y < 0 {
                 continue;
             }
-            let row = (y as usize) * width;
-            let mut x = xpos;
-            if (addr & 0x8000) == 0 {
-                let mut cur = addr.wrapping_sub(1);
-                for _ in 0..512 {
-                    cur = cur.wrapping_add(1);
-                    let pixels =
-                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(cur & 0x7FFF));
-                    let mut last_pix = 0u16;
-                    for shift in [12, 8, 4, 0] {
-                        let pix = (pixels >> shift) & 0xF;
-                        last_pix = pix;
-                        if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                            dst[row + x as usize] = colpri | pix;
-                        }
-                        x += xdelta;
-                    }
-                    if last_pix == 15 {
-                        break;
-                    }
-                }
-                spriteram[base + 7] = cur;
-            } else {
-                let mut cur = addr.wrapping_add(1);
-                for _ in 0..512 {
-                    cur = cur.wrapping_sub(1);
-                    let pixels =
-                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(cur & 0x7FFF));
-                    let mut last_pix = 0u16;
-                    for shift in [0, 4, 8, 12] {
-                        let pix = (pixels >> shift) & 0xF;
-                        last_pix = pix;
-                        if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                            dst[row + x as usize] = colpri | pix;
-                        }
-                        x += xdelta;
-                    }
-                    if last_pix == 15 {
-                        break;
-                    }
-                }
-                spriteram[base + 7] = cur;
+            if y >= h_i32 {
+                break;
             }
+            let row = (y as usize) * width;
+            let dst_row = &mut dst[row..row + width];
+            let cur = if (addr & 0x8000) == 0 {
+                let start = addr.wrapping_sub(1);
+                if let Some(bw) = bank_words {
+                    draw_s16a_line::<false>(start, xpos, xdelta, colpri, dst_row, |c| {
+                        u16::from_be_bytes(bw[usize::from(c & 0x7FFF)])
+                    })
+                } else {
+                    draw_s16a_line::<false>(start, xpos, xdelta, colpri, dst_row, |c| {
+                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(c & 0x7FFF))
+                    })
+                }
+            } else {
+                let start = addr.wrapping_add(1);
+                if let Some(bw) = bank_words {
+                    draw_s16a_line::<true>(start, xpos, xdelta, colpri, dst_row, |c| {
+                        u16::from_be_bytes(bw[usize::from(c & 0x7FFF)])
+                    })
+                } else {
+                    draw_s16a_line::<true>(start, xpos, xdelta, colpri, dst_row, |c| {
+                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(c & 0x7FFF))
+                    })
+                }
+            };
+            spriteram[base + 7] = cur;
         }
     }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn draw_s16b_line<const FLIP: bool>(
+    mut cur: u16,
+    mut x: i32,
+    xdelta: i32,
+    hzoom: i32,
+    colpri: u16,
+    dst_row: &mut [u16],
+    mut read_word: impl FnMut(u16) -> u16,
+) -> u16 {
+    let width = dst_row.len();
+    let w_i32 = width as i32;
+    let x_pos = xdelta > 0;
+    let shifts = if FLIP { [0u32, 4, 8, 12] } else { [12u32, 8, 4, 0] };
+
+    if hzoom == 0 {
+        for iter in 0..512 {
+            if (x_pos && x >= w_i32) || (!x_pos && x < 0) {
+                for _ in iter..512 {
+                    cur = if FLIP { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+                    let pixels = read_word(cur);
+                    let last_pix = if FLIP { pixels >> 12 } else { pixels & 0xF };
+                    if last_pix == 15 {
+                        break;
+                    }
+                }
+                break;
+            }
+            cur = if FLIP { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+            let pixels = read_word(cur);
+            if pixels == 0 {
+                x += 4 * xdelta;
+                continue;
+            }
+            let mut last_pix = 0u16;
+            for shift in shifts {
+                let pix = (pixels >> shift) & 0xF;
+                last_pix = pix;
+                if (x as u32) < (width as u32) && pix != 0 && pix != 15 {
+                    dst_row[x as usize] = colpri | pix;
+                }
+                x += xdelta;
+            }
+            if last_pix == 15 {
+                break;
+            }
+        }
+        return cur;
+    }
+
+    let mut xacc = 4 * hzoom;
+    for iter in 0..512 {
+        if (x_pos && x >= w_i32) || (!x_pos && x < 0) {
+            for _ in iter..512 {
+                cur = if FLIP { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+                let pixels = read_word(cur);
+                let last_pix = if FLIP { pixels >> 12 } else { pixels & 0xF };
+                if last_pix == 15 {
+                    break;
+                }
+            }
+            break;
+        }
+        cur = if FLIP { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+        let pixels = read_word(cur);
+        if pixels == 0 {
+            let total = (xacc & 0x3F) + 4 * hzoom;
+            x += xdelta * (4 - (total >> 6));
+            xacc = total;
+            continue;
+        }
+        let mut last_pix = 0u16;
+        for shift in shifts {
+            let pix = (pixels >> shift) & 0xF;
+            last_pix = pix;
+            xacc = (xacc & 0x3F) + hzoom;
+            if xacc < 0x40 {
+                if (x as u32) < (width as u32) && pix != 0 && pix != 15 {
+                    dst_row[x as usize] = colpri | pix;
+                }
+                x += xdelta;
+            }
+        }
+        if last_pix == 15 {
+            break;
+        }
+    }
+    cur
 }
 
 /// Renders System 16B / System 18 / Super Hang-On / Y-Board foreground sprites (`315-5196`)
@@ -1072,8 +1309,12 @@ pub fn render_sprites_s16b(
     dst: &mut [u16],
 ) {
     dst.fill(0xFFFF);
+    if width == 0 || height == 0 {
+        return;
+    }
     let num_banks = (sprite_rom.len() / 0x20000).max(1);
     let count = spriteram.len() / 8;
+    let h_i32 = height as i32;
 
     for i in 0..count {
         let base = i * 8;
@@ -1105,6 +1346,9 @@ pub fn render_sprites_s16b(
         }
         let bank = usize::from(bank_mapped) % num_banks;
         let rom_word_base = bank * 0x10000;
+        let bank_words: Option<&[[u8; 2]; 0x10000]> = sprite_rom
+            .get(bank * 0x20000..(bank + 1) * 0x20000)
+            .and_then(|s| s.as_chunks::<2>().0.try_into().ok());
 
         let mut yzoom_acc = d5 & 0x03FF;
         let (y_top, y_bot, xpos, xdelta) = if cfg.flip {
@@ -1125,61 +1369,91 @@ pub fn render_sprites_s16b(
                 addr = addr.wrapping_add(pitch as u16);
                 yzoom_acc &= !0x8000;
             }
-            if y < 0 || y >= height as i32 {
+            if y < 0 || y >= h_i32 {
                 continue;
             }
             let row = (y as usize) * width;
-            let mut x = xpos;
-            let mut xacc = 4 * hzoom;
-
-            if !flip {
-                let mut cur = addr.wrapping_sub(1);
-                for _ in 0..512 {
-                    cur = cur.wrapping_add(1);
-                    let pixels = read_rom_u16_be(sprite_rom, rom_word_base + usize::from(cur));
-                    let mut last_pix = 0u16;
-                    for shift in [12, 8, 4, 0] {
-                        let pix = (pixels >> shift) & 0xF;
-                        last_pix = pix;
-                        xacc = (xacc & 0x3F) + hzoom;
-                        if xacc < 0x40 {
-                            if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                                dst[row + x as usize] = colpri | pix;
-                            }
-                            x += xdelta;
-                        }
-                    }
-                    if last_pix == 15 {
-                        break;
-                    }
+            let dst_row = &mut dst[row..row + width];
+            let cur = if !flip {
+                let start = addr.wrapping_sub(1);
+                if let Some(bw) = bank_words {
+                    draw_s16b_line::<false>(start, xpos, xdelta, hzoom, colpri, dst_row, |c| {
+                        u16::from_be_bytes(bw[usize::from(c)])
+                    })
+                } else {
+                    draw_s16b_line::<false>(start, xpos, xdelta, hzoom, colpri, dst_row, |c| {
+                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(c))
+                    })
                 }
-                spriteram[base + 7] = cur;
             } else {
-                let mut cur = addr.wrapping_add(1);
-                for _ in 0..512 {
-                    cur = cur.wrapping_sub(1);
-                    let pixels = read_rom_u16_be(sprite_rom, rom_word_base + usize::from(cur));
-                    let mut last_pix = 0u16;
-                    for shift in [0, 4, 8, 12] {
-                        let pix = (pixels >> shift) & 0xF;
-                        last_pix = pix;
-                        xacc = (xacc & 0x3F) + hzoom;
-                        if xacc < 0x40 {
-                            if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                                dst[row + x as usize] = colpri | pix;
-                            }
-                            x += xdelta;
-                        }
-                    }
-                    if last_pix == 15 {
-                        break;
-                    }
+                let start = addr.wrapping_add(1);
+                if let Some(bw) = bank_words {
+                    draw_s16b_line::<true>(start, xpos, xdelta, hzoom, colpri, dst_row, |c| {
+                        u16::from_be_bytes(bw[usize::from(c)])
+                    })
+                } else {
+                    draw_s16b_line::<true>(start, xpos, xdelta, hzoom, colpri, dst_row, |c| {
+                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(c))
+                    })
                 }
-                spriteram[base + 7] = cur;
-            }
+            };
+            spriteram[base + 7] = cur;
         }
         spriteram[base + 5] = yzoom_acc;
     }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn draw_hangon_line<const REV: bool>(
+    mut cur: u16,
+    mut x: i32,
+    hzoom: i32,
+    colpri: u16,
+    dst_row: &mut [u16],
+    mut read_word: impl FnMut(u16) -> u16,
+) -> u16 {
+    let width = dst_row.len();
+    let w_i32 = width as i32;
+    let shifts = if REV { [0u32, 4, 8, 12] } else { [12u32, 8, 4, 0] };
+    let mut xacc = 0i32;
+
+    while x < w_i32 {
+        cur = if REV { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+        let pixels = read_word(cur);
+        if pixels == 0 {
+            let total = (xacc & 0xFF) + 4 * hzoom;
+            x += 4 - (total >> 8);
+            xacc = total;
+            continue;
+        }
+        if x + 4 <= 0 {
+            let total = (xacc & 0xFF) + 4 * hzoom;
+            x += 4 - (total >> 8);
+            xacc = total;
+            let last_pix = if REV { pixels >> 12 } else { pixels & 0xF };
+            if last_pix == 15 {
+                break;
+            }
+            continue;
+        }
+        let mut last_pix = 0u16;
+        for shift in shifts {
+            let pix = (pixels >> shift) & 0xF;
+            last_pix = pix;
+            xacc = (xacc & 0xFF) + hzoom;
+            if xacc < 0x100 {
+                if (x as u32) < (width as u32) && pix != 0 && pix != 15 {
+                    dst_row[x as usize] = colpri | pix;
+                }
+                x += 1;
+            }
+        }
+        if last_pix == 15 {
+            break;
+        }
+    }
+    cur
 }
 
 /// Renders Hang-On sprites (`315-5011` / `315-5012` with zoom ROM) into `dst`.
@@ -1193,8 +1467,12 @@ pub fn render_sprites_hangon(
     dst: &mut [u16],
 ) {
     dst.fill(0xFFFF);
+    if width == 0 || height == 0 {
+        return;
+    }
     let num_banks = (sprite_rom.len() / 0x10000).max(1);
     let count = spriteram.len() / 8;
+    let h_i32 = height as i32;
 
     for i in 0..count {
         let base = i * 8;
@@ -1215,77 +1493,114 @@ pub fn render_sprites_hangon(
         let hzoom = (vzoom << 1) as i32;
         spriteram[base + 7] = addr;
 
-        if top >= bottom || bank_mapped == 255 {
+        let y_start = top - cfg.yorigin;
+        let y_end = bottom - cfg.yorigin;
+        if top >= bottom || bank_mapped == 255 || y_end <= 0 || y_start >= h_i32 {
             continue;
         }
         let bank = usize::from(bank_mapped) % num_banks;
         let rom_word_base = bank * 0x8000;
+        let bank_words: Option<&[[u8; 2]; 0x8000]> = sprite_rom
+            .get(bank * 0x10000..(bank + 1) * 0x10000)
+            .and_then(|s| s.as_chunks::<2>().0.try_into().ok());
         let mut zaddr = (vzoom & 0x38) << 5;
         let zmask = 1u8 << (vzoom & 7);
 
-        for y in (top - cfg.yorigin)..(bottom - cfg.yorigin) {
+        for y in y_start..y_end {
             addr = addr.wrapping_add(pitch as u16);
             let zb = zoom_rom.get(zaddr).copied().unwrap_or(0);
             zaddr = zaddr.wrapping_add(1);
             if (zb & zmask) != 0 {
                 addr = addr.wrapping_add(pitch as u16);
             }
-            if y < 0 || y >= height as i32 {
+            if y < 0 {
                 continue;
             }
-            let row = (y as usize) * width;
-            let mut x = xpos;
-            let mut xacc = 0i32;
-
-            if (addr & 0x8000) == 0 {
-                let mut cur = addr.wrapping_sub(1);
-                while x < width as i32 {
-                    cur = cur.wrapping_add(1);
-                    let pixels =
-                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(cur & 0x7FFF));
-                    let mut last_pix = 0u16;
-                    for shift in [12, 8, 4, 0] {
-                        let pix = (pixels >> shift) & 0xF;
-                        last_pix = pix;
-                        xacc = (xacc & 0xFF) + hzoom;
-                        if xacc < 0x100 {
-                            if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                                dst[row + x as usize] = colpri | pix;
-                            }
-                            x += 1;
-                        }
-                    }
-                    if last_pix == 15 {
-                        break;
-                    }
-                }
-                spriteram[base + 7] = cur;
-            } else {
-                let mut cur = addr.wrapping_add(1);
-                while x < width as i32 {
-                    cur = cur.wrapping_sub(1);
-                    let pixels =
-                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(cur & 0x7FFF));
-                    let mut last_pix = 0u16;
-                    for shift in [0, 4, 8, 12] {
-                        let pix = (pixels >> shift) & 0xF;
-                        last_pix = pix;
-                        xacc = (xacc & 0xFF) + hzoom;
-                        if xacc < 0x100 {
-                            if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                                dst[row + x as usize] = colpri | pix;
-                            }
-                            x += 1;
-                        }
-                    }
-                    if last_pix == 15 {
-                        break;
-                    }
-                }
-                spriteram[base + 7] = cur;
+            if y >= h_i32 {
+                break;
             }
+            let row = (y as usize) * width;
+            let dst_row = &mut dst[row..row + width];
+            let cur = if (addr & 0x8000) == 0 {
+                let start = addr.wrapping_sub(1);
+                if let Some(bw) = bank_words {
+                    draw_hangon_line::<false>(start, xpos, hzoom, colpri, dst_row, |c| {
+                        u16::from_be_bytes(bw[usize::from(c & 0x7FFF)])
+                    })
+                } else {
+                    draw_hangon_line::<false>(start, xpos, hzoom, colpri, dst_row, |c| {
+                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(c & 0x7FFF))
+                    })
+                }
+            } else {
+                let start = addr.wrapping_add(1);
+                if let Some(bw) = bank_words {
+                    draw_hangon_line::<true>(start, xpos, hzoom, colpri, dst_row, |c| {
+                        u16::from_be_bytes(bw[usize::from(c & 0x7FFF)])
+                    })
+                } else {
+                    draw_hangon_line::<true>(start, xpos, hzoom, colpri, dst_row, |c| {
+                        read_rom_u16_be(sprite_rom, rom_word_base + usize::from(c & 0x7FFF))
+                    })
+                }
+            };
+            spriteram[base + 7] = cur;
         }
     }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn draw_sharrier_line<const REV: bool>(
+    mut cur: u16,
+    mut x: i32,
+    hzoom: i32,
+    colpri: u16,
+    dst_row: &mut [u16],
+    mut read_dword: impl FnMut(u16) -> u32,
+) -> u16 {
+    let width = dst_row.len();
+    let w_i32 = width as i32;
+    let shifts =
+        if REV { [0u32, 4, 8, 12, 16, 20, 24, 28] } else { [28u32, 24, 20, 16, 12, 8, 4, 0] };
+    let mut xacc = 0i32;
+
+    while x < w_i32 {
+        cur = if REV { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+        let pixels = read_dword(cur);
+        if pixels == 0 {
+            let total = (xacc & 0xFF) + 8 * hzoom;
+            x += 8 - (total >> 8);
+            xacc = total;
+            continue;
+        }
+        if x + 8 <= 0 {
+            let total = (xacc & 0xFF) + 8 * hzoom;
+            x += 8 - (total >> 8);
+            xacc = total;
+            let last_pix = if REV { pixels >> 28 } else { pixels & 0xF };
+            if last_pix == 15 {
+                break;
+            }
+            continue;
+        }
+        let mut last_pix = 0u16;
+        for shift in shifts {
+            let pix = ((pixels >> shift) & 0xF) as u16;
+            last_pix = pix;
+            xacc = (xacc & 0xFF) + hzoom;
+            if xacc < 0x100 {
+                if (x as u32) < (width as u32) && pix != 0 && pix != 15 {
+                    dst_row[x as usize] = colpri | pix;
+                }
+                x += 1;
+            }
+        }
+        if last_pix == 15 {
+            break;
+        }
+    }
+    cur
 }
 
 /// Renders Space Harrier / Enduro Racer 32-bit sprites into `dst`.
@@ -1299,8 +1614,12 @@ pub fn render_sprites_sharrier(
     dst: &mut [u16],
 ) {
     dst.fill(0xFFFF);
+    if width == 0 || height == 0 {
+        return;
+    }
     let num_banks = (sprite_rom.len() / 0x20000).max(1);
     let count = spriteram.len() / 8;
+    let h_i32 = height as i32;
 
     for i in 0..count {
         let base = i * 8;
@@ -1323,77 +1642,149 @@ pub fn render_sprites_sharrier(
         let vzoom = usize::from(d4 & 0x3F);
         spriteram[base + 7] = addr;
 
-        if top >= bottom || bank_mapped == 255 {
+        let y_start = top - cfg.yorigin;
+        let y_end = bottom - cfg.yorigin;
+        if top >= bottom || bank_mapped == 255 || y_end <= 0 || y_start >= h_i32 {
             continue;
         }
         let bank = usize::from(bank_mapped) % num_banks;
         let rom_dw_base = bank * 0x8000;
+        let bank_dwords: Option<&[[u8; 4]; 0x8000]> = sprite_rom
+            .get(bank * 0x20000..(bank + 1) * 0x20000)
+            .and_then(|s| s.as_chunks::<4>().0.try_into().ok());
         let mut zaddr = (vzoom & 0x38) << 5;
         let zmask = 1u8 << (vzoom & 7);
 
-        for y in (top - cfg.yorigin)..(bottom - cfg.yorigin) {
+        for y in y_start..y_end {
             addr = addr.wrapping_add(pitch as u16);
             let zb = zoom_rom.get(zaddr).copied().unwrap_or(0);
             zaddr = zaddr.wrapping_add(1);
             if (zb & zmask) != 0 {
                 addr = addr.wrapping_add(pitch as u16);
             }
-            if y < 0 || y >= height as i32 {
+            if y < 0 {
                 continue;
             }
-            let row = (y as usize) * width;
-            let mut x = xpos;
-            let mut xacc = 0i32;
-
-            if (addr & 0x8000) == 0 {
-                let mut cur = addr.wrapping_sub(1);
-                while x < width as i32 {
-                    cur = cur.wrapping_add(1);
-                    let pixels =
-                        read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(cur & 0x7FFF));
-                    let mut last_pix = 0u16;
-                    for shift in [28, 24, 20, 16, 12, 8, 4, 0] {
-                        let pix = ((pixels >> shift) & 0xF) as u16;
-                        last_pix = pix;
-                        xacc = (xacc & 0xFF) + hzoom;
-                        if xacc < 0x100 {
-                            if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                                dst[row + x as usize] = colpri | pix;
-                            }
-                            x += 1;
-                        }
-                    }
-                    if last_pix == 15 {
-                        break;
-                    }
-                }
-                spriteram[base + 7] = cur;
-            } else {
-                let mut cur = addr.wrapping_add(1);
-                while x < width as i32 {
-                    cur = cur.wrapping_sub(1);
-                    let pixels =
-                        read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(cur & 0x7FFF));
-                    let mut last_pix = 0u16;
-                    for shift in [0, 4, 8, 12, 16, 20, 24, 28] {
-                        let pix = ((pixels >> shift) & 0xF) as u16;
-                        last_pix = pix;
-                        xacc = (xacc & 0xFF) + hzoom;
-                        if xacc < 0x100 {
-                            if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                                dst[row + x as usize] = colpri | pix;
-                            }
-                            x += 1;
-                        }
-                    }
-                    if last_pix == 15 {
-                        break;
-                    }
-                }
-                spriteram[base + 7] = cur;
+            if y >= h_i32 {
+                break;
             }
+            let row = (y as usize) * width;
+            let dst_row = &mut dst[row..row + width];
+            let cur = if (addr & 0x8000) == 0 {
+                let start = addr.wrapping_sub(1);
+                if let Some(bd) = bank_dwords {
+                    draw_sharrier_line::<false>(start, xpos, hzoom, colpri, dst_row, |c| {
+                        u32::from_le_bytes(bd[usize::from(c & 0x7FFF)])
+                    })
+                } else {
+                    draw_sharrier_line::<false>(start, xpos, hzoom, colpri, dst_row, |c| {
+                        read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(c & 0x7FFF))
+                    })
+                }
+            } else {
+                let start = addr.wrapping_add(1);
+                if let Some(bd) = bank_dwords {
+                    draw_sharrier_line::<true>(start, xpos, hzoom, colpri, dst_row, |c| {
+                        u32::from_le_bytes(bd[usize::from(c & 0x7FFF)])
+                    })
+                } else {
+                    draw_sharrier_line::<true>(start, xpos, hzoom, colpri, dst_row, |c| {
+                        read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(c & 0x7FFF))
+                    })
+                }
+            };
+            spriteram[base + 7] = cur;
         }
     }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn draw_outrun_line<const FLIP: bool, const X_POS: bool>(
+    mut cur: u16,
+    mut x: i32,
+    hzoom: i32,
+    colpri: u16,
+    dst_row: &mut [u16],
+    mut read_dword: impl FnMut(u16) -> u32,
+) -> u16 {
+    let width = dst_row.len();
+    let w_i32 = width as i32;
+    let mut xacc = 0i32;
+
+    while if X_POS { x < w_i32 } else { x >= 0 } {
+        let pixels = read_dword(cur);
+        cur = if FLIP { cur.wrapping_sub(1) } else { cur.wrapping_add(1) };
+        if pixels == 0 {
+            if xacc < 0x1000 {
+                let steps = (0xFFF - xacc) / hzoom + 1;
+                if X_POS {
+                    x += steps;
+                } else {
+                    x -= steps;
+                }
+                xacc += steps * hzoom - 0x1000;
+            } else {
+                xacc -= 0x1000;
+            }
+            continue;
+        }
+        let last_data = if FLIP {
+            (pixels & 0x0F00_0000) == 0x0F00_0000
+        } else {
+            (pixels & 0x0000_00F0) == 0x0000_00F0
+        };
+        let mut p = pixels;
+        for _ in 0..8 {
+            let pix = if FLIP {
+                let v = (p & 0xF) as u16;
+                p >>= 4;
+                v
+            } else {
+                let v = (p >> 28) as u16;
+                p <<= 4;
+                v
+            };
+            if xacc < 0x200 {
+                if xacc + hzoom >= 0x200 {
+                    if pix != 0 && pix != 15 && (x as u32) < (width as u32) {
+                        dst_row[x as usize] = colpri | pix;
+                    }
+                    if X_POS {
+                        x += 1;
+                    } else {
+                        x -= 1;
+                    }
+                    xacc += hzoom - 0x200;
+                } else {
+                    let steps = (0x1FF - xacc) / hzoom + 1;
+                    if pix != 0 && pix != 15 {
+                        let val = colpri | pix;
+                        let (lo, hi) = if X_POS {
+                            (x.max(0), (x + steps - 1).min(w_i32 - 1))
+                        } else {
+                            ((x - steps + 1).max(0), x.min(w_i32 - 1))
+                        };
+                        if lo <= hi {
+                            dst_row[lo as usize..=hi as usize].fill(val);
+                        }
+                    }
+                    if X_POS {
+                        x += steps;
+                    } else {
+                        x -= steps;
+                    }
+                    xacc += steps * hzoom - 0x200;
+                }
+            } else {
+                xacc -= 0x200;
+            }
+        }
+        if last_data {
+            break;
+        }
+    }
+    cur
 }
 
 /// Renders OutRun (`is_xboard = false`, `315-5211`) or X-Board (`is_xboard = true`, `315-5211A`)
@@ -1411,8 +1802,12 @@ pub fn render_sprites_outrun_xboard(
     dst: &mut [u16],
 ) {
     dst.fill(0xFFFF);
+    if width == 0 || height == 0 {
+        return;
+    }
     let num_banks = (sprite_rom.len() / 0x40000).max(1);
     let count = buffer.len() / 8;
+    let h_i32 = height as i32;
 
     for i in 0..count {
         let base = i * 8;
@@ -1435,13 +1830,13 @@ pub fn render_sprites_outrun_xboard(
         let vzoom = i32::from(d3 & 0x7FF).max(0x40);
         let ydelta = if (d4 & 0x8000) != 0 { 1i32 } else { -1i32 };
         let flip = ((!d4) >> 14) & 1 != 0;
-        let xdelta = if (d4 & 0x2000) != 0 { 1i32 } else { -1i32 };
+        let x_pos = (d4 & 0x2000) != 0;
         let hzoom = i32::from(d4 & 0x7FF).max(0x40);
         let spr_h = if is_xboard { i32::from(d5 & 0xFFF) + 1 } else { i32::from(d5 >> 8) + 1 };
         let col = if is_xboard { d6 & 0xFF } else { d5 & 0x7F };
         let colpri = (col << 4) | (((d3 >> 12) & 7) << 12);
 
-        if xpos < 0x80 && xdelta < 0 {
+        if xpos < 0x80 && !x_pos {
             xpos += 0x200;
         }
         xpos -= cfg.xorigin;
@@ -1450,55 +1845,169 @@ pub fn render_sprites_outrun_xboard(
         if hide {
             continue;
         }
-        let rom_dw_base = bank * 0x10000;
-        let mut yacc = 0i32;
-        let ytarget = top + ydelta * spr_h;
-        let mut y = top;
-        while y != ytarget {
-            if y >= 0 && y < height as i32 {
-                let row = (y as usize) * width;
-                let mut x = xpos;
-                let mut xacc = 0i32;
-                let mut cur = addr;
 
-                while (xdelta > 0 && x < width as i32) || (xdelta < 0 && x >= 0) {
-                    let mut pixels = read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(cur));
-                    if flip {
-                        cur = cur.wrapping_sub(1);
-                    } else {
-                        cur = cur.wrapping_add(1);
-                        pixels = ((pixels << 28) & 0xF000_0000)
-                            | ((pixels << 20) & 0x0F00_0000)
-                            | ((pixels << 12) & 0x00F0_0000)
-                            | ((pixels << 4) & 0x000F_0000)
-                            | ((pixels >> 4) & 0x0000_F000)
-                            | ((pixels >> 12) & 0x0000_0F00)
-                            | ((pixels >> 20) & 0x0000_00F0)
-                            | ((pixels >> 28) & 0x0000_000F);
-                    }
-                    let last_data = (pixels & 0x0F00_0000) == 0x0F00_0000;
-                    for _ in 0..8 {
-                        let pix = (pixels & 0xF) as u16;
-                        while xacc < 0x200 {
-                            if x >= 0 && x < width as i32 && pix != 0 && pix != 15 {
-                                dst[row + x as usize] = colpri | pix;
-                            }
-                            x += xdelta;
-                            xacc += hzoom;
-                        }
-                        xacc -= 0x200;
-                        pixels >>= 4;
-                    }
-                    if last_data {
-                        break;
-                    }
-                }
-                buffer[base + 7] = cur;
+        let (mut y, yend, skip) = if ydelta > 0 {
+            if top >= h_i32 || top + spr_h <= 0 {
+                continue;
             }
+            let s = (-top).max(0);
+            (top + s, (top + spr_h).min(h_i32), s)
+        } else {
+            if top < 0 || top - spr_h + 1 >= h_i32 {
+                continue;
+            }
+            let s = (top - (h_i32 - 1)).max(0);
+            (top - s, (top - spr_h).max(-1), s)
+        };
+
+        let mut yacc = 0i32;
+        if skip > 0 {
+            let total = skip * vzoom;
+            addr = addr.wrapping_add((i32::from(pitch) * (total >> 9)) as u16);
+            yacc = total & 0x1FF;
+        }
+
+        let rom_dw_base = bank * 0x10000;
+        let bank_dwords: Option<&[[u8; 4]; 0x10000]> = sprite_rom
+            .get(bank * 0x40000..(bank + 1) * 0x40000)
+            .and_then(|s| s.as_chunks::<4>().0.try_into().ok());
+
+        while y != yend {
+            let row = (y as usize) * width;
+            let dst_row = &mut dst[row..row + width];
+            let cur = match (flip, x_pos, bank_dwords) {
+                (false, true, Some(bd)) => {
+                    draw_outrun_line::<false, true>(addr, xpos, hzoom, colpri, dst_row, |c| {
+                        u32::from_le_bytes(bd[usize::from(c)])
+                    })
+                }
+                (false, false, Some(bd)) => {
+                    draw_outrun_line::<false, false>(addr, xpos, hzoom, colpri, dst_row, |c| {
+                        u32::from_le_bytes(bd[usize::from(c)])
+                    })
+                }
+                (true, true, Some(bd)) => {
+                    draw_outrun_line::<true, true>(addr, xpos, hzoom, colpri, dst_row, |c| {
+                        u32::from_le_bytes(bd[usize::from(c)])
+                    })
+                }
+                (true, false, Some(bd)) => {
+                    draw_outrun_line::<true, false>(addr, xpos, hzoom, colpri, dst_row, |c| {
+                        u32::from_le_bytes(bd[usize::from(c)])
+                    })
+                }
+                (false, true, None) => {
+                    draw_outrun_line::<false, true>(addr, xpos, hzoom, colpri, dst_row, |c| {
+                        read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(c))
+                    })
+                }
+                (false, false, None) => {
+                    draw_outrun_line::<false, false>(addr, xpos, hzoom, colpri, dst_row, |c| {
+                        read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(c))
+                    })
+                }
+                (true, true, None) => {
+                    draw_outrun_line::<true, true>(addr, xpos, hzoom, colpri, dst_row, |c| {
+                        read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(c))
+                    })
+                }
+                (true, false, None) => {
+                    draw_outrun_line::<true, false>(addr, xpos, hzoom, colpri, dst_row, |c| {
+                        read_rom_u32_le(sprite_rom, rom_dw_base + usize::from(c))
+                    })
+                }
+            };
+            buffer[base + 7] = cur;
+
             yacc += vzoom;
             addr = addr.wrapping_add((i32::from(pitch) * (yacc >> 9)) as u16);
             yacc &= 0x1FF;
             y += ydelta;
+        }
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn draw_yboard_line<const FLIP: bool, const X_POS: bool>(
+    mut offs: u16,
+    mut x: i32,
+    minx: i32,
+    maxx: i32,
+    zoom: i32,
+    pix_lut: &[u16; 16],
+    dst_row: &mut [u16; 512],
+    mut read_qword: impl FnMut(u16) -> u64,
+) {
+    let mut xacc = 0i32;
+    let zero_trans = pix_lut[0] == 0xFFFF;
+
+    while if X_POS { x <= maxx } else { x >= minx } {
+        offs = if FLIP { offs.wrapping_sub(1) } else { offs.wrapping_add(1) };
+        let pixels = read_qword(offs);
+        if pixels == 0 && zero_trans {
+            if xacc < 0x2000 {
+                let steps = (0x1FFF - xacc) / zoom + 1;
+                if X_POS {
+                    x += steps;
+                } else {
+                    x -= steps;
+                }
+                xacc += steps * zoom - 0x2000;
+            } else {
+                xacc -= 0x2000;
+            }
+            continue;
+        }
+        let last_pix = if FLIP { (pixels >> 60) as usize } else { (pixels & 0xF) as usize };
+        let mut p = pixels;
+        for _ in 0..16 {
+            let pix = if FLIP {
+                let v = (p & 0xF) as usize;
+                p >>= 4;
+                v
+            } else {
+                let v = (p >> 60) as usize;
+                p <<= 4;
+                v
+            };
+            let val = pix_lut[pix];
+            if xacc < 0x200 {
+                if xacc + zoom >= 0x200 {
+                    if val != 0xFFFF && x >= minx && x <= maxx {
+                        dst_row[x as usize] = val;
+                    }
+                    if X_POS {
+                        x += 1;
+                    } else {
+                        x -= 1;
+                    }
+                    xacc += zoom - 0x200;
+                } else {
+                    let steps = (0x1FF - xacc) / zoom + 1;
+                    if val != 0xFFFF {
+                        let (lo, hi) = if X_POS {
+                            (x.max(minx), (x + steps - 1).min(maxx))
+                        } else {
+                            ((x - steps + 1).max(minx), x.min(maxx))
+                        };
+                        if lo <= hi {
+                            dst_row[lo as usize..=hi as usize].fill(val);
+                        }
+                    }
+                    if X_POS {
+                        x += steps;
+                    } else {
+                        x -= steps;
+                    }
+                    xacc += steps * zoom - 0x200;
+                }
+            } else {
+                xacc -= 0x200;
+            }
+        }
+        if last_pix == 0x0F {
+            break;
         }
     }
 }
@@ -1553,54 +2062,157 @@ pub fn render_sprites_yboard(
         let top = i32::from(d2 & 0xFFF) - 0x600;
         let ydelta = if (d5 & 0x4000) != 0 { 1i32 } else { -1i32 };
         let flip = ((!d5) >> 13) & 1 != 0;
-        let xdelta = if (d5 & 0x1000) != 0 { 1i32 } else { -1i32 };
+        let x_pos = (d5 & 0x1000) != 0;
         let zoom = i32::from(d5 & 0x7FF).max(1);
         let colpri = (d6 << 1) & 0xFE00;
         let pitch = (d6 & 0xFF) as u8 as i8;
-        let rom_qw_base = bank * 0x10000;
+
+        let (mut y, yend, skip) = if ydelta > 0 {
+            if top >= 512 || top + height <= 0 {
+                continue;
+            }
+            let s = (-top).max(0);
+            (top + s, (top + height).min(512), s)
+        } else {
+            if top < 0 || top - height + 1 >= 512 {
+                continue;
+            }
+            let s = (top - 511).max(0);
+            (top - s, (top - height).max(-1), s)
+        };
+
+        let mut pix_lut = [0xFFFFu16; 16];
+        for (p, entry) in pix_lut.iter_mut().enumerate() {
+            let ind = spriteram.get(ind_base + p).copied().unwrap_or(0x1FF);
+            if ind < 0x1FE {
+                *entry = colpri | ind;
+            }
+        }
 
         let mut yacc = 0i32;
-        let ytarget = top + ydelta * height;
-        let mut y = top;
-        while y != ytarget {
-            if (0..512).contains(&y) {
-                let yu = y as usize;
-                let minx_raw = rotate_buf[yu & !1];
-                if (minx_raw & 0x8000) != 0 && ydelta < 0 {
-                    break;
-                }
-                if (minx_raw & 0x4000) != 0 && ydelta > 0 {
-                    break;
-                }
-                if (minx_raw & 0xC000) == 0 {
-                    let minx = i32::from(minx_raw).clamp(0, 511);
-                    let maxx = i32::from(rotate_buf[yu | 1]).clamp(0, 511);
-                    let row = yu * 512;
-                    let mut x = xpos;
-                    let mut xacc = 0i32;
-                    let mut offs = if !flip { addr.wrapping_sub(1) } else { addr.wrapping_add(1) };
+        if skip > 0 {
+            let total = skip * zoom;
+            addr = addr.wrapping_add((i32::from(pitch) * (total >> 9)) as u16);
+            yacc = total & 0x1FF;
+        }
 
-                    while (xdelta > 0 && x <= maxx) || (xdelta < 0 && x >= minx) {
-                        offs = if !flip { offs.wrapping_add(1) } else { offs.wrapping_sub(1) };
-                        let pixels = read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(offs));
-                        let mut last_pix = 0usize;
-                        for step in 0..16 {
-                            let shift = if !flip { 60 - step * 4 } else { step * 4 };
-                            let pix = ((pixels >> shift) & 0xF) as usize;
-                            last_pix = pix;
-                            let ind = spriteram.get(ind_base + pix).copied().unwrap_or(0x1FF);
-                            while xacc < 0x200 {
-                                if x >= minx && x <= maxx && ind < 0x1FE {
-                                    dst_512[row + x as usize] = colpri | ind;
-                                }
-                                x += xdelta;
-                                xacc += zoom;
-                            }
-                            xacc -= 0x200;
-                        }
-                        if last_pix == 0x0F {
-                            break;
-                        }
+        let rom_qw_base = bank * 0x10000;
+        let bank_qwords: Option<&[[u8; 8]; 0x10000]> = sprite_rom
+            .get(bank * 0x80000..(bank + 1) * 0x80000)
+            .and_then(|s| s.as_chunks::<8>().0.try_into().ok());
+
+        while y != yend {
+            let yu = y as usize;
+            let minx_raw = rotate_buf[yu & !1];
+            if (minx_raw & 0x8000) != 0 && ydelta < 0 {
+                break;
+            }
+            if (minx_raw & 0x4000) != 0 && ydelta > 0 {
+                break;
+            }
+            if (minx_raw & 0xC000) == 0 {
+                let minx = i32::from(minx_raw).clamp(0, 511);
+                let maxx = i32::from(rotate_buf[yu | 1]).clamp(0, 511);
+                let row = yu * 512;
+                let dst_row: &mut [u16; 512] = (&mut dst_512[row..row + 512]).try_into().unwrap();
+                let start = if !flip { addr.wrapping_sub(1) } else { addr.wrapping_add(1) };
+
+                match (flip, x_pos, bank_qwords) {
+                    (false, true, Some(bq)) => {
+                        draw_yboard_line::<false, true>(
+                            start,
+                            xpos,
+                            minx,
+                            maxx,
+                            zoom,
+                            &pix_lut,
+                            dst_row,
+                            |o| u64::from_be_bytes(bq[usize::from(o)]),
+                        );
+                    }
+                    (false, false, Some(bq)) => {
+                        draw_yboard_line::<false, false>(
+                            start,
+                            xpos,
+                            minx,
+                            maxx,
+                            zoom,
+                            &pix_lut,
+                            dst_row,
+                            |o| u64::from_be_bytes(bq[usize::from(o)]),
+                        );
+                    }
+                    (true, true, Some(bq)) => {
+                        draw_yboard_line::<true, true>(
+                            start,
+                            xpos,
+                            minx,
+                            maxx,
+                            zoom,
+                            &pix_lut,
+                            dst_row,
+                            |o| u64::from_be_bytes(bq[usize::from(o)]),
+                        );
+                    }
+                    (true, false, Some(bq)) => {
+                        draw_yboard_line::<true, false>(
+                            start,
+                            xpos,
+                            minx,
+                            maxx,
+                            zoom,
+                            &pix_lut,
+                            dst_row,
+                            |o| u64::from_be_bytes(bq[usize::from(o)]),
+                        );
+                    }
+                    (false, true, None) => {
+                        draw_yboard_line::<false, true>(
+                            start,
+                            xpos,
+                            minx,
+                            maxx,
+                            zoom,
+                            &pix_lut,
+                            dst_row,
+                            |o| read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(o)),
+                        );
+                    }
+                    (false, false, None) => {
+                        draw_yboard_line::<false, false>(
+                            start,
+                            xpos,
+                            minx,
+                            maxx,
+                            zoom,
+                            &pix_lut,
+                            dst_row,
+                            |o| read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(o)),
+                        );
+                    }
+                    (true, true, None) => {
+                        draw_yboard_line::<true, true>(
+                            start,
+                            xpos,
+                            minx,
+                            maxx,
+                            zoom,
+                            &pix_lut,
+                            dst_row,
+                            |o| read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(o)),
+                        );
+                    }
+                    (true, false, None) => {
+                        draw_yboard_line::<true, false>(
+                            start,
+                            xpos,
+                            minx,
+                            maxx,
+                            zoom,
+                            &pix_lut,
+                            dst_row,
+                            |o| read_rom_u64_be(sprite_rom, rom_qw_base + usize::from(o)),
+                        );
                     }
                 }
             }
@@ -1726,6 +2338,9 @@ impl SegaRoad {
 
     fn draw_hangon(&self, width: usize, height: usize, foreground: bool, dst_pen: &mut [u16]) {
         let ram = &self.roadram;
+        let is_hangon = self.kind == RoadKind::HangOn;
+        let is_sharrier = self.kind == RoadKind::SpaceHarrier;
+
         for y in 0..height.min(256) {
             let control = ram[y];
             let plycont = (control >> 10) & 3;
@@ -1736,57 +2351,88 @@ impl SegaRoad {
             let hpos = ram[0x100 + idx];
             let color0 = ram[0x200 + idx];
             let color1 = ram[0x300 + idx];
-            let src = &self.gfx[idx * 512..(idx + 1) * 512];
+            let src: &[u8; 512] = self.gfx[idx * 512..(idx + 1) * 512].try_into().unwrap();
+
+            let force_ff9j1 = (control & 0x100) == 0;
+            let force_ff9j2 = is_hangon && (control & 0x200) == 0;
+            let sample_src = !is_sharrier || (control & 0x200) == 0;
+
+            let mut lut = [0u16; 16];
+            let c1_hi = (color1 & 0x80) != 0;
+            for sel in 0..2u16 {
+                for md_raw in 0..4u16 {
+                    let md_eff = if c1_hi && md_raw == 3 { 0 } else { md_raw };
+                    let c = (color1 >> ((md_eff << 1) | sel)) & 1;
+                    let fg = c | (sel << 3) | (md_eff << 1) | self.colorbase1;
+                    lut[((sel << 2) | md_raw) as usize] = fg;
+                    lut[(8 | (sel << 2) | md_raw) as usize] = if md_raw == 3 {
+                        let c0 = (color0 >> if sel != 0 { 0 } else { 8 }) & 0x3F;
+                        c0 | self.colorbase2
+                    } else {
+                        fg
+                    };
+                }
+            }
 
             let mut ctr9m = usize::from(hpos & 7);
-            let mut ctr9n9p = usize::from((hpos >> 3) & 0xFF);
+            let mut ctr9n9p = ((hpos >> 3) & 0xFF) as u8;
             let mut ff9j1 = ((hpos >> 11) & 1) != 0;
             let mut ff9j2 = true;
             let mut ss8j = 0u32;
-            let row = y * width;
 
-            for x in -24..(width as i32) {
+            // 24-pixel horizontal warmup (-24..0) before visible screen edge.
+            for _ in 0..24 {
                 let ctr_ena = ctr9m == 7;
-                if (ctr9n9p & 0xFF) == 0xFF {
-                    ff9j1 = false;
-                }
-                if (control & 0x100) == 0 {
-                    ff9j1 = true;
-                }
-                if self.kind == RoadKind::HangOn && (control & 0x200) == 0 {
-                    ff9j2 = true;
-                }
-
-                let mut md = 3u16;
-                if (self.kind != RoadKind::SpaceHarrier || (control & 0x200) == 0)
-                    && (ctr9n9p & 0xC0) == 0xC0
-                {
-                    let bit_x = if (ss8j & 1) != 0 { ctr9m } else { ctr9m ^ 7 };
-                    md = u16::from(src[((ctr9n9p & 0x3F) << 3) | bit_x]);
-                }
-
-                let select = ((ss8j >> 3) & 1) as u16;
-                let color = if ff9j2 && md == 3 {
-                    let c = (color0 >> if select != 0 { 0 } else { 8 }) & 0x3F;
-                    c | self.colorbase2
-                } else {
-                    if (color1 & 0x80) != 0 && md == 3 {
-                        md = 0;
-                    }
-                    let c = (color1 >> ((md << 1) | select)) & 1;
-                    c | (select << 3) | (md << 1) | self.colorbase1
-                };
-
-                if x >= 0 {
-                    dst_pen[row + x as usize] = color;
-                }
-
+                ff9j1 = (ff9j1 & (ctr9n9p != 0xFF)) | force_ff9j1;
                 ctr9m = (ctr9m + 1) & 7;
                 if ctr_ena {
                     ctr9n9p = if ff9j1 { ctr9n9p.wrapping_add(1) } else { ctr9n9p.wrapping_sub(1) };
                 }
                 ff9j2 = !(!ff9j1 && (ss8j & 0x80) != 0);
                 ss8j = (ss8j << 1) | u32::from(ff9j1);
+            }
+
+            let row = y * width;
+            let dst_row = &mut dst_pen[row..row + width];
+            if sample_src {
+                for dst in dst_row.iter_mut() {
+                    let ctr_ena = ctr9m == 7;
+                    ff9j1 = (ff9j1 & (ctr9n9p != 0xFF)) | force_ff9j1;
+                    let eff_ff9j2 = ff9j2 | force_ff9j2;
+
+                    let md = if ctr9n9p >= 0xC0 {
+                        let bit_x = if (ss8j & 1) != 0 { ctr9m } else { ctr9m ^ 7 };
+                        usize::from(src[(usize::from(ctr9n9p & 0x3F) << 3) | bit_x]) & 3
+                    } else {
+                        3
+                    };
+                    let select = ((ss8j >> 3) & 1) as usize;
+                    *dst = lut[(usize::from(eff_ff9j2) << 3) | (select << 2) | md];
+
+                    ctr9m = (ctr9m + 1) & 7;
+                    if ctr_ena {
+                        ctr9n9p =
+                            if ff9j1 { ctr9n9p.wrapping_add(1) } else { ctr9n9p.wrapping_sub(1) };
+                    }
+                    ff9j2 = !(!ff9j1 && (ss8j & 0x80) != 0);
+                    ss8j = (ss8j << 1) | u32::from(ff9j1);
+                }
+            } else {
+                for dst in dst_row.iter_mut() {
+                    let ctr_ena = ctr9m == 7;
+                    ff9j1 = (ff9j1 & (ctr9n9p != 0xFF)) | force_ff9j1;
+                    let eff_ff9j2 = ff9j2 | force_ff9j2;
+                    let select = ((ss8j >> 3) & 1) as usize;
+                    *dst = lut[(usize::from(eff_ff9j2) << 3) | (select << 2) | 3];
+
+                    ctr9m = (ctr9m + 1) & 7;
+                    if ctr_ena {
+                        ctr9n9p =
+                            if ff9j1 { ctr9n9p.wrapping_add(1) } else { ctr9n9p.wrapping_sub(1) };
+                    }
+                    ff9j2 = !(!ff9j1 && (ss8j & 0x80) != 0);
+                    ss8j = (ss8j << 1) | u32::from(ff9j1);
+                }
             }
         }
     }
@@ -1796,6 +2442,8 @@ impl SegaRoad {
             [[0x80, 0x81, 0x81, 0x87, 0, 0, 0, 0x00], [0x81, 0x81, 0x81, 0x8F, 0, 0, 0, 0x80]];
         let ram = &self.buffer;
         let dummy_off = 256 * 2 * 512;
+        let mode = self.control & 3;
+        let direct = (self.control & 4) != 0;
 
         for y in 0..height.min(256) {
             let data0 = ram[y];
@@ -1803,7 +2451,7 @@ impl SegaRoad {
             let row = y * width;
 
             if !foreground {
-                let solid = match self.control & 3 {
+                let solid = match mode {
                     0 => ((data0 & 0x800) != 0).then_some(data0 & 0x7F),
                     1 => {
                         if (data0 & 0x800) != 0 {
@@ -1831,76 +2479,157 @@ impl SegaRoad {
                 continue;
             }
 
-            if (data0 & 0x800) != 0 && (data1 & 0x800) != 0 {
+            let road0_off = (data0 & 0x800) != 0;
+            let road1_off = (data1 & 0x800) != 0;
+            if road0_off && road1_off {
+                continue;
+            }
+            if mode == 0 && road0_off {
+                continue;
+            }
+            if mode == 3 && road1_off {
                 continue;
             }
 
-            let direct = (self.control & 4) != 0;
             let idx0 = if direct { y } else { usize::from(data0 & 0x1FF) };
             let idx1 = if direct { 0x100 + y } else { usize::from(data1 & 0x1FF) };
-            let src0_off = if (data0 & 0x800) != 0 {
-                dummy_off
-            } else {
-                usize::from((data0 >> 1) & 0xFF) * 512
-            };
-            let src1_off = if (data1 & 0x800) != 0 {
+            let src0_off =
+                if road0_off { dummy_off } else { usize::from((data0 >> 1) & 0xFF) * 512 };
+            let src1_off = if road1_off {
                 dummy_off
             } else {
                 (0x100 + usize::from((data1 >> 1) & 0xFF)) * 512
             };
-            let src0 = &self.gfx[src0_off..src0_off + 512];
-            let src1 = &self.gfx[src1_off..src1_off + 512];
+            let src0: &[u8; 512] = self.gfx[src0_off..src0_off + 512].try_into().unwrap();
+            let src1: &[u8; 512] = self.gfx[src1_off..src1_off + 512].try_into().unwrap();
 
-            let mut hpos0 = (i32::from(ram[0x200 + idx0] & 0xFFF) - (0x5F8 + self.xoffs)) & 0xFFF;
-            let mut hpos1 = (i32::from(ram[0x400 + idx1] & 0xFFF) - (0x5F8 + self.xoffs)) & 0xFFF;
+            let mut h0 =
+                ((i32::from(ram[0x200 + idx0] & 0xFFF) - (0x5F8 + self.xoffs)) & 0xFFF) as usize;
+            let mut h1 =
+                ((i32::from(ram[0x400 + idx1] & 0xFFF) - (0x5F8 + self.xoffs)) & 0xFFF) as usize;
             let color0 = ram[0x600 + idx0];
             let color1 = ram[0x600 + idx1];
 
-            let mut ct = [0u16; 32];
-            ct[0x00] = self.colorbase1 ^ (color0 & 1);
-            ct[0x01] = self.colorbase1 ^ 0x02 ^ ((color0 >> 1) & 1);
-            ct[0x02] = self.colorbase1 ^ 0x04 ^ ((color0 >> 2) & 1);
+            let mut ct0 = [0u16; 8];
+            ct0[0] = self.colorbase1 ^ (color0 & 1);
+            ct0[1] = self.colorbase1 ^ 0x02 ^ ((color0 >> 1) & 1);
+            ct0[2] = self.colorbase1 ^ 0x04 ^ ((color0 >> 2) & 1);
             let bg0 = (color0 >> 8) & 0xF;
-            ct[0x03] = if (data0 & 0x200) != 0 { ct[0x00] } else { self.colorbase2 ^ bg0 };
-            ct[0x07] = self.colorbase1 ^ 0x06 ^ ((color0 >> 3) & 1);
+            ct0[3] = if (data0 & 0x200) != 0 { ct0[0] } else { self.colorbase2 ^ bg0 };
+            ct0[7] = self.colorbase1 ^ 0x06 ^ ((color0 >> 3) & 1);
 
-            ct[0x10] = self.colorbase1 ^ 0x08 ^ ((color1 >> 4) & 1);
-            ct[0x11] = self.colorbase1 ^ 0x0A ^ ((color1 >> 5) & 1);
-            ct[0x12] = self.colorbase1 ^ 0x0C ^ ((color1 >> 6) & 1);
+            let mut ct1 = [0u16; 8];
+            ct1[0] = self.colorbase1 ^ 0x08 ^ ((color1 >> 4) & 1);
+            ct1[1] = self.colorbase1 ^ 0x0A ^ ((color1 >> 5) & 1);
+            ct1[2] = self.colorbase1 ^ 0x0C ^ ((color1 >> 6) & 1);
             let bg1 = (color1 >> 8) & 0xF;
-            ct[0x13] = if (data1 & 0x200) != 0 { ct[0x10] } else { self.colorbase2 ^ 0x10 ^ bg1 };
-            ct[0x17] = self.colorbase1 ^ 0x0E ^ ((color1 >> 7) & 1);
+            ct1[3] = if (data1 & 0x200) != 0 { ct1[0] } else { self.colorbase2 ^ 0x10 ^ bg1 };
+            ct1[7] = self.colorbase1 ^ 0x0E ^ ((color1 >> 7) & 1);
 
-            match self.control & 3 {
+            let dst_row = &mut dst_pen[row..row + width];
+            match mode {
                 0 => {
-                    if (data0 & 0x800) != 0 {
-                        continue;
-                    }
-                    for x in 0..width {
-                        let p0 = if hpos0 < 0x200 { usize::from(src0[hpos0 as usize]) } else { 3 };
-                        dst_pen[row + x] = ct[p0];
-                        hpos0 = (hpos0 + 1) & 0xFFF;
+                    let mut x = 0usize;
+                    while x < width {
+                        let rem = width - x;
+                        if h0 < 0x200 {
+                            let span = (0x200 - h0).min(rem);
+                            for (d, &p0) in
+                                dst_row[x..x + span].iter_mut().zip(&src0[h0..h0 + span])
+                            {
+                                *d = ct0[usize::from(p0 & 7)];
+                            }
+                            x += span;
+                            h0 = (h0 + span) & 0xFFF;
+                        } else {
+                            let span = (0x1000 - h0).min(rem);
+                            dst_row[x..x + span].fill(ct0[3]);
+                            x += span;
+                            h0 = (h0 + span) & 0xFFF;
+                        }
                     }
                 }
                 1 | 2 => {
-                    let pm = &PRIORITY_MAP[usize::from((self.control & 3) == 2)];
-                    for x in 0..width {
-                        let p0 = if hpos0 < 0x200 { usize::from(src0[hpos0 as usize]) } else { 3 };
-                        let p1 = if hpos1 < 0x200 { usize::from(src1[hpos1 as usize]) } else { 3 };
-                        dst_pen[row + x] =
-                            if ((pm[p0] >> p1) & 1) != 0 { ct[0x10 + p1] } else { ct[p0] };
-                        hpos0 = (hpos0 + 1) & 0xFFF;
-                        hpos1 = (hpos1 + 1) & 0xFFF;
+                    let pm = &PRIORITY_MAP[usize::from(mode == 2)];
+                    let mut c0_for_p1_3 = [0u16; 8];
+                    let mut c1_for_p0_3 = [0u16; 8];
+                    for p in 0..8 {
+                        c0_for_p1_3[p] = if ((pm[p] >> 3) & 1) != 0 { ct1[3] } else { ct0[p] };
+                        c1_for_p0_3[p] = if ((pm[3] >> p) & 1) != 0 { ct1[p] } else { ct0[3] };
+                    }
+                    let c33 = c1_for_p0_3[3];
+
+                    let mut x = 0usize;
+                    while x < width {
+                        let rem = width - x;
+                        let in0 = !road0_off && h0 < 0x200;
+                        let in1 = !road1_off && h1 < 0x200;
+                        let len0 = if road0_off {
+                            rem
+                        } else if h0 < 0x200 {
+                            (0x200 - h0).min(rem)
+                        } else {
+                            (0x1000 - h0).min(rem)
+                        };
+                        let len1 = if road1_off {
+                            rem
+                        } else if h1 < 0x200 {
+                            (0x200 - h1).min(rem)
+                        } else {
+                            (0x1000 - h1).min(rem)
+                        };
+                        let span = len0.min(len1);
+                        let dst_span = &mut dst_row[x..x + span];
+
+                        match (in0, in1) {
+                            (false, false) => dst_span.fill(c33),
+                            (true, false) => {
+                                for (d, &p0) in dst_span.iter_mut().zip(&src0[h0..h0 + span]) {
+                                    *d = c0_for_p1_3[usize::from(p0 & 7)];
+                                }
+                            }
+                            (false, true) => {
+                                for (d, &p1) in dst_span.iter_mut().zip(&src1[h1..h1 + span]) {
+                                    *d = c1_for_p0_3[usize::from(p1 & 7)];
+                                }
+                            }
+                            (true, true) => {
+                                for ((d, &p0), &p1) in dst_span
+                                    .iter_mut()
+                                    .zip(&src0[h0..h0 + span])
+                                    .zip(&src1[h1..h1 + span])
+                                {
+                                    let i0 = usize::from(p0 & 7);
+                                    let i1 = usize::from(p1 & 7);
+                                    *d = if ((pm[i0] >> i1) & 1) != 0 { ct1[i1] } else { ct0[i0] };
+                                }
+                            }
+                        }
+
+                        x += span;
+                        h0 = (h0 + span) & 0xFFF;
+                        h1 = (h1 + span) & 0xFFF;
                     }
                 }
                 _ => {
-                    if (data1 & 0x800) != 0 {
-                        continue;
-                    }
-                    for x in 0..width {
-                        let p1 = if hpos1 < 0x200 { usize::from(src1[hpos1 as usize]) } else { 3 };
-                        dst_pen[row + x] = ct[0x10 + p1];
-                        hpos1 = (hpos1 + 1) & 0xFFF;
+                    let mut x = 0usize;
+                    while x < width {
+                        let rem = width - x;
+                        if h1 < 0x200 {
+                            let span = (0x200 - h1).min(rem);
+                            for (d, &p1) in
+                                dst_row[x..x + span].iter_mut().zip(&src1[h1..h1 + span])
+                            {
+                                *d = ct1[usize::from(p1 & 7)];
+                            }
+                            x += span;
+                            h1 = (h1 + span) & 0xFFF;
+                        } else {
+                            let span = (0x1000 - h1).min(rem);
+                            dst_row[x..x + span].fill(ct1[3]);
+                            x += span;
+                            h1 = (h1 + span) & 0xFFF;
+                        }
                     }
                 }
             }
@@ -2000,6 +2729,10 @@ impl YBoardRotate {
         dst_pen: &mut [u16],
         dst_pri: &mut [u8],
     ) {
+        if src_512.len() < 512 * 512 {
+            return;
+        }
+        let src: &[u16; 512 * 512] = src_512[..512 * 512].try_into().unwrap();
         let mut currx =
             ((u32::from(self.buffer[0x3F0]) << 16) | u32::from(self.buffer[0x3F1])) as i32;
         let mut curry =
@@ -2011,22 +2744,24 @@ impl YBoardRotate {
 
         currx = currx.wrapping_add(dxx.wrapping_mul(27));
         curry = curry.wrapping_add(dyx.wrapping_mul(27));
+        let colorbase = self.colorbase;
 
         for y in 0..height {
             let mut tx = currx;
             let mut ty = curry;
             let row = y * width;
-            for x in 0..width {
+            let dst_pen_row = &mut dst_pen[row..row + width];
+            let dst_pri_row = &mut dst_pri[row..row + width];
+            for (dp, dr) in dst_pen_row.iter_mut().zip(dst_pri_row.iter_mut()) {
                 let sx = ((tx >> 14) & 0x1FF) as usize;
                 let sy = ((ty >> 14) & 0x1FF) as usize;
-                let pix = src_512[sy * 512 + sx];
+                let pix = src[(sy << 9) | sx];
                 if pix != 0xFFFF {
-                    dst_pen[row + x] =
-                        (pix & 0x1FF) | ((pix >> 6) & 0x200) | ((pix >> 3) & 0xC00) | 0x1000;
-                    dst_pri[row + x] = ((pix >> 8) as u8) | 1;
+                    *dp = (pix & 0x1FF) | ((pix >> 6) & 0x200) | ((pix >> 3) & 0xC00) | 0x1000;
+                    *dr = ((pix >> 8) as u8) | 1;
                 } else {
-                    dst_pen[row + x] = self.colorbase + sy as u16;
-                    dst_pri[row + x] = 0xFF;
+                    *dp = colorbase + sy as u16;
+                    *dr = 0xFF;
                 }
                 tx = tx.wrapping_add(dxx);
                 ty = ty.wrapping_add(dyx);

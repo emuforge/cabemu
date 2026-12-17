@@ -1740,8 +1740,6 @@ impl S24Board {
 
         let px_start = y0 * SCREEN_W;
         let px_end = y1 * SCREEN_W;
-        self.pri_buf[px_start..px_end].fill(0);
-        self.fb_idx[px_start..px_end].fill(0);
 
         // Sort the 8 tilemap priority sub-layers and 4 sprite priority groups by mixer regs 0..11.
         const DEFAULT_PRI: [i8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, -4, -3, -2, -1];
@@ -1752,23 +1750,80 @@ impl S24Board {
             if p1 != p2 { p1.cmp(&p2) } else { DEFAULT_PRI[l2].cmp(&DEFAULT_PRI[l1]) }
         });
 
-        // Pass 1: draw tilemap low-priority layers in reverse order as opaque so color 0 of
-        // the bottommost visible layer supplies the backdrop color.
-        for &layer in order.iter().rev() {
+        // Pass 1: collect only the low-priority layers needed to form the bottommost opaque cover.
+        // Once a full-screen cover is reached (a special_mode even layer, or both complementary
+        // halves of a standard window-masked pair), higher-priority layers in Pass 1 are 100%
+        // overwritten and can be skipped.
+        let mut pass1 = [0usize; 4];
+        let mut pass1_len = 0usize;
+        let mut seen_pair_mask = 0u8;
+        let mut full_cover = false;
+        for &layer in &order {
             if layer < 8 && (layer & 1) == 0 {
-                self.draw_tile_layer(layer, 0, true, y0, y1);
+                let layer_idx = layer >> 1;
+                let vscr = self.tile_ram[0x5004 + layer_idx];
+                if (vscr & 0x8000) != 0 {
+                    continue;
+                }
+                let ctrl = self.tile_ram[0x5004 + (layer_idx & 2)];
+                let special_mode = (ctrl & 0x6000) >> 13;
+                if special_mode != 0 && (layer_idx & 1) != 0 {
+                    continue;
+                }
+                pass1[pass1_len] = layer;
+                pass1_len += 1;
+                if special_mode != 0 {
+                    full_cover = true;
+                    break;
+                }
+                seen_pair_mask |= 1u8 << layer_idx;
+                if (seen_pair_mask & 0x03) == 0x03 || (seen_pair_mask & 0x0C) == 0x0C {
+                    full_cover = true;
+                    break;
+                }
             }
         }
 
+        if full_cover {
+            self.pri_buf[px_start..px_end].fill(1);
+        } else {
+            self.pri_buf[px_start..px_end].fill(0);
+            self.fb_idx[px_start..px_end].fill(0);
+        }
+
+        for &layer in pass1[..pass1_len].iter().rev() {
+            self.draw_tile_layer(layer, None, 0, true, !full_cover, y0, y1);
+        }
+
         // Pass 2: draw tilemap sub-layers in priority order and record sprite priority levels.
+        // Adjacent sub-layers of the same hardware layer share `level` and have disjoint tiles,
+        // so they can be drawn in a single pass.
         let mut spri = [0u8; 4];
         let mut level = 0u8;
-        for &layer in &order {
+        let mut oi = 0usize;
+        while oi < 12 {
+            let layer = order[oi];
             if layer < 8 {
-                self.draw_tile_layer(layer, level, false, y0, y1);
+                let write_pri = !(full_cover && level == 0);
+                if oi + 1 < 12 && order[oi + 1] < 8 && (order[oi + 1] >> 1) == (layer >> 1) {
+                    self.draw_tile_layer(layer, None, level, false, write_pri, y0, y1);
+                    oi += 2;
+                } else {
+                    self.draw_tile_layer(
+                        layer,
+                        Some((layer & 1) as u8),
+                        level,
+                        false,
+                        write_pri,
+                        y0,
+                        y1,
+                    );
+                    oi += 1;
+                }
             } else {
                 spri[layer - 8] = level;
                 level += 1;
+                oi += 1;
             }
         }
 
@@ -1776,22 +1831,18 @@ impl S24Board {
         self.draw_sprites(&spri, y0, y1);
 
         // Pass 4: convert palette indices (with shadow/highlight bit 0x2000) to RGBA8888.
-        let pal = &self.palette_rgba;
-        for idx in px_start..px_end {
-            let c = usize::from(self.fb_idx[idx] & 0x3FFF);
-            let rgba = pal[c];
-            let dst = idx * 4;
-            self.rgba_buf[dst] = rgba[0];
-            self.rgba_buf[dst + 1] = rgba[1];
-            self.rgba_buf[dst + 2] = rgba[2];
-            self.rgba_buf[dst + 3] = rgba[3];
+        let pal: &[[u8; 4]; PALETTE_ENTRIES * 2] = self.palette_rgba.as_slice().try_into().unwrap();
+        let dst_pixels = self.rgba_buf[px_start * 4..px_end * 4].as_chunks_mut::<4>().0;
+        for (dst, &idx_val) in dst_pixels.iter_mut().zip(&self.fb_idx[px_start..px_end]) {
+            *dst = pal[usize::from(idx_val & 0x3FFF)];
         }
     }
 
+    #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     fn draw_tile_span(
         tile_ram: &[u16],
-        char_ram: &[u16],
+        char_ram: &[u16; CHAR_RAM_WORDS],
         fb_row: &mut [u16],
         pri_row: &mut [u8],
         layer_idx: usize,
@@ -1799,22 +1850,25 @@ impl S24Board {
         sx: usize,
         x_start: usize,
         x_end: usize,
-        tpri: u8,
+        tpri_filter: Option<u8>,
         lpri: u8,
         opaque: bool,
+        write_pri: bool,
     ) {
         let ty = (map_y >> 3) & 63;
         let fy = map_y & 7;
         let tile_row_base = (layer_idx << 12) | (ty << 6);
+        let tile_row: &[u16; 64] = tile_ram[tile_row_base..tile_row_base + 64].try_into().unwrap();
 
         let mut x = x_start;
         while x < x_end {
             let map_x = (sx + x) & 0x1FF;
             let fx0 = map_x & 7;
             let span = (8 - fx0).min(x_end - x);
-            let val = tile_ram[tile_row_base | ((map_x >> 3) & 63)];
-            let cat = ((val >> 15) & 1) as u8;
-            if !opaque && cat != tpri {
+            let val = tile_row[(map_x >> 3) & 63];
+            if let Some(want) = tpri_filter
+                && (((val >> 15) & 1) as u8) != want
+            {
                 x += span;
                 continue;
             }
@@ -1823,26 +1877,169 @@ impl S24Board {
             let c_off = (code << 4) | (fy << 1);
             let w0 = char_ram[c_off];
             let w1 = char_ram[c_off | 1];
-            if !opaque && (w0 | w1) == 0 {
-                x += span;
-                continue;
-            }
             if opaque {
-                for k in 0..span {
-                    let fx = fx0 + k;
-                    let word = if fx < 4 { w0 } else { w1 };
-                    let pen = (word >> ((3 - (fx & 3)) << 2)) & 0xF;
-                    fb_row[x + k] = pal_base | pen;
-                    pri_row[x + k] |= lpri;
+                if (w0 | w1) == 0 {
+                    fb_row[x..x + span].fill(pal_base);
+                    if write_pri {
+                        for p in &mut pri_row[x..x + span] {
+                            *p |= lpri;
+                        }
+                    }
+                } else if fx0 == 0 && span == 8 {
+                    let fb8 = &mut fb_row[x..x + 8];
+                    fb8[0] = pal_base | ((w0 >> 12) & 0xF);
+                    fb8[1] = pal_base | ((w0 >> 8) & 0xF);
+                    fb8[2] = pal_base | ((w0 >> 4) & 0xF);
+                    fb8[3] = pal_base | (w0 & 0xF);
+                    fb8[4] = pal_base | ((w1 >> 12) & 0xF);
+                    fb8[5] = pal_base | ((w1 >> 8) & 0xF);
+                    fb8[6] = pal_base | ((w1 >> 4) & 0xF);
+                    fb8[7] = pal_base | (w1 & 0xF);
+                    if write_pri {
+                        for p in &mut pri_row[x..x + 8] {
+                            *p |= lpri;
+                        }
+                    }
+                } else {
+                    let nibs = [
+                        (w0 >> 12) & 0xF,
+                        (w0 >> 8) & 0xF,
+                        (w0 >> 4) & 0xF,
+                        w0 & 0xF,
+                        (w1 >> 12) & 0xF,
+                        (w1 >> 8) & 0xF,
+                        (w1 >> 4) & 0xF,
+                        w1 & 0xF,
+                    ];
+                    for (dst, &pen) in fb_row[x..x + span].iter_mut().zip(&nibs[fx0..fx0 + span]) {
+                        *dst = pal_base | pen;
+                    }
+                    if write_pri {
+                        for p in &mut pri_row[x..x + span] {
+                            *p |= lpri;
+                        }
+                    }
                 }
             } else {
-                for k in 0..span {
-                    let fx = fx0 + k;
-                    let word = if fx < 4 { w0 } else { w1 };
-                    let pen = (word >> ((3 - (fx & 3)) << 2)) & 0xF;
-                    if pen != 0 {
-                        fb_row[x + k] = pal_base | pen;
-                        pri_row[x + k] |= lpri;
+                if (w0 | w1) == 0 {
+                    x += span;
+                    continue;
+                }
+                if fx0 == 0 && span == 8 {
+                    let fb8 = &mut fb_row[x..x + 8];
+                    if write_pri {
+                        let pri8 = &mut pri_row[x..x + 8];
+                        if w0 != 0 {
+                            let p0 = (w0 >> 12) & 0xF;
+                            if p0 != 0 {
+                                fb8[0] = pal_base | p0;
+                                pri8[0] |= lpri;
+                            }
+                            let p1 = (w0 >> 8) & 0xF;
+                            if p1 != 0 {
+                                fb8[1] = pal_base | p1;
+                                pri8[1] |= lpri;
+                            }
+                            let p2 = (w0 >> 4) & 0xF;
+                            if p2 != 0 {
+                                fb8[2] = pal_base | p2;
+                                pri8[2] |= lpri;
+                            }
+                            let p3 = w0 & 0xF;
+                            if p3 != 0 {
+                                fb8[3] = pal_base | p3;
+                                pri8[3] |= lpri;
+                            }
+                        }
+                        if w1 != 0 {
+                            let p4 = (w1 >> 12) & 0xF;
+                            if p4 != 0 {
+                                fb8[4] = pal_base | p4;
+                                pri8[4] |= lpri;
+                            }
+                            let p5 = (w1 >> 8) & 0xF;
+                            if p5 != 0 {
+                                fb8[5] = pal_base | p5;
+                                pri8[5] |= lpri;
+                            }
+                            let p6 = (w1 >> 4) & 0xF;
+                            if p6 != 0 {
+                                fb8[6] = pal_base | p6;
+                                pri8[6] |= lpri;
+                            }
+                            let p7 = w1 & 0xF;
+                            if p7 != 0 {
+                                fb8[7] = pal_base | p7;
+                                pri8[7] |= lpri;
+                            }
+                        }
+                    } else {
+                        if w0 != 0 {
+                            let p0 = (w0 >> 12) & 0xF;
+                            if p0 != 0 {
+                                fb8[0] = pal_base | p0;
+                            }
+                            let p1 = (w0 >> 8) & 0xF;
+                            if p1 != 0 {
+                                fb8[1] = pal_base | p1;
+                            }
+                            let p2 = (w0 >> 4) & 0xF;
+                            if p2 != 0 {
+                                fb8[2] = pal_base | p2;
+                            }
+                            let p3 = w0 & 0xF;
+                            if p3 != 0 {
+                                fb8[3] = pal_base | p3;
+                            }
+                        }
+                        if w1 != 0 {
+                            let p4 = (w1 >> 12) & 0xF;
+                            if p4 != 0 {
+                                fb8[4] = pal_base | p4;
+                            }
+                            let p5 = (w1 >> 8) & 0xF;
+                            if p5 != 0 {
+                                fb8[5] = pal_base | p5;
+                            }
+                            let p6 = (w1 >> 4) & 0xF;
+                            if p6 != 0 {
+                                fb8[6] = pal_base | p6;
+                            }
+                            let p7 = w1 & 0xF;
+                            if p7 != 0 {
+                                fb8[7] = pal_base | p7;
+                            }
+                        }
+                    }
+                } else {
+                    let nibs = [
+                        (w0 >> 12) & 0xF,
+                        (w0 >> 8) & 0xF,
+                        (w0 >> 4) & 0xF,
+                        w0 & 0xF,
+                        (w1 >> 12) & 0xF,
+                        (w1 >> 8) & 0xF,
+                        (w1 >> 4) & 0xF,
+                        w1 & 0xF,
+                    ];
+                    if write_pri {
+                        for ((df, dp), &pen) in fb_row[x..x + span]
+                            .iter_mut()
+                            .zip(pri_row[x..x + span].iter_mut())
+                            .zip(&nibs[fx0..fx0 + span])
+                        {
+                            if pen != 0 {
+                                *df = pal_base | pen;
+                                *dp |= lpri;
+                            }
+                        }
+                    } else {
+                        for (df, &pen) in fb_row[x..x + span].iter_mut().zip(&nibs[fx0..fx0 + span])
+                        {
+                            if pen != 0 {
+                                *df = pal_base | pen;
+                            }
+                        }
                     }
                 }
             }
@@ -1850,16 +2047,18 @@ impl S24Board {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_tile_layer(
         &mut self,
         layer: usize,
+        tpri_filter: Option<u8>,
         lpri_shift: u8,
         opaque: bool,
+        write_pri: bool,
         y0: usize,
         y1: usize,
     ) {
         let layer_idx = layer >> 1;
-        let tpri = (layer & 1) as u8;
         let lpri = 1u8 << lpri_shift;
 
         let hscr = self.tile_ram[0x5000 + layer_idx];
@@ -1871,6 +2070,7 @@ impl S24Board {
             return;
         }
 
+        let char_ram: &[u16; CHAR_RAM_WORDS] = self.char_ram.as_slice().try_into().unwrap();
         let special_mode = (ctrl & 0x6000) >> 13;
         if special_mode != 0 {
             if (layer_idx & 1) != 0 {
@@ -1894,7 +2094,7 @@ impl S24Board {
                     let cur_l = if y >= split_y { base_v_layer ^ 1 } else { base_v_layer };
                     Self::draw_tile_span(
                         &self.tile_ram,
-                        &self.char_ram,
+                        char_ram,
                         fb_row,
                         pri_row,
                         cur_l,
@@ -1902,9 +2102,10 @@ impl S24Board {
                         sx,
                         0,
                         SCREEN_W,
-                        tpri,
+                        tpri_filter,
                         lpri,
                         opaque,
+                        write_pri,
                     );
                 } else {
                     let split_x = usize::from(line_hscr & 0x1FF).min(SCREEN_W);
@@ -1913,7 +2114,7 @@ impl S24Board {
                     if split_x > 0 {
                         Self::draw_tile_span(
                             &self.tile_ram,
-                            &self.char_ram,
+                            char_ram,
                             fb_row,
                             pri_row,
                             left_l,
@@ -1921,15 +2122,16 @@ impl S24Board {
                             sx,
                             0,
                             split_x,
-                            tpri,
+                            tpri_filter,
                             lpri,
                             opaque,
+                            write_pri,
                         );
                     }
                     if split_x < SCREEN_W {
                         Self::draw_tile_span(
                             &self.tile_ram,
-                            &self.char_ram,
+                            char_ram,
                             fb_row,
                             pri_row,
                             right_l,
@@ -1937,9 +2139,10 @@ impl S24Board {
                             sx,
                             split_x,
                             SCREEN_W,
-                            tpri,
+                            tpri_filter,
                             lpri,
                             opaque,
+                            write_pri,
                         );
                     }
                 }
@@ -1947,15 +2150,25 @@ impl S24Board {
             return;
         }
 
-        // Standard window-masked tilemap pair mode.
+        // Standard window-masked tilemap pair mode (62 blocks of 8 pixels packed into 4 u16s).
+        const ALL_BLOCKS_MASK: u64 = !3u64;
         let win = (layer_idx & 1) != 0;
         let mask_base = if (layer_idx & 2) != 0 { 0x6800 } else { 0x6000 };
         let hscr_line = (hscr & 0x8000) != 0;
         let hscrtb_base = 0x4000 + 0x200 * layer_idx;
         let fixed_sx = usize::from(0u16.wrapping_sub(hscr) & 0x1FF);
-        let num_blocks = SCREEN_W / 8;
 
         for y in y0..y1 {
+            let mask_row = mask_base + y * 4;
+            let raw_mask = (u64::from(self.tile_ram[mask_row]) << 48)
+                | (u64::from(self.tile_ram[mask_row + 1]) << 32)
+                | (u64::from(self.tile_ram[mask_row + 2]) << 16)
+                | u64::from(self.tile_ram[mask_row + 3]);
+            let visible_bits = (if win { raw_mask } else { !raw_mask }) & ALL_BLOCKS_MASK;
+            if visible_bits == 0 {
+                continue;
+            }
+
             let map_y = (usize::from(vscr) + y) & 0x1FF;
             let sx = if hscr_line {
                 usize::from(0u16.wrapping_sub(self.tile_ram[hscrtb_base + y]) & 0x1FF)
@@ -1963,46 +2176,101 @@ impl S24Board {
                 fixed_sx
             };
             let row_off = y * SCREEN_W;
-            let mask_row = mask_base + y * 4;
             let fb_row = &mut self.fb_idx[row_off..row_off + SCREEN_W];
             let pri_row = &mut self.pri_buf[row_off..row_off + SCREEN_W];
 
-            let mut block = 0usize;
-            while block < num_blocks {
-                let mut m = self.tile_ram[mask_row + (block >> 4)];
-                if win {
-                    m = !m;
-                }
-                if (m & (0x8000u16 >> (block & 15))) != 0 {
-                    block += 1;
-                    continue;
-                }
-                let start_block = block;
-                block += 1;
-                while block < num_blocks {
-                    let mut m2 = self.tile_ram[mask_row + (block >> 4)];
-                    if win {
-                        m2 = !m2;
-                    }
-                    if (m2 & (0x8000u16 >> (block & 15))) != 0 {
-                        break;
-                    }
-                    block += 1;
-                }
+            if visible_bits == ALL_BLOCKS_MASK {
                 Self::draw_tile_span(
                     &self.tile_ram,
-                    &self.char_ram,
+                    char_ram,
                     fb_row,
                     pri_row,
                     layer_idx,
                     map_y,
                     sx,
-                    start_block * 8,
-                    block * 8,
-                    tpri,
+                    0,
+                    SCREEN_W,
+                    tpri_filter,
                     lpri,
                     opaque,
+                    write_pri,
                 );
+            } else {
+                let mut bits = visible_bits;
+                while bits != 0 {
+                    let start_block = bits.leading_zeros() as usize;
+                    let run_len = (bits << start_block).leading_ones() as usize;
+                    let end_block = start_block + run_len;
+                    Self::draw_tile_span(
+                        &self.tile_ram,
+                        char_ram,
+                        fb_row,
+                        pri_row,
+                        layer_idx,
+                        map_y,
+                        sx,
+                        start_block * 8,
+                        end_block * 8,
+                        tpri_filter,
+                        lpri,
+                        opaque,
+                        write_pri,
+                    );
+                    bits &= u64::MAX >> end_block;
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn blit_s24_spr_tile_1x(
+        w_a: u16,
+        w_b: u16,
+        flipx: bool,
+        zero_is_trans: bool,
+        colors: &[u16; 16],
+        pm: &[u8; 16],
+        fb8: &mut [u16; 8],
+        pri8: &mut [u8; 8],
+    ) {
+        #[inline(always)]
+        fn plot(raw_c: usize, colors: &[u16; 16], pm: &[u8; 16], f: &mut u16, p: &mut u8) {
+            let col = colors[raw_c];
+            if col != 0 && (*p & pm[raw_c]) == 0 {
+                if col == 1 {
+                    *f |= 0x2000;
+                } else {
+                    *f = col;
+                }
+                *p = 0xFF;
+            }
+        }
+        if !flipx {
+            if !zero_is_trans || w_a != 0 {
+                plot(usize::from((w_a >> 12) & 0xF), colors, pm, &mut fb8[0], &mut pri8[0]);
+                plot(usize::from((w_a >> 8) & 0xF), colors, pm, &mut fb8[1], &mut pri8[1]);
+                plot(usize::from((w_a >> 4) & 0xF), colors, pm, &mut fb8[2], &mut pri8[2]);
+                plot(usize::from(w_a & 0xF), colors, pm, &mut fb8[3], &mut pri8[3]);
+            }
+            if !zero_is_trans || w_b != 0 {
+                plot(usize::from((w_b >> 12) & 0xF), colors, pm, &mut fb8[4], &mut pri8[4]);
+                plot(usize::from((w_b >> 8) & 0xF), colors, pm, &mut fb8[5], &mut pri8[5]);
+                plot(usize::from((w_b >> 4) & 0xF), colors, pm, &mut fb8[6], &mut pri8[6]);
+                plot(usize::from(w_b & 0xF), colors, pm, &mut fb8[7], &mut pri8[7]);
+            }
+        } else {
+            if !zero_is_trans || w_b != 0 {
+                plot(usize::from(w_b & 0xF), colors, pm, &mut fb8[0], &mut pri8[0]);
+                plot(usize::from((w_b >> 4) & 0xF), colors, pm, &mut fb8[1], &mut pri8[1]);
+                plot(usize::from((w_b >> 8) & 0xF), colors, pm, &mut fb8[2], &mut pri8[2]);
+                plot(usize::from((w_b >> 12) & 0xF), colors, pm, &mut fb8[3], &mut pri8[3]);
+            }
+            if !zero_is_trans || w_a != 0 {
+                plot(usize::from(w_a & 0xF), colors, pm, &mut fb8[4], &mut pri8[4]);
+                plot(usize::from((w_a >> 4) & 0xF), colors, pm, &mut fb8[5], &mut pri8[5]);
+                plot(usize::from((w_a >> 8) & 0xF), colors, pm, &mut fb8[6], &mut pri8[6]);
+                plot(usize::from((w_a >> 12) & 0xF), colors, pm, &mut fb8[7], &mut pri8[7]);
             }
         }
     }
@@ -2013,12 +2281,16 @@ impl S24Board {
             pmt[i] = (0xFFu16 << (1 + spri[3 - i])) as u8;
         }
 
+        let spr_ram: &[u16; SPRITE_RAM_WORDS] = self.sprite_ram.as_slice().try_into().unwrap();
+        let fb_idx = &mut self.fb_idx;
+        let pri_buf = &mut self.pri_buf;
+
         self.spr_stack.clear();
         let mut curspr = 0usize;
         let mut cclip: Option<usize> = None;
         for _ in 0..0x2000 {
             let base = curspr << 3;
-            let w0 = self.sprite_ram[base];
+            let w0 = spr_ram[base];
             if curspr == 0 && w0 == 0 {
                 break;
             }
@@ -2045,21 +2317,20 @@ impl S24Board {
         let clip_min_x = 0i32;
         let clip_max_x = (SCREEN_W as i32) - 1;
 
-        for idx in (0..self.spr_stack.len()).rev() {
-            let (base, clip_base) = self.spr_stack[idx];
-            let w0 = self.sprite_ram[base];
-            let w1 = self.sprite_ram[base + 1];
-            let w2 = self.sprite_ram[base + 2];
-            let w3 = self.sprite_ram[base + 3];
-            let w4 = self.sprite_ram[base + 4];
-            let w5 = self.sprite_ram[base + 5];
+        for &(base, clip_base) in self.spr_stack.iter().rev() {
+            let w0 = spr_ram[base];
+            let w1 = spr_ram[base + 1];
+            let w2 = spr_ram[base + 2];
+            let w3 = spr_ram[base + 3];
+            let w4 = spr_ram[base + 4];
+            let w5 = spr_ram[base + 5];
 
             let (min_x, max_x, min_y, max_y, clip_first, clip_last) = if let Some(cb) = clip_base {
-                let c1 = self.sprite_ram[cb + 1];
-                let c2 = i32::from(self.sprite_ram[cb + 2] & 511);
-                let c3 = i32::from(self.sprite_ram[cb + 3] & 511);
-                let c4 = i32::from(self.sprite_ram[cb + 4] & 511);
-                let c5 = i32::from(self.sprite_ram[cb + 5] & 511);
+                let c1 = spr_ram[cb + 1];
+                let c2 = i32::from(spr_ram[cb + 2] & 511);
+                let c3 = i32::from(spr_ram[cb + 3] & 511);
+                let c4 = i32::from(spr_ram[cb + 4] & 511);
+                let c5 = i32::from(spr_ram[cb + 5] & 511);
                 let reverse_y = (c1 & 0x2000) != 0;
                 let mx0 = clip_min_x.max(c3 - 8);
                 let mx1 = clip_max_x.min(c5 - 8);
@@ -2108,94 +2379,194 @@ impl S24Board {
             let flipy = (w4 & 0x8000) != 0;
             let sy = 1usize << ((w4 & 0x7000) >> 12);
 
+            // O(1) whole-sprite bounding box rejection against current clip rectangle.
+            let total_h = (0x20 + (sy as i32) * 8 * zoomy) >> 6;
+            if total_h == 0 || y > max_y || y + total_h - 1 < min_y {
+                continue;
+            }
+            let total_w = (0x20 + (sx as i32) * 8 * zoomx) >> 6;
+            if total_w == 0 || x > max_x || x + total_w - 1 < min_x {
+                continue;
+            }
+
             let pix_base = usize::from(w3 & 0x3FFF) * 8;
             let mut colors = [0u16; 16];
             let mut pm = [0u8; 16];
+            let mut any_visible = false;
             for px in 0..8 {
-                let pair = self.sprite_ram[(pix_base + px) & 0x1FFFF];
+                let pair = spr_ram[(pix_base + px) & 0x1FFFF];
                 let c_hi = (pair >> 8) as u8;
                 pm[px * 2] = pmt[usize::from(c_hi >> 6)];
                 colors[px * 2] = if c_hi > 1 { 0x1000 | u16::from(c_hi) } else { u16::from(c_hi) };
+                if c_hi != 0 {
+                    any_visible = true;
+                }
 
                 let c_lo = (pair & 0xFF) as u8;
                 pm[px * 2 + 1] = pmt[usize::from(c_lo >> 6)];
                 colors[px * 2 + 1] =
                     if c_lo > 1 { 0x1000 | u16::from(c_lo) } else { u16::from(c_lo) };
+                if c_lo != 0 {
+                    any_visible = true;
+                }
             }
+            if !any_visible {
+                continue;
+            }
+            let zero_is_trans = colors[0] == 0;
 
             let offset = usize::from(w2 & 0x7FFF) * 0x10;
-            let xmod = 0x20i32;
             let mut ymod = 0x20i32;
 
             for py in 0..sy {
-                let mut xmod1 = xmod;
+                let y_tile_total = ymod + 8 * zoomy;
+                let row_h = y_tile_total >> 6;
+                let next_y = y + row_h;
+                let next_ymod = y_tile_total & 0x3F;
+                if row_h == 0 || y > max_y || next_y - 1 < min_y {
+                    y = next_y;
+                    ymod = next_ymod;
+                    continue;
+                }
+
+                let ty = if flipy { sy - py - 1 } else { py };
+                let row_tile_base = 0x10 * sx * ty + if flipy { 14 } else { 0 };
+                let mut xmod1 = 0x20i32;
                 let mut xpos1 = x;
-                let mut ypos1 = y;
-                let mut ymod1 = ymod;
 
                 for px in 0..sx {
-                    let tx = if flipx { sx - px - 1 } else { px };
-                    let ty = if flipy { sy - py - 1 } else { py };
-                    let addoffset = 0x10 * tx + 0x10 * sx * ty + if flipy { 14 } else { 0 };
-                    let mut newoffset = offset.wrapping_add(addoffset);
+                    let x_tile_total = xmod1 + 8 * zoomx;
+                    let tile_w = x_tile_total >> 6;
+                    let next_xpos1 = xpos1 + tile_w;
+                    let next_xmod1 = x_tile_total & 0x3F;
+                    if tile_w == 0 || xpos1 > max_x || next_xpos1 - 1 < min_x {
+                        xpos1 = next_xpos1;
+                        xmod1 = next_xmod1;
+                        continue;
+                    }
 
-                    ymod1 = ymod;
-                    ypos1 = y;
-                    let mut xpos2 = xpos1;
-                    let mut xmod2 = xmod1;
+                    let tx = if flipx { sx - px - 1 } else { px };
+                    let mut newoffset = offset.wrapping_add(0x10 * tx + row_tile_base);
+                    let mut ymod1 = ymod;
+                    let mut ypos1 = y;
+                    let fast_1x = zoomx == 0x40 && xpos1 >= min_x && xpos1 + 7 <= max_x;
 
                     for _zy in 0..8 {
-                        ymod1 += zoomy;
-                        while ymod1 >= 0x40 {
-                            if ypos1 >= min_y
-                                && ypos1 <= max_y
-                                && (ypos1 <= clip_first || ypos1 >= clip_last)
-                            {
-                                xmod2 = xmod1;
-                                xpos2 = xpos1;
-                                let row_off = (ypos1 as usize) * SCREEN_W;
-                                let w_a = self.sprite_ram[newoffset & 0x1FFFF];
-                                let w_b = self.sprite_ram[newoffset.wrapping_add(1) & 0x1FFFF];
-
-                                for zx in 0..8 {
-                                    xmod2 += zoomx;
-                                    while xmod2 >= 0x40 {
-                                        if xpos2 >= min_x && xpos2 <= max_x {
-                                            let zx1 = if flipx { 7 - zx } else { zx };
-                                            let word = if (zx1 & 4) == 0 { w_a } else { w_b };
-                                            let raw_c =
-                                                usize::from((word >> (((!zx1) & 3) << 2)) & 0xF);
-                                            let dst_idx = row_off + (xpos2 as usize);
-                                            if (self.pri_buf[dst_idx] & pm[raw_c]) == 0 {
-                                                let col = colors[raw_c];
-                                                if col != 0 {
-                                                    if col == 1 {
-                                                        self.fb_idx[dst_idx] |= 0x2000;
-                                                    } else {
-                                                        self.fb_idx[dst_idx] = col;
+                        let y_step_total = ymod1 + zoomy;
+                        let y_count = y_step_total >> 6;
+                        ymod1 = y_step_total & 0x3F;
+                        if y_count > 0 {
+                            let ry0 = ypos1;
+                            let ry1 = ypos1 + y_count - 1;
+                            if ry1 >= min_y && ry0 <= max_y {
+                                let w_a = spr_ram[newoffset & 0x1FFFF];
+                                let w_b = spr_ram[newoffset.wrapping_add(1) & 0x1FFFF];
+                                if !zero_is_trans || (w_a | w_b) != 0 {
+                                    let vis_y0 = ry0.max(min_y);
+                                    let vis_y1 = ry1.min(max_y);
+                                    if fast_1x {
+                                        let x0 = xpos1 as usize;
+                                        for ry in vis_y0..=vis_y1 {
+                                            if ry <= clip_first || ry >= clip_last {
+                                                let base_px = (ry as usize) * SCREEN_W + x0;
+                                                let fb8: &mut [u16; 8] = (&mut fb_idx
+                                                    [base_px..base_px + 8])
+                                                    .try_into()
+                                                    .unwrap();
+                                                let pri8: &mut [u8; 8] = (&mut pri_buf
+                                                    [base_px..base_px + 8])
+                                                    .try_into()
+                                                    .unwrap();
+                                                Self::blit_s24_spr_tile_1x(
+                                                    w_a,
+                                                    w_b,
+                                                    flipx,
+                                                    zero_is_trans,
+                                                    &colors,
+                                                    &pm,
+                                                    fb8,
+                                                    pri8,
+                                                );
+                                            }
+                                        }
+                                    } else {
+                                        let nibs: [usize; 8] = if !flipx {
+                                            [
+                                                usize::from((w_a >> 12) & 0xF),
+                                                usize::from((w_a >> 8) & 0xF),
+                                                usize::from((w_a >> 4) & 0xF),
+                                                usize::from(w_a & 0xF),
+                                                usize::from((w_b >> 12) & 0xF),
+                                                usize::from((w_b >> 8) & 0xF),
+                                                usize::from((w_b >> 4) & 0xF),
+                                                usize::from(w_b & 0xF),
+                                            ]
+                                        } else {
+                                            [
+                                                usize::from(w_b & 0xF),
+                                                usize::from((w_b >> 4) & 0xF),
+                                                usize::from((w_b >> 8) & 0xF),
+                                                usize::from((w_b >> 12) & 0xF),
+                                                usize::from(w_a & 0xF),
+                                                usize::from((w_a >> 4) & 0xF),
+                                                usize::from((w_a >> 8) & 0xF),
+                                                usize::from((w_a >> 12) & 0xF),
+                                            ]
+                                        };
+                                        for ry in vis_y0..=vis_y1 {
+                                            if ry <= clip_first || ry >= clip_last {
+                                                let row_off = (ry as usize) * SCREEN_W;
+                                                let mut xmod2 = xmod1;
+                                                let mut xpos2 = xpos1;
+                                                for raw_c in nibs {
+                                                    let x_step_total = xmod2 + zoomx;
+                                                    let x_count = x_step_total >> 6;
+                                                    xmod2 = x_step_total & 0x3F;
+                                                    if x_count > 0 {
+                                                        let col = colors[raw_c];
+                                                        if col != 0 {
+                                                            let pmask = pm[raw_c];
+                                                            let x_lo = xpos2.max(min_x);
+                                                            let x_hi =
+                                                                (xpos2 + x_count - 1).min(max_x);
+                                                            if x_lo <= x_hi {
+                                                                let lo = row_off + (x_lo as usize);
+                                                                let hi =
+                                                                    row_off + (x_hi as usize) + 1;
+                                                                let fb_s = &mut fb_idx[lo..hi];
+                                                                let pri_s = &mut pri_buf[lo..hi];
+                                                                if col == 1 {
+                                                                    for (f, p) in fb_s
+                                                                        .iter_mut()
+                                                                        .zip(pri_s.iter_mut())
+                                                                    {
+                                                                        if (*p & pmask) == 0 {
+                                                                            *f |= 0x2000;
+                                                                            *p = 0xFF;
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    for (f, p) in fb_s
+                                                                        .iter_mut()
+                                                                        .zip(pri_s.iter_mut())
+                                                                    {
+                                                                        if (*p & pmask) == 0 {
+                                                                            *f = col;
+                                                                            *p = 0xFF;
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        xpos2 += x_count;
                                                     }
-                                                    self.pri_buf[dst_idx] = 0xFF;
                                                 }
                                             }
                                         }
-                                        xmod2 -= 0x40;
-                                        xpos2 += 1;
-                                    }
-                                }
-                            } else {
-                                // Still advance xmod2/xpos2 on clipped rows for last pixel column alignment.
-                                xmod2 = xmod1;
-                                xpos2 = xpos1;
-                                for _zx in 0..8 {
-                                    xmod2 += zoomx;
-                                    while xmod2 >= 0x40 {
-                                        xmod2 -= 0x40;
-                                        xpos2 += 1;
                                     }
                                 }
                             }
-                            ymod1 -= 0x40;
-                            ypos1 += 1;
+                            ypos1 += y_count;
                         }
                         if flipy {
                             newoffset = newoffset.wrapping_sub(2);
@@ -2204,11 +2575,11 @@ impl S24Board {
                         }
                     }
 
-                    xpos1 = xpos2;
-                    xmod1 = xmod2;
+                    xpos1 = next_xpos1;
+                    xmod1 = next_xmod1;
                 }
-                y = ypos1;
-                ymod = ymod1;
+                y = next_y;
+                ymod = next_ymod;
             }
         }
     }
