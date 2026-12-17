@@ -455,6 +455,13 @@ impl Sys1State {
         self.videoram_bank = data;
     }
 
+    /// Whether the 8255's port A is a strobed output (group A mode 1 with port A out, or mode
+    /// 2), as on the first PPI boards (MAME system1.cpp `sound_data_r` strobes PC6).
+    fn ppi_port_a_strobed(&self) -> bool {
+        let mode = (self.ppi_ctrl >> 5) & 3;
+        mode >= 2 || (mode == 1 && (self.ppi_ctrl & 0x10) == 0)
+    }
+
     fn write_sound_port(&mut self, data: u8) {
         self.sound_latch = data;
         self.ppi_pc6_ack = false;
@@ -464,6 +471,11 @@ impl Sys1State {
         match self.profile.io_chip {
             IoChipKind::Ppi => {
                 self.ppi_pc6_ack = true;
+                if self.ppi_port_a_strobed() {
+                    // The sound board's read strobes /ACK (PC6), which sets /OBF high again.
+                    self.ppi_out[2] |= 0x80;
+                    self.write_sound_control(self.ppi_out[2]);
+                }
                 self.sound_latch
             }
             IoChipKind::Pio => {
@@ -493,6 +505,11 @@ impl Sys1State {
             0 => {
                 self.ppi_out[0] = val;
                 self.write_sound_port(val);
+                if self.ppi_port_a_strobed() {
+                    // Writing port A in mode 1 or 2 takes /OBF (PC7) low: the sound Z80's NMI.
+                    self.ppi_out[2] &= !0x80;
+                    self.write_sound_control(self.ppi_out[2]);
+                }
             }
             1 => {
                 self.ppi_out[1] = val;
