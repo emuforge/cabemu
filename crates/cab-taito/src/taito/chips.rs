@@ -3063,7 +3063,7 @@ impl TaitoZ80Sound {
         let mut z80 = std::mem::replace(&mut self.z80, crate::z80::power_on());
         {
             let mut bus = TaitoSoundZ80Bus { snd: self };
-            z80.run(&mut bus, until);
+            crate::trace::run_z80_as("audiocpu", &mut z80, &mut bus, until);
         }
         self.z80 = z80;
         self.catch_up_synth(self.z80_time());

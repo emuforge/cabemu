@@ -1296,7 +1296,7 @@ impl TaitoBBoard {
         } else if target > now {
             let until = target - self.state.z80_skew;
             let mut zbus = TaitoBZ80Bus(&mut self.state);
-            self.z80.run(&mut zbus, until);
+            crate::trace::run_z80_as("audiocpu", &mut self.z80, &mut zbus, until);
         }
         let at = self.z80.cycles() + self.state.z80_skew;
         self.state.catch_up_audio(at);
