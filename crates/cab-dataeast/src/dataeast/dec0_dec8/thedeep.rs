@@ -1011,7 +1011,9 @@ impl ArcadeDriver for ThedeepBoard {
                 }
                 let z_done = u128::from(self.main_cpu.cycles() - z80_start);
                 let m_done = u128::from(self.mcu.cycles() - mcu_start);
-                if z_left && (!m_left || z_done * u128::from(mcu_step) <= m_done * u128::from(z80_step)) {
+                if z_left
+                    && (!m_left || z_done * u128::from(mcu_step) <= m_done * u128::from(z80_step))
+                {
                     let mut bus = ThedeepZ80Bus(&mut self.state);
                     self.main_cpu.step(&mut bus);
                 } else {
