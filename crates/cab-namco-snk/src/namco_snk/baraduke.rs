@@ -12,7 +12,9 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
-use forge_m6800::{Bus as M6800Bus, Cpu as M6800, Variant as M6800Variant, cc as m6800_cc};
+use forge_m6800::{
+    Bus as M6800Bus, Cpu as M6800, Variant as M6800Variant, cc as m6800_cc, tcsr as m6800_tcsr,
+};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809};
 use forge_namco_wsg::NamcoWsg;
 use forge_state::{StateIo, Stateful};
@@ -385,12 +387,12 @@ impl BaradukeDriver {
         for sy in 0..SCREEN_H {
             let vis_y = sy as i32 + 16;
             let py = if flip { 255 - vis_y } else { vis_y };
-            let map_y = (py + sy_reg + eff_dy).rem_euclid(256) as usize;
+            let map_y = (py + sy_reg - eff_dy).rem_euclid(256) as usize;
             let row = map_y >> 3;
             let ty = map_y & 7;
             for sx in 0..SCREEN_W {
                 let px = if flip { SCREEN_W as i32 - 1 - sx as i32 } else { sx as i32 };
-                let map_x = (px + sx_reg + eff_dx).rem_euclid(512) as usize;
+                let map_x = (px + sx_reg - eff_dx).rem_euclid(512) as usize;
                 let col = map_x >> 3;
                 let tx = map_x & 7;
                 let tile_idx = row * 64 + col;
@@ -573,7 +575,15 @@ impl ArcadeDriver for BaradukeDriver {
                 while ran < slice_cycles {
                     let was_irq_masked = (self.mcu.cc & m6800_cc::I) != 0;
                     let irq_was_set = self.mcu.irq_line;
-                    ran += self.mcu.step(&mut mbus);
+                    let prev_ddr1 = self.mcu.ddr[0];
+                    ran += step_hd63701_with_undoc(&mut self.mcu, &mut mbus);
+                    // HD63701 DDR1 write updates external Port 1 pins even if Port 1 data was
+                    // latched while pins were configured as inputs.
+                    let ddr1 = self.mcu.ddr[0];
+                    if ddr1 != prev_ddr1 {
+                        let out = (self.mcu.port_out[0] & ddr1) | !ddr1;
+                        mbus.write_port(1, out);
+                    }
                     // Clear HOLD_LINE once MCU acknowledges IRQ (I flag becomes set)
                     if irq_was_set && !was_irq_masked && (self.mcu.cc & m6800_cc::I) != 0 {
                         self.mcu.set_irq(false);
@@ -690,6 +700,57 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(BaradukeDriver::new(rom_set, config)?))
+}
+
+/// Steps the HD63701 MCU while handling undocumented opcodes `0x12` and `0x13` (`X += mem[SP+1]`)
+/// used by Namco CUS60/CUS63 MCU firmware instead of letting them trap as illegal opcodes.
+fn step_hd63701_with_undoc(mcu: &mut M6800, bus: &mut impl M6800Bus) -> u32 {
+    let irq_pending = mcu.irq_line
+        || ((mcu.tcsr & m6800_tcsr::ICF) != 0 && (mcu.tcsr & m6800_tcsr::EICI) != 0)
+        || ((mcu.tcsr & m6800_tcsr::OCF) != 0 && (mcu.tcsr & m6800_tcsr::EOCI) != 0)
+        || ((mcu.tcsr & m6800_tcsr::TOF) != 0 && (mcu.tcsr & m6800_tcsr::ETOI) != 0);
+    let can_fetch = !mcu.nmi_pending
+        && !mcu.wai
+        && !mcu.sleeping
+        && !((mcu.cc & m6800_cc::I) == 0 && irq_pending);
+
+    if can_fetch {
+        let op = if (0x0080..=0x00FF).contains(&mcu.pc) && (mcu.ramcr & 0x40) != 0 {
+            mcu.internal_ram[usize::from(mcu.pc - 0x0080)]
+        } else if mcu.pc >= 0x0020 {
+            bus.fetch(mcu.pc)
+        } else {
+            0x00
+        };
+        if op == 0x12 || op == 0x13 {
+            let sp1 = mcu.sp.wrapping_add(1);
+            let addend = if (0x0080..=0x00FF).contains(&sp1) && (mcu.ramcr & 0x40) != 0 {
+                mcu.internal_ram[usize::from(sp1 - 0x0080)]
+            } else {
+                bus.read(sp1)
+            };
+            mcu.x = mcu.x.wrapping_add(u16::from(addend));
+            mcu.pc = mcu.pc.wrapping_add(1);
+            let start = u32::from(mcu.counter);
+            let end = start + 4;
+            let ocr = u32::from(mcu.ocr);
+            let hit = if end <= 0xFFFF {
+                ocr > start && ocr <= end
+            } else {
+                ocr > start || ocr <= (end & 0xFFFF)
+            };
+            if hit {
+                mcu.tcsr |= m6800_tcsr::OCF;
+            }
+            if end > 0xFFFF {
+                mcu.tcsr |= m6800_tcsr::TOF;
+            }
+            mcu.counter = (end & 0xFFFF) as u16;
+            mcu.cycles += 4;
+            return 4;
+        }
+    }
+    mcu.step(bus)
 }
 
 fn tx_tilemap_scan(col: usize, row: usize) -> usize {

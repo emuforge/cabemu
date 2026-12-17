@@ -488,7 +488,8 @@ impl PgmIcs2115 {
         }
     }
 
-    fn reg_read(&mut self) -> u16 {
+    /// Reads the currently selected 16-bit indirect register.
+    pub fn reg_read(&mut self) -> u16 {
         let osc = usize::from(self.osc_select & 0x1F);
         match self.reg_select {
             0x00 => {
@@ -561,7 +562,8 @@ impl PgmIcs2115 {
         }
     }
 
-    fn reg_write(&mut self, data: u16, mem_mask: u16) {
+    /// Writes the currently selected 16-bit indirect register with a byte-lane mask.
+    pub fn reg_write(&mut self, data: u16, mem_mask: u16) {
         let osc = usize::from(self.osc_select & 0x1F);
         let hi = (mem_mask & 0xFF00) != 0;
         let lo = (mem_mask & 0x00FF) != 0;

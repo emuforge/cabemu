@@ -24,11 +24,11 @@
 //! - `vbowl` (+ 2 clones: `vbowlj`, `vbowlhk`): 68000, IGS011 (unpacked 4bpp +
 //!   inverted `gfx_hi`), IGS003, IGS012, ICS2115 WaveFront, trackball/joystick.
 
+use crate::igs::pgm_ics2115::PgmIcs2115;
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
-use forge_ics2115::Ics2115;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
 use forge_opl::Opl;
@@ -60,8 +60,6 @@ const FM_CLOCK_HZ: u64 = 3_579_545;
 const OPL_CLOCKS_PER_SAMPLE: u64 = 72;
 /// ICS2115 WaveFront master crystal clock (`33.8688 MHz`).
 const ICS_CLOCK_HZ: u64 = 33_868_800;
-/// ICS2115 master clocks per native stereo sample.
-const ICS_CLOCKS_PER_SAMPLE: u64 = 1024;
 /// Visible screen width in pixels.
 const SCREEN_W: usize = 512;
 /// Visible screen height in pixels.
@@ -1517,7 +1515,7 @@ struct Igs011Driver {
 
     ym2413: Opll,
 
-    ics2115: Ics2115,
+    ics2115: PgmIcs2115,
     ics_last_cycle: u64,
     ics_clock_rem: u128,
     ics_buf: Vec<i16>,
@@ -1586,7 +1584,7 @@ impl Igs011Driver {
             ym3812_clock_rem: 0,
             ym3812_buf: Vec::with_capacity(1024),
             ym2413: Opll::new(&YM2413_PATCHES),
-            ics2115: Ics2115::new(),
+            ics2115: PgmIcs2115::new(),
             ics_last_cycle: 0,
             ics_clock_rem: 0,
             ics_buf: Vec::with_capacity(1536),
@@ -1664,7 +1662,7 @@ impl Igs011Driver {
         }
         let delta = at - self.ics_last_cycle;
         self.ics_last_cycle = at;
-        let denom = u128::from(CPU_CLOCK_HZ) * u128::from(ICS_CLOCKS_PER_SAMPLE);
+        let denom = u128::from(CPU_CLOCK_HZ) * u128::from(self.ics2115.clocks_per_sample());
         let total = self.ics_clock_rem + u128::from(delta) * u128::from(ICS_CLOCK_HZ);
         let samples = total / denom;
         self.ics_clock_rem = total % denom;
@@ -2625,8 +2623,7 @@ impl Igs011Bus<'_> {
                 }
                 0x60_0004 => {
                     self.drv.sync_ics_to(at, self.render_audio);
-                    let reg = self.drv.ics2115.read(1);
-                    self.drv.ics2115.read_reg_u16(reg)
+                    self.drv.ics2115.reg_read()
                 }
                 0x70_0000 => self.drv.vbowl_trackball[0],
                 0x70_0002 => self.drv.vbowl_trackball[1],
@@ -3008,12 +3005,7 @@ impl Igs011Bus<'_> {
                 }
                 0x60_0004 => {
                     self.drv.sync_ics_to(at, self.render_audio);
-                    if lo_access {
-                        self.drv.ics2115.write(2, lo_byte);
-                    }
-                    if hi_access {
-                        self.drv.ics2115.write(3, hi_byte);
-                    }
+                    self.drv.ics2115.reg_write(data, mask);
                 }
                 0x70_0000 => {
                     self.drv.vbowl_trackball[0] =

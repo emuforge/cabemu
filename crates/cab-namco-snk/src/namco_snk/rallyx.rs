@@ -720,7 +720,7 @@ impl RallyxDriver {
 
                 let (ram_offs, tx_pix, ty_pix) = if is_bg {
                     let scrolled_x =
-                        (px as i32 + i32::from(self.scrollx) + sx_off).rem_euclid(256) as usize;
+                        (px as i32 + i32::from(self.scrollx) - sx_off).rem_euclid(256) as usize;
                     let scrolled_y = (py + usize::from(self.scrolly)) & 0xFF;
                     (0x400usize, scrolled_x, scrolled_y)
                 } else {
@@ -740,7 +740,8 @@ impl RallyxDriver {
                     (c, f, f)
                 } else {
                     let f_bits = attr >> 6;
-                    let fx = ((f_bits & 1) != 0) ^ true; // TILE_FLIPYX(attr>>6) ^ TILE_FLIPX
+                    // TILE_FLIPYX(attr >> 6) ^ TILE_FLIPX: bit 0 is FLIPX, bit 1 is FLIPY.
+                    let fx = ((f_bits & 1) != 0) ^ true;
                     let fy = (f_bits & 2) != 0;
                     (raw_code, fx, fy)
                 };
@@ -1211,23 +1212,39 @@ fn decode_dots(rom: &[u8]) -> Vec<u8> {
 
 fn decode_palette(proms: &[u8], is_namco: bool) -> ([[u8; 4]; 96], [u8; 256]) {
     let mut rgb = [[0u8; 4]; 96];
-    // Resistor weights: RG = [1000, 470, 220], B = [470, 220] with 1k pull-down on B (or all on Jungler)
+    // Resistor weights matching MAME rallyx_palette / jungler_palette:
+    // Rally-X has a 1k pull-down on B only; Jungler/Loco-Motion/Tactician/Commando
+    // have a 1k pull-down on all three RGB channels (scaled against star weights [150, 100]).
+    let rg_pulldown = if is_namco { 0.0f64 } else { 1.0 / 1000.0 };
+    let rg_g_tot = 1.0 / 1000.0 + 1.0 / 470.0 + 1.0 / 220.0 + rg_pulldown;
+    let rg_w = [
+        255.0 * (1.0 / 1000.0) / rg_g_tot,
+        255.0 * (1.0 / 470.0) / rg_g_tot,
+        255.0 * (1.0 / 220.0) / rg_g_tot,
+    ];
+    let b_g_tot = 1.0 / 470.0 + 1.0 / 220.0 + 1.0 / 1000.0;
+    let b_w = [255.0 * (1.0 / 470.0) / b_g_tot, 255.0 * (1.0 / 220.0) / b_g_tot];
+    let combine3 = |w: [f64; 3], b0: u8, b1: u8, b2: u8| -> u8 {
+        let v = w[0] * f64::from(b0) + w[1] * f64::from(b1) + w[2] * f64::from(b2);
+        (v + 0.5) as u8
+    };
+    let combine2 = |w: [f64; 2], b0: u8, b1: u8| -> u8 {
+        let v = w[0] * f64::from(b0) + w[1] * f64::from(b1);
+        (v + 0.5) as u8
+    };
     for (i, slot) in rgb.iter_mut().take(32).enumerate() {
         let b = proms.get(i).copied().unwrap_or(0);
-        let r = ((b & 1) * 0x21) + (((b >> 1) & 1) * 0x47) + (((b >> 2) & 1) * 0x97);
-        let g = (((b >> 3) & 1) * 0x21) + (((b >> 4) & 1) * 0x47) + (((b >> 5) & 1) * 0x97);
-        let bl = if is_namco {
-            (((b >> 6) & 1) * 0x47) + (((b >> 7) & 1) * 0x97)
-        } else {
-            (((b >> 6) & 1) * 0x51) + (((b >> 7) & 1) * 0xAE)
-        };
+        let r = combine3(rg_w, b & 1, (b >> 1) & 1, (b >> 2) & 1);
+        let g = combine3(rg_w, (b >> 3) & 1, (b >> 4) & 1, (b >> 5) & 1);
+        let bl = combine2(b_w, (b >> 6) & 1, (b >> 7) & 1);
         *slot = [r, g, bl, 0xFF];
     }
     // Star colors 0x20..0x60 (2-bit R, G, B with [150, 100] ohm weights)
+    let star_w = [102.0f64, 153.0f64];
     for i in 0..64usize {
-        let r = ((i & 1) as u8 * 0x66) + (((i >> 1) & 1) as u8 * 0x99);
-        let g = (((i >> 2) & 1) as u8 * 0x66) + (((i >> 3) & 1) as u8 * 0x99);
-        let bl = (((i >> 4) & 1) as u8 * 0x66) + (((i >> 5) & 1) as u8 * 0x99);
+        let r = combine2(star_w, (i & 1) as u8, ((i >> 1) & 1) as u8);
+        let g = combine2(star_w, ((i >> 2) & 1) as u8, ((i >> 3) & 1) as u8);
+        let bl = combine2(star_w, ((i >> 4) & 1) as u8, ((i >> 5) & 1) as u8);
         rgb[0x20 + i] = [r, g, bl, 0xFF];
     }
     let mut lut = [0u8; 256];
