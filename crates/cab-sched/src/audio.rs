@@ -135,11 +135,8 @@ impl AudioMixer {
         buf.clear();
         buf.extend_from_slice(&slot.hist);
         for f in 0..src_frames {
-            let (l, r) = if channels == 2 {
-                (src[f * 2], src[f * 2 + 1])
-            } else {
-                (src[f], src[f])
-            };
+            let (l, r) =
+                if channels == 2 { (src[f * 2], src[f * 2 + 1]) } else { (src[f], src[f]) };
             buf.push(i32::from(l));
             buf.push(i32::from(r));
         }
@@ -222,7 +219,6 @@ impl AudioMixer {
     }
 }
 
-
 /// Taps of the resampling filter, and the fractional positions its table holds.
 const TAPS: usize = 16;
 const HALF_TAPS: usize = TAPS / 2;
@@ -265,11 +261,30 @@ fn kernel(cutoff: f64) -> Vec<i32> {
     }
     out
 }
+impl Stateful for Slot {
+    fn state(&mut self, io: &mut StateIo) {
+        self.channels.state(io);
+        self.cutoff_milli.state(io);
+        self.hist.state(io);
+        if io.loading() {
+            // The filter is rebuilt from the cutoff on the next frame.
+            self.cutoff_milli = u32::MAX;
+            self.kernel.clear();
+        }
+    }
+}
+
 impl Stateful for AudioMixer {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"AMIX", 1, |io, _| {
+        // Version 2 keeps the resampled sources' last samples, so a loaded state sounds the same.
+        io.section(*b"AMIX", 2, |io, version| {
             self.sample_rate.state(io);
             self.lp_state.state(io);
+            if version >= 2 {
+                self.slots.state(io);
+            } else if io.loading() {
+                self.slots.clear();
+            }
         });
     }
 }
@@ -322,6 +337,30 @@ mod tests {
             peak = mixer.finish_frame(false).iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
         }
         assert!(peak > 15_000, "peak {peak}");
+    }
+
+    #[test]
+    fn a_loaded_state_resamples_as_the_saved_one_does() {
+        let src: Vec<i16> = (0..2080).map(|i| ((i * 37) % 4000) as i16 - 2000).collect();
+        let mut mixer = AudioMixer::new(44_100);
+        mixer.begin_frame(735);
+        mixer.mix_resampled_stereo(&src, 256);
+        mixer.finish_frame(false);
+        let mut saver = StateIo::save();
+        mixer.state(&mut saver);
+        let snap = saver.into_bytes();
+
+        mixer.begin_frame(735);
+        mixer.mix_resampled_stereo(&src, 256);
+        let first = mixer.finish_frame(false).to_vec();
+
+        let mut loaded = AudioMixer::new(44_100);
+        let mut loader = StateIo::load(snap);
+        loaded.state(&mut loader);
+        assert!(loader.failed().is_none());
+        loaded.begin_frame(735);
+        loaded.mix_resampled_stereo(&src, 256);
+        assert_eq!(loaded.finish_frame(false), first.as_slice());
     }
 
     #[test]
