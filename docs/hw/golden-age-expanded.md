@@ -107,8 +107,9 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
 - **Le Bagnard (`bagmanf`)**: a bootleg on Crazy Kong hardware with its own decoding
   (`bagmanf_map`): inputs at `$8000`, `$8800` and `$9800`, no work RAM at `$8000`, sprites at
   `$9800-$981F`, colour RAM at `$9820-$9BFF`, column scroll at `$FFE0`, and VBlank holding
-  `/INT` until acknowledged instead of pulsing `/NMI`. The set is a clone of `bagman`, whose
-  archive holds its first program ROM.
+  `/INT` until acknowledged instead of pulsing `/NMI`. MAME 0.289 makes it a clone of `bagman`, whose
+  archive holds its first program ROM; `bagman` is not emulated yet (Wave 5), so the set loads only
+  with that ROM in its own archive.
 - **Video & Audio**: 256x224 (`Rotate90`) 32x32 column-scrolled 2bpp playfield
   (`$9800-$981F`), 128x128 big sprite (`$8800-$88FF`), and 8 hardware 16x16
   sprites (`$9880-$989F`). Audio combines an AY-3-8910 (`forge-ym2149`,

@@ -8215,7 +8215,7 @@ static LADYBUGG_PATCHES: &[RomPatchOp] = &[
 /// ROM set descriptor for `ladybugg`.
 pub static LADYBUGG_DESC: RomSetDesc = RomSetDesc {
     shortname: "ladybugg",
-    parent: Some("ladybug"),
+    parent: None,
     bios: None,
     description: "Lady Bug (bootleg on Galaxian hardware, unencrypted)",
     year: "1983",
@@ -18341,7 +18341,7 @@ static BAGMANMC_PATCHES: &[RomPatchOp] = &[
 /// ROM set descriptor for `bagmanmc`.
 pub static BAGMANMC_DESC: RomSetDesc = RomSetDesc {
     shortname: "bagmanmc",
-    parent: Some("bagman"),
+    parent: None,
     bios: None,
     description: "Bagman (bootleg on Moon Cresta hardware, set 1)",
     year: "1982",

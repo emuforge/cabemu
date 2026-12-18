@@ -4383,7 +4383,7 @@ static ROM_PESTPLCE: RomSetDesc = RomSetDesc {
 
 static ROM_HERBIEDK: RomSetDesc = RomSetDesc {
     shortname: "herbiedk",
-    parent: Some("huncholy"),
+    parent: None,
     bios: None,
     description: "Herbie at the Olympics (DK conversion)",
     year: "1984",
@@ -4569,7 +4569,7 @@ static ROM_HERBIEDK: RomSetDesc = RomSetDesc {
 
 static ROM_HUNCHBKD: RomSetDesc = RomSetDesc {
     shortname: "hunchbkd",
-    parent: Some("hunchbak"),
+    parent: None,
     bios: None,
     description: "Hunchback (DK conversion)",
     year: "1983",
@@ -4755,7 +4755,7 @@ static ROM_HUNCHBKD: RomSetDesc = RomSetDesc {
 
 static ROM_SBDK: RomSetDesc = RomSetDesc {
     shortname: "sbdk",
-    parent: Some("superbik"),
+    parent: None,
     bios: None,
     description: "Super Bike (DK conversion)",
     year: "1984",
@@ -4941,7 +4941,7 @@ static ROM_SBDK: RomSetDesc = RomSetDesc {
 
 static ROM_HERODK: RomSetDesc = RomSetDesc {
     shortname: "herodk",
-    parent: Some("hero"),
+    parent: None,
     bios: None,
     description: "Hero in the Castle of Doom (DK conversion)",
     year: "1984",
@@ -5113,7 +5113,7 @@ static ROM_HERODK: RomSetDesc = RomSetDesc {
 
 static ROM_HERODKU: RomSetDesc = RomSetDesc {
     shortname: "herodku",
-    parent: Some("hero"),
+    parent: None,
     bios: None,
     description: "Hero in the Castle of Doom (DK conversion, not encrypted)",
     year: "1984",
