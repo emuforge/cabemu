@@ -642,8 +642,13 @@ impl MiniMcs51 {
                 0x24..=0x2F => {
                     let v = match op {
                         0x24 => self.fetch(rom),
-                        0x25 => { let a = self.fetch(rom); self.read_direct(a) }
-                        0x26..=0x27 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        0x25 => {
+                            let a = self.fetch(rom);
+                            self.read_direct(a)
+                        }
+                        0x26..=0x27 => {
+                            self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])]
+                        }
                         _ => self.iram[self.reg_bank() + usize::from(op & 7)],
                     };
                     let (r, c) = self.a.overflowing_add(v);
@@ -665,8 +670,13 @@ impl MiniMcs51 {
                 0x34..=0x3F => {
                     let v = match op {
                         0x34 => self.fetch(rom),
-                        0x35 => { let a = self.fetch(rom); self.read_direct(a) }
-                        0x36..=0x37 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        0x35 => {
+                            let a = self.fetch(rom);
+                            self.read_direct(a)
+                        }
+                        0x36..=0x37 => {
+                            self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])]
+                        }
                         _ => self.iram[self.reg_bank() + usize::from(op & 7)],
                     };
                     let sum = u16::from(self.a) + u16::from(v) + u16::from(self.carry());
@@ -693,8 +703,13 @@ impl MiniMcs51 {
                 0x44..=0x4F => {
                     let v = match op {
                         0x44 => self.fetch(rom),
-                        0x45 => { let a = self.fetch(rom); self.read_direct(a) }
-                        0x46..=0x47 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        0x45 => {
+                            let a = self.fetch(rom);
+                            self.read_direct(a)
+                        }
+                        0x46..=0x47 => {
+                            self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])]
+                        }
                         _ => self.iram[self.reg_bank() + usize::from(op & 7)],
                     };
                     self.a |= v;
@@ -719,8 +734,13 @@ impl MiniMcs51 {
                 0x54..=0x5F => {
                     let v = match op {
                         0x54 => self.fetch(rom),
-                        0x55 => { let a = self.fetch(rom); self.read_direct(a) }
-                        0x56..=0x57 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        0x55 => {
+                            let a = self.fetch(rom);
+                            self.read_direct(a)
+                        }
+                        0x56..=0x57 => {
+                            self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])]
+                        }
                         _ => self.iram[self.reg_bank() + usize::from(op & 7)],
                     };
                     self.a &= v;
@@ -745,8 +765,13 @@ impl MiniMcs51 {
                 0x64..=0x6F => {
                     let v = match op {
                         0x64 => self.fetch(rom),
-                        0x65 => { let a = self.fetch(rom); self.read_direct(a) }
-                        0x66..=0x67 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        0x65 => {
+                            let a = self.fetch(rom);
+                            self.read_direct(a)
+                        }
+                        0x66..=0x67 => {
+                            self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])]
+                        }
                         _ => self.iram[self.reg_bank() + usize::from(op & 7)],
                     };
                     self.a ^= v;
@@ -815,8 +840,13 @@ impl MiniMcs51 {
                 0x94..=0x9F => {
                     let v = match op {
                         0x94 => self.fetch(rom),
-                        0x95 => { let a = self.fetch(rom); self.read_direct(a) }
-                        0x96..=0x97 => self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])],
+                        0x95 => {
+                            let a = self.fetch(rom);
+                            self.read_direct(a)
+                        }
+                        0x96..=0x97 => {
+                            self.iram[usize::from(self.iram[self.reg_bank() + usize::from(op & 1)])]
+                        }
                         _ => self.iram[self.reg_bank() + usize::from(op & 7)],
                     };
                     let sub = u16::from(v) + u16::from(self.carry());

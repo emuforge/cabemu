@@ -737,24 +737,56 @@ impl Itech32Board {
         let p = self.input.pads[0];
         let mut v = 0xFFu8;
         if self.profile.map == BoardMap::Timekill {
-            if p.has(ArcadePad::BTN1) { v &= !0x01; }
-            if p.has(ArcadePad::BTN2) { v &= !0x02; }
-            if p.has(ArcadePad::BTN3) { v &= !0x04; }
-            if p.has(ArcadePad::BTN4) { v &= !0x08; }
-            if p.has(ArcadePad::RIGHT) { v &= !0x10; }
-            if p.has(ArcadePad::LEFT) { v &= !0x20; }
-            if p.has(ArcadePad::DOWN) { v &= !0x40; }
-            if p.has(ArcadePad::UP) { v &= !0x80; }
+            if p.has(ArcadePad::BTN1) {
+                v &= !0x01;
+            }
+            if p.has(ArcadePad::BTN2) {
+                v &= !0x02;
+            }
+            if p.has(ArcadePad::BTN3) {
+                v &= !0x04;
+            }
+            if p.has(ArcadePad::BTN4) {
+                v &= !0x08;
+            }
+            if p.has(ArcadePad::RIGHT) {
+                v &= !0x10;
+            }
+            if p.has(ArcadePad::LEFT) {
+                v &= !0x20;
+            }
+            if p.has(ArcadePad::DOWN) {
+                v &= !0x40;
+            }
+            if p.has(ArcadePad::UP) {
+                v &= !0x80;
+            }
             return v;
         }
-        if p.has(ArcadePad::COIN) { v &= !0x01; }
-        if p.has(ArcadePad::START) { v &= !0x02; }
-        if p.has(ArcadePad::BTN1) || self.input.pointer.left { v &= !0x04; }
-        if p.has(ArcadePad::BTN2) || self.input.pointer.right { v &= !0x08; }
-        if p.has(ArcadePad::RIGHT) { v &= !0x10; }
-        if p.has(ArcadePad::LEFT) { v &= !0x20; }
-        if p.has(ArcadePad::DOWN) { v &= !0x40; }
-        if p.has(ArcadePad::UP) { v &= !0x80; }
+        if p.has(ArcadePad::COIN) {
+            v &= !0x01;
+        }
+        if p.has(ArcadePad::START) {
+            v &= !0x02;
+        }
+        if p.has(ArcadePad::BTN1) || self.input.pointer.left {
+            v &= !0x04;
+        }
+        if p.has(ArcadePad::BTN2) || self.input.pointer.right {
+            v &= !0x08;
+        }
+        if p.has(ArcadePad::RIGHT) {
+            v &= !0x10;
+        }
+        if p.has(ArcadePad::LEFT) {
+            v &= !0x20;
+        }
+        if p.has(ArcadePad::DOWN) {
+            v &= !0x40;
+        }
+        if p.has(ArcadePad::UP) {
+            v &= !0x80;
+        }
         v
     }
 
@@ -762,24 +794,56 @@ impl Itech32Board {
         let p = self.input.pads[1];
         let mut v = 0xFFu8;
         if self.profile.map == BoardMap::Timekill {
-            if p.has(ArcadePad::BTN1) { v &= !0x01; }
-            if p.has(ArcadePad::BTN2) { v &= !0x02; }
-            if p.has(ArcadePad::BTN3) { v &= !0x04; }
-            if p.has(ArcadePad::BTN4) { v &= !0x08; }
-            if p.has(ArcadePad::RIGHT) { v &= !0x10; }
-            if p.has(ArcadePad::LEFT) { v &= !0x20; }
-            if p.has(ArcadePad::DOWN) { v &= !0x40; }
-            if p.has(ArcadePad::UP) { v &= !0x80; }
+            if p.has(ArcadePad::BTN1) {
+                v &= !0x01;
+            }
+            if p.has(ArcadePad::BTN2) {
+                v &= !0x02;
+            }
+            if p.has(ArcadePad::BTN3) {
+                v &= !0x04;
+            }
+            if p.has(ArcadePad::BTN4) {
+                v &= !0x08;
+            }
+            if p.has(ArcadePad::RIGHT) {
+                v &= !0x10;
+            }
+            if p.has(ArcadePad::LEFT) {
+                v &= !0x20;
+            }
+            if p.has(ArcadePad::DOWN) {
+                v &= !0x40;
+            }
+            if p.has(ArcadePad::UP) {
+                v &= !0x80;
+            }
             return v;
         }
-        if p.has(ArcadePad::COIN) { v &= !0x01; }
-        if p.has(ArcadePad::START) { v &= !0x02; }
-        if p.has(ArcadePad::BTN1) { v &= !0x04; }
-        if p.has(ArcadePad::BTN2) { v &= !0x08; }
-        if p.has(ArcadePad::RIGHT) { v &= !0x10; }
-        if p.has(ArcadePad::LEFT) { v &= !0x20; }
-        if p.has(ArcadePad::DOWN) { v &= !0x40; }
-        if p.has(ArcadePad::UP) { v &= !0x80; }
+        if p.has(ArcadePad::COIN) {
+            v &= !0x01;
+        }
+        if p.has(ArcadePad::START) {
+            v &= !0x02;
+        }
+        if p.has(ArcadePad::BTN1) {
+            v &= !0x04;
+        }
+        if p.has(ArcadePad::BTN2) {
+            v &= !0x08;
+        }
+        if p.has(ArcadePad::RIGHT) {
+            v &= !0x10;
+        }
+        if p.has(ArcadePad::LEFT) {
+            v &= !0x20;
+        }
+        if p.has(ArcadePad::DOWN) {
+            v &= !0x40;
+        }
+        if p.has(ArcadePad::UP) {
+            v &= !0x80;
+        }
         v
     }
 
@@ -788,24 +852,52 @@ impl Itech32Board {
         let p2 = self.input.pads[1];
         let mut v = 0xFFu8;
         if self.profile.map == BoardMap::Timekill {
-            if p1.has(ArcadePad::BTN5) { v &= !0x01; }
-            if p1.has(ArcadePad::COIN) { v &= !0x02; }
-            if p1.has(ArcadePad::START) { v &= !0x04; }
-            if p2.has(ArcadePad::BTN5) { v &= !0x10; }
-            if p2.has(ArcadePad::COIN) { v &= !0x20; }
-            if p2.has(ArcadePad::START) { v &= !0x40; }
+            if p1.has(ArcadePad::BTN5) {
+                v &= !0x01;
+            }
+            if p1.has(ArcadePad::COIN) {
+                v &= !0x02;
+            }
+            if p1.has(ArcadePad::START) {
+                v &= !0x04;
+            }
+            if p2.has(ArcadePad::BTN5) {
+                v &= !0x10;
+            }
+            if p2.has(ArcadePad::COIN) {
+                v &= !0x20;
+            }
+            if p2.has(ArcadePad::START) {
+                v &= !0x40;
+            }
             return v;
         }
         if self.profile.trackball == TrackballMode::None {
             // Fighting games (sftm): P3 carries buttons 3..6 for P1/P2.
-            if p1.has(ArcadePad::BTN3) { v &= !0x01; }
-            if p2.has(ArcadePad::BTN3) { v &= !0x02; }
-            if p1.has(ArcadePad::BTN4) { v &= !0x04; }
-            if p2.has(ArcadePad::BTN4) { v &= !0x08; }
-            if p1.has(ArcadePad::BTN5) { v &= !0x10; }
-            if p2.has(ArcadePad::BTN5) { v &= !0x20; }
-            if p1.has(ArcadePad::BTN6) { v &= !0x40; }
-            if p2.has(ArcadePad::BTN6) { v &= !0x80; }
+            if p1.has(ArcadePad::BTN3) {
+                v &= !0x01;
+            }
+            if p2.has(ArcadePad::BTN3) {
+                v &= !0x02;
+            }
+            if p1.has(ArcadePad::BTN4) {
+                v &= !0x04;
+            }
+            if p2.has(ArcadePad::BTN4) {
+                v &= !0x08;
+            }
+            if p1.has(ArcadePad::BTN5) {
+                v &= !0x10;
+            }
+            if p2.has(ArcadePad::BTN5) {
+                v &= !0x20;
+            }
+            if p1.has(ArcadePad::BTN6) {
+                v &= !0x40;
+            }
+            if p2.has(ArcadePad::BTN6) {
+                v &= !0x80;
+            }
         }
         v
     }
@@ -929,16 +1021,8 @@ impl Itech32Board {
             && vb_start < vtotal
             && vb_end < vtotal
         {
-            let w = if hb_start > hb_end {
-                hb_start - hb_end
-            } else {
-                htotal - hb_end + hb_start
-            };
-            let h = if vb_start > vb_end {
-                vb_start - vb_end
-            } else {
-                vtotal - vb_end + vb_start
-            };
+            let w = if hb_start > hb_end { hb_start - hb_end } else { htotal - hb_end + hb_start };
+            let h = if vb_start > vb_end { vb_start - vb_end } else { vtotal - vb_end + vb_start };
             let w = w.clamp(64, MAX_VISIBLE_W);
             let h = h.clamp(64, MAX_VISIBLE_H);
             self.htotal = htotal.max(w);
@@ -1002,12 +1086,8 @@ impl Itech32Board {
             VIDEO_BOTTOMCLIP => {
                 self.clip_rect[3] = i32::from(val);
             }
-            VIDEO_VTOTAL
-            | VIDEO_VBLANK_START
-            | VIDEO_VBLANK_END
-            | VIDEO_HTOTAL
-            | VIDEO_HBLANK_START
-            | VIDEO_HBLANK_END => {
+            VIDEO_VTOTAL | VIDEO_VBLANK_START | VIDEO_VBLANK_END | VIDEO_HTOTAL
+            | VIDEO_HBLANK_START | VIDEO_HBLANK_END => {
                 self.reconfigure_screen();
             }
             _ => {}
@@ -1125,7 +1205,8 @@ impl Itech32Board {
                     if xdststep > 0 {
                         while (if widthpix { px } else { x }) < width && sx < max_x {
                             if sx >= min_x {
-                                let pixel = self.grom[(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
+                                let pixel = self.grom
+                                    [(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
                                 if !transparent || pixel != 0xFF {
                                     let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
                                     vram[(row_dst + dst_x) & vram_mask] = u16::from(pixel) | color;
@@ -1138,7 +1219,8 @@ impl Itech32Board {
                     } else if xdststep < 0 {
                         while (if widthpix { px } else { x }) < width && sx >= min_x {
                             if sx < max_x {
-                                let pixel = self.grom[(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
+                                let pixel = self.grom
+                                    [(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
                                 if !transparent || pixel != 0xFF {
                                     let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
                                     vram[(row_dst + dst_x) & vram_mask] = u16::from(pixel) | color;
@@ -1151,14 +1233,16 @@ impl Itech32Board {
                     }
                 }
             } else {
-                let ystep = if (flags & XFERFLAG_DYDXSIGN) != 0 { -ystep_per_x } else { ystep_per_x };
+                let ystep =
+                    if (flags & XFERFLAG_DYDXSIGN) != 0 { -ystep_per_x } else { ystep_per_x };
                 let mut ty = sy;
                 let mut sx = startx;
                 let mut x = 0i32;
                 let mut px = 0i32;
                 while (if widthpix { px } else { x }) < width && sx < max_x {
                     if sx >= min_x && sx < max_x && ty >= min_y && ty < max_y {
-                        let pixel = self.grom[(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
+                        let pixel =
+                            self.grom[(grom_base + row_base + ((x >> 8) as usize)) % grom_len];
                         if !transparent || pixel != 0xFF {
                             let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
                             let dst_y = ((ty >> 8) as usize) & h_mask;
@@ -1240,13 +1324,17 @@ impl Itech32Board {
                 if count == 0 {
                     let c = self.grom[src];
                     src += 1;
-                    if src >= grom_len { src = 0; }
+                    if src >= grom_len {
+                        src = 0;
+                    }
                     if (c & 0x80) != 0 {
                         rle_val = -1;
                     } else {
                         rle_val = i32::from(self.grom[src]);
                         src += 1;
-                        if src >= grom_len { src = 0; }
+                        if src >= grom_len {
+                            src = 0;
+                        }
                     }
                     count = i32::from(c & 0x7F);
                     if count == 0 {
@@ -1269,7 +1357,9 @@ impl Itech32Board {
                     for _ in 0..inner {
                         let pixel = self.grom[src];
                         src += 1;
-                        if src >= grom_len { src = 0; }
+                        if src >= grom_len {
+                            src = 0;
+                        }
                         if (!transparent || pixel != 0xFF) && sx >= min_x && sx < max_x {
                             let dst_x = ((sx >> 8) as usize) & (VRAM_WIDTH - 1);
                             vram[row_dst + dst_x] = color | u16::from(pixel);
@@ -1299,7 +1389,8 @@ impl Itech32Board {
     }
 
     fn shiftreg_clear_plane(&mut self, plane: usize) {
-        let ydir = if (self.video_regs[VIDEO_TRANSFER_FLAGS] & XFERFLAG_YFLIP) != 0 { -1 } else { 1 };
+        let ydir =
+            if (self.video_regs[VIDEO_TRANSFER_FLAGS] & XFERFLAG_YFLIP) != 0 { -1 } else { 1 };
         let height = adjusted_height(self.video_regs[VIDEO_TRANSFER_HEIGHT]);
         if height <= 1 {
             return;
@@ -1311,7 +1402,8 @@ impl Itech32Board {
         let plane_base = plane * plane_stride;
         let vram_mask = plane_stride - 1;
 
-        let src_start = (((sy as usize) & h_mask) * VRAM_WIDTH) + ((sx as usize) & (VRAM_WIDTH - 1));
+        let src_start =
+            (((sy as usize) & h_mask) * VRAM_WIDTH) + ((sx as usize) & (VRAM_WIDTH - 1));
         let mut src_line = [0u16; VRAM_WIDTH];
         for (i, slot) in src_line.iter_mut().enumerate() {
             *slot = self.vram[plane_base + ((src_start + i) & vram_mask)];
@@ -1407,10 +1499,34 @@ impl Itech32Board {
     fn timekill_read_u8(&mut self, a: usize) -> u8 {
         match a {
             0x000000..=0x003FFF => self.nvram[a],
-            0x040000..=0x040001 => if (a & 1) == 1 { self.read_p1_byte() } else { 0xFF },
-            0x048000..=0x048001 => if (a & 1) == 1 { self.read_p2_byte() } else { 0xFF },
-            0x050000..=0x050001 => if (a & 1) == 1 { self.read_p3_byte() } else { 0xFF },
-            0x058000..=0x058001 => if (a & 1) == 1 { self.read_dips_byte() } else { 0xFF },
+            0x040000..=0x040001 => {
+                if (a & 1) == 1 {
+                    self.read_p1_byte()
+                } else {
+                    0xFF
+                }
+            }
+            0x048000..=0x048001 => {
+                if (a & 1) == 1 {
+                    self.read_p2_byte()
+                } else {
+                    0xFF
+                }
+            }
+            0x050000..=0x050001 => {
+                if (a & 1) == 1 {
+                    self.read_p3_byte()
+                } else {
+                    0xFF
+                }
+            }
+            0x058000..=0x058001 => {
+                if (a & 1) == 1 {
+                    self.read_dips_byte()
+                } else {
+                    0xFF
+                }
+            }
             0x080000..=0x08007F => {
                 let reg = (a - 0x080000) >> 1;
                 let w = self.read_video_reg(reg);
@@ -1468,11 +1584,35 @@ impl Itech32Board {
     fn bloodstm_read_u8(&mut self, a: usize) -> u8 {
         match a {
             0x000000..=0x00FFFF => self.nvram[a],
-            0x080000..=0x080001 => if (a & 1) == 1 { self.read_p1_byte() } else { 0xFF },
-            0x100000..=0x100001 => if (a & 1) == 1 { self.read_p2_byte() } else { 0xFF },
-            0x180000..=0x180001 => if (a & 1) == 1 { 0x00 } else { 0xFF },
+            0x080000..=0x080001 => {
+                if (a & 1) == 1 {
+                    self.read_p1_byte()
+                } else {
+                    0xFF
+                }
+            }
+            0x100000..=0x100001 => {
+                if (a & 1) == 1 {
+                    self.read_p2_byte()
+                } else {
+                    0xFF
+                }
+            }
+            0x180000..=0x180001 => {
+                if (a & 1) == 1 {
+                    0x00
+                } else {
+                    0xFF
+                }
+            }
             0x200000..=0x200001 => 0xFF,
-            0x280000..=0x280001 => if (a & 1) == 1 { self.read_dips_byte() } else { 0xFF },
+            0x280000..=0x280001 => {
+                if (a & 1) == 1 {
+                    self.read_dips_byte()
+                } else {
+                    0xFF
+                }
+            }
             0x500000..=0x5000FF => {
                 let reg = (a - 0x500000) >> 2;
                 let w = self.read_video_reg(reg);
@@ -1481,14 +1621,17 @@ impl Itech32Board {
             0x578000..=0x57FFFF => 0,
             0x580000..=0x59FFFF => read_u8_from_u32(&self.palette_ram, a - 0x580000),
             0x680000..=0x680001 => {
-                if matches!(self.profile.trackball, TrackballMode::Wcbowl68k { .. }) && (a & 1) == 1 {
+                if matches!(self.profile.trackball, TrackballMode::Wcbowl68k { .. }) && (a & 1) == 1
+                {
                     self.read_trackball_wcbowl(0)
                 } else {
                     0xFF
                 }
             }
             0x680040..=0x680041 => {
-                if matches!(self.profile.trackball, TrackballMode::Wcbowl68k { dual: true }) && (a & 1) == 1 {
+                if matches!(self.profile.trackball, TrackballMode::Wcbowl68k { dual: true })
+                    && (a & 1) == 1
+                {
                     self.read_trackball_wcbowl(1)
                 } else {
                     0xFF
@@ -1503,7 +1646,13 @@ impl Itech32Board {
                     0xFF
                 }
             }
-            0x780000..=0x780001 => if (a & 1) == 1 { self.read_p3_byte() } else { 0xFF },
+            0x780000..=0x780001 => {
+                if (a & 1) == 1 {
+                    self.read_p3_byte()
+                } else {
+                    0xFF
+                }
+            }
             0x800000..=0xFFFFFF => {
                 let off = a - 0x800000;
                 if self.main_rom.is_empty() {
@@ -1561,9 +1710,27 @@ impl Itech32Board {
     fn itech020_read_u8(&mut self, a: usize) -> u8 {
         match a {
             0x000000..=0x007FFF => self.main_ram[a],
-            0x080000..=0x080003 => if (a & 3) == 1 { self.read_p1_byte() } else { 0x00 },
-            0x100000..=0x100003 => if (a & 3) == 1 { self.read_p2_byte() } else { 0x00 },
-            0x180000..=0x180003 => if (a & 3) == 1 { self.read_p3_byte() } else { 0x00 },
+            0x080000..=0x080003 => {
+                if (a & 3) == 1 {
+                    self.read_p1_byte()
+                } else {
+                    0x00
+                }
+            }
+            0x100000..=0x100003 => {
+                if (a & 3) == 1 {
+                    self.read_p2_byte()
+                } else {
+                    0x00
+                }
+            }
+            0x180000..=0x180003 => {
+                if (a & 3) == 1 {
+                    self.read_p3_byte()
+                } else {
+                    0x00
+                }
+            }
             0x180800..=0x180803 if self.profile.trackball == TrackballMode::AamaDual => {
                 let w = self.read_trackball_4bit(0);
                 (w >> ((3 - (a & 3)) * 8)) as u8
@@ -1588,13 +1755,25 @@ impl Itech32Board {
                     (w >> ((3 - (a & 3)) * 8)) as u8
                 }
                 TrackballMode::Lightgun => 0xFF,
-                _ => if (a & 3) == 1 { 0xFF } else { 0x00 },
+                _ => {
+                    if (a & 3) == 1 {
+                        0xFF
+                    } else {
+                        0x00
+                    }
+                }
             },
             0x200200..=0x200203 if self.profile.trackball == TrackballMode::SVer200200 => {
                 let w = self.read_trackball_4bit(0);
                 (w >> ((3 - (a & 3)) * 8)) as u8
             }
-            0x280000..=0x280003 => if (a & 3) == 1 { self.read_dips_byte() } else { 0x00 },
+            0x280000..=0x280003 => {
+                if (a & 3) == 1 {
+                    self.read_dips_byte()
+                } else {
+                    0x00
+                }
+            }
             0x500000..=0x5000FF => {
                 let reg = (a - 0x500000) >> 2;
                 let w = self.read_video_reg(reg);
@@ -1612,10 +1791,18 @@ impl Itech32Board {
                     }
                 }
                 ProtMode::Gt2kp(_) => {
-                    if (a & 3) == 1 { 0x01 } else { 0x00 }
+                    if (a & 3) == 1 {
+                        0x01
+                    } else {
+                        0x00
+                    }
                 }
                 ProtMode::Gtclasscp(_) => {
-                    if (a & 3) == 2 { 0x80 } else { 0x00 }
+                    if (a & 3) == 2 {
+                        0x80
+                    } else {
+                        0x00
+                    }
                 }
                 _ => {
                     if self.profile.map == BoardMap::Shoottv {
@@ -1905,7 +2092,13 @@ impl Itech32Board {
                     self.sound_latch[1]
                 }
                 0x0800..=0x08FF => self.es5506.read_u8((addr & 0x3F) as u8),
-                0x1800 => if self.sound_latch_pending[0] { 0x80 } else { 0x00 },
+                0x1800 => {
+                    if self.sound_latch_pending[0] {
+                        0x80
+                    } else {
+                        0x00
+                    }
+                }
                 0x2000..=0x3FFF => self.sound_ram[a - 0x2000],
                 0x4000..=0x7FFF => {
                     if self.sound_rom_banked.is_empty() {
@@ -2160,11 +2353,7 @@ impl Itech32Driver {
         let mut ran = 0u32;
         while ran < budget {
             let irq = self.board.sound_latch_pending[0] || self.board.sound_latch_pending[1];
-            let firq = if is_rev1 {
-                self.board.via.irq()
-            } else {
-                self.board.sound_firq
-            };
+            let firq = if is_rev1 { self.board.via.irq() } else { self.board.sound_firq };
             self.sound_cpu.set_irq(irq);
             self.sound_cpu.set_firq(firq);
             let mut bus = ItechSoundBus(&mut self.board);

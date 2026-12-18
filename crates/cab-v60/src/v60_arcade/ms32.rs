@@ -1709,8 +1709,7 @@ impl ArcadeDriver for Ms32Driver {
                     if self.state.sound_nmi_cooldown == 0 && self.state.sound_q_len > 0 {
                         let head = usize::from(self.state.sound_q_head);
                         self.state.sound_latch = self.state.sound_queue[head];
-                        self.state.sound_q_head =
-                            ((head + 1) % self.state.sound_queue.len()) as u8;
+                        self.state.sound_q_head = ((head + 1) % self.state.sound_queue.len()) as u8;
                         self.state.sound_q_len -= 1;
                         self.state.sound_nmi_cooldown = 320;
                         self.sound_cpu.nmi();
@@ -2543,8 +2542,7 @@ impl ArcadeDriver for BnStarsDriver {
                     if self.state.sound_nmi_cooldown == 0 && self.state.sound_q_len > 0 {
                         let head = usize::from(self.state.sound_q_head);
                         self.state.sound_latch = self.state.sound_queue[head];
-                        self.state.sound_q_head =
-                            ((head + 1) % self.state.sound_queue.len()) as u8;
+                        self.state.sound_q_head = ((head + 1) % self.state.sound_queue.len()) as u8;
                         self.state.sound_q_len -= 1;
                         self.state.sound_nmi_cooldown = 320;
                         self.sound_cpu.nmi();

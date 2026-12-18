@@ -281,7 +281,8 @@ impl TaitoEnInner {
                         self.vol_ctrl = val & 0x1F;
                     } else {
                         let ch = usize::from(self.vol_ctrl & 3);
-                        let latch = ((u16::from(self.vol_ctrl) << 4) & 0x1C0) | u16::from(val & 0x3F);
+                        let latch =
+                            ((u16::from(self.vol_ctrl) << 4) & 0x1C0) | u16::from(val & 0x3F);
                         self.vol_latch[ch] = latch;
                         self.vol_gain[ch] = Self::mb87078_linear_gain(latch);
                     }
@@ -332,8 +333,7 @@ impl TaitoEnInner {
             0x03..=0x08 => {
                 let shift = u32::from(8 - off) * 8;
                 let mask = !(0xFFu64 << shift);
-                self.esp.instr_latch =
-                    (self.esp.instr_latch & mask) | (u64::from(val) << shift);
+                self.esp.instr_latch = (self.esp.instr_latch & mask) | (u64::from(val) << shift);
             }
             0x0C => {
                 self.esp_dol_latch = (self.esp_dol_latch & 0x0000_FFFF) | (u32::from(val) << 16);
@@ -345,8 +345,7 @@ impl TaitoEnInner {
                 self.esp_dol_latch = (self.esp_dol_latch & 0x00FF_FF00) | u32::from(val);
             }
             0x0F => {
-                self.esp_dadr_latch =
-                    (self.esp_dadr_latch & 0x0000_FFFF) | (u32::from(val) << 16);
+                self.esp_dadr_latch = (self.esp_dadr_latch & 0x0000_FFFF) | (u32::from(val) << 16);
                 let addr = (self.esp_dadr_latch & 0xFFFF) as u16;
                 if self.esp_ram_sel != 0 {
                     let s = self.esp.read_dram(addr);

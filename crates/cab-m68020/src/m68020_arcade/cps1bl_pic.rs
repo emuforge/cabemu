@@ -1699,7 +1699,8 @@ impl Cps1blPicDriver {
                                 self.prio_buf[p_idx] = 1;
                             }
                         } else {
-                            let c = self.palette[(pal_base + usize::from(pen)).min(PALETTE_ENTRIES - 1)];
+                            let c = self.palette
+                                [(pal_base + usize::from(pen)).min(PALETTE_ENTRIES - 1)];
                             let o = p_idx * 4;
                             rgba[o..o + 4].copy_from_slice(&c);
                         }

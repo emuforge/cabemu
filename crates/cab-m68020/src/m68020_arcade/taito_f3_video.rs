@@ -711,14 +711,14 @@ impl TaitoF3Video {
                 color = w4 & 0x00FF;
             }
             let scroll_mode = ((w2 >> 12) & 0x0F) as u8;
-            ax_x.update(scroll_mode, w2 & 0x0FFF, multi, (spritecont >> 6) & 0x03, (w1 & 0xFF) as u8);
-            ax_y.update(
+            ax_x.update(
                 scroll_mode,
-                w3 & 0x0FFF,
+                w2 & 0x0FFF,
                 multi,
-                (spritecont >> 4) & 0x03,
-                (w1 >> 8) as u8,
+                (spritecont >> 6) & 0x03,
+                (w1 & 0xFF) as u8,
             );
+            ax_y.update(scroll_mode, w3 & 0x0FFF, multi, (spritecont >> 4) & 0x03, (w1 >> 8) as u8);
             multi = (spritecont & 0x08) != 0;
 
             let tile = (usize::from(w5 & 0x0001) << 16) | usize::from(w0);
@@ -779,8 +779,8 @@ impl TaitoF3Video {
                 if dy < 0 || dy >= SPRITE_BUF_HEIGHT as i32 {
                     continue;
                 }
-                let src_row =
-                    &self.sprite_gfx[tile_off + (y ^ flipy_mask) * 16..tile_off + (y ^ flipy_mask) * 16 + 16];
+                let src_row = &self.sprite_gfx
+                    [tile_off + (y ^ flipy_mask) * 16..tile_off + (y ^ flipy_mask) * 16 + 16];
                 let dst_row = &mut self.sprite_buf
                     [(dy as usize) * SPRITE_BUF_WIDTH..(dy as usize + 1) * SPRITE_BUF_WIDTH];
 
@@ -930,11 +930,8 @@ impl TaitoF3Video {
                     dst_pal[x] = 0;
                 }
                 dst_prio[x] = prio;
-                dst_blend[x] = if src_bm[x] == 1 {
-                    blend_vals[blend_sel]
-                } else {
-                    blend_vals[2 + blend_sel]
-                };
+                dst_blend[x] =
+                    if src_bm[x] == 1 { blend_vals[blend_sel] } else { blend_vals[2 + blend_sel] };
             }
         }
 
@@ -984,8 +981,7 @@ impl TaitoF3Video {
                             let rs_raw = i32::from(pfs.rowscroll as i16) << 2;
                             let rowscroll_fp = (rs_raw & !0xFF) - (rs_raw & 0xFF);
                             let x_step = 256 - i32::from(pfs.xscale);
-                            let base_x_fp =
-                                pf_reg_sx[pf] + rowscroll_fp + 10 * (x_step - 256);
+                            let base_x_fp = pf_reg_sx[pf] + rowscroll_fp + 10 * (x_step - 256);
 
                             let mut src_y = (((pf_reg_fx_y[pf] >> 8) + i32::from(pfs.colscroll))
                                 as usize)
@@ -1032,8 +1028,7 @@ impl TaitoF3Video {
                                 let flipx = (attr & 0x4000) != 0;
                                 let flipy = (attr & 0x8000) != 0;
                                 let px_in_tile = if flipx { 15 - (ux & 15) } else { ux & 15 };
-                                let py_in_tile =
-                                    if flipy { 15 - ty_in_tile } else { ty_in_tile };
+                                let py_in_tile = if flipy { 15 - ty_in_tile } else { ty_in_tile };
                                 let extra_planes = ((attr >> 10) & 0x03) as u8;
                                 let pen_mask = (extra_planes << 4) | 0x0F;
                                 let pix = self.tile_gfx[code * 256 + py_in_tile * 16 + px_in_tile]
@@ -1068,8 +1063,7 @@ impl TaitoF3Video {
                                 continue;
                             }
                             let use_pixel = (line.pivot_ctrl & 0xA0) != 0;
-                            let mut src_y =
-                                ((piv_reg_sy + y_scan as i32) as usize) & 0x1FF;
+                            let mut src_y = ((piv_reg_sy + y_scan as i32) as usize) & 0x1FF;
                             if self.flipscreen {
                                 src_y = 0x1FF - src_y;
                             }
@@ -1087,8 +1081,7 @@ impl TaitoF3Video {
                                 ) {
                                     continue;
                                 }
-                                let mut ux =
-                                    ((piv_reg_sx + 46 + x as i32) as usize) & 0x1FF;
+                                let mut ux = ((piv_reg_sx + 46 + x as i32) as usize) & 0x1FF;
                                 if self.flipscreen {
                                     ux = 0x1FF - ux;
                                 }
@@ -1114,8 +1107,7 @@ impl TaitoF3Video {
                                     } else {
                                         let px_in = if flipx { 7 - (ux & 7) } else { ux & 7 };
                                         let py_in = if flipy { 7 - (src_y & 7) } else { src_y & 7 };
-                                        let word_off =
-                                            ch * 16 + py_in * 2 + usize::from(px_in < 4);
+                                        let word_off = ch * 16 + py_in * 2 + usize::from(px_in < 4);
                                         let w = self.charram[word_off & 0x0FFF];
                                         ((w >> ((px_in & 3) * 4)) & 0x0F) as u8
                                     }
