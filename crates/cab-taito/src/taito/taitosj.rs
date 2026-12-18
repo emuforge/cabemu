@@ -84,7 +84,8 @@ impl GameProfile {
             name,
             "wwestern" | "wwestern1" | "frontlin" | "frontlina" | "tinstar" | "tinstara"
         );
-        let in2_coin_active_high = matches!(name, "alpine" | "alpinea" | "bioatack");
+        let in2_coin_active_high =
+            matches!(name, "alpine" | "alpinea" | "bioatack" | "adcanoe" | "kikstart");
         let in3_service_active_high =
             !matches!(name, "spacecr" | "alpine" | "alpinea" | "timetunl" | "bioatack");
 
@@ -664,8 +665,11 @@ impl TaitoSjBoard {
             }
             0x8000..=0x87FF => self.main_ram[usize::from(addr - 0x8000)],
             0x8800..=0x8FFF => {
+                // Kick Start maps only 0x8800-0x8801 here; the rest reads 0 (MAME
+                // `kikstart_main_map`: 0x8802 `noprw`, no high unmap value). Its program waits
+                // while 0x8802 bit 0 is set.
                 if self.profile.is_kikstart && addr >= 0x8802 {
-                    return 0xFF;
+                    return 0x00;
                 }
                 if self.mcu.enabled {
                     if !from_mcu {

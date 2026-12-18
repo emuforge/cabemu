@@ -115,6 +115,10 @@ Taito SJ System (1982-1985) powers *Elevator Action*, *Jungle King*, *Alpine Ski
   scrollable 3bpp tilemap layers, 32 16x16 sprites, 64-entry palette RAM, and
   per-frame hardware sprite-to-sprite and sprite-to-playfield collision latches
   read back by the main Z80.
+- **Inputs**: the coins in `IN2` are active high on *Alpine Ski*, *Bio Attack*,
+  *Adventure Canoe* and *Kick Start* and active low on the rest (MAME
+  `taitosj.cpp`); *Kick Start* stops at power on when it sees a coin held. *Kick Start* maps only `0x8800-0x8801` of the MCU window;
+  `0x8802` and up read 0, and its program waits while `0x8802` bit 0 is set.
 
 ## Taito Arkanoid (`arkanoid`)
 
