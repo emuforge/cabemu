@@ -622,7 +622,9 @@ struct S32Board {
     // I/O chips, EEPROM, ADC, PPI, trackball, comms
     io_chip: [Sega315_5296; 2],
     eeprom: Eeprom93c46,
-    adc_channel: u8,
+    /// MSM6253 shift register: loaded from a channel's latch when the game writes to that
+    /// channel's address, read out one bit at a time on D7, MSB first (MAME `msm6253.cpp`).
+    adc_shift: u8,
     analog_bank: u8,
     ppi_ctrl: u8,
     trackball_xy: [[i16; 2]; 3],
@@ -728,7 +730,7 @@ impl S32Board {
             ym_prev_irq: false,
             io_chip: [Sega315_5296::default(), Sega315_5296::default()],
             eeprom,
-            adc_channel: 0,
+            adc_shift: 0,
             analog_bank: 0,
             ppi_ctrl: 0x9B,
             trackball_xy: [[0; 2]; 3],
@@ -777,7 +779,7 @@ impl S32Board {
         self.ym_prev_irq = false;
         self.io_chip[0].reset();
         self.io_chip[1].reset();
-        self.adc_channel = 0;
+        self.adc_shift = 0;
         self.analog_bank = 0;
         self.ppi_ctrl = 0x9B;
         self.trackball_xy = [[0; 2]; 3];
@@ -1023,13 +1025,20 @@ impl S32Board {
         }
     }
 
-    fn read_adc(&self) -> u8 {
-        let ch = usize::from(self.adc_channel & 3);
+    /// The MSM6253 latch of channel `ch` (Multi-32 banks channels 2 and 3).
+    fn adc_latch(&self, ch: usize) -> u8 {
         if self.cfg.board.is_multi32() && ch >= 2 {
             self.analog_in[usize::from(self.analog_bank & 1) * 4 + ch]
         } else {
             self.analog_in[ch]
         }
+    }
+
+    /// MSM6253 `D7` read: the shift register's top bit on D7, then a shift left with zero in.
+    fn read_adc(&mut self) -> u8 {
+        let msb = self.adc_shift & 0x80;
+        self.adc_shift <<= 1;
+        msb | 0x7F
     }
 
     fn read_ppi(&self, offset: usize) -> u8 {
@@ -1881,7 +1890,8 @@ impl S32Board {
                 self.write_trackball(2, data);
             }
         } else if which == 0 && (0x50..0x58).contains(&sub) && self.cfg.board.has_adc() {
-            self.adc_channel = data & 3;
+            // The channel comes from the address, not the data (MAME `msm6253_device::address_w`).
+            self.adc_shift = self.adc_latch(((sub - 0x50) >> 1) & 3);
         } else if which == 0 && sub == 0x60 && is_m32 && self.cfg.board.has_adc() {
             self.analog_bank = data & 1;
         } else if which == 0
@@ -2098,7 +2108,7 @@ impl Stateful for S32Board {
         self.io_chip[0].state(io);
         self.io_chip[1].state(io);
         self.eeprom.state(io);
-        self.adc_channel.state(io);
+        self.adc_shift.state(io);
         self.analog_bank.state(io);
         self.ppi_ctrl.state(io);
         for xy in &mut self.trackball_xy {
