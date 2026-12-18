@@ -1747,72 +1747,28 @@ impl LordgunState {
         }
     }
 
-    /// Updates P1 and P2 normalized gun cursors from mouse/pointer, dual analog sticks, and D-pad.
+    /// Takes P1 and P2 gun aim from `cabemu-core`'s shared aim (mouse, sticks and D-pad).
     fn update_gun_cursors(&mut self) {
         if self.kind != BoardKind::LordGun {
             return;
         }
-        let sens = f32::from(self.config.analog_sensitivity_pct.clamp(25, 300)) / 100.0;
-        let stick_speed = 0.025 * sens;
-        let dpad_speed = 0.020 * sens;
-
         for p in 0..2 {
-            if p == 0 && self.input.pointer.on_screen {
-                self.gun_norm_x[0] = self.input.pointer.x.clamp(0.0, 1.0);
-                self.gun_norm_y[0] = self.input.pointer.y.clamp(0.0, 1.0);
-            } else {
-                let ax = self.input.axes[p];
-                let lx = i32::from(ax[0]);
-                let ly = i32::from(ax[1]);
-                let rx = i32::from(ax[2]);
-                let ry = i32::from(ax[3]);
-                let l_mag = lx.abs().max(ly.abs());
-                let r_mag = rx.abs().max(ry.abs());
-                let (sx, sy, mag) = if r_mag > l_mag { (rx, ry, r_mag) } else { (lx, ly, l_mag) };
-
-                if mag > 4096 {
-                    // Smooth cursor integration: +X = right, +Y = up (mapped toward screen top 0.0).
-                    let dx = (sx as f32 / 32767.0) * stick_speed;
-                    let dy = -(sy as f32 / 32767.0) * stick_speed;
-                    self.gun_norm_x[p] = (self.gun_norm_x[p] + dx).clamp(0.0, 1.0);
-                    self.gun_norm_y[p] = (self.gun_norm_y[p] + dy).clamp(0.0, 1.0);
-                } else {
-                    let pad = self.input.pads[p];
-                    if pad.has(ArcadePad::LEFT) {
-                        self.gun_norm_x[p] = (self.gun_norm_x[p] - dpad_speed).clamp(0.0, 1.0);
-                    }
-                    if pad.has(ArcadePad::RIGHT) {
-                        self.gun_norm_x[p] = (self.gun_norm_x[p] + dpad_speed).clamp(0.0, 1.0);
-                    }
-                    if pad.has(ArcadePad::UP) {
-                        self.gun_norm_y[p] = (self.gun_norm_y[p] - dpad_speed).clamp(0.0, 1.0);
-                    }
-                    if pad.has(ArcadePad::DOWN) {
-                        self.gun_norm_y[p] = (self.gun_norm_y[p] + dpad_speed).clamp(0.0, 1.0);
-                    }
-                }
-            }
+            self.gun_norm_x[p] = self.input.guns[p].norm_x();
+            self.gun_norm_y[p] = self.input.guns[p].norm_y();
         }
     }
 
+    /// The game reloads by a shot off the screen: the second button or `BTN3`.
     fn gun_reload_held(&self, p: usize) -> bool {
-        let pad = self.input.pads[p];
-        let l2 = self.input.triggers[p][0] > 32;
-        pad.has(ArcadePad::BTN2) || l2 || (p == 0 && self.input.pointer.right)
+        self.input.guns[p].shoots_off_screen(true)
     }
 
     fn gun_trigger_held(&self, p: usize) -> bool {
-        let pad = self.input.pads[p];
-        let r2 = self.input.triggers[p][1] > 32;
-        pad.has(ArcadePad::BTN1)
-            || r2
-            || (p == 0 && self.input.pointer.left)
-            || self.gun_reload_held(p)
+        self.input.guns[p].trigger(true)
     }
 
     fn latch_gun(&mut self, i: usize) {
-        let offscreen = self.gun_reload_held(i)
-            || (i == 0 && self.input.pointer.left && !self.input.pointer.on_screen);
+        let offscreen = self.gun_reload_held(i);
         let (raw_x, raw_y) = aim_norm_to_gun_hw(self.gun_norm_x[i], self.gun_norm_y[i]);
         self.guns[i].update_gun(raw_x, raw_y, offscreen);
     }
@@ -2939,6 +2895,10 @@ impl LordgunBoard {
 }
 
 impl ArcadeDriver for LordgunBoard {
+    fn light_guns(&self) -> usize {
+        if self.state.kind == BoardKind::LordGun { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.state.rom_set
     }
