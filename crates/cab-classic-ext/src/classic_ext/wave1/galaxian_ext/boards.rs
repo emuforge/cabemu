@@ -2218,7 +2218,18 @@ impl GalaxianExtDriver {
             SfxSampleBoard::new(rom2, profile.mem_map == MemMapKind::Monsterz)
         });
         let sound_board = match profile.sound_mode {
-            SoundMode::Konami(kind) => Some(KonamiSoundBoard::new(kind, sound_rom)),
+            SoundMode::Konami(kind) => {
+                let mut board = KonamiSoundBoard::new(kind, sound_rom);
+                if rom_set.desc.driver_id == SCRAMBLE_EXT_DRIVER_ID {
+                    // `scramble.cpp`: each AY at 0.16, Hot Shock's at 0.33, A. D. 2083's at 1.0.
+                    board.set_ay_route(match kind {
+                        KonamiSoundKind::HotshockDualAy => 0.33,
+                        KonamiSoundKind::Ad2083DualAy => 1.0,
+                        _ => 0.16,
+                    });
+                }
+                Some(board)
+            }
             _ => None,
         };
 
