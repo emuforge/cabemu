@@ -697,38 +697,20 @@ pub struct MidXUnitDriver {
 
 impl MidXUnitDriver {
     fn update_inputs(&mut self, input: &FrameInput) {
-        let sens = (f32::from(self.config.analog_sensitivity_pct).clamp(25.0, 300.0)) / 100.0;
-        let speed = 0.025 * sens;
-
-        // Player 1 light-gun: pointer priority when on_screen, else sticks/D-pad.
-        if input.pointer.on_screen {
-            self.hw.gun_pos[0][0] = input.pointer.x.clamp(0.0, 1.0);
-            self.hw.gun_pos[0][1] = input.pointer.y.clamp(0.0, 1.0);
-        } else {
-            step_gun_from_pad(&mut self.hw.gun_pos[0], input.pads[0], input.axes[0], speed);
-        }
-        step_gun_from_pad(&mut self.hw.gun_pos[1], input.pads[1], input.axes[1], speed);
-        step_gun_from_pad(&mut self.hw.gun_pos[2], input.pads[2], input.axes[2], speed);
-
-        // RevX X channels are reversed (0xFF = left, 0x00 = right); Y is 0x00 top..0xFF bottom.
-        for p in 0..3 {
-            let x = ((1.0 - self.hw.gun_pos[p][0]) * 255.0).round().clamp(0.0, 255.0) as u8;
-            let y = (self.hw.gun_pos[p][1] * 255.0).round().clamp(0.0, 255.0) as u8;
-            self.hw.adc_ch[p * 2] = x;
-            self.hw.adc_ch[p * 2 + 1] = y;
+        // Three guns from the shared aim. X channels fall to the right (0xFF = left,
+        // `PORT_REVERSE` in MAME `midxunit.cpp`); Y is 0x00 top..0xFF bottom.
+        for (p, g) in input.guns[..3].iter().enumerate() {
+            self.hw.gun_pos[p] = [g.norm_x(), g.norm_y()];
+            self.hw.adc_ch[p * 2] = g.scale_x(255, 0) as u8;
+            self.hw.adc_ch[p * 2 + 1] = g.scale_y(0, 255) as u8;
         }
         self.hw.adc_ch[6] = 0xFF;
         self.hw.adc_ch[7] = 0xFF;
 
-        // IN0: P1 & P2 trigger (BTN1/R2/pointer.left) and bomb (BTN2/L2/pointer.right).
-        let p1_b1 =
-            input.pads[0].has(ArcadePad::BTN1) || input.triggers[0][1] >= 64 || input.pointer.left;
-        let p1_b2 =
-            input.pads[0].has(ArcadePad::BTN2) || input.triggers[0][0] >= 64 || input.pointer.right;
-        let p2_b1 = input.pads[1].has(ArcadePad::BTN1) || input.triggers[1][1] >= 64;
-        let p2_b2 = input.pads[1].has(ArcadePad::BTN2) || input.triggers[1][0] >= 64;
-        let p3_b1 = input.pads[2].has(ArcadePad::BTN1) || input.triggers[2][1] >= 64;
-        let p3_b2 = input.pads[2].has(ArcadePad::BTN2) || input.triggers[2][0] >= 64;
+        // IN0: P1 & P2 trigger and bomb; IN1: P3.
+        let [g1, g2, g3] = [input.guns[0], input.guns[1], input.guns[2]];
+        let (p1_b1, p1_b2, p2_b1, p2_b2) = (g1.fire, g1.second, g2.fire, g2.second);
+        let (p3_b1, p3_b2) = (g3.fire, g3.second);
 
         let mut in0 = 0xFFFFu16;
         if p1_b1 {
@@ -794,41 +776,6 @@ impl MidXUnitDriver {
     }
 }
 
-fn step_gun_from_pad(pos: &mut [f32; 2], pad: ArcadePad, axes: [i16; 4], speed: f32) {
-    let mut dx = 0.0f32;
-    let mut dy = 0.0f32;
-    let lx = f32::from(axes[0]) / 32767.0;
-    let ly = f32::from(axes[1]) / 32767.0;
-    let rx = f32::from(axes[2]) / 32767.0;
-    let ry = f32::from(axes[3]) / 32767.0;
-    if lx.abs() > 0.15 {
-        dx += lx;
-    }
-    if ly.abs() > 0.15 {
-        dy -= ly; // +Y axis is up; screen Y increases downward
-    }
-    if rx.abs() > 0.15 {
-        dx += rx;
-    }
-    if ry.abs() > 0.15 {
-        dy -= ry;
-    }
-    if pad.has(ArcadePad::LEFT) {
-        dx -= 1.0;
-    }
-    if pad.has(ArcadePad::RIGHT) {
-        dx += 1.0;
-    }
-    if pad.has(ArcadePad::UP) {
-        dy -= 1.0;
-    }
-    if pad.has(ArcadePad::DOWN) {
-        dy += 1.0;
-    }
-    pos[0] = (pos[0] + dx.clamp(-1.0, 1.0) * speed).clamp(0.0, 1.0);
-    pos[1] = (pos[1] + dy.clamp(-1.0, 1.0) * speed).clamp(0.0, 1.0);
-}
-
 /// Constructs a Midway X-Unit driver from a loaded ROM set.
 ///
 /// # Errors
@@ -892,6 +839,10 @@ pub fn create_driver(
 }
 
 impl ArcadeDriver for MidXUnitDriver {
+    fn light_guns(&self) -> usize {
+        3
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
