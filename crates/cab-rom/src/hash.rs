@@ -37,31 +37,89 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 /// Computes the 20-byte SHA-1 digest (RFC 3174) of `data`.
 #[must_use]
 pub fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h0: u32 = 0x6745_2301;
-    let mut h1: u32 = 0xEFCD_AB89;
-    let mut h2: u32 = 0x98BA_DCFE;
-    let mut h3: u32 = 0x1032_5476;
-    let mut h4: u32 = 0xC3D2_E1F0;
+    let mut hasher = Sha1::new();
+    hasher.update(data);
+    hasher.finish()
+}
 
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut blocks = Vec::with_capacity((data.len() + 9).div_ceil(64) * 64);
-    blocks.extend_from_slice(data);
-    blocks.push(0x80);
-    while blocks.len() % 64 != 56 {
-        blocks.push(0);
+/// A SHA-1 digest (RFC 3174) of bytes given a piece at a time, such as a disk's sectors.
+#[derive(Clone, Debug)]
+pub struct Sha1 {
+    h: [u32; 5],
+    block: [u8; 64],
+    filled: usize,
+    length: u64,
+}
+
+impl Default for Sha1 {
+    fn default() -> Self {
+        Self::new()
     }
-    blocks.extend_from_slice(&bit_len.to_be_bytes());
+}
 
-    let mut w = [0u32; 80];
-    for chunk in blocks.as_chunks::<64>().0 {
+impl Sha1 {
+    /// A digest of no bytes yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            h: [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0],
+            block: [0; 64],
+            filled: 0,
+            length: 0,
+        }
+    }
+
+    /// Adds `data`.
+    pub fn update(&mut self, mut data: &[u8]) {
+        self.length = self.length.wrapping_add(data.len() as u64);
+        if self.filled > 0 {
+            let take = (64 - self.filled).min(data.len());
+            self.block[self.filled..self.filled + take].copy_from_slice(&data[..take]);
+            self.filled += take;
+            data = &data[take..];
+            if self.filled < 64 {
+                return;
+            }
+            let block = self.block;
+            self.compress(&block);
+            self.filled = 0;
+        }
+        let (blocks, rest) = data.as_chunks::<64>();
+        for block in blocks {
+            self.compress(block);
+        }
+        self.block[..rest.len()].copy_from_slice(rest);
+        self.filled = rest.len();
+    }
+
+    /// The digest of everything added.
+    #[must_use]
+    pub fn finish(mut self) -> [u8; 20] {
+        let bit_len = self.length.wrapping_mul(8);
+        let mut tail = [0u8; 72];
+        tail[0] = 0x80;
+        let pad = if self.filled < 56 { 56 - self.filled } else { 120 - self.filled };
+        tail[pad..pad + 8].copy_from_slice(&bit_len.to_be_bytes());
+        let length = self.length;
+        self.update(&tail[..pad + 8]);
+        debug_assert_eq!(self.filled, 0);
+        self.length = length;
+        let mut out = [0u8; 20];
+        for (bytes, h) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.h) {
+            *bytes = h.to_be_bytes();
+        }
+        out
+    }
+
+    fn compress(&mut self, chunk: &[u8; 64]) {
+        let mut w = [0u32; 80];
         for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
             w[i] = u32::from_be_bytes(*word);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
         }
-
-        let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
+        let [mut a, mut b, mut c, mut d, mut e] = self.h;
         for (i, &wi) in w.iter().enumerate() {
             let (f, k) = match i {
                 0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
@@ -77,34 +135,28 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
             b = a;
             a = temp;
         }
-
-        h0 = h0.wrapping_add(a);
-        h1 = h1.wrapping_add(b);
-        h2 = h2.wrapping_add(c);
-        h3 = h3.wrapping_add(d);
-        h4 = h4.wrapping_add(e);
+        for (h, v) in self.h.iter_mut().zip([a, b, c, d, e]) {
+            *h = h.wrapping_add(v);
+        }
     }
-
-    let mut out = [0u8; 20];
-    out[0..4].copy_from_slice(&h0.to_be_bytes());
-    out[4..8].copy_from_slice(&h1.to_be_bytes());
-    out[8..12].copy_from_slice(&h2.to_be_bytes());
-    out[12..16].copy_from_slice(&h3.to_be_bytes());
-    out[16..20].copy_from_slice(&h4.to_be_bytes());
-    out
 }
 
-/// Computes the 40-character lowercase hexadecimal SHA-1 digest of `data`.
+/// The lowercase hex of a 20-byte digest.
 #[must_use]
-pub fn sha1_hex(data: &[u8]) -> String {
+pub fn hex20(digest: &[u8; 20]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = sha1(data);
     let mut out = String::with_capacity(40);
     for byte in digest {
         out.push(HEX[(byte >> 4) as usize] as char);
         out.push(HEX[(byte & 0x0F) as usize] as char);
     }
     out
+}
+
+/// Computes the 40-character lowercase hexadecimal SHA-1 digest of `data`.
+#[must_use]
+pub fn sha1_hex(data: &[u8]) -> String {
+    hex20(&sha1(data))
 }
 
 /// Computes the canonical 40-character lowercase hex ID for a parent arcade set shortname.
@@ -130,6 +182,17 @@ mod tests {
     fn crc32_matches_standard_ieee_check_vector() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         assert_eq!(crc32(b""), 0x0000_0000);
+    }
+
+    #[test]
+    fn sha1_given_a_piece_at_a_time_is_the_same_as_at_once() {
+        let data: Vec<u8> = (0..1000u32).map(|i| (i * 7 + i / 3) as u8).collect();
+        for split in [0, 1, 55, 56, 63, 64, 65, 127, 500, 1000] {
+            let mut hasher = Sha1::new();
+            hasher.update(&data[..split]);
+            hasher.update(&data[split..]);
+            assert_eq!(hasher.finish(), sha1(&data), "split at {split}");
+        }
     }
 
     #[test]

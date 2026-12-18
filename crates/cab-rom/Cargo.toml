@@ -14,3 +14,4 @@ workspace = true
 
 [dependencies]
 forge-zip.workspace = true
+forge-disc.workspace = true

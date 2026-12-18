@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 use forge_zip::Archive;
 
+use std::sync::Arc;
+
+use crate::disks::{DiskSource, LoadedDisk};
 use crate::hash::{canonical_parent_id, sha1_hex};
 use crate::transform::{reverse_bytes, swap_bytes_16};
 use crate::{RomEntry, RomFlags, RomSetDesc};
@@ -13,10 +16,17 @@ use crate::{RomEntry, RomFlags, RomSetDesc};
 /// Upper bound enforced per decompressed ROM entry (128 MiB).
 const MAX_ROM_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
 
-/// Supplies sibling `.zip` archives (parent sets and BIOS archives) for split ROM sets.
+/// Supplies sibling `.zip` archives (parent sets and BIOS archives) for split ROM sets, and the
+/// set's disks.
 pub trait RomSource {
     /// Reads a sibling archive by filename (for example `"pacman.zip"` or `"neogeo.zip"`).
     fn read_archive(&self, filename: &str) -> Option<Vec<u8>>;
+
+    /// Opens a disk image by its path under the folder of the set's `.zip`, such as
+    /// `"kinst/kinst.chd"`, to be read in place. Each part of the path may match in any case.
+    fn open_disk(&self, _path: &str) -> Option<Box<dyn DiskSource>> {
+        None
+    }
 }
 
 /// A [`RomSource`] that supplies no sibling archives (for non-merged sets and tests).
@@ -29,22 +39,29 @@ impl RomSource for EmptyRomSource {
     }
 }
 
-/// An in-memory [`RomSource`] holding named `.zip` byte slices (useful on WASM and in tests).
+/// An in-memory [`RomSource`] holding named `.zip` byte slices and disk images (useful on WASM
+/// and in tests).
 #[derive(Clone, Debug, Default)]
 pub struct MemoryRomSource {
     archives: Vec<(String, Vec<u8>)>,
+    disks: Vec<(String, Arc<[u8]>)>,
 }
 
 impl MemoryRomSource {
     /// Creates a new empty in-memory archive source.
     #[must_use]
     pub const fn new() -> Self {
-        Self { archives: Vec::new() }
+        Self { archives: Vec::new(), disks: Vec::new() }
     }
 
     /// Inserts an archive under `filename` (matched case-insensitively).
     pub fn insert(&mut self, filename: impl Into<String>, bytes: Vec<u8>) {
         self.archives.push((filename.into(), bytes));
+    }
+
+    /// Inserts a disk image under its path, such as `"kinst/kinst.chd"` (matched in any case).
+    pub fn insert_disk(&mut self, path: impl Into<String>, bytes: impl Into<Arc<[u8]>>) {
+        self.disks.push((path.into(), bytes.into()));
     }
 }
 
@@ -54,6 +71,15 @@ impl RomSource for MemoryRomSource {
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(filename))
             .map(|(_, data)| data.clone())
+    }
+
+    fn open_disk(&self, path: &str) -> Option<Box<dyn DiskSource>> {
+        let wanted = path.replace('\\', "/");
+        let (_, bytes) = self
+            .disks
+            .iter()
+            .find(|(name, _)| name.replace('\\', "/").eq_ignore_ascii_case(&wanted))?;
+        Some(Box::new(std::io::Cursor::new(Arc::clone(bytes))))
     }
 }
 
@@ -66,7 +92,8 @@ impl<F: Fn(&str) -> Option<Vec<u8>>> RomSource for FnRomSource<F> {
     }
 }
 
-/// Reads sibling `.zip` archives lazily from a directory on native filesystems.
+/// Reads sibling `.zip` archives lazily from a directory on native filesystems, and opens disks
+/// in its folders.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug)]
 pub struct DirRomSource {
@@ -104,9 +131,34 @@ impl RomSource for DirRomSource {
         }
         None
     }
+
+    fn open_disk(&self, path: &str) -> Option<Box<dyn DiskSource>> {
+        let parts: Vec<&str> = path.split(['/', '\\']).filter(|part| !part.is_empty()).collect();
+        if parts.is_empty() || parts.iter().any(|part| matches!(*part, "." | "..")) {
+            return None;
+        }
+        let mut at = self.dir.clone();
+        for part in parts {
+            let exact = at.join(part);
+            at = if exact.exists() {
+                exact
+            } else {
+                std::fs::read_dir(&at)
+                    .ok()?
+                    .flatten()
+                    .find(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case(part))?
+                    .path()
+            };
+        }
+        if !at.is_file() {
+            return None;
+        }
+        let file = forge_disc::opened::open(&at).ok()?;
+        Some(Box::new(std::io::BufReader::new(file)))
+    }
 }
 
-/// Loaded ROM regions for a validated arcade ROM set.
+/// Loaded ROM regions for a validated arcade ROM set, and its disks.
 #[derive(Clone, Debug)]
 pub struct LoadedRomSet {
     /// Static manifest descriptor for this set.
@@ -114,6 +166,7 @@ pub struct LoadedRomSet {
     /// Canonical 40-hex parent set identifier (matches `cabemu-lab` and `forge-c`).
     pub canonical_id: String,
     regions: BTreeMap<String, Vec<u8>>,
+    pub(crate) disks: Vec<LoadedDisk>,
 }
 
 impl LoadedRomSet {
@@ -136,6 +189,19 @@ impl LoadedRomSet {
     #[must_use]
     pub fn regions(&self) -> &BTreeMap<String, Vec<u8>> {
         &self.regions
+    }
+
+    /// The set's disks that were found ([`crate::attach_disks`]).
+    #[must_use]
+    pub fn disks(&self) -> &[LoadedDisk] {
+        &self.disks
+    }
+
+    /// Takes the reader of the disk that the board calls `region` (such as `"ata:0:hdd"`). It is
+    /// handed over once; a board that is made again from the same set gets `None`.
+    #[must_use]
+    pub fn take_disk(&self, region: &str) -> Option<Box<dyn DiskSource>> {
+        self.disks.iter().find(|disk| disk.desc.region == region).and_then(LoadedDisk::take)
     }
 }
 
@@ -443,7 +509,12 @@ pub fn load_rom_set(
         regions.insert(reg_desc.name.to_owned(), buf);
     }
 
-    Ok(LoadedRomSet { desc, canonical_id: canonical_parent_id(desc.canonical_parent()), regions })
+    Ok(LoadedRomSet {
+        desc,
+        canonical_id: canonical_parent_id(desc.canonical_parent()),
+        regions,
+        disks: Vec::new(),
+    })
 }
 
 /// Identifies a `.zip` ROM archive against `catalog` by filename stem and/or CRC-32 overlap.
@@ -778,5 +849,23 @@ mod tests {
         assert_eq!(loaded.region("maincpu").unwrap(), b"ABCD");
         assert_eq!(loaded.region("bboardplds").unwrap(), &[0xAA; 8]);
         assert_eq!(loaded.region("bios").unwrap(), &[0x55; 4]);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_folder_opens_a_disk_in_a_sets_folder_in_any_case_and_nothing_outside_it() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("cab-rom-disk-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Roms/KINST")).unwrap();
+        std::fs::write(dir.join("Roms/KINST/Kinst.chd"), b"disk").unwrap();
+        let source = DirRomSource::new(dir.join("Roms"));
+        let mut text = String::new();
+        source.open_disk("kinst/kinst.chd").unwrap().read_to_string(&mut text).unwrap();
+        assert_eq!(text, "disk");
+        assert!(source.open_disk("kinst").is_none(), "a folder is not a disk");
+        assert!(source.open_disk("kinst/other.chd").is_none());
+        assert!(source.open_disk("../Roms/KINST/Kinst.chd").is_none());
+        assert!(source.open_disk("").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
