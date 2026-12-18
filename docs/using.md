@@ -18,6 +18,35 @@ cabemu loads 2D arcade ROM sets packaged as `.zip` archives:
   built-in open-source `forge-ng-bios`, CPS-1.5 QSound boards use built-in
   QSound HLE, and Galaga uses built-in Namco 06xx/51xx/54xx HLE.
 
+### Disks (CHDs)
+
+Some boards have a hard disk or a CD as well as their ROMs. Their sets list each disk by name
+and SHA-1, as MAME's do, and the disks are `.chd` files (CHD version 5, as `chdman` has made
+since 2012). Each goes in a folder named after its set, next to the set's `.zip`:
+
+```text
+Arcade/
+  kokoroj2.zip
+  kokoroj2/cdp-00146.chd
+  jojo.zip
+  jojo/cap-jjk-3.chd
+```
+
+A clone looks in its own folder first, then in its parent's (`cps3boota.zip` finds
+`cps3boot/unicd-cps3_for_custom_sh2_v5.chd`). Names match in any case. This is the layout MAME
+and libretro arcade front ends use, so one folder serves them all.
+
+- A set whose disk is missing does not start, and says which file it wants and where. A disk
+  that a board can do without (marked optional, such as the CD of a CPS-3 set while the board
+  does not read it) is left out quietly.
+- A disk with another SHA-1 than the set lists is still used, as MAME does; `cabemu-dev
+  identify` says so.
+- Disks are only read, never written, and stay where they are. When a game writes to its hard
+  disk, the writes are kept in memory and in its savestates; the file does not change.
+- With libretro, put the disks next to the `.zip` in the content folder, as above. On
+  WebAssembly, mount each disk with `emuforge_mount_file` under its path, such as
+  `kokoroj2/cdp-00146.chd`.
+
 Launch `cabemu` with no arguments to open the file picker, or pass a ROM archive
 on the command line:
 

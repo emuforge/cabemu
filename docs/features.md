@@ -29,6 +29,7 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Hardware / Setting | State |
 |---|---|
 | Split, merged, and non-merged `.zip` ROM sets with parent and BIOS fallback (`cab-rom`) | done |
+| Disks (CHDs) found next to the set: hard disks and CDs listed by name and SHA-1, never written (`cab-rom`, `forge-disc`, `forge-ata`) | loading done; no board reads one yet |
 | Deterministic multi-CPU cycle scheduler, tilemap/sprite blitter, and audio mixer (`cab-sched`) | done |
 | Screen rotation and TATE mode (`Auto`, `0`, `90 CW`, `90 CCW`, `180`, `TATE`) | done |
 | Service / Test Mode input (`Service Button`, `Hold Start`, `Coin + Start`, `Off`) | done |

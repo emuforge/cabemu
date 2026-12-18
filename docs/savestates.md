@@ -71,6 +71,9 @@ Namco 06xx/51xx/54xx HLE state directly inside `DRVR` v1.
   `driver_id` in `CORE` matches the loaded board. If validation fails or any
   section reports an error, loading aborts and returns a player-facing error
   without corrupting live state.
+- **Disks:** a set's disks (CHDs) are not in a savestate; the board opens them again when the
+  game is loaded. What a game wrote to a hard disk is: `forge-ata`'s drive keeps it in its own
+  `ATA ` section (version 1, inside the board's), every sector that was written.
 - **Battery / NVRAM safety:** Savestates capture live board NVRAM so rewind and
   slot reloads remain exact, while persistent `.sav` files on disk (`CABS\x01`
   format) are only updated when NVRAM or high-score saving is enabled.

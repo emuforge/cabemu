@@ -1,7 +1,7 @@
 //! Wave 4 V60/V70 and YM2608 (OPNA) arcade boards.
 //!
 //! Registers all 7 drivers and their complete audited MAME `mame0289` parent + clone manifests:
-//! - `sega_s32`: Sega System 32 & System Multi 32 (`segas32`, `segas32_video`, `segas32_roms`)
+//! - `sega_s32`: Sega System 32 & System Multi 32 (`segas32`, `segas32_video`, `segas32_roms`, `segas32_cd`)
 //! - `seta_ssv`: Seta / Sammy / Visco SSV (`ssv`, `ssv_roms`)
 //! - `jaleco_ms32`: Jaleco MegaSystem 32 (`ms32`, `ms32_roms`)
 //! - `jaleco_bnstars`: Jaleco Vs. Janshi Brandnew Stars (`ms32`, `ms32_roms`)
@@ -15,13 +15,14 @@ pub mod ms32;
 pub mod ms32_roms;
 pub mod pipedrm;
 pub mod segas32;
+pub mod segas32_cd;
 pub mod segas32_roms;
 pub mod segas32_video;
 pub mod ssv;
 pub mod ssv_roms;
 pub mod tail2nos;
 
-use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_rom::{LoadedRomSet, RomSetDesc, SetDisks};
 
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, DriverConfig};
@@ -97,6 +98,12 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend(tail2nos::ROM_SETS.iter().copied());
     out.extend(mechatt::ROM_SETS.iter().copied());
     out
+}
+
+/// Returns the disks of the sets in this family that have them.
+#[must_use]
+pub fn disk_sets() -> Vec<&'static SetDisks> {
+    segas32_cd::DISK_SETS.iter().collect()
 }
 
 #[cfg(test)]

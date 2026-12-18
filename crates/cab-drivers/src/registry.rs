@@ -5,7 +5,7 @@
 //! `pub fn rom_sets() -> Vec<&'static RomSetDesc>` in its own `mod.rs` and is
 //! aggregated here automatically with zero shared-file edits.
 
-use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_rom::{DiskDesc, LoadedRomSet, RomSetDesc, SetDisks};
 
 use crate::{
     ArcadeDriver, DriverConfig, capcom, classic, classic_ext, cps1, dataeast, golden, igs,
@@ -71,6 +71,21 @@ pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     out
 }
 
+/// The disks of every set that has them (CHDs), from the families whose boards have drives.
+#[must_use]
+pub fn all_disk_sets() -> Vec<&'static SetDisks> {
+    let mut out = Vec::new();
+    out.extend(sh2_arcade::disk_sets());
+    out.extend(v60_arcade::disk_sets());
+    out
+}
+
+/// The disks of `desc`: its own list, else its parent's, else none.
+#[must_use]
+pub fn disks_of(desc: &RomSetDesc) -> &'static [DiskDesc] {
+    cab_rom::disks_for(desc, &all_disk_sets())
+}
+
 /// Looks up a registered ROM set descriptor by shortname (case-insensitive).
 #[must_use]
 pub fn find_rom_set(shortname: &str) -> Option<&'static RomSetDesc> {
@@ -128,6 +143,25 @@ mod tests {
         for d in all_drivers() {
             assert!(ids.insert(d.driver_id), "duplicate driver_id '{}'", d.driver_id);
         }
+    }
+
+    #[test]
+    fn every_disk_list_names_a_set_and_lists_each_disk_with_a_sha1() {
+        for set in all_disk_sets() {
+            let desc = find_rom_set(set.shortname)
+                .unwrap_or_else(|| panic!("disks for unknown set '{}'", set.shortname));
+            assert!(!set.disks.is_empty(), "'{}' lists no disk", desc.shortname);
+            for disk in set.disks {
+                let no_dump = disk.flags.contains(cab_rom::DiskFlags::NO_DUMP);
+                let hex = disk.sha1.len() == 40
+                    && disk.sha1.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+                assert!(no_dump || hex, "'{}' disk '{}' has no SHA-1", desc.shortname, disk.name);
+                assert!(!disk.region.is_empty() && !disk.name.is_empty());
+            }
+        }
+        assert_eq!(disks_of(find_rom_set("kokoroj2").unwrap())[0].name, "cdp-00146");
+        assert_eq!(disks_of(find_rom_set("kokoroja").unwrap())[0].name, "kokoroj");
+        assert!(disks_of(find_rom_set("pacman").unwrap()).is_empty());
     }
 
     #[test]
