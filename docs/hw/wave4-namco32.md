@@ -199,9 +199,11 @@ absent, the built-in clean-room C75 HLE populates the shared RAM heartbeat and
 acknowledges host commands so games boot without `namcoc75.zip`.
 
 For *Point Blank* / *Gun Bullet* (`ptblank`, `ptblanka`, `gunbuletj`,
-`gunbuletw`), `namconb1` maps pointer X/Y (plus left-stick aim fallback) into
-the hardware light-gun horizontal/vertical scanline counters (`gun_x`, `gun_y`)
-with screen-edge reload and recoil-safe trigger handling. *NebulasRay* uses
+`gunbuletw`), both guns take the shared `cab_drivers::gun` aim as MAME's
+`LIGHTn_X`/`LIGHTn_Y` (`0..=255`), turned into the counters of `gun_r` in
+`namconb1.cpp` (`0x0F + y * 224 / 255`, `0x26 + x * 288 / 314`). The X counter is
+held at `0xFF`: MAME's 8-bit counter wraps there, so the rightmost 20 columns read as
+the left edge. A shot at the Expert panel and at a lower-left panel picks them. *NebulasRay* uses
 vertical (`Rotate90`) orientation.
 
 ### Per-game KeyCus and NB-2 graphics banking
