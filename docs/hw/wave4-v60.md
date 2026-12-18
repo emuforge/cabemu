@@ -42,7 +42,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - Standard 2P/3P/4P arcade pads (`ga2`, `spidman`, `arabfgt`, `harddunk`, `darkedge`, `dbzvrvs`, `brival`, `svf`, `titlef`, `holo`).
   - Driving (`orunners`, `radm`, `radr`, `f1en`, `f1lap`, `scross`, `slipstrm`): Left Stick X / D-pad = steering, `R2` / `BTN1` / Right Stick Y+ = accelerator, `L2` / `BTN2` / Right Stick Y- = brake, `BTN3` / `BTN4` = gear shift / view.
   - Flight stick (`airrescue`): Left Stick / D-pad = pitch/roll, `R2`/`L2` = throttle, `BTN1`/`BTN2` = fire/missile.
-  - Light gun (`alien3`, `jpark`): Mouse/Pointer + Left/Right Stick cursor, `pointer.left`/`BTN1`/`R2` = trigger, `pointer.right`/`BTN2`/`L2` = secondary weapon.
+  - Light gun (`alien3`, `jpark`): both guns from the shared `cab_drivers::gun` aim on analog channels 0-3 (X `0..=255`, Y `1..=255` down the picture); trigger and, on Alien 3, the second button (secondary weapon).
   - Trackball (`sonic`): Mouse/Pointer delta + Left/Right Stick / D-pad movement, `BTN1` = jump.
 - **Savestate**: Tag `b"S320"`, version `3` (version 3 adds the second PCB after the first when the board has one).
 
