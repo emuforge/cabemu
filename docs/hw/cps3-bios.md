@@ -13,9 +13,11 @@ file is never opened.
 |---|---|
 | `0x0000_0000` | SH-2 vector table: power-on and manual reset PC `0x0000_0600`, SP `0x0208_0000` (top of main RAM); every other vector `0x0000_0400` |
 | `0x0000_0400` | Stop: a branch to itself. An exception nobody handles ends here |
-| `0x0000_0420` | No game: a branch to itself, when program SIMM 1 is erased |
 | `0x0000_0500` | `EMUFORGE CPS3 BOOT` |
 | `0x0000_0600` | Boot: read the game's vector table at `0x0600_0000`; if its first word is `0xFFFF_FFFF` (erased flash) go to "no game"; otherwise set `VBR` to `0x0600_0000`, load `R15` from `0x0600_0004` and jump to the address at `0x0600_0000` |
+| `0x0000_0800` | No game, when program SIMM 1 is erased: colour 1 white, our font into the SS layer's tiles, "EMUFORGE CPS-3 BOOT" and "NO GAME IN THE PROGRAM SIMMS" into its tilemap, then a branch to itself |
+| `0x0000_1000` | Our 8x8 font as SS-layer tiles (4 bpp, 32 bytes each), from `cps3_font.rs` |
+| `0x0000_2000` | The "no game" screen's SS tilemap |
 
 The driver stores the image encrypted with the set's keys, as the flash would
 hold it. The CPU reads it through the cart's decryption, and the SH-2 DMA path,
@@ -91,4 +93,5 @@ Seen so far (1,500 frames with coin, start and play):
 - The CD install: on a CD set whose zip holds no SIMM dumps, the program SIMMs
   start erased and ours waits at "no game". Installing the game from the CD
   through the WD33C93 is the next part of this program.
-- The screen of our own: ours draws nothing yet.
+- Our screens: "no game" is drawn with our own font (`cps3_font.rs`, capitals,
+  digits and `- . : / %`); the install screen comes with the CD install.

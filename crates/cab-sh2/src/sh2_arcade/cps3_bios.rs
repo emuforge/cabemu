@@ -6,6 +6,8 @@
 //! hold it, so the SH-2 DMA path that bypasses decryption sees what hardware would.
 //!
 //! What each part rests on:
+//! - The SS text layer (tilemap, 4 bpp tiles, palette) and colour RAM: MAME 0.289
+//!   `capcom/cps3.cpp`, as hardware, as cabemu draws them.
 //! - The SH-2 reset sequence (PC from vector 0, SP from vector 1, `VBR = 0`) and
 //!   instruction encodings: Hitachi's public *SH7604 Hardware Manual* and *SH-1/SH-2
 //!   Programming Manual*.
@@ -20,6 +22,8 @@
 //! Capcom's boot program was never read or watched: nobody here has a dump of their
 //! own cart. `docs/hw/cps3-bios.md` lists what games do at the boundary.
 
+use super::cps3_font;
+
 /// Size of the cart boot flash (Fujitsu 29F400, 512 KiB).
 pub const BIOS_SIZE: usize = 0x8_0000;
 
@@ -29,8 +33,28 @@ pub const BOOT_PC: u32 = 0x0000_0600;
 /// Where every unhandled exception of ours, and of games' tables, lands.
 pub const STOP_PC: u32 = 0x0000_0400;
 
-/// Where ours waits when the program SIMMs hold no game (erased flash).
-pub const NO_GAME_PC: u32 = 0x0000_0420;
+/// Where ours shows its "no game" screen and waits, when the program SIMMs are erased.
+pub const NO_GAME_PC: u32 = 0x0000_0800;
+
+/// Our font's SS-layer tiles (`cps3_font`), copied to SS RAM from here.
+const TILES_AT: u32 = 0x0000_1000;
+
+/// The "no game" screen's SS tilemap (28 rows of 64 two-byte entries), copied from here.
+const MAP_AT: u32 = 0x0000_2000;
+
+/// SS RAM: byte `k` of the layer is the low byte of the halfword at `SS_RAM + 2k`
+/// (MAME 0.289 `cps3.cpp`, `ssram` on the odd bytes). Tiles start at byte `0x4000`.
+const SS_RAM: u32 = 0x0504_0000;
+
+/// Colour RAM: 15-bit colours, entry `n` at `CRAM + 2n`.
+const CRAM: u32 = 0x0408_0000;
+
+/// Text lines of the "no game" screen, by tilemap row.
+const NO_GAME_TEXT: [(usize, &str); 2] =
+    [(11, "EMUFORGE CPS-3 BOOT"), (14, "NO GAME IN THE PROGRAM SIMMS")];
+
+/// Visible columns of the 384-pixel screen.
+const COLUMNS: usize = 48;
 
 /// Program SIMM 1: the game's vector table and code.
 pub const GAME_BASE: u32 = 0x0600_0000;
@@ -84,6 +108,15 @@ impl Asm {
         }
     }
 
+    /// Copies R3 bytes from  to the SS layer, one byte per halfword at .
+    fn copy_to_ss(&mut self) {
+        self.op(0x6014); // MOV.B @R1+,R0
+        self.op(0x2201); // MOV.W R0,@R2
+        self.op(0x7202); // ADD #2,R2
+        self.op(0x4310); // DT R3
+        self.op(0x8BFA); // BF back to the MOV.B
+    }
+
     /// Branch-to-self loop: `BRA .` with a `NOP` in its delay slot.
     fn halt(&mut self) {
         self.op(0xAFFE);
@@ -94,6 +127,20 @@ impl Asm {
         assert!(self.lits.is_empty(), "literal pool not placed");
         self.rom
     }
+}
+
+/// An SS tilemap (28 rows of 64 little-endian entries: tile in bits 0..8, palette 0) with
+/// `lines` centred on the screen.
+fn text_map(lines: &[(usize, &str)]) -> Vec<u8> {
+    let mut map = vec![0u8; 28 * 128];
+    for &(row, text) in lines {
+        let col0 = (COLUMNS - text.len()) / 2;
+        for (i, c) in text.chars().enumerate() {
+            let o = row * 128 + (col0 + i) * 2;
+            map[o..o + 2].copy_from_slice(&cps3_font::tile_of(c).to_le_bytes());
+        }
+    }
+    map
 }
 
 /// Assembles our boot program image (the CPU's decrypted view of the boot flash).
@@ -132,9 +179,26 @@ pub fn build() -> Vec<u8> {
     a.pc = STOP_PC;
     a.halt();
 
+    // The "no game" screen: pen 1 white, our font, the text, then wait.
     a.pc = NO_GAME_PC;
+    a.lit(1, CRAM + 2);
+    a.lit(0, 0x7FFF);
+    a.op(0x2101); // MOV.W R0,@R1
+    let tiles = cps3_font::tiles(1);
+    a.lit(1, TILES_AT);
+    a.lit(2, SS_RAM + 2 * (0x4000 + 32));
+    a.lit(3, tiles.len() as u32);
+    a.copy_to_ss();
+    let map = text_map(&NO_GAME_TEXT);
+    a.lit(1, MAP_AT);
+    a.lit(2, SS_RAM);
+    a.lit(3, map.len() as u32);
+    a.copy_to_ss();
     a.halt();
+    a.pool();
     let mut rom = a.into_rom();
+    rom[TILES_AT as usize..TILES_AT as usize + tiles.len()].copy_from_slice(&tiles);
+    rom[MAP_AT as usize..MAP_AT as usize + map.len()].copy_from_slice(&map);
     let disp = (NO_GAME_PC - (bra_at + 4)) / 2;
     let op = 0xA000 | disp as u16;
     rom[bra_at as usize..bra_at as usize + 2].copy_from_slice(&op.to_be_bytes());

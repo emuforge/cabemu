@@ -19,6 +19,7 @@ mod cps3;
 mod cps3_bios;
 pub mod cps3_dev;
 mod cps3_disks;
+mod cps3_font;
 mod cps3_manifest;
 mod psikyo4;
 mod psikyo4_manifest;
