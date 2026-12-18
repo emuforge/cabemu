@@ -103,6 +103,9 @@ Excludes Seibu SPI (Wave 5 i386) and *Seicross* (Nichibutsu hardware in
   Road* (`panicr`), *Good E Jong* / *Tottemo E Jong* (`goodejan`), *Knuckle
   Joe* (`kncljoe`), *The Lost Castle in Darkmist* (`darkmist`), and *Metal
   Freezer* (`metlfrzr`).
+  The T5182 sound boards mix the YM2151 at MAME's routes: both outputs at 1.0 on
+  *Darkmist* and *Panic Road*, at 0.5 on *Mustache Boy* and *Metal Freezer* (gains 2048
+  and 1024, set against MAME's measured level).
 
 ## 5. Toaplan 2 GP9001 / NEC V25 / HD647180X Boards (`toaplan_v30/`)
 

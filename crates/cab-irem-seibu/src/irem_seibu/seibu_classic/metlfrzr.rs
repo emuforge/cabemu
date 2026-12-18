@@ -21,7 +21,7 @@ use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::common::{bitswap8, blit_tile, decode_gfx_layout, xbgr444_to_rgba};
-use super::t5182::{T5182, T5182_BIOS_NAME, T5182_CPU_REGION};
+use super::t5182::{T5182, T5182_BIOS_NAME, T5182_CPU_REGION, T5182_GAIN_ROUTE_HALF};
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -666,7 +666,7 @@ impl ArcadeDriver for MetlfrzrDriver {
         self.audio_sample_rem -= out_frames as f64;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.bus.t5182.mix_into(&mut self.mixer, 224);
+            self.bus.t5182.mix_into(&mut self.mixer, T5182_GAIN_ROUTE_HALF);
         }
         self.mixer.finish_frame(false);
     }

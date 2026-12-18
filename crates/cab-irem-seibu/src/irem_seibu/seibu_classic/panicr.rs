@@ -19,7 +19,7 @@ use forge_state::{StateIo, Stateful};
 use forge_v30::{Bus as V30Bus, Model as V30Model, V30};
 
 use super::common::{decode_gfx_layout, pal4bit};
-use super::t5182::{T5182, T5182_BIOS_NAME, T5182_CPU_REGION};
+use super::t5182::{T5182, T5182_BIOS_NAME, T5182_CPU_REGION, T5182_GAIN_ROUTE_FULL};
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -1018,7 +1018,7 @@ impl ArcadeDriver for PanicrBoard {
         self.audio_rem = exact_samples - out_frames as f64;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.bus.t5182.mix_into(&mut self.mixer, 256);
+            self.bus.t5182.mix_into(&mut self.mixer, T5182_GAIN_ROUTE_FULL);
         }
         let samples = self.mixer.finish_frame(false);
         self.audio_out.clear();
