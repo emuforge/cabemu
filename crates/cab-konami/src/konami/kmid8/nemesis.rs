@@ -29,12 +29,15 @@ use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use crate::drive::{Drive, LowHigh, Shifter};
 use crate::konami::chips::{KonamiPalFormat, KonamiPalette, KonamiSurface};
 use crate::konami::kmid8::common::{
     AyRunner, K005289Runner, K007232Runner, K051649Runner, OplRunner, Vlm5030Runner, Ym2151Runner,
     frame_audio_samples, read_pad_with_stick, scale_cycles,
 };
-use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
+use crate::{
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, VideoFrame,
+};
 
 /// Static driver family identifier for Konami Nemesis / Salamander / Bubble System boards.
 pub const DRIVER_ID: &str = "nemesis";
@@ -412,8 +415,8 @@ struct NemesisState {
     test_port: u8,
     wheel_pos: u8,
     accel_val: u8,
-    gear_toggle: bool,
-    prev_gear_btn: bool,
+    /// The two-position Gear Shift lever of the racers.
+    gear: LowHigh,
     prev_coin1: bool,
     prev_coin2: bool,
     coin1_pulse: u8,
@@ -565,8 +568,7 @@ impl NemesisState {
             test_port: 0xFF,
             wheel_pos: 0x80,
             accel_val: 0x00,
-            gear_toggle: false,
-            prev_gear_btn: false,
+            gear: LowHigh::default(),
             prev_coin1: false,
             prev_coin2: false,
             coin1_pulse: 0,
@@ -644,8 +646,7 @@ impl NemesisState {
             _ => 0x80,
         };
         self.accel_val = 0;
-        self.gear_toggle = false;
-        self.prev_gear_btn = false;
+        self.gear.reset();
         self.prev_coin1 = false;
         self.prev_coin2 = false;
         self.coin1_pulse = 0;
@@ -853,14 +854,10 @@ impl NemesisState {
             self.coin2_pulse -= 1;
         }
 
-        // Toggle gear shift for Konami GT.
-        let gear_btn = p1.has(ArcadePad::BTN3);
-        if gear_btn && !self.prev_gear_btn {
-            self.gear_toggle = !self.gear_toggle;
-        }
-        self.prev_gear_btn = gear_btn;
-
-        // Update steering wheel and accelerator for racing boards.
+        // The driving layout for the racers: Konami GT's 360-degree wheel turns as far as the
+        // stick is pushed; the Gear Shift is a Low/High lever.
+        let drive = Drive::read(input, 0);
+        self.gear.step(drive);
         let axis_x = input.axes[0][0];
         match self.profile.input {
             InputKind::KonamiGt | InputKind::Rf2 => {
@@ -872,8 +869,8 @@ impl NemesisState {
                 } else if p1.has(ArcadePad::RIGHT) {
                     self.wheel_pos = self.wheel_pos.wrapping_add(3);
                 }
-                self.in3 = (if p1.has(ArcadePad::BTN2) { 0x20 } else { 0 })
-                    | (if p1.has(ArcadePad::BTN1) { 0x40 } else { 0 });
+                self.in3 = (if drive.brake_on() { 0x20 } else { 0 })
+                    | (if drive.gas_on() { 0x40 } else { 0 });
             }
             InputKind::CityBomb => {
                 if axis_x.abs() > 2048 {
@@ -903,7 +900,7 @@ impl NemesisState {
                 } else if self.wheel_pos > 0x80 {
                     self.wheel_pos = self.wheel_pos.saturating_sub(4).max(0x80);
                 }
-                self.accel_val = if p1.has(ArcadePad::BTN1) { 0x80 } else { 0x00 };
+                self.accel_val = drive.gas_in(0x00, 0x80);
                 self.in3 = 0;
             }
             _ => {}
@@ -941,7 +938,7 @@ impl NemesisState {
                 self.in0 = (if c1_imp { 0x01 } else { 0 })
                     | (if c2_imp { 0x02 } else { 0 })
                     | (if p1.has(ArcadePad::SERVICE) { 0x04 } else { 0 });
-                self.in1 = if self.gear_toggle { 0x10 } else { 0x00 };
+                self.in1 = if self.gear.high() { 0x10 } else { 0x00 };
                 self.in2 = 0x00;
             }
             InputKind::Rf2 => {
@@ -1084,12 +1081,13 @@ impl NemesisState {
                     v0 |= 0x20;
                 }
                 self.in0 = v0;
-                // IN1: bit 3 = Brake (BTN2), bit 4 = Gear (BTN3), bit 5 MUST be 0, bit 6 = ADC INTR (merged on read).
+                // IN1: bit 3 = Brake, bit 4 = Gear (the WEC Le Mans 24 cabinet's Low/High lever),
+                // bit 5 MUST be 0, bit 6 = ADC INTR (merged on read).
                 let mut v1 = 0x00u8;
-                if p1.has(ArcadePad::BTN2) {
+                if drive.brake_on() {
                     v1 |= 0x08;
                 }
-                if p1.has(ArcadePad::BTN3) {
+                if self.gear.high() {
                     v1 |= 0x10;
                 }
                 self.in1 = v1;
@@ -2746,6 +2744,15 @@ impl NemesisDriver {
 }
 
 impl ArcadeDriver for NemesisDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.state.profile.input {
+            InputKind::KonamiGt | InputKind::Rf2 | InputKind::HCrash => {
+                crate::drive::hints(Shifter::LowHigh, true, &[])
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
@@ -3026,8 +3033,7 @@ impl ArcadeDriver for NemesisDriver {
 
             self.state.wheel_pos.state(io);
             self.state.accel_val.state(io);
-            self.state.gear_toggle.state(io);
-            self.state.prev_gear_btn.state(io);
+            self.state.gear.state(io);
             self.state.prev_coin1.state(io);
             self.state.prev_coin2.state(io);
             self.state.coin1_pulse.state(io);

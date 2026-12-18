@@ -20,6 +20,7 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80};
 
+use crate::drive::{Drive, LowHigh, Shifter};
 use crate::konami::chips::{
     GfxBank, K051316, K051733, K051960, KonamiPalFormat, KonamiPalette, KonamiSurface,
     k051960::K051960Sprite,
@@ -28,7 +29,9 @@ use crate::konami::k052109::common::{
     K052109_AUDIO_FRAMES, K052109_REFRESH_HZ, K052109_TOTAL_LINES, K052109_VBLANK_LINE, PMASK_1,
     new_mixer,
 };
-use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
+use crate::{
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, VideoFrame,
+};
 
 /// Static driver family identifier for Konami Chequered Flag boards.
 pub const DRIVER_ID: &str = "konami_chqflag";
@@ -318,8 +321,8 @@ pub struct ChqflagDriver {
     surface: KonamiSurface,
     mixer: AudioMixer,
     config: DriverConfig,
-    shift_high: bool,
-    prev_shift_btn: bool,
+    /// The two-position Shift lever.
+    shift: LowHigh,
     wheel_pos: i32,
     main_frac: f64,
     sound_frac: f64,
@@ -405,8 +408,7 @@ impl ChqflagDriver {
             surface: KonamiSurface::new(304, 224, 0, 16),
             mixer: new_mixer(),
             config: *config,
-            shift_high: false,
-            prev_shift_btn: false,
+            shift: LowHigh::default(),
             wheel_pos: 0x80,
             main_frac: 0.0,
             sound_frac: 0.0,
@@ -457,36 +459,21 @@ impl ChqflagDriver {
         self.main.port_in0 = 0xFF;
         self.main.port_in1 = in1;
 
-        // Gear shift toggle on BTN3 rising edge
-        let shift_btn = pad.has(ArcadePad::BTN3);
-        if shift_btn && !self.prev_shift_btn {
-            self.shift_high = !self.shift_high;
-        }
-        self.prev_shift_btn = shift_btn;
-
-        // Brake: L2 trigger or BTN2
-        let brake = input.triggers[0][0] > 32 || pad.has(ArcadePad::BTN2);
+        // The driving layout: the Low/High Shift lever (`PORT_TOGGLE`), brake switch and gas
+        // pedal (0x38..=0xA0).
+        let drive = Drive::read(input, 0);
+        self.shift.step(drive);
 
         // IN2: bit 0 = shift (active low), bit 1 = brake (active low), bits 2..3 must stay high!
         let mut in2 = 0x0Fu8;
-        if self.shift_high {
+        if self.shift.high() {
             in2 &= !0x01;
         }
-        if brake {
+        if drive.brake_on() {
             in2 &= !0x02;
         }
         self.main.port_in2_base = in2;
-
-        // Gas pedal (0x38..=0xA0): R2 trigger or BTN1
-        let r2 = input.triggers[0][1];
-        self.main.gas_value = if r2 > 32 {
-            let span = 0xA0u32 - 0x38u32;
-            (0x38 + (u32::from(r2) * span) / 255) as u8
-        } else if pad.has(ArcadePad::BTN1) {
-            0xA0
-        } else {
-            0x38
-        };
+        self.main.gas_value = drive.gas_in(0x38, 0xA0);
 
         // Steering wheel (0x60..=0xA0, center 0x80): analog left stick X or D-pad Left/Right
         let axis_x = i32::from(input.axes[0][0]);
@@ -607,6 +594,10 @@ impl ChqflagDriver {
 }
 
 impl ArcadeDriver for ChqflagDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        crate::drive::hints(Shifter::LowHigh, true, &[])
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -766,8 +757,7 @@ impl ArcadeDriver for ChqflagDriver {
         self.sound.c0_ch0_vol = (7, 7);
         self.sound.c0_ch1_vol = (7, 7);
 
-        self.shift_high = false;
-        self.prev_shift_btn = false;
+        self.shift.reset();
         self.wheel_pos = 0x80;
 
         self.main_cpu.reset(&mut self.main);
@@ -835,8 +825,7 @@ impl ArcadeDriver for ChqflagDriver {
             self.sound.c0_ch1_vol.0.state(io);
             self.sound.c0_ch1_vol.1.state(io);
 
-            self.shift_high.state(io);
-            self.prev_shift_btn.state(io);
+            self.shift.state(io);
             self.wheel_pos.state(io);
             self.main_frac.state(io);
             self.sound_frac.state(io);

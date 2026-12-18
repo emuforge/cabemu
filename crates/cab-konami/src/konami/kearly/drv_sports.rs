@@ -30,8 +30,11 @@ use super::shared::{
     DcBlocker, Konami1Cpu, Sn76489Stream, decode_konami_rgb332_prom, decode_konami_rgb444_3prom,
     load_region_padded, rearrange_quiz_question_roms, samples_for_frame, scale_cycles,
 };
+use crate::drive::{Drive, LowHigh, Shifter};
 use crate::registry::DriverFactory;
-use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, Region, VideoFrame};
+use crate::{
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, Region, VideoFrame,
+};
 
 /// Native visible width shared by all five early Konami sports and martial arts boards.
 const SCREEN_W: u32 = 256;
@@ -1966,6 +1969,8 @@ pub struct HypersptBoard {
     frame_count: u64,
     config: DriverConfig,
     inputs: HypersptInputs,
+    /// Road Fighter's Low/High gear for each player.
+    gears: [LowHigh; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -2135,6 +2140,7 @@ impl HypersptBoard {
                 dsw1: 0xFF,
                 dsw2: 0x49,
             },
+            gears: [LowHigh::default(); 2],
         };
         board.reset();
         Ok(board)
@@ -2166,33 +2172,25 @@ impl HypersptBoard {
             if p1.has(ArcadePad::SERVICE) || input.service_active {
                 system &= !0x04;
             }
-            let road_pad = |pad: ArcadePad, axes: [i16; 4], trig: [u8; 2]| -> u8 {
+            // The driving layout: the stick steers, and the gas is button 1 in Low gear and
+            // button 2 in High (the two accelerator buttons of the cabinet).
+            let road_pad = |player: usize| -> u8 {
+                let drive = Drive::read(input, player);
                 let mut v = 0xFFu8;
-                if pad.has(ArcadePad::LEFT) || axes[0] < -8_000 {
+                if drive.left_on() {
                     v &= !0x01;
                 }
-                if pad.has(ArcadePad::RIGHT) || axes[0] > 8_000 {
+                if drive.right_on() {
                     v &= !0x02;
                 }
-                if pad.has(ArcadePad::UP) {
-                    v &= !0x04;
-                }
-                if pad.has(ArcadePad::DOWN) {
-                    v &= !0x08;
-                }
-                // Gas / Low Gear: BTN1 | L2 | DOWN
-                if pad.has(ArcadePad::BTN1) || trig[0] > 64 || pad.has(ArcadePad::DOWN) {
-                    v &= !0x10;
-                }
-                // High Gear / Shift: BTN2 | R2 | UP
-                if pad.has(ArcadePad::BTN2) || trig[1] > 64 || pad.has(ArcadePad::UP) {
-                    v &= !0x20;
+                if drive.gas_on() {
+                    v &= if self.gears[player].high() { !0x20 } else { !0x10 };
                 }
                 v
             };
-            let in1 = road_pad(p1, input.axes[0], input.triggers[0]);
+            let in1 = road_pad(0);
             // CRITICAL (`hyperspt.cpp` line 512): P2 bit 6 (`0x40`) MUST be 0 or Road Fighter will not boot.
-            let in2 = road_pad(p2, input.axes[1], input.triggers[1]) & !0x40;
+            let in2 = road_pad(1) & !0x40;
             let mut dsw2 = 0x2Du8; // Allow Continue=No, Opponents=Normal, Speed=Fast, Fuel=Normal, Upright, Demo=On
             dsw2 = match self.config.difficulty {
                 Difficulty::Easiest | Difficulty::Easy => (dsw2 & !0x3E) | 0x36,
@@ -2336,6 +2334,14 @@ impl HypersptBoard {
 }
 
 impl ArcadeDriver for HypersptBoard {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.variant == HypersptVariant::RoadFighter {
+            crate::drive::hints(Shifter::LowHigh, false, &[])
+        } else {
+            Vec::new()
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -2358,6 +2364,11 @@ impl ArcadeDriver for HypersptBoard {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
+        if self.variant == HypersptVariant::RoadFighter {
+            for (player, gear) in self.gears.iter_mut().enumerate() {
+                gear.step(Drive::read(input, player));
+            }
+        }
         self.inputs = self.build_inputs(input);
         let total_samples = samples_for_frame(self.desc.screen.refresh_hz, &mut self.audio_frac);
         if render_audio {
@@ -2435,6 +2446,7 @@ impl ArcadeDriver for HypersptBoard {
         self.audio_frac = 0.0;
         self.frame_count = 0;
         self.sound.reset();
+        self.gears = [LowHigh::default(); 2];
         self.mixer.reset();
 
         let mut bus = HypersptBus {
@@ -2473,7 +2485,7 @@ impl ArcadeDriver for HypersptBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"HYPS", 1, |io, _| {
+        io.section(*b"HYPS", 2, |io, ver| {
             self.cpu.state(io);
             self.sound.state(io);
             self.spriteram.state(io);
@@ -2487,6 +2499,11 @@ impl ArcadeDriver for HypersptBoard {
             self.mixer.state(io);
             self.audio_frac.state(io);
             self.frame_count.state(io);
+            if ver >= 2 {
+                self.gears.state(io);
+            } else if io.loading() {
+                self.gears = [LowHigh::default(); 2];
+            }
         });
     }
 
