@@ -47,8 +47,8 @@ visible resolution of 384x224 pixels and dynamic widescreen switching to
   the same SIMM chips as optional: a zip that holds SIMM dumps runs from them,
   otherwise the SIMMs start erased. No set lists the cart's boot flash file
   (`*.29f400.u2`); a zip that holds one is identified by name and the file is
-  never read. Installing a game from the CD (SCSI CD-ROM CHD through the
-  WD33C93) is not wired yet.
+  never read. The WD33C93A (`forge-wd33c93`) is on the bus with a CD-ROM drive at ID 1
+  that has no disc yet; installing a game from the CD is not wired yet.
 - **Minimal Fujitsu 29F016A FSM:** Tracks Read Array (`0xF0`), Autoselect
   (`0x90`, returning Fujitsu `0x04` / 29F016A `0xAD`), Byte Program (`0xA0`),
   and Sector/Chip Erase (`0x80`/`0x30`/`0x10`) directly over the linearized
@@ -72,7 +72,7 @@ visible resolution of 384x224 pixels and dynamic widescreen switching to
 | `0x0504_0000-0x0504_FFFF` | R/W | 32 KiB SS foreground tilemap/rowscroll/4bpp tiles (odd bytes) |
 | `0x0505_0000-0x0505_002B` | W | SS scroll and palette base registers |
 | `0x0510_0000-0x0513_0003` | W | IRQ acknowledge lines (IRL 12 VBlank, IRL 10 DMA, IRL 14, IRL 6) |
-| `0x0514_0000-0x0514_0003` | R/W | WD33C93 SCSI controller (not emulated yet; reads return 0) |
+| `0x0514_0000-0x0514_0003` | R/W | WD33C93A SCSI controller (`forge-wd33c93`): port 0 on bits 16-23, port 1 on bits 0-7; CD-ROM drive at ID 1 (no disc yet), interrupt and DMA request not wired |
 | `0x0600_0000-0x06FF_FFFF` | R/W | SIMM1 (`0x0600_0000`) and SIMM2 (`0x0680_0000`) program flash |
 
 ### Controls
@@ -196,15 +196,15 @@ sprite lists) on load:
 
 | Driver | Section tag | Version | NVRAM size |
 |---|---|---|---|
-| `cps3` | `CPS3` | 2 | 128 bytes (EEPROM) |
+| `cps3` | `CPS3` | 3 | 128 bytes (EEPROM) |
 | `suprnova` | `SKNS` | 1 | 8,192 bytes (battery SRAM) |
 | `psikyosh` | `PSH\0` | 1 | 256 bytes (93C56 EEPROM) |
 | `psikyo4` | `PS4\0` | 1 | 256 bytes (93C56 EEPROM) |
 
-CPS-3 version 2 adds the SIMM flash: a bitmap of the 128 KiB blocks of the
+CPS-3 version 3 adds the WD33C93A (`WD33` section). Version 2 adds the SIMM flash: a bitmap of the 128 KiB blocks of the
 linear program (16 MiB) and graphics/sound (64 MiB) images that were programmed or
 erased since the set was loaded, then those blocks' bytes. Loading puts every
-other changed block back as it was at load. Version 1 states load without it.
+other changed block back as it was at load. Older states load without what they lack.
 
 ## Audited MAME `mame0289` source attribution
 

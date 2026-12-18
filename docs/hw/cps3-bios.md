@@ -75,9 +75,13 @@ Seen so far (1,500 frames with coin, start and play):
   structures through a pointer that is 0 (for example 3rd Strike at
   `0x0613_7182..0x0613_72AE`, which then follows the word at `0x0000_000C`).
   Those addresses hold our vector table.
-- **WD33C93 (`0x0514_0000`):** Red Earth's own program probes the SCSI bus for
-  the CD-ROM drive at start-up (`0x0600_E996` on), and stops at "NO CD-ROM
-  DRIVE" when nothing answers. The controller is not emulated yet.
+- **WD33C93 (`0x0514_0000`):** Red Earth's own program sends the CD-ROM drive at
+  ID 1 START STOP UNIT at start-up (`0x0600_E996` on); while the drive answers
+  NOT READY (no disc), it tries five times and stops at "NO CD-ROM DRIVE". Both
+  JoJo games scan IDs 0 to 6 with TEST UNIT READY, INQUIRY and REQUEST SENSE
+  (`0x061C_4982` on, JoJo's Bizarre Adventure) and go on to play whatever
+  they find. All of this is with `0x0001_FEDB` and `0x0001_FECC` at 0 (open
+  below).
 
 ## What is open
 

@@ -159,6 +159,12 @@ fn cmd_watch(args: &[String]) -> Result<(), DevErr> {
             );
         }
     }
+    if std::env::var_os("CPS3_SCSI_LOG").is_some() {
+        for (f, pc, w, a, v) in &report.scsi_log {
+            let op = if *w { "W" } else { "R" };
+            println!("scsi {f:5} {pc:08X} {op} {a:08X} {v:02X}");
+        }
+    }
     let tail: Vec<String> =
         report.frame_pc.iter().rev().take(8).rev().map(|p| format!("{p:08X}")).collect();
     println!("last frame PCs: {}", tail.join(" "));

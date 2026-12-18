@@ -19,6 +19,7 @@ cab-sched.workspace = true
 forge-eeprom.workspace = true
 forge-sh2.workspace = true
 forge-state.workspace = true
+forge-wd33c93.workspace = true
 forge-ymf278b.workspace = true
 forge-ymz280b.workspace = true
 

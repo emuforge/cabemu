@@ -52,6 +52,8 @@ pub struct Report {
     pub events: BTreeMap<(Kind, u32, u32), Event>,
     /// PC at the end of each frame.
     pub frame_pc: Vec<u32>,
+    /// The first SCSI controller accesses in order: `(frame, pc, write, addr, value)`.
+    pub scsi_log: Vec<(usize, u32, bool, u32, u32)>,
 }
 
 struct WatchBus<'a> {
@@ -68,6 +70,12 @@ const fn in_bios(a: u32) -> bool {
 }
 
 impl WatchBus<'_> {
+    fn log_scsi(&mut self, write: bool, addr: u32, value: u32) {
+        if self.report.scsi_log.len() < 40_000 {
+            self.report.scsi_log.push((self.frame, self.pc, write, addr, value));
+        }
+    }
+
     fn note(&mut self, kind: Kind, addr: u32, size: u8, value: u32) {
         let frame = self.frame;
         self.report
@@ -84,6 +92,7 @@ impl WatchBus<'_> {
         let a = addr & 0x1FFF_FFFF;
         if (0x0514_0000..0x0514_0004).contains(&a) {
             self.note(Kind::ScsiRead, a, size, value);
+            self.log_scsi(false, a, value);
         }
         if in_bios(a) {
             self.note(Kind::BiosRead, a, size, value);
@@ -105,6 +114,7 @@ impl WatchBus<'_> {
         let a = addr & 0x1FFF_FFFF;
         if (0x0514_0000..0x0514_0004).contains(&a) && !in_bios(self.pc) {
             self.note(Kind::ScsiWrite, a, size, value);
+            self.log_scsi(true, a, value);
         }
         if (0x0200_0000..0x0200_0000 + MAIN_RAM_SIZE as u32).contains(&a) {
             let off = (a - 0x0200_0000) as usize;

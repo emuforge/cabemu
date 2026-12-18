@@ -548,7 +548,7 @@ problems here, and not to them.
   `forge-vlm5030`, `forge-ics2115`, `forge-irem-ga20`, `forge-konami-snd`,
   `forge-x1-010`, `forge-es5505`, `forge-multipcm`, `forge-namco-c140`,
   `forge-namco-c352`, `forge-ymf278b`, `forge-ymf271`, `forge-ym2608`,
-  `forge-eeprom`), `forge-ng-video`, `forge-ng-bios`,
+  `forge-eeprom`, `forge-wd33c93`), `forge-ng-video`, `forge-ng-bios`,
   `forge-pgm-bios`, `forge-zip`, `forge-state`, `forge-app`, `forge-c`,
   `forge-libretro`, `forge-wasm`, `forge-sweep`, `forge-extra-speed`, and
   `forge-extra-autofire`.

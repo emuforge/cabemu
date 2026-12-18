@@ -286,7 +286,8 @@ cabemu-dev cps3 watch [--frames N] [--coin-at F] GAME.zip
 
 `watch` runs the game on our boot program one instruction at a time and lists
 its reads of the boot flash area, jumps into it, reads of main RAM it never
-wrote, reads that no hardware answers, and WD33C93 accesses.
+wrote, reads that no hardware answers, and WD33C93 accesses. With `CPS3_SCSI_LOG=1` set it also
+prints the first 40,000 WD33C93A accesses in order.
 
 ## The lab (`cabemu-lab`)
 

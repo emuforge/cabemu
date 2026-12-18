@@ -73,6 +73,7 @@ forge-upd7759 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457
 forge-v30 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-v60 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-vlm5030 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
+forge-wd33c93 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-wasm = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-x1-010 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-ym2149 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }

@@ -28,6 +28,7 @@ use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_sh2::{Bus as Sh2Bus, Sh2};
 use forge_state::{StateIo, Stateful};
 
+mod scsi;
 pub mod watch;
 
 use super::common::{effective_pad, frame_audio_samples};
@@ -549,6 +550,8 @@ struct Cps3Hardware {
 
     // Sound ASIC.
     sound: Cps3Sound,
+    // WD33C93A SCSI controller and its bus.
+    scsi: scsi::Cps3Scsi,
 
     // Latched active-low input ports.
     port_inputs: u32,
@@ -689,6 +692,7 @@ impl Cps3Hardware {
             dma_irq_cycle: u64::MAX,
             spr_dma_cycle: u64::MAX,
             sound: Cps3Sound::new(),
+            scsi: scsi::Cps3Scsi::default(),
             port_inputs: 0xFFFF_FFFF,
             port_extra: 0xFFFF_FFFF,
             renderbuffer: vec![0u32; RB_WIDTH * RB_HEIGHT],
@@ -770,6 +774,7 @@ impl Cps3Hardware {
         self.dma_irq_cycle = u64::MAX;
         self.spr_dma_cycle = u64::MAX;
         self.sound.reset();
+        self.scsi.reset();
         for slot in &mut self.simm_main {
             for chip in slot {
                 chip.reset();
@@ -1505,6 +1510,7 @@ impl Cps3Hardware {
                     0
                 }
             }
+            0x0514_0000 => self.scsi.read(mask),
             0x0504_0000..=0x0504_FFFF => {
                 let idx = ((a - 0x0504_0000) >> 1) as usize;
                 let hi = self.ss_ram[idx & 0x7FFF];
@@ -1643,6 +1649,7 @@ impl Cps3Hardware {
                     self.write_ss_reg(idx + 1, (val & 0xFF) as u8);
                 }
             }
+            0x0514_0000 => self.scsi.write(val, mask),
             0x0510_0000 => self.irq12 = false,
             0x0511_0000 => self.irq10 = false,
             0x0512_0000 => self.irq14 = false,
@@ -2604,7 +2611,7 @@ impl ArcadeDriver for Cps3Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CPS3", 2, |io, ver| {
+        io.section(*b"CPS3", 3, |io, ver| {
             self.cpu.state(io);
             io.bytes(&mut self.hw.main_ram);
             io.bytes(&mut self.hw.fram);
@@ -2687,6 +2694,10 @@ impl ArcadeDriver for Cps3Driver {
             // v2: the SIMM flash blocks programmed or erased since load.
             if ver >= 2 {
                 self.hw.flash_state(io);
+            }
+            // v3: the WD33C93A.
+            if ver >= 3 {
+                self.hw.scsi.state(io);
             }
 
             if io.loading() {
@@ -2928,6 +2939,6 @@ mod state_tests {
         let mut drv = driver();
         let mut io = StateIo::probe();
         drv.state(&mut io);
-        assert_eq!(io.shape_hash(), 0x5B5A_EF0F_3529_1B1B, "CPS3 section layout changed");
+        assert_eq!(io.shape_hash(), 0xABE7_400C_36E8_2271, "CPS3 section layout changed");
     }
 }
