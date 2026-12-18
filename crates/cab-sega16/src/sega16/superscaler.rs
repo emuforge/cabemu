@@ -24,6 +24,7 @@ use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use crate::drive::{Drive, LowHigh, Shifter};
 use crate::sega16::crypt315::{
     Compare315_5250, Div315_5249, Io315_5296, Mapper315_5195, Math315_5248,
 };
@@ -36,7 +37,7 @@ use crate::sega16::segaic16::{
     TilemapType, YBoardRotate, decode_tiles_3bpp, render_sprites_hangon,
     render_sprites_outrun_xboard, render_sprites_s16b, render_sprites_sharrier,
 };
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 const SCREEN_W: usize = 320;
 const SCREEN_H: usize = 224;
@@ -464,25 +465,6 @@ fn analog_centered(
     } else {
         raw
     }
-}
-
-/// Maps a unipolar pedal/throttle input from an analog trigger (`0..=255`), positive analog
-/// stick deflection (`0..=32767`), or digital button into `[rest_val, full_val]`.
-#[inline]
-fn analog_pedal(trigger: u8, stick_pos: i16, digital_held: bool, rest_val: u8, full_val: u8) -> u8 {
-    let stick_level = if stick_pos > 512 {
-        ((u32::from(stick_pos as u16) * 255) / 32767).min(255) as u8
-    } else {
-        0
-    };
-    let level = if digital_held { 255 } else { trigger.max(stick_level) };
-    if level == 0 {
-        return rest_val;
-    }
-    let lo = i32::from(rest_val);
-    let hi = i32::from(full_val);
-    let v = lo + (((hi - lo) * i32::from(level)) / 255);
-    v.clamp(0, 255) as u8
 }
 
 /// Maps a centered flight throttle from Right Stick Y (`stick_y`, positive = faster),
@@ -1134,24 +1116,22 @@ impl HangOnState {
                     v &= !0x80;
                 }
             }
-            HangOnInputKind::ShangUpb => {
+            HangOnInputKind::ShangUpb | HangOnInputKind::ShangOnRo => {
+                // Supercharger (`segahang.cpp` shangupb; shangonro's foot switches do nothing).
                 if p.has(ArcadePad::START) {
                     v &= !0x10;
                 }
-                if p.has(ArcadePad::BTN3) || p.has(ArcadePad::BTN4) {
+                if Drive::read(&self.input, 0).extra[0] {
                     v &= !0x20;
                 }
             }
-            HangOnInputKind::HangOn2 | HangOnInputKind::ShangOnRo => {
+            HangOnInputKind::HangOn2 => {
+                // Foot switches R and L.
                 if p.has(ArcadePad::START) {
                     v &= !0x10;
                 }
-                if p.has(ArcadePad::BTN3) {
-                    v &= !0x40;
-                }
-                if p.has(ArcadePad::BTN4) {
-                    v &= !0x80;
-                }
+                let d = Drive::read(&self.input, 0);
+                v &= !(u8::from(d.extra[0]) << 6 | u8::from(d.extra[1]) << 7);
             }
             HangOnInputKind::HangOn => {
                 if p.has(ArcadePad::START) {
@@ -1194,7 +1174,6 @@ impl HangOnState {
     fn read_analog(&self) -> u8 {
         let p = self.input.pads[0];
         let ax = self.input.axes[0];
-        let trig = self.input.triggers[0];
         match self.input_kind {
             HangOnInputKind::SpaceHarrier => match self.adc_select & 3 {
                 0 => analog_centered(
@@ -1215,71 +1194,34 @@ impl HangOnState {
                 ),
                 _ => 0x80,
             },
-            HangOnInputKind::EnduroRacer => match self.adc_select & 3 {
-                0 => analog_pedal(
-                    trig[1],
-                    ax[3],
-                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
-                    0x00,
-                    0xFF,
-                ),
-                1 => analog_pedal(
-                    trig[0],
-                    ax[3].saturating_neg(),
-                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
-                    0x00,
-                    0xFF,
-                ),
-                // Bank up/down rests at 0x20 over the full 0x00-0xFF range (MAME segahang.cpp).
-                2 => {
-                    let v = analog_centered(
-                        ax[1],
-                        p.has(ArcadePad::DOWN),
-                        p.has(ArcadePad::UP),
-                        0x20,
-                        0xE0,
-                        true,
-                    );
-                    if v < 0x80 {
-                        (u16::from(v - 0x20) * 0x20 / 0x60) as u8
-                    } else {
-                        (0x20 + u16::from(v - 0x80) * 0xDF / 0x60) as u8
+            HangOnInputKind::EnduroRacer => {
+                let d = Drive::read(&self.input, 0);
+                match self.adc_select & 3 {
+                    0 => d.gas,
+                    1 => d.brake,
+                    // Wheelie: the left stick's Y, pulled back to lift; rests at 0x20 over
+                    // 0x00-0xFF (`segahang.cpp`).
+                    2 => {
+                        let v =
+                            analog_centered(self.input.axes[0][1], false, false, 0x20, 0xE0, true);
+                        if v < 0x80 {
+                            (u16::from(v - 0x20) * 0x20 / 0x60) as u8
+                        } else {
+                            (0x20 + u16::from(v - 0x80) * 0xDF / 0x60) as u8
+                        }
                     }
+                    _ => d.steer_in(0xFF, 0x01),
                 }
-                _ => analog_centered(
-                    ax[0],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    0x01,
-                    0xFF,
-                    true,
-                ),
-            },
-            _ => match self.adc_select & 3 {
-                0 => analog_centered(
-                    ax[0],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    0x20,
-                    0xE0,
-                    true,
-                ),
-                1 => analog_pedal(
-                    trig[1],
-                    ax[3],
-                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
-                    0x00,
-                    0xFF,
-                ),
-                2 => analog_pedal(
-                    trig[0],
-                    ax[3].saturating_neg(),
-                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
-                    0x00,
-                    0xFF,
-                ),
-                _ => 0x80,
-            },
+            }
+            _ => {
+                let d = Drive::read(&self.input, 0);
+                match self.adc_select & 3 {
+                    0 => d.steer_in(0xE0, 0x20),
+                    1 => d.gas,
+                    2 => d.brake,
+                    _ => 0x80,
+                }
+            }
         }
     }
 
@@ -2302,6 +2244,24 @@ impl SegaHangOnBoard {
 }
 
 impl ArcadeDriver for SegaHangOnBoard {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.state.input_kind {
+            HangOnInputKind::SpaceHarrier => Vec::new(),
+            HangOnInputKind::HangOn => crate::drive::hints(Shifter::None, true, &[]),
+            HangOnInputKind::HangOn2 => {
+                crate::drive::hints(Shifter::None, true, &["foot switch R", "foot switch L"])
+            }
+            HangOnInputKind::ShangUpb | HangOnInputKind::ShangOnRo => {
+                crate::drive::hints(Shifter::None, true, &["supercharger"])
+            }
+            HangOnInputKind::EnduroRacer => {
+                let mut hints = crate::drive::hints(Shifter::None, true, &[]);
+                hints.insert(1, ("Left stick down", "wheelie"));
+                hints
+            }
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -2646,8 +2606,8 @@ struct OutRunState {
     z80_nmi_edge: bool,
     bankmotor_pos: i32,
     bankmotor_delta: i32,
-    gear_high: bool,
-    prev_gear_btn: bool,
+    /// The two-position Gear Shift lever (`PORT_TOGGLE`).
+    gear: LowHigh,
 
     // Sound chips
     ym2151: Ym2151,
@@ -2696,8 +2656,7 @@ impl OutRunState {
         self.z80_nmi_edge = false;
         self.bankmotor_pos = 0x8000;
         self.bankmotor_delta = 0;
-        self.gear_high = false;
-        self.prev_gear_btn = false;
+        self.gear.reset();
         self.ym2151.reset();
         self.pcm.reset();
         self.ym_cycle = 0;
@@ -2769,7 +2728,7 @@ impl OutRunState {
                     if p.has(ArcadePad::START) {
                         v &= !0x08;
                     }
-                    if self.gear_high {
+                    if self.gear.high() {
                         v |= 0x10;
                     }
                     if matches!(
@@ -2778,8 +2737,9 @@ impl OutRunState {
                             | OutRunInputKind::TurboOutRunC
                             | OutRunInputKind::TurboOutRunCt
                             | OutRunInputKind::TurboOutRunM
-                    ) && p.has(ArcadePad::BTN4)
+                    ) && Drive::read(&self.input, 0).extra[0]
                     {
+                        // Turbo.
                         v &= !0x20;
                     }
                     if p.has(ArcadePad::COIN) {
@@ -2809,7 +2769,8 @@ impl OutRunState {
                     if p.has(ArcadePad::START) {
                         v &= !0x10;
                     }
-                    if p.has(ArcadePad::BTN3) || p.has(ArcadePad::BTN4) {
+                    if Drive::read(&self.input, 0).extra[0] {
+                        // Supercharger.
                         v &= !0x20;
                     }
                     v
@@ -2844,33 +2805,12 @@ impl OutRunState {
     }
 
     fn read_analog(&self) -> u8 {
-        let p = self.input.pads[0];
-        let ax = self.input.axes[0];
-        let trig = self.input.triggers[0];
-        let steer_rev = self.shangon_video;
+        let d = Drive::read(&self.input, 0);
         match self.adc_select & 7 {
-            0 => analog_centered(
-                ax[0],
-                p.has(ArcadePad::LEFT),
-                p.has(ArcadePad::RIGHT),
-                0x20,
-                0xE0,
-                steer_rev,
-            ),
-            1 => analog_pedal(
-                trig[1],
-                ax[3],
-                p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
-                0x00,
-                0xFF,
-            ),
-            2 => analog_pedal(
-                trig[0],
-                ax[3].saturating_neg(),
-                p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
-                0x00,
-                0xFF,
-            ),
+            0 if self.shangon_video => d.steer_in(0xE0, 0x20),
+            0 => d.steer_in(0x20, 0xE0),
+            1 => d.gas,
+            2 => d.brake,
             3 => {
                 if self.shangon_video {
                     0x10
@@ -3502,8 +3442,7 @@ impl SegaOutRunBoard {
             z80_nmi_edge: false,
             bankmotor_pos: 0x8000,
             bankmotor_delta: 0,
-            gear_high: false,
-            prev_gear_btn: false,
+            gear: LowHigh::default(),
             ym2151: Ym2151::new(),
             pcm: SegaPcm::new(BankConfig::BANK_512),
             ym_cycle: 0,
@@ -3644,6 +3583,18 @@ impl SegaOutRunBoard {
 }
 
 impl ArcadeDriver for SegaOutRunBoard {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.state.input_kind {
+            OutRunInputKind::SuperHangOn => {
+                crate::drive::hints(Shifter::None, true, &["supercharger"])
+            }
+            OutRunInputKind::OutRun | OutRunInputKind::OutRunDx => {
+                crate::drive::hints(Shifter::LowHigh, true, &[])
+            }
+            _ => crate::drive::hints(Shifter::LowHigh, true, &["turbo"]),
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -3684,14 +3635,7 @@ impl ArcadeDriver for SegaOutRunBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.state.input = *input;
-        // Toggle OutRun gear shift on BTN3 / L1 (BTN5) / R1 (BTN6) rising edge.
-        let gear_btn = input.pads[0].has(ArcadePad::BTN3)
-            || input.pads[0].has(ArcadePad::BTN5)
-            || input.pads[0].has(ArcadePad::BTN6);
-        if gear_btn && !self.state.prev_gear_btn {
-            self.state.gear_high = !self.state.gear_high;
-        }
-        self.state.prev_gear_btn = gear_btn;
+        self.state.gear.step(Drive::read(input, 0));
 
         // Update deluxe bank motor position smoothly (~16.6 ms per frame).
         self.state.bankmotor_pos =
@@ -3859,8 +3803,7 @@ impl ArcadeDriver for SegaOutRunBoard {
             self.state.z80_nmi_edge.state(io);
             self.state.bankmotor_pos.state(io);
             self.state.bankmotor_delta.state(io);
-            self.state.gear_high.state(io);
-            self.state.prev_gear_btn.state(io);
+            self.state.gear.state(io);
             self.state.ym2151.state(io);
             self.state.pcm.state(io);
             self.state.ym_cycle.state(io);
@@ -4014,6 +3957,7 @@ impl XBoardState {
         let p = self.input.pads[0];
         let ax = self.input.axes[0];
         let trig = self.input.triggers[0];
+        let drive = Drive::read(&self.input, 0);
 
         let mut val = match self.input_kind {
             XBoardInputKind::AfterBurner | XBoardInputKind::AfterBurner2 => match which {
@@ -4081,97 +4025,28 @@ impl XBoardState {
                 }
                 _ => 0x80,
             },
+            // The driving layout (`cab_board::drive`) on each game's ADC range (`segaxbd.cpp`).
             XBoardInputKind::RacingHero => match which {
-                0 => analog_centered(
-                    ax[0],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    0x20,
-                    0xE0,
-                    true,
-                ),
-                1 => analog_pedal(
-                    trig[1],
-                    ax[3],
-                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
-                    0x00,
-                    0xFF,
-                ),
-                2 => analog_pedal(
-                    trig[0],
-                    ax[3].saturating_neg(),
-                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
-                    0x00,
-                    0xFF,
-                ),
+                0 => drive.steer_in(0xE0, 0x20),
+                1 => drive.gas,
+                2 => drive.brake,
                 _ => 0x10,
             },
             XBoardInputKind::Smgp => match which {
-                0 => analog_centered(
-                    ax[0],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    0x38,
-                    0xC8,
-                    false,
-                ),
-                1 => analog_pedal(
-                    trig[1],
-                    ax[3],
-                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
-                    0x38,
-                    0xB8,
-                ),
-                2 => analog_pedal(
-                    trig[0],
-                    ax[3].saturating_neg(),
-                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
-                    0x28,
-                    0xA8,
-                ),
+                0 => drive.steer_in(0x38, 0xC8),
+                1 => drive.gas_in(0x38, 0xB8),
+                2 => drive.brake_in(0x28, 0xA8),
                 _ => 0x10,
             },
             XBoardInputKind::AbCop => match which {
-                0 => analog_centered(
-                    ax[0],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    0x20,
-                    0xE0,
-                    true,
-                ),
-                1 => analog_pedal(
-                    trig[1],
-                    ax[3],
-                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::UP),
-                    0x00,
-                    0xFF,
-                ),
+                0 => drive.steer_in(0xE0, 0x20),
+                1 => drive.gas,
                 _ => 0x10,
             },
             XBoardInputKind::GpRider => match which {
-                0 => analog_centered(
-                    ax[0],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    0x01,
-                    0xFF,
-                    false,
-                ),
-                1 => analog_pedal(
-                    trig[1],
-                    ax[3],
-                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
-                    0xEF,
-                    0x10,
-                ),
-                2 => analog_pedal(
-                    trig[0],
-                    ax[3].saturating_neg(),
-                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
-                    0xEF,
-                    0x10,
-                ),
+                0 => drive.steer_in(0x01, 0xFF),
+                1 => drive.gas_in(0xEF, 0x10),
+                2 => drive.brake_in(0xEF, 0x10),
                 _ => 0x10,
             },
             XBoardInputKind::LastSurvivor | XBoardInputKind::Rascot => 0x80,
@@ -4261,34 +4136,29 @@ impl XBoardState {
                         }
                     }
                     XBoardInputKind::AbCop => {
+                        // Jump.
                         if p.has(ArcadePad::START) {
                             v &= !0x08;
                         }
-                        if p.has(ArcadePad::BTN1) {
+                        if Drive::read(&self.input, 0).extra[0] {
                             v &= !0x20;
                         }
                     }
-                    XBoardInputKind::GpRider => {
+                    XBoardInputKind::RacingHero => {
+                        // Move to Center and Suicide.
                         if p.has(ArcadePad::START) {
                             v &= !0x08;
                         }
-                        if p.has(ArcadePad::BTN4) || p.has(ArcadePad::BTN6) {
-                            v &= !0x10;
-                        }
-                        if p.has(ArcadePad::BTN3) || p.has(ArcadePad::BTN5) {
-                            v &= !0x20;
-                        }
+                        let d = Drive::read(&self.input, 0);
+                        v &= !(u8::from(d.extra[0]) << 4 | u8::from(d.extra[1]) << 5);
                     }
-                    XBoardInputKind::Smgp => {
+                    XBoardInputKind::GpRider | XBoardInputKind::Smgp => {
+                        // Shift Down and Shift Up.
                         if p.has(ArcadePad::START) {
                             v &= !0x08;
                         }
-                        if p.has(ArcadePad::BTN4) || p.has(ArcadePad::BTN6) {
-                            v &= !0x10;
-                        }
-                        if p.has(ArcadePad::BTN3) || p.has(ArcadePad::BTN5) {
-                            v &= !0x20;
-                        }
+                        let d = Drive::read(&self.input, 0);
+                        v &= !(u8::from(d.gear_down) << 4 | u8::from(d.gear_up) << 5);
                     }
                     _ => {
                         if p.has(ArcadePad::START) {
@@ -5192,6 +5062,19 @@ impl SegaXBoard {
 }
 
 impl ArcadeDriver for SegaXBoard {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.state.input_kind {
+            XBoardInputKind::RacingHero => {
+                crate::drive::hints(Shifter::None, true, &["move to center", "suicide"])
+            }
+            XBoardInputKind::Smgp | XBoardInputKind::GpRider => {
+                crate::drive::hints(Shifter::UpDown, true, &[])
+            }
+            XBoardInputKind::AbCop => crate::drive::hints(Shifter::None, false, &["jump"]),
+            _ => Vec::new(),
+        }
+    }
+
     fn light_guns(&self) -> usize {
         if self.state.input_kind == XBoardInputKind::LineOfFire { 2 } else { 0 }
     }
@@ -5482,8 +5365,8 @@ struct YBoardState {
     sound_latch: u8,
     sound_mute: bool,
     z80_nmi_edge: bool,
-    gear_high: bool,
-    prev_gear_btn: bool,
+    /// The two-position Gear Shift lever (`PORT_TOGGLE`).
+    gear: LowHigh,
 
     // Sound chips
     ym2151: Ym2151,
@@ -5531,8 +5414,7 @@ impl YBoardState {
         self.sound_latch = 0;
         self.sound_mute = false;
         self.z80_nmi_edge = false;
-        self.gear_high = false;
-        self.prev_gear_btn = false;
+        self.gear.reset();
         self.ym2151.reset();
         self.pcm.reset();
         self.ym_cycle = 0;
@@ -5562,31 +5444,15 @@ impl YBoardState {
         let eff_ch = if ch == 3 { 3 + usize::from(self.misc_io_data & 3) } else { ch };
 
         match self.input_kind {
-            YBoardInputKind::PowerDrift => match eff_ch {
-                3 => analog_pedal(
-                    trig[0],
-                    ax[3].saturating_neg(),
-                    p.has(ArcadePad::BTN2) || p.has(ArcadePad::DOWN),
-                    0x00,
-                    0xFF,
-                ),
-                4 => analog_pedal(
-                    trig[1],
-                    ax[3],
-                    p.has(ArcadePad::BTN1) || p.has(ArcadePad::UP),
-                    0x00,
-                    0xFF,
-                ),
-                5 => analog_centered(
-                    ax[0],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    0x20,
-                    0xE0,
-                    false,
-                ),
-                _ => 0x80,
-            },
+            YBoardInputKind::PowerDrift => {
+                let d = Drive::read(&self.input, 0);
+                match eff_ch {
+                    3 => d.brake,
+                    4 => d.gas,
+                    5 => d.steer_in(0x20, 0xE0),
+                    _ => 0x80,
+                }
+            }
             YBoardInputKind::GalaxyForce2 => match eff_ch {
                 0 => analog_centered(
                     ax[0],
@@ -5731,7 +5597,7 @@ impl YBoardState {
                     }
                     match self.input_kind {
                         YBoardInputKind::PowerDrift => {
-                            if self.gear_high {
+                            if self.gear.high() {
                                 v |= 0x20;
                             }
                         }
@@ -6349,8 +6215,7 @@ impl SegaYBoard {
             sound_latch: 0,
             sound_mute: false,
             z80_nmi_edge: false,
-            gear_high: false,
-            prev_gear_btn: false,
+            gear: LowHigh::default(),
             ym2151: Ym2151::new(),
             // Y-Board uses BANK_12M | BANK_MASKF8 (shift = 13, mask = 0xF8 -> up to 2 MiB PCM)
             pcm: SegaPcm::new(BankConfig::new(13, 0xF8)),
@@ -6438,6 +6303,14 @@ impl SegaYBoard {
 }
 
 impl ArcadeDriver for SegaYBoard {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.state.input_kind == YBoardInputKind::PowerDrift {
+            crate::drive::hints(Shifter::LowHigh, true, &[])
+        } else {
+            Vec::new()
+        }
+    }
+
     fn light_guns(&self) -> usize {
         if self.state.input_kind == YBoardInputKind::RailChase { 2 } else { 0 }
     }
@@ -6483,13 +6356,7 @@ impl ArcadeDriver for SegaYBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.state.input = *input;
-        let gear_btn = input.pads[0].has(ArcadePad::BTN3)
-            || input.pads[0].has(ArcadePad::BTN5)
-            || input.pads[0].has(ArcadePad::BTN6);
-        if gear_btn && !self.state.prev_gear_btn {
-            self.state.gear_high = !self.state.gear_high;
-        }
-        self.state.prev_gear_btn = gear_btn;
+        self.state.gear.step(Drive::read(input, 0));
 
         self.state.render_audio_now = render_audio;
         self.state.ym_buf.clear();
@@ -6675,8 +6542,7 @@ impl ArcadeDriver for SegaYBoard {
             self.state.sound_latch.state(io);
             self.state.sound_mute.state(io);
             self.state.z80_nmi_edge.state(io);
-            self.state.gear_high.state(io);
-            self.state.prev_gear_btn.state(io);
+            self.state.gear.state(io);
             self.state.ym2151.state(io);
             self.state.pcm.state(io);
             self.state.ym_cycle.state(io);
@@ -6864,11 +6730,6 @@ mod tests {
         assert_eq!(analog_centered(0, false, true, 0x20, 0xE0, false), 0xE0);
         assert_eq!(analog_centered(0, true, false, 0x20, 0xE0, true), 0xE0);
         assert_eq!(analog_centered(32767, false, false, 0x20, 0xE0, false), 0xE0);
-        assert_eq!(analog_pedal(0, 0, false, 0x00, 0xFF), 0x00);
-        assert_eq!(analog_pedal(0, 0, true, 0x00, 0xFF), 0xFF);
-        assert_eq!(analog_pedal(128, 0, false, 0x00, 0xFF), 128);
-        assert_eq!(analog_pedal(255, 0, false, 0xEF, 0x10), 0x10);
-        assert_eq!(analog_pedal(0, 32767, false, 0x10, 0xEF), 0xEF);
         assert_eq!(analog_throttle(0, 0, 0, false, false, 0x00, 0xFF), 0x7F);
         assert_eq!(analog_throttle(0, 255, 0, false, false, 0x00, 0xFF), 0xFF);
         assert_eq!(analog_throttle(255, 0, 0, false, false, 0x00, 0xFF), 0x00);
@@ -7137,7 +6998,7 @@ mod tests {
         for _ in 0..6 {
             board.step_frame(&shift_and_gas, false, false);
         }
-        assert!(board.state.gear_high, "R1/BTN6 should toggle OutRun into High gear");
+        assert!(board.state.gear.high(), "R1/BTN6 should toggle OutRun into High gear");
         for _ in 0..180 {
             board.step_frame(&gas_r2, false, false);
         }

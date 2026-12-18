@@ -150,6 +150,15 @@ the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
 - Analog steering, throttle/brake, flight yokes, light guns, and trackballs on Super
   Scalers, System 16/18 special cabinets (`sdi`, `dunkshot`, `lghost`, `wwally`), and
   System 24 (`hotrod`, `roughrac`) read from `FrameInput::axes` and `FrameInput::pointer`.
+- The driving games play on the driving layout (`cab_board::drive`,
+  [using](../using.md#driving-games)): Hang-On, Super Hang-On, Hang-On Jr., Enduro Racer
+  (wheelie on the left stick pulled back), Out Run, Turbo Out Run, Power Drift, Racing Hero,
+  Super Monaco GP, A.B. Cop, GP Rider and Hot Rod. The wheel or handlebar is on Left Stick X
+  over each game's ADC range, `R2`/`A` and `L2`/`B` are the gas and brake, and `R1`/`L1`
+  shift: Super Monaco GP's and GP Rider's Shift Up and Shift Down (`segaxbd.cpp`), or the
+  Low/High Gear Shift lever of Out Run, Turbo Out Run and Power Drift (`drive::LowHigh`, in
+  the boards' savestates as before). Turbo, supercharger, foot switches, Jump, and Racing
+  Hero's Move to Center and Suicide are on `X` and `Y`. Rough Racer keeps its own buttons.
 - Light guns take the shared `cab_drivers::gun` aim: *Shooting Master* (System 1) reads X
   `0x00..=0xFE` and Y `0xF0` (top) to `0x10` (`system1.cpp`), with a measured offset; *Line of Fire* (X-board) and
   *Rail Chase* (Y-board) read `0..=255` on ADC channels 0-3 (P1 X, P1 Y, P2 X, P2 Y),
