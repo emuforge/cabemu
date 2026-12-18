@@ -445,6 +445,9 @@ pub struct Tc0100Scn {
     pub multiscrn_hack: bool,
     /// Optional bank high-bit for BG tile codes (used by `mjnquest`).
     pub tile_bank_hi: u32,
+    /// The bits of a BG tile code that address the graphics: all 16 (MAME `tc0100scn.cpp`),
+    /// or 15 where a board bank bit replaces the top one (`mjnquest`).
+    pub code_mask: u32,
 }
 
 impl Tc0100Scn {
@@ -467,6 +470,7 @@ impl Tc0100Scn {
             multiscrn_xoffs: 0,
             multiscrn_hack: false,
             tile_bank_hi: 0,
+            code_mask: 0xFFFF,
         }
     }
 
@@ -711,7 +715,8 @@ impl Tc0100Scn {
                 let tile_idx = (ty_px >> 3) * cols + (tx_px >> 3);
                 let attr = self.ram[map_base + tile_idx * 2];
                 let code_lo = u32::from(self.ram[map_base + tile_idx * 2 + 1]);
-                let code = wrap_mod(((code_lo & 0x7FFF) | self.tile_bank_hi) as usize, tile_count);
+                let code =
+                    wrap_mod(((code_lo & self.code_mask) | self.tile_bank_hi) as usize, tile_count);
                 let color_hi = (((attr & 0x00FF).wrapping_add(colbank)) & 0x00FF) << 4;
                 let fx = (attr & 0x4000) != 0;
                 let fy = (attr & 0x8000) != 0;

@@ -31,7 +31,7 @@ with full `forge-state` serialization and zero `unsafe` code.
 
 | ASIC | Function | Used by |
 |---|---|---|
-| `TC0100SCN` | 3-layer tilemap generator: two 64x64 (or 128x64 double-width) 8x8 4bpp ROM BG layers with per-row X scroll and BG1 per-column Y scroll, plus a 2bpp 8x8 RAM text layer (`FG0`) | F2, Z, Asuka, OThunder, NinjaW, WarriorB |
+| `TC0100SCN` | 3-layer tilemap generator: two 64x64 (or 128x64 double-width) 8x8 4bpp ROM BG layers with per-row X scroll and BG1 per-column Y scroll, plus a 2bpp 8x8 RAM text layer (`FG0`); BG tile codes use all 16 bits (2 MiB of tiles; *Warrior Blade*'s title), 15 on *Mahjong Quest*, whose board bank bit is the 16th | F2, Z, Asuka, OThunder, NinjaW, WarriorB |
 | `TC0480SCP` | 5-layer tilemap generator: four 32x32 (or 64x32 double-width) 16x16 4bpp zooming/rowscroll BG layers with programmable priority order, plus a 64x64 8x8 4bpp RAM text layer (`FG0`) | F2 (*Metal Black*, *Dead Connection*, *Football Champ*, *Hat Trick Hero*) |
 | `TC0280GRD` / `TC0430GRW` | Affine rotating/zooming 64x64 8x8 4bpp tilemap (`24-bit` fixed-point start and `16-bit` affine matrix; `x_multiply = 2` on `TC0280GRD`, `1` on `TC0430GRW`) | F2 (*Don Doko Don*, *Cameltry*, *PuLiRuLa*, *Drift Out*) |
 | `TC0110PCR` | 4096-entry (or 8192-entry direct palette RAM) color controller supporting `xBGR555`, `xRGB555`, `RGBx444`, `xRGB444`, `xBGR444`, and split-LSB `RRRRGGGGBBBBRGBx` | All 14 boards |
