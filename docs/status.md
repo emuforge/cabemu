@@ -91,5 +91,5 @@ and what is missing here. Take a row out when a test shows that it is kept.
   [konami-arcade.md](hw/konami-arcade.md), and [dataeast.md](hw/dataeast.md).
 - Capcom CPS-3 boots on our own boot program; no `*.29f400.u2` is read.  The
   cart bytes games read (region, NO CD flag, JoJo's font and colours) hold our
-  own values; the CD-ROM drive on the WD33C93A has no disc yet, and the CD install
-  is not wired. See [cps3-bios.md](hw/cps3-bios.md).
+  own values; the CD-ROM drive on the WD33C93A holds the set's CD, and the CD
+  install is not wired. See [cps3-bios.md](hw/cps3-bios.md).

@@ -61,6 +61,7 @@ forge-pokey = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5
 forge-qsound = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-rf5c68 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-s2650 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
+forge-scsi = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-segapcm = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-sh2 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-sn76489 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }

@@ -567,6 +567,13 @@ impl Cps3Hardware {
 
         // The boot flash holds our boot program, encrypted with the cart's keys as the flash
         // would hold it; the XOR mask is its own inverse.
+        // The set's CD, in the drive at SCSI ID 1 (`cps3_disks`).
+        let disc = match rom_set.take_disk("cdrom") {
+            Some(src) => {
+                Some(forge_disc::Disc::from_chd(src).map_err(|e| format!("cps3: CD: {e}"))?)
+            }
+            None => None,
+        };
         let bios_decrypted = cps3_bios::build(cart_for(rom_set.desc, config.region));
         let mut bios_raw = vec![0u8; BIOS_SIZE];
         Self::decrypt_region_into(&bios_decrypted, &mut bios_raw, 0, meta);
@@ -692,7 +699,7 @@ impl Cps3Hardware {
             dma_irq_cycle: u64::MAX,
             spr_dma_cycle: u64::MAX,
             sound: Cps3Sound::new(),
-            scsi: scsi::Cps3Scsi::default(),
+            scsi: scsi::Cps3Scsi::new(disc),
             port_inputs: 0xFFFF_FFFF,
             port_extra: 0xFFFF_FFFF,
             renderbuffer: vec![0u32; RB_WIDTH * RB_HEIGHT],
@@ -2622,7 +2629,7 @@ impl ArcadeDriver for Cps3Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CPS3", 3, |io, ver| {
+        io.section(*b"CPS3", 4, |io, ver| {
             self.cpu.state(io);
             io.bytes(&mut self.hw.main_ram);
             io.bytes(&mut self.hw.fram);
@@ -2708,7 +2715,11 @@ impl ArcadeDriver for Cps3Driver {
             }
             // v3: the WD33C93A.
             if ver >= 3 {
-                self.hw.scsi.state(io);
+                self.hw.scsi.state_controller(io);
+            }
+            // v4: the CD-ROM drive.
+            if ver >= 4 {
+                self.hw.scsi.state_drive(io);
             }
 
             if io.loading() {
@@ -2950,6 +2961,6 @@ mod state_tests {
         let mut drv = driver();
         let mut io = StateIo::probe();
         drv.state(&mut io);
-        assert_eq!(io.shape_hash(), 0xABE7_400C_36E8_2271, "CPS3 section layout changed");
+        assert_eq!(io.shape_hash(), 0x40E6_995C_ED26_3A03, "CPS3 section layout changed");
     }
 }

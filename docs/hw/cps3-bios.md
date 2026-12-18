@@ -93,7 +93,10 @@ is how the values below were tried.
   `0x0613_7182..0x0613_72AE`, which then follows the word at `0x0000_000C`).
   Those addresses hold our vector table.
 - **WD33C93 (`0x0514_0000`):** a CD set's Red Earth sends the CD-ROM drive at
-  ID 1 START STOP UNIT at start-up (`0x0600_E996` on); the JoJo games scan IDs 0
+  ID 1 START STOP UNIT at start-up (`0x0600_E996` on); the drive's first answer
+  after power on is CHECK CONDITION (UNIT ATTENTION, as SCSI-2 drives report), and
+  Red Earth then shows "NO CD-ROM DRIVE": a boot program that has spoken to the
+  drive first is what the game expects; the JoJo games scan IDs 0
   to 6 with TEST UNIT READY, INQUIRY and REQUEST SENSE (`0x061C_4982` on, JoJo's
   Bizarre Adventure).
 
