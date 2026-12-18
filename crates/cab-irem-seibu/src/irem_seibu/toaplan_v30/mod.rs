@@ -1642,6 +1642,12 @@ impl V30Bus for SoundV25Bus<'_> {
     fn write_port(&mut self, port: u8, val: u8) {
         self.0.v25_write_port(port, val);
     }
+
+    /// The upper half: the shared RAM, which the 68000 writes only between this CPU's runs, the
+    /// sound ROM, or nothing. The V25 has no external interrupt input here.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        addr & 0x80000 != 0
+    }
 }
 
 struct SoundZ80Bus<'a>(&'a mut ToaplanState);

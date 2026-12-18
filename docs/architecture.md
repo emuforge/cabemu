@@ -90,6 +90,14 @@ together.
      real chip leaves most of them undefined.
    - A device that holds a Z80 off the bus (Donkey Kong's 8257 sprite DMA) answers
      `forge_z80::Bus::bus_request`.
+   - Wait loops: the V30 family, V60/V70, 68EC020 and M37710 count the iterations of a
+     loop that only waits instead of stepping them, when the board's bus says, by address
+     range, which reads are pure (`read_is_pure`: ROM, and RAM that nothing else writes
+     during that CPU's run; for the 68EC020 also `write_is_plain` for RAM). A board that
+     answers `true` for any range promises that it changes that CPU's interrupt inputs only
+     between runs (or, on the 68EC020, at `next_interrupt` and after writes it flags). A board
+     that steps a V60 itself calls `V60::branched_back` and `V60::pass_wait` with the cycles
+     to its next event, as System 32 does short of its V60 timers.
 3. Video renders into a pre-allocated RGBA8888 framebuffer; `cab_sched::Rotator`
    applies `RotationMode` (`Auto`, `0`, `90 CW`, `90 CCW`, `180`, `TATE`) with
    zero copies when effective rotation is `0` degrees.

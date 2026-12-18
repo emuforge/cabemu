@@ -1349,6 +1349,12 @@ impl V30Bus for M92SoundBus<'_> {
         let raw = self.0.sound_read_u8(addr);
         if let Some(table) = self.0.profile.sound_decrypt { table[usize::from(raw)] } else { raw }
     }
+
+    /// The sound ROM and the sound RAM, which only this CPU writes (MAME `m92.cpp`
+    /// `sound_map`). Its interrupt inputs change only between runs.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr, 0x00000..=0x1FFFF | 0xA0000..=0xA3FFF | 0xFFFF0..=0xFFFFF)
+    }
 }
 
 /// Complete Irem M92 arcade board driver.

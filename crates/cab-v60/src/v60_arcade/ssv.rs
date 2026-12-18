@@ -1351,6 +1351,17 @@ impl V60Bus for SsvBoard {
         }
         0x40
     }
+
+    /// The program ROM, the main RAM, the blanking status word and the inputs: the board sets
+    /// blanking and inputs only between this CPU's runs, as it splits each line into an active
+    /// run and an hblank run (MAME `ssv.cpp` `ssv_map`).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        let a = addr & 0x00FF_FFFF;
+        a >= self.rom_base
+            || a < 0x01_0000
+            || (0x1C_0000..0x1C_0002).contains(&a)
+            || (0x21_0000..0x21_0020).contains(&a)
+    }
 }
 
 /// Seta / Sammy / Visco SSV arcade board driver.

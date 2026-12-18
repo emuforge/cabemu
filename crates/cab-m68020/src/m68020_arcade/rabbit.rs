@@ -889,6 +889,15 @@ impl m020::Bus for RabbitBus {
     fn write_may_affect_ipl(&self, addr: u32) -> bool {
         (0x40_0700..=0x40_070F).contains(&addr)
     }
+
+    /// The program ROM and the main RAM (MAME `rabbit.cpp` `rabbit_map`).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr, 0x00_0000..=0x1F_FFFF | 0xFF_0000..=0xFF_FFFF)
+    }
+
+    fn write_is_plain(&self, addr: u32) -> bool {
+        matches!(addr, 0xFF_0000..=0xFF_FFFF)
+    }
 }
 
 /// Metro / Aorn `rabbit` arcade board driver.

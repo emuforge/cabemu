@@ -694,7 +694,10 @@ impl M68020Bus for Nb1MainBus<'_> {
     }
 
     fn next_interrupt(&mut self, _at: u64) -> u64 {
-        if self.0.irq_pending_mask != 0 { 0 } else { u64::MAX }
+        // The levels change only between runs (with `invalidate_irq_cache`), on writes to the
+        // interrupt control window and on acknowledge; a masked level is looked at again when `SR`
+        // changes.
+        u64::MAX
     }
 
     fn write_may_affect_ipl(&self, addr: u32) -> bool {
@@ -704,6 +707,24 @@ impl M68020Bus for Nb1MainBus<'_> {
         } else {
             (0x400000..0x400020).contains(&a)
         }
+    }
+
+    /// The program ROM, the RAM at `1C0000h`, the RAM shared with the MCU (which runs only
+    /// between this CPU's runs) and the main RAM, and the interrupt control window, which reads
+    /// as `FFh` here (MAME `namconb1.cpp` `maincpu_am` of NB-1 and NB-2). Interrupts are
+    /// raised only between runs or by writes to that window.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        let a = addr & 0x00FF_FFFF;
+        let cpureg = if self.0.is_nb2 { 0xF00000 } else { 0x400000 };
+        a < 0x100000
+            || (0x1C0000..0x1D0000).contains(&a)
+            || (0x200000..0x300000).contains(&a)
+            || (cpureg..cpureg + 0x20).contains(&a)
+    }
+
+    fn write_is_plain(&self, addr: u32) -> bool {
+        let a = addr & 0x00FF_FFFF;
+        (0x1C0000..0x1D0000).contains(&a) || (0x200000..0x300000).contains(&a)
     }
 }
 
@@ -785,6 +806,13 @@ impl M377Bus for Nb1McuBus<'_> {
         const BIT_MAP: [u8; 8] = [6, 5, 4, 0, 1, 2, 3, 7];
         let bit = BIT_MAP[usize::from(channel & 7)];
         if ((self.0.in_p3 >> bit) & 1) != 0 { 0x03FF } else { 0x0000 }
+    }
+
+    /// The program ROM, the RAM shared with the 68EC020 (which runs only between this MCU's
+    /// runs) and the data ROM (MAME `namconb1.cpp` `namcoc75_am`). Interrupts are raised only
+    /// between runs.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr & 0x00FF_FFFF, 0x004000..=0x00FFFF | 0x200000..=0x27FFFF)
     }
 }
 

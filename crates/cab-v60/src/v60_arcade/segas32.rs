@@ -893,6 +893,35 @@ impl S32Board {
         None
     }
 
+    /// Cycles until a V60 timer can expire (`u64::MAX`: none running).
+    fn v60_timer_left(&self) -> u64 {
+        [self.v60_timer0_rem, self.v60_timer1_rem]
+            .into_iter()
+            .filter(|&r| r > 0)
+            .map(|r| r as u64)
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+
+    /// Steps the V60 for `budget` cycles, ticking its timers after each instruction, and passes
+    /// its wait loops short of the next timer event ([`V60::pass_wait`]). Returns the cycles run.
+    fn run_v60(&mut self, cpu: &mut V60, budget: i64) -> u64 {
+        let mut left = budget;
+        while left > 0 {
+            let pc = cpu.pc;
+            let cyc = i64::from(cpu.step(self).max(1));
+            left -= cyc;
+            self.advance_v60_timers(cyc);
+            if left > 0 && cpu.branched_back(pc) {
+                let room = (left as u64).min(self.v60_timer_left()) as u32;
+                let ran = i64::from(cpu.pass_wait(self, room));
+                left -= ran;
+                self.advance_v60_timers(ran);
+            }
+        }
+        (budget - left.min(budget)) as u64
+    }
+
     fn advance_v60_timers(&mut self, main_cycles: i64) {
         if self.v60_timer0_rem > 0 {
             self.v60_timer0_rem -= main_cycles;
@@ -1979,6 +2008,12 @@ impl V60Bus for S32Board {
     fn acknowledge_irq(&mut self) -> u8 {
         self.v60_pending_vector().unwrap_or(0)
     }
+
+    /// The program ROM, the work RAM and the RAM shared with the Z80, which runs only between
+    /// the V60's runs (MAME `segas32.cpp` `system32_map`).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr & 0x00FF_FFFF, 0x00_0000..=0x2F_FFFF | 0x70_0000..=0x7F_FFFF | 0xF0_0000..)
+    }
 }
 
 struct Z80BusView<'a>(&'a mut S32Board);
@@ -2285,6 +2320,12 @@ impl V30Bus for V25BusView<'_> {
     fn fetch_u16(&mut self, addr: u32) -> u16 {
         self.read_u16(addr)
     }
+
+    /// ROM, and the dual-port RAM, which the V60 writes only between this MCU's runs. The MCU
+    /// has no interrupt input here.
+    fn read_is_pure(&self, _addr: u32) -> bool {
+        true
+    }
 }
 
 /// Second PCB of a twin cabinet: the same board and program, which answers the first through
@@ -2315,13 +2356,8 @@ impl SubPcb {
         } else if line == VBLANK_START_LINE {
             self.board.signal_v60_irq(MAIN_IRQ_VBSTART);
         }
-        let mut budget = main_target.saturating_sub(main_done) as i64;
-        while budget > 0 {
-            let cyc = i64::from(self.cpu.step(&mut self.board).max(1));
-            budget -= cyc;
-            main_done += cyc as u64;
-            self.board.advance_v60_timers(cyc);
-        }
+        let budget = main_target.saturating_sub(main_done) as i64;
+        main_done += self.board.run_v60(&mut self.cpu, budget);
         if self.board.sound_reset {
             self.z80 = z80::power_on();
             self.z80.set_cycles(z80_target);
@@ -2552,13 +2588,8 @@ impl ArcadeDriver for SegaS32Driver {
             }
 
             let target_main = (main_frame_cycles * u64::from(line + 1)) / u64::from(TOTAL_LINES);
-            let mut budget = target_main.saturating_sub(main_done) as i64;
-            while budget > 0 {
-                let cyc = i64::from(self.main_cpu.step(&mut self.board).max(1));
-                budget -= cyc;
-                main_done += cyc as u64;
-                self.board.advance_v60_timers(cyc);
-            }
+            let budget = target_main.saturating_sub(main_done) as i64;
+            main_done += self.board.run_v60(&mut self.main_cpu, budget);
 
             if let Some(mcu) = &mut self.mcu_cpu {
                 let target_v25 = (v25_frame_cycles * u64::from(line + 1)) / u64::from(TOTAL_LINES);

@@ -832,6 +832,17 @@ impl M377Bus for Na1McuBus<'_> {
         let bit = BIT_MAP[usize::from(channel & 7)];
         if ((self.0.input_p3 >> bit) & 1) != 0 { 0x03FF } else { 0x0000 }
     }
+
+    /// The program ROM, the MCU RAM, the work RAM shared with the 68000 and the mailbox (the
+    /// 68000 runs only between this MCU's runs; MAME `namcona1.cpp` `namcona1_mcu_map`).
+    /// Interrupts are raised only between runs.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(
+            addr & 0x00FF_FFFF,
+            0x000800..=0x000FFF | 0x002000..=0x002FFF | 0x003000..=0x00AFFF | 0x00C000..=0x00FFFF
+                | 0x200000..=0x27FFFF
+        )
+    }
 }
 
 /// Namco NA-1 / NA-2 arcade board driver.

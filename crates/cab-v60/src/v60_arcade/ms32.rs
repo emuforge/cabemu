@@ -1536,6 +1536,13 @@ impl V60Bus for Ms32V70Bus<'_> {
         // V70 external maskable interrupt vectors map into SBT entries 0x40..=0xFF.
         0x40 + self.0.sysctrl.highest_irq()
     }
+
+    /// The program ROM and the work RAM in the `C0000000h` mirror window (MAME `ms32.cpp`
+    /// `ms32_map`); the timer and the Z80 act only between this CPU's runs.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        let off = addr & 0x03FF_FFFF;
+        addr >= 0xC000_0000 && (off >= 0x03E0_0000 || (0x02E0_0000..0x02F0_0000).contains(&off))
+    }
 }
 
 struct Ms32Z80Bus<'a>(&'a mut Ms32State);
