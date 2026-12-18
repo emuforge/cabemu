@@ -66,7 +66,7 @@ Shared by `midyunit` and `midtunit`:
   - `0x0000_0000..=0x001F_FFFF`: 512 KiB local VRAM (`videobank_select` selects pixel low byte vs. palette high byte).
   - `0x0100_0000..=0x010F_FFFF`: 128 KiB main DRAM.
   - `0x0140_0000..=0x0140_FFFF`: 8 KiB window into 32 KiB 4-page CMOS NVRAM (`cmos_page` from control bits 6..=7).
-  - `0x0180_0000..=0x0181_FFFF`: 8192-word xRGB555 palette RAM (masked to `0x00FF` for 4bpp, `0x0FFF` for 6bpp, `0x1FFF` for 8bpp).
+  - `0x0180_0000..=0x0181_FFFF`: 8192-word xRGB555 palette RAM (masked to `0x00FF` for 4bpp, `0x0FFF` for 6bpp, `0x1FFF` for 8bpp). Two words that alias one pen under the mask leave the pen the colour of the later write (MAME `midyunit_v.cpp` `paletteram_w`), so the pen colours are kept beside palette RAM.
   - `0x01A0_0000..=0x01A0_009F` (mirror `0x01A8_0000`): 10-register Y-Unit DMA blitter (41 ns/pixel completion timer driving `INT1`) plus hardware auto-erase (copies VRAM row `510 + (line & 1)` onto `rowaddr - 1` when `autoerase_enable` is active).
   - `0x01C0_0000..=0x01C0_007F`: 6 input ports (`IN0`, `IN1`, `IN2`, `DSW`, `UNK0`, `UNK1`) + protection FIFO / CMOS write enable (`0x01C0_0060`).
   - `0x01E0_0000..=0x01E0_001F`: Sound command + reset write (also latches ADC0844 channel on Terminator 2).
@@ -129,7 +129,7 @@ Shared by `midyunit` and `midtunit`:
 
 | Tag | Version | Scope |
 |---|---|---|
-| `MYUN` | 1 | `MidYUnitDriver` (Z-Unit & Y-Unit main state, VRAM, palette, CMOS, DMA, protection, `WSND`, `AMIX`) |
+| `MYUN` | 2 | `MidYUnitDriver` (Z-Unit & Y-Unit main state, VRAM, palette, CMOS, DMA, protection, `WSND`, `AMIX`); version 2 adds each pen's colour word |
 | `MTUN` | 1 | `MidTUnitDriver` (T-Unit main state, `DMA2`, `WSND` or `MDCS`, protection, `AMIX`) |
 | `MWUN` | 1 | `MidWUnitDriver` (Wolf-Unit main state, `DMA2`, `MDCS`, `MPIC`, `AMIX`) |
 | `MXUN` | 1 | `MidXUnitDriver` (X-Unit main state, `DMA2`, `MDCS`, `MPIC`, ADC0848, UART, `AMIX`) |

@@ -392,6 +392,9 @@ struct YunitHw {
     cmos_ram: Vec<u16>,
     cmos_bytes: Vec<u8>,
     palette_ram: Vec<u16>,
+    /// Colour word of each pen: the last write to any palette word that aliases it under
+    /// `palette_mask`, as MAME `midyunit_v.cpp` sets the pen on every write.
+    pen_words: Vec<u16>,
     rgba_lut: Vec<u32>,
     vram: Vec<u16>,
     shiftreg: Vec<u16>,
@@ -442,6 +445,7 @@ impl YunitHw {
             cmos_ram: vec![0; CMOS_WORDS],
             cmos_bytes: vec![0; CMOS_WORDS * 2],
             palette_ram: vec![0; PALETTE_WORDS],
+            pen_words: vec![0; PALETTE_WORDS],
             rgba_lut: vec![0xFF00_0000; PALETTE_WORDS],
             vram: vec![0; VRAM_WORDS],
             shiftreg: vec![0; SHIFTREG_WORDS],
@@ -471,6 +475,7 @@ impl YunitHw {
         self.vram.fill(0);
         self.shiftreg.fill(0);
         self.palette_ram.fill(0);
+        self.pen_words.fill(0);
         self.rebuild_rgba_lut();
         self.dma_regs = [0; 10];
         self.dma_cycles_left = 0;
@@ -493,8 +498,8 @@ impl YunitHw {
 
     fn rebuild_rgba_lut(&mut self) {
         self.rgba_lut.fill(0xFF00_0000);
-        let count = (self.palette_mask + 1).min(self.palette_ram.len());
-        for (i, &w) in self.palette_ram[..count].iter().enumerate() {
+        let count = (self.palette_mask + 1).min(self.pen_words.len());
+        for (i, &w) in self.pen_words[..count].iter().enumerate() {
             self.rgba_lut[i] = xrgb555_to_rgba(w);
         }
     }
@@ -511,6 +516,7 @@ impl YunitHw {
     fn write_palette(&mut self, idx: usize, val: u16) {
         let i = idx & (PALETTE_WORDS - 1);
         self.palette_ram[i] = val;
+        self.pen_words[i & self.palette_mask] = val;
         self.rgba_lut[i & self.palette_mask] = xrgb555_to_rgba(val);
     }
 
@@ -1707,7 +1713,9 @@ impl ArcadeDriver for MidYUnitDriver {
 
 impl Stateful for MidYUnitDriver {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"MYUN", 1, |io, _v| {
+        // Version 2 adds each pen's colour word, which palette RAM alone does not give when two
+        // palette words alias one pen.
+        io.section(*b"MYUN", 2, |io, version| {
             self.hw.variant.state(io);
             self.hw.term2_hack.state(io);
             self.cpu.state(io);
@@ -1734,6 +1742,13 @@ impl Stateful for MidYUnitDriver {
             self.hw.sound.state(io);
             self.mixer.state(io);
             self.audio_phase.state(io);
+            if version >= 2 {
+                self.hw.pen_words.state(io);
+            } else if io.loading() {
+                let count = (self.hw.palette_mask + 1).min(PALETTE_WORDS);
+                self.hw.pen_words.fill(0);
+                self.hw.pen_words[..count].copy_from_slice(&self.hw.palette_ram[..count]);
+            }
             if io.loading() {
                 self.hw.rebuild_rgba_lut();
                 self.hw.sync_cmos_bytes();
@@ -1768,6 +1783,44 @@ mod tests {
         assert_eq!(cpu.read_field(&mut bus, 0x010F_FA70, 32, false), 0x2020_0030);
         assert_eq!(hw.main_ram[0xFFA7], 0x0030);
         assert_eq!(hw.main_ram[0xFFA8], 0x2020);
+    }
+
+    fn term2_driver() -> MidYUnitDriver {
+        let desc = crate::midway::rom_sets()
+            .into_iter()
+            .find(|d| d.shortname == "term2")
+            .unwrap_or_else(|| panic!("term2 is in the manifest"));
+        MidYUnitDriver {
+            rom_set: desc,
+            cpu: Tms34010::new(),
+            hw: term2_hw(),
+            fb: Framebuffer::new(YUNIT_W, YUNIT_H),
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            config: DriverConfig::default(),
+            audio_phase: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_saved_layout_of_myun_v2_keeps_the_colour_of_aliased_pens() {
+        let mut a = term2_driver();
+        // The 6bpp palette mask is 0x0FFF: words 0x0005 and 0x1005 both set pen 5.
+        a.hw.write_palette(0x0005, 0x001F);
+        a.hw.write_palette(0x1005, 0x7C00);
+        let mut save = StateIo::save();
+        Stateful::state(&mut a, &mut save);
+        let bytes = save.into_bytes();
+
+        let mut b = term2_driver();
+        let mut load = StateIo::load(bytes);
+        Stateful::state(&mut b, &mut load);
+        assert_eq!(load.failed(), None);
+        assert_eq!(b.hw.rgba_lut[5], xrgb555_to_rgba(0x7C00));
+        assert_eq!(b.hw.rgba_lut, a.hw.rgba_lut);
+
+        let mut probe = StateIo::probe();
+        Stateful::state(&mut a, &mut probe);
+        assert!(probe.shape().starts_with("MYUNv2{"));
     }
 
     #[test]
