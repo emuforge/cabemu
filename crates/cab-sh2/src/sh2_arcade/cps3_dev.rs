@@ -79,7 +79,8 @@ pub fn disasm_lines(image: &[u8], base: u32, addr: u32, count: usize) -> Vec<Str
 pub use super::cps3::watch::{Event, Kind, Report};
 
 /// Starts the set on our boot program and notes what the game does at the boundary over
-/// `frames` frames (see [`Kind`]), with input from `input_for(frame)`.
+/// `frames` frames (see [`Kind`]), with input from `input_for(frame)`. `pokes` change bytes
+/// of our boot program first (CPU view), for experiments; `shots_at` keeps pictures.
 ///
 /// # Errors
 /// Returns an error if the driver does not start.
@@ -87,7 +88,10 @@ pub fn watch(
     rom_set: &LoadedRomSet,
     frames: usize,
     input_for: &dyn Fn(usize) -> cab_board::FrameInput,
+    pokes: &[(u32, u8)],
+    shots_at: &[usize],
 ) -> Result<Report, String> {
     let mut drv = super::cps3::Cps3Driver::new(rom_set, &cab_board::DriverConfig::default())?;
-    Ok(super::cps3::watch::run(&mut drv, frames, input_for))
+    drv.poke_boot_flash(pokes);
+    Ok(super::cps3::watch::run(&mut drv, frames, input_for, shots_at))
 }

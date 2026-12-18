@@ -49,6 +49,39 @@ const SS_RAM: u32 = 0x0504_0000;
 /// Colour RAM: 15-bit colours, entry `n` at `CRAM + 2n`.
 const CRAM: u32 = 0x0408_0000;
 
+/// Our 1-bit font (`cps3_font::font_1bpp`), for games that take the board's font.
+const FONT_AT: u32 = 0x0000_3000;
+
+/// Our text colours for games that take the board's palette list: 8 words, BGR555.
+const PALETTES_AT: u32 = 0x0000_3800;
+
+/// Our text colours: white, yellow, green, cyan, red, magenta, light blue, grey.
+const PALETTES: [u16; 8] = [0x7FFF, 0x03FF, 0x03E0, 0x7FE0, 0x001F, 0x7C1F, 0x7E10, 0x5294];
+
+/// What the cart's boot flash tells the game, at the addresses games read (see
+/// `docs/hw/cps3-bios.md` for the game and read that shows each).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CartConfig {
+    /// `0x0001_FEDB`: region code (1 Japan, 2 Asia, 3 Europe, 4 USA, 5 Hispanic, 6 Brazil,
+    /// 7 Oceania, 8 "ASIA (NCD)", Red Earth's NO CD carts).
+    pub region: u8,
+    /// `0x0001_FECB`.
+    pub fecb: u8,
+    /// `0x0001_FECC`: bit 0 set on a cart that needs no CD.
+    pub fecc: u8,
+}
+
+/// Where the cart's settings are read (`CartConfig`).
+pub const REGION_AT: u32 = 0x0001_FEDB;
+/// See [`CartConfig::fecb`].
+pub const FECB_AT: u32 = 0x0001_FECB;
+/// See [`CartConfig::fecc`].
+pub const FECC_AT: u32 = 0x0001_FECC;
+/// Pointer to the palette list games take for their text.
+pub const PALETTE_PTR_AT: u32 = 0x0001_FEB0;
+/// Pointer to the 1-bit font games take for their text.
+pub const FONT_PTR_AT: u32 = 0x0001_FEB4;
+
 /// Text lines of the "no game" screen, by tilemap row.
 const NO_GAME_TEXT: [(usize, &str); 2] =
     [(11, "EMUFORGE CPS-3 BOOT"), (14, "NO GAME IN THE PROGRAM SIMMS")];
@@ -145,8 +178,18 @@ fn text_map(lines: &[(usize, &str)]) -> Vec<u8> {
 
 /// Assembles our boot program image (the CPU's decrypted view of the boot flash).
 #[must_use]
-pub fn build() -> Vec<u8> {
+pub fn build(cart: CartConfig) -> Vec<u8> {
     let mut rom = vec![0u8; BIOS_SIZE];
+    rom[REGION_AT as usize] = cart.region;
+    rom[FECB_AT as usize] = cart.fecb;
+    rom[FECC_AT as usize] = cart.fecc;
+    rom[PALETTE_PTR_AT as usize..][..4].copy_from_slice(&PALETTES_AT.to_be_bytes());
+    rom[FONT_PTR_AT as usize..][..4].copy_from_slice(&FONT_AT.to_be_bytes());
+    let font = cps3_font::font_1bpp();
+    rom[FONT_AT as usize..][..font.len()].copy_from_slice(&font);
+    for (i, c) in PALETTES.iter().enumerate() {
+        rom[PALETTES_AT as usize + i * 2..][..2].copy_from_slice(&c.to_be_bytes());
+    }
 
     // Vector table at 0: power-on and manual reset enter our boot code with our stack;
     // every other vector stops.
@@ -211,7 +254,7 @@ mod tests {
 
     #[test]
     fn vectors_and_entry() {
-        let rom = build();
+        let rom = build(CartConfig { region: 1, fecb: 0, fecc: 0 });
         let w = |a: usize| u32::from_be_bytes([rom[a], rom[a + 1], rom[a + 2], rom[a + 3]]);
         assert_eq!(w(0), BOOT_PC);
         assert_eq!(w(4), BOOT_SP);

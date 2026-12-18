@@ -38,7 +38,7 @@ pub fn cmd(args: &[String]) -> Result<(), DevErr> {
         Some("words") => cmd_words(&args[1..]),
         Some("disasm") => cmd_disasm(&args[1..]),
         Some("watch") => cmd_watch(&args[1..]),
-        _ => Err(DevErr::Fatal("usage: cabemu-dev cps3 <words|disasm> <rom.zip> <addr> [count] | cps3 watch [--frames N] [--coin-at F] <rom.zip>".into())),
+        _ => Err(DevErr::Fatal("usage: cabemu-dev cps3 <words|disasm> <rom.zip> <addr> [count] | cps3 watch [--frames N] [--coin-at F] [--poke ADDR=BYTE] [--shots DIR:F1,F2] <rom.zip>".into())),
     }
 }
 
@@ -116,6 +116,9 @@ fn play_input(frame: usize, at: usize) -> FrameInput {
 fn cmd_watch(args: &[String]) -> Result<(), DevErr> {
     let mut frames = 1200usize;
     let mut coin_at = 600usize;
+    let mut pokes = Vec::new();
+    let mut shots_at = Vec::new();
+    let mut shot_dir = None;
     let mut path = None;
     let mut i = 0;
     while i < args.len() {
@@ -128,14 +131,40 @@ fn cmd_watch(args: &[String]) -> Result<(), DevErr> {
                 i += 1;
                 coin_at = parse_u32(args.get(i).ok_or("--coin-at requires N")?)? as usize;
             }
+            "--poke" => {
+                i += 1;
+                let v = args.get(i).ok_or("--poke requires ADDR=BYTE")?;
+                let (a, b) = v.split_once('=').ok_or("--poke requires ADDR=BYTE")?;
+                pokes.push((parse_u32(a)?, parse_u32(b)? as u8));
+            }
+            "--shots" => {
+                i += 1;
+                let v = args.get(i).ok_or("--shots requires DIR:F1,F2,...")?;
+                let (dir, list) = v.split_once(':').ok_or("--shots requires DIR:F1,F2,...")?;
+                shot_dir = Some(dir.to_owned());
+                for f in list.split(',') {
+                    shots_at.push(parse_u32(f)? as usize);
+                }
+            }
             p => path = Some(p.to_owned()),
         }
         i += 1;
     }
     let path = path.ok_or("cps3 watch requires <rom.zip>")?;
     let set = load_set(&path)?;
-    let report =
-        cps3_dev::watch(&set, frames, &|f| play_input(f, coin_at)).map_err(DevErr::Refused)?;
+    let report = cps3_dev::watch(&set, frames, &|f| play_input(f, coin_at), &pokes, &shots_at)
+        .map_err(DevErr::Refused)?;
+    if let Some(dir) = &shot_dir {
+        std::fs::create_dir_all(dir).map_err(|e| DevErr::Fatal(format!("{dir}: {e}")))?;
+        for (f, w, h, rgba) in &report.shots {
+            let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+            for px in rgba.as_chunks::<4>().0 {
+                ppm.extend_from_slice(&px[..3]);
+            }
+            let p = format!("{dir}/frame_{f:05}.ppm");
+            std::fs::write(&p, ppm).map_err(|e| DevErr::Fatal(format!("{p}: {e}")))?;
+        }
+    }
     println!("set={} frames={frames} coin_at={coin_at}", set.desc.shortname);
     for ((kind, pc, addr), e) in &report.events {
         let what = match kind {

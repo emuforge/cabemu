@@ -281,7 +281,7 @@ watched; `cabemu-dev cps3` looks at what the games do from outside instead
 ```text
 cabemu-dev cps3 words  GAME.zip 0x06000000 [count]   # the game's program SIMMs, decrypted
 cabemu-dev cps3 disasm GAME.zip 0x06000EA0 [count]   # ... as SH-2 instructions
-cabemu-dev cps3 watch [--frames N] [--coin-at F] GAME.zip
+cabemu-dev cps3 watch [--frames N] [--coin-at F] [--poke ADDR=BYTE] [--shots DIR:F1,F2] GAME.zip
 ```
 
 `watch` runs the game on our boot program one instruction at a time and lists

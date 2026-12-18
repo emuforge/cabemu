@@ -33,7 +33,7 @@ pub mod watch;
 
 use super::common::{effective_pad, frame_audio_samples};
 use super::cps3_bios::{self, BIOS_SIZE};
-use super::cps3_manifest::{Cps3Meta, meta_for};
+use super::cps3_manifest::{Cps3Meta, cart_for, meta_for};
 
 /// SH7604 CPU clock frequency (25 MHz = 6.25 MHz x 4).
 pub const CPU_CLOCK_HZ: u64 = 25_000_000;
@@ -567,7 +567,7 @@ impl Cps3Hardware {
 
         // The boot flash holds our boot program, encrypted with the cart's keys as the flash
         // would hold it; the XOR mask is its own inverse.
-        let bios_decrypted = cps3_bios::build();
+        let bios_decrypted = cps3_bios::build(cart_for(rom_set.desc, config.region));
         let mut bios_raw = vec![0u8; BIOS_SIZE];
         Self::decrypt_region_into(&bios_decrypted, &mut bios_raw, 0, meta);
 
@@ -2463,6 +2463,17 @@ pub struct Cps3Driver {
 }
 
 impl Cps3Driver {
+    /// Changes bytes of the boot flash (CPU view), for `cabemu-dev cps3 watch --poke`.
+    pub(crate) fn poke_boot_flash(&mut self, pokes: &[(u32, u8)]) {
+        for &(a, v) in pokes {
+            if let Some(b) = self.hw.bios_decrypted.get_mut(a as usize) {
+                *b = v;
+            }
+        }
+        let meta = self.hw.meta;
+        Cps3Hardware::decrypt_region_into(&self.hw.bios_decrypted, &mut self.hw.bios_raw, 0, meta);
+    }
+
     /// One frame, with `run` stepping the CPU to each stop: `Sh2::run` for play, or a
     /// watching loop for `cabemu-dev cps3 watch`.
     fn run_frame<R: FnMut(&mut Sh2, &mut Cps3Hardware, u64)>(

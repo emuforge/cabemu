@@ -54,6 +54,8 @@ pub struct Report {
     pub frame_pc: Vec<u32>,
     /// The first SCSI controller accesses in order: `(frame, pc, write, addr, value)`.
     pub scsi_log: Vec<(usize, u32, bool, u32, u32)>,
+    /// Pictures taken at the frames asked for: `(frame, width, height, rgba)`.
+    pub shots: Vec<(usize, u32, u32, Vec<u8>)>,
 }
 
 struct WatchBus<'a> {
@@ -202,6 +204,7 @@ pub fn run(
     driver: &mut Cps3Driver,
     frames: usize,
     input_for: &dyn Fn(usize) -> FrameInput,
+    shots_at: &[usize],
 ) -> Report {
     let mut report = Report::default();
     let mut ram_written = vec![0u64; MAIN_RAM_SIZE / 64];
@@ -237,6 +240,10 @@ pub fn run(
             }
         });
         report.frame_pc.push(driver.cpu.pc);
+        if shots_at.contains(&frame) {
+            let v = cab_board::ArcadeDriver::video_frame(driver);
+            report.shots.push((frame, v.width, v.height, v.rgba.to_vec()));
+        }
     }
     report
 }

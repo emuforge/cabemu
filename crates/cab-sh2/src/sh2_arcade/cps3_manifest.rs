@@ -1466,3 +1466,65 @@ pub static ROM_SETS: &[&RomSetDesc] = &[
     &CPS3BS32_SET,
     &CPS3BS32A_SET,
 ];
+
+/// Region code a cart of `desc` holds at `0x0001_FEDB` (`cps3_bios::CartConfig`), from the
+/// region its MAME name gives: 1 Japan, 2 Asia, 3 Europe, 4 USA, 5 Hispanic. Red Earth's
+/// own screens show 1..=8 as Japan, Asia, Euro, USA, Hispanic, Brazil, Oceania, "Asia NCD".
+#[must_use]
+pub fn region_code(desc: &RomSetDesc) -> u8 {
+    let d = desc.description;
+    [("Japan", 1), ("Asia", 2), ("Europe", 3), ("USA", 4), ("Hispanic", 5)]
+        .iter()
+        .find(|(name, _)| d.contains(name))
+        .map_or(1, |&(_, code)| code)
+}
+
+/// What the cart of `desc` holds at the addresses games read, with the region setting
+/// `region` (`Auto` keeps the set's own).
+///
+/// A NO CD cart says so in two ways that games are seen to read: Red Earth's NO CD sets
+/// hold region code 8 ("ASIA NCD" on its title, and it then never selects the CD drive);
+/// the JoJo games skip the drive when bit 0 of `0x0001_FECC` is set. Street Fighter III
+/// keeps that bit and never selects the drive either way.
+#[must_use]
+pub fn cart_for(desc: &RomSetDesc, region: cab_board::Region) -> super::cps3_bios::CartConfig {
+    use cab_board::Region;
+    let meta = meta_for(desc.shortname);
+    let red_earth = desc.shortname.starts_with("redearth") || desc.shortname.starts_with("warzard");
+    let mut code = match region {
+        Region::Auto => region_code(desc),
+        Region::Japan => 1,
+        Region::World => 2,
+        Region::Europe => 3,
+        Region::Usa => 4,
+    };
+    let fecb = code;
+    if red_earth && !meta.is_cd_set {
+        code = 8;
+    }
+    super::cps3_bios::CartConfig { region: code, fecb, fecc: u8::from(!meta.is_cd_set) }
+}
+
+#[cfg(test)]
+mod cart_tests {
+    use super::*;
+    use cab_board::Region;
+
+    fn set(name: &str) -> &'static RomSetDesc {
+        ROM_SETS.iter().find(|s| s.shortname == name).expect("set exists")
+    }
+
+    #[test]
+    fn cart_bytes_follow_the_set_and_the_region_setting() {
+        let c = cart_for(set("redearthn"), Region::Auto);
+        assert_eq!((c.region, c.fecb, c.fecc), (8, 2, 1));
+        let c = cart_for(set("sfiii3"), Region::Auto);
+        assert_eq!((c.region, c.fecb, c.fecc), (3, 3, 0));
+        let c = cart_for(set("jojoban"), Region::Auto);
+        assert_eq!((c.region, c.fecb, c.fecc), (1, 1, 1));
+        let c = cart_for(set("sfiii3n"), Region::Usa);
+        assert_eq!((c.region, c.fecb, c.fecc), (4, 4, 1));
+        // A NO CD Red Earth cart keeps code 8 whatever the setting.
+        assert_eq!(cart_for(set("redearthn"), Region::Usa).region, 8);
+    }
+}
