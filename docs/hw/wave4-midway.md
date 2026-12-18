@@ -76,6 +76,7 @@ Shared by `midyunit` and `midtunit`:
 - **Screen geometry**:
   - Z-Unit (`narc*`): `512 x 400` @ `54.8242 Hz` (`VIS_MIN_X=122`, `VIS_MIN_Y=27`, `TOTAL_LINES=433`).
   - Y-Unit (all others): `410 x 256` @ `54.70684 Hz` (`VIS_MIN_X=90`, `VIS_MIN_Y=20`, `TOTAL_LINES=289`); `term2*` flips X horizontally (`ORIENTATION_FLIP_X`) to match the mirrored cabinet reflection.
+- **Shift-register transfers**: with `DPYCTL.SRT` set, only accesses inside VRAM (`0x0000_0000..=0x001F_FFFF`) become row transfers; DRAM (and the stack in it) is read and written as usual.
 - **Per-game protection**: Complete FIFO protection tables for `trog`, `hiimpact`, `shimpact`/`yunittst`, `strkforc`/`saurnfrnt` (DRAM read at `0x010A_4390 << 4`), `mk*`, `term2*` (plus per-revision `term2_hack_w` at `0x010A_A0E0..=0x010A_A0FF`), and `totcarn`.
 
 ### 2. Midway T-Unit (`midtunit`)

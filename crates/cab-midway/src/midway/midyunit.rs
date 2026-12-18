@@ -55,6 +55,9 @@ const VRAM_WORDS: usize = 0x4_0000;
 /// Shift register size: 1024 `u16` words (2 scanlines of 512 pixels).
 const SHIFTREG_WORDS: usize = 1024;
 
+/// Last bit address of the VRAM window; only VRAM takes part in shift-register transfers.
+const VRAM_END_BIT_ADDR: u32 = 0x001F_FFFF;
+
 /// Unpacked GFX ROM buffer size (8 MiB, 1 byte per pixel).
 const GFX_ROM_BYTES: usize = 0x80_0000;
 
@@ -936,7 +939,7 @@ impl TmsBus for YunitBus<'_> {
         if (0x0100_0000..=0x010F_FFFF).contains(&addr) {
             return hw.main_ram[((addr - 0x0100_0000) >> 4) as usize & (MAIN_RAM_WORDS - 1)];
         }
-        if addr <= 0x001F_FFFF {
+        if addr <= VRAM_END_BIT_ADDR {
             return hw.read_vram((addr >> 4) as usize);
         }
         match addr {
@@ -962,7 +965,7 @@ impl TmsBus for YunitBus<'_> {
     fn write_u16(&mut self, bit_addr: u32, val: u16) {
         let addr = bit_addr & 0xFFFF_FFF0;
         match addr {
-            0x0000_0000..=0x001F_FFFF => self.0.write_vram((addr >> 4) as usize, val),
+            0x0000_0000..=VRAM_END_BIT_ADDR => self.0.write_vram((addr >> 4) as usize, val),
             0x0100_0000..=0x010F_FFFF => {
                 let word_idx = ((addr - 0x0100_0000) >> 4) as usize & (MAIN_RAM_WORDS - 1);
                 if (0x010A_A0E0..=0x010A_A0FF).contains(&addr) {
@@ -999,6 +1002,9 @@ impl TmsBus for YunitBus<'_> {
     }
 
     fn shiftreg_read(&mut self, bit_addr: u32) -> bool {
+        if bit_addr > VRAM_END_BIT_ADDR {
+            return false;
+        }
         let base = ((bit_addr >> 3) as usize) & (VRAM_WORDS - 1);
         let end = (base + SHIFTREG_WORDS).min(VRAM_WORDS);
         let count = end - base;
@@ -1007,6 +1013,9 @@ impl TmsBus for YunitBus<'_> {
     }
 
     fn shiftreg_write(&mut self, bit_addr: u32) -> bool {
+        if bit_addr > VRAM_END_BIT_ADDR {
+            return false;
+        }
         let base = ((bit_addr >> 3) as usize) & (VRAM_WORDS - 1);
         let end = (base + SHIFTREG_WORDS).min(VRAM_WORDS);
         let count = end - base;
@@ -1730,5 +1739,45 @@ impl Stateful for MidYUnitDriver {
                 self.hw.sync_cmos_bytes();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use forge_tms34010::dpyctl;
+
+    use super::*;
+
+    fn term2_hw() -> YunitHw {
+        let sound = WilliamsSound::new(
+            WilliamsSoundKind::Adpcm,
+            vec![0; 0x9_0000],
+            Vec::new(),
+            vec![0; 0x10_0000],
+        );
+        YunitHw::new(YunitVariant::Term2, "term2", &[], &[], sound)
+    }
+
+    #[test]
+    fn shift_register_mode_leaves_dram_reads_and_writes_alone() {
+        let mut hw = term2_hw();
+        let mut cpu = Tms34010::new();
+        let mut bus = YunitBus(&mut hw);
+        cpu.write_field(&mut bus, 0xC000_0080, 16, u32::from(dpyctl::SRT));
+        cpu.write_field(&mut bus, 0x010F_FA70, 32, 0x2020_0030);
+        assert_eq!(cpu.read_field(&mut bus, 0x010F_FA70, 32, false), 0x2020_0030);
+        assert_eq!(hw.main_ram[0xFFA7], 0x0030);
+        assert_eq!(hw.main_ram[0xFFA8], 0x2020);
+    }
+
+    #[test]
+    fn shift_register_mode_moves_vram_rows() {
+        let mut hw = term2_hw();
+        hw.vram[0x200..0x400].fill(0x1234);
+        let mut bus = YunitBus(&mut hw);
+        assert!(bus.shiftreg_read(0x200 << 3));
+        assert!(bus.shiftreg_write(0x800 << 3));
+        assert_eq!(hw.vram[0x800], 0x1234);
+        assert_eq!(hw.vram[0x9FF], 0x1234);
     }
 }
