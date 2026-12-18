@@ -1420,7 +1420,7 @@ static CHASEHQ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -1927,7 +1927,7 @@ static CHASEHQJ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -2422,7 +2422,7 @@ static CHASEHQJU_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -2929,7 +2929,7 @@ static CHASEHQU_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -3933,7 +3933,7 @@ static BSHARK_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -4226,7 +4226,7 @@ static BSHARKU_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -4519,7 +4519,7 @@ static BSHARKUO_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -4812,7 +4812,7 @@ static BSHARKJ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -5105,7 +5105,7 @@ static BSHARKJJS_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -5405,7 +5405,7 @@ static SCI_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -5705,7 +5705,7 @@ static SCIA_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -6005,7 +6005,7 @@ static SCIJ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -6305,7 +6305,7 @@ static SCIU_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -6605,7 +6605,7 @@ static SCIN_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -6925,7 +6925,7 @@ static NIGHTSTR_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -7245,7 +7245,7 @@ static NIGHTSTRJ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -7565,7 +7565,7 @@ static NIGHTSTRU_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -7772,7 +7772,7 @@ static AQUAJACK_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -7979,7 +7979,7 @@ static AQUAJACKU_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -8186,7 +8186,7 @@ static AQUAJACKJ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -8423,7 +8423,7 @@ static SPACEGUN_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -8660,7 +8660,7 @@ static SPACEGUNJ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -8897,7 +8897,7 @@ static SPACEGUNU_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -9157,7 +9157,7 @@ static DBLAXLE_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -9417,7 +9417,7 @@ static DBLAXLEUA_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -9665,7 +9665,7 @@ static DBLAXLEU_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -9925,7 +9925,7 @@ static DBLAXLEUL_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -10185,7 +10185,7 @@ static PWHEELSJ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -10445,7 +10445,7 @@ static RACINGB_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },
@@ -10705,7 +10705,7 @@ static RACINGBJ_DESC: RomSetDesc = RomSetDesc {
     driver_id: "taito_z",
     screen: ScreenSpec {
         width: 320,
-        height: 224,
+        height: 240,
         refresh_hz: 60.0000,
         orientation: Orientation::Horizontal,
     },

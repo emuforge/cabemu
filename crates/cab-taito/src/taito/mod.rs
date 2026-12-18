@@ -209,7 +209,7 @@ mod tests {
 
         let mut rod = Tc0150Rod::new(vec![0xFFu8; 0x400]);
         rod.word_w(3, 0x0001, 0xFFFF);
-        rod.draw(&mut dest, 320, 224, 0, 0, false);
+        rod.draw(&mut dest, &mut pri, 320, 224, 0, 0, 0, 0, false, (1, 2));
 
         let mut vcu = Tc0180Vcu::new(&vec![0xAAu8; 0x2000]);
         vcu.vblank_update(320, 224);

@@ -138,6 +138,22 @@ RAM), `TC0100SCN` / `TC0080VCO` background and sprite generators, the `TC0150ROD
 dual-road scanline engine, `TC0110PCR` palette, analog steering/accelerator/light-gun
 ADC inputs, and a Z80 + `YM2610` (`TC0140SYT`) sound board.
 
+The picture is 320 pixels wide and 240 lines high (lines 16..256), 224 lines (24..248) on
+*Continental Circus* and *Enforce* (`screen_config` in MAME `taito_z.cpp`).
+
+The `TC0150ROD` follows MAME `tc0150rod.cpp`. Each line of road A and road B has a left
+edge, a body and a right edge, drawn from a 2bpp road graphic of 2048 pixels (the edge line,
+then the body line, each 16-bit word 8 pixels). Bit 15 of an edge word fills the background
+beside the road with the edge's colour (the grass). Bit 12 of an edge word adds two groups
+of 16 colours and bits 11-12 of the body word zero to three; the tile word holds the line's
+colour group. Pixels of the two roads compete by priorities from bit 13 of each word; a line
+of road B is drawn only when the control word's bit 11 is set (or on *Aqua Jack*). The road
+marks the priority map 1 above the control word's switch line and 2 below it, so that
+sprites of the high priority class go behind the near road. The games differ in MAME's
+`type` argument. With 0 (most games) a road pixel 0-3 is pen 4-7 of its group; with 1
+(*Continental Circus* and *Enforce*, their road palette bank from bits 6-7 of the output
+port) and 2 (*Aqua Jack*) pixel 0 is pen 4 and pixels 1-3 pens 1-3.
+
 *Space Gun* (`spacegun*`) shows its monitor through a mirror (`ORIENTATION_FLIP_X` in MAME
 `taito_z.cpp`): the driver mirrors each row of the finished picture, so its text reads the
 right way round. Its two potentiometer guns take the shared aim on ADC channels 0-3 (P1 X,
