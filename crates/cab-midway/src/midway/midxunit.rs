@@ -491,18 +491,13 @@ impl XUnitHw {
     fn dcs_irq_asserted(&self) -> bool {
         self.uart[1] != 0x66 && self.dcs.output_full_irq()
     }
-}
 
-impl TmsBus for XUnitHw {
-    #[inline]
-    fn read_u16(&mut self, addr: u32) -> u16 {
+    #[cold]
+    #[inline(never)]
+    fn read_u16_slow(&mut self, addr: u32) -> u16 {
         match addr {
-            0x0000_0000..=0x003F_FFFF => self.video.read_vram_data((addr >> 4) as usize),
             0x0080_0000..=0x00BF_FFFF => {
                 self.video.read_vram_color(((addr - 0x0080_0000) >> 4) as usize)
-            }
-            0x2000_0000..=0x20FF_FFFF => {
-                self.dram[((addr - 0x2000_0000) >> 4) as usize & (DRAM_WORDS - 1)]
             }
             0x6040_0000..=0x6040_001F => {
                 if (addr & 0x10) == 0 {
@@ -579,16 +574,29 @@ impl TmsBus for XUnitHw {
             0xF800_0000..=0xFEFF_FFFF => {
                 self.video.read_gfxrom(&self.gfx_rom, ((addr - 0xF800_0000) >> 4) as usize)
             }
-            0xFF00_0000..=0xFFFF_FFFF => {
-                let off = ((addr - 0xFF00_0000) >> 3) as usize;
-                if off + 1 < self.main_rom.len() {
-                    u16::from(self.main_rom[off]) | (u16::from(self.main_rom[off + 1]) << 8)
-                } else {
-                    0
-                }
-            }
             _ => 0,
         }
+    }
+}
+
+impl TmsBus for XUnitHw {
+    #[inline(always)]
+    fn read_u16(&mut self, addr: u32) -> u16 {
+        if addr >= 0xFF00_0000 {
+            let off = ((addr - 0xFF00_0000) >> 3) as usize;
+            return if off + 1 < self.main_rom.len() {
+                u16::from_le_bytes([self.main_rom[off], self.main_rom[off + 1]])
+            } else {
+                0
+            };
+        }
+        if (0x2000_0000..=0x20FF_FFFF).contains(&addr) {
+            return self.dram[((addr - 0x2000_0000) >> 4) as usize & (DRAM_WORDS - 1)];
+        }
+        if addr <= 0x003F_FFFF {
+            return self.video.read_vram_data((addr >> 4) as usize);
+        }
+        self.read_u16_slow(addr)
     }
 
     #[inline]

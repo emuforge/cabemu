@@ -262,17 +262,10 @@ impl WunitHw {
             self.cmos[off + 1] = bytes[1];
         }
     }
-}
-
-impl TmsBus for WunitHw {
-    #[inline]
-    fn read_u16(&mut self, bit_addr: u32) -> u16 {
-        let a = bit_addr & !0xF;
+    #[cold]
+    #[inline(never)]
+    fn read_u16_slow(&mut self, a: u32) -> u16 {
         match a {
-            0x0000_0000..=0x003F_FFF0 => self.video.read_vram(((a >> 4) & 0x3_FFFF) as usize),
-            0x0100_0000..=0x013F_FFF0 => {
-                self.dram[((a - 0x0100_0000) >> 4) as usize & (DRAM_WORDS - 1)]
-            }
             0x0140_0000..=0x0145_FFF0 => self.read_cmos(((a - 0x0140_0000) >> 4) as usize),
             0x0160_0000..=0x0160_0010 => u16::from(self.pic.read()),
             0x0168_0000..=0x0168_0010 => self.dcs.data_r() & 0x00FF,
@@ -285,25 +278,14 @@ impl TmsBus for WunitHw {
             0x0200_0000..=0x06FF_FFF0 => {
                 self.video.read_gfxrom(&self.gfxrom, ((a - 0x0200_0000) >> 4) as usize)
             }
-            0xFF80_0000..=0xFFFF_FFF0 => self.rom[((a - 0xFF80_0000) >> 4) as usize],
             _ => 0xFFFF,
         }
     }
 
-    #[inline]
-    fn write_u16(&mut self, bit_addr: u32, val: u16) {
-        let a = bit_addr & !0xF;
+    #[cold]
+    #[inline(never)]
+    fn write_u16_slow(&mut self, a: u32, val: u16) {
         match a {
-            0x0000_0000..=0x003F_FFF0 => {
-                self.video.write_vram(((a >> 4) & 0x3_FFFF) as usize, val);
-            }
-            0x0100_0000..=0x013F_FFF0 => {
-                let idx = ((a - 0x0100_0000) >> 4) as usize & (DRAM_WORDS - 1);
-                self.dram[idx] = val;
-                if self.variant == WunitVariant::Umk3 && (0x0106_A060..=0x0106_A090).contains(&a) {
-                    self.penalty_cycles = self.penalty_cycles.saturating_add(100);
-                }
-            }
             0x0140_0000..=0x0145_FFF0 => {
                 if self.cmos_write_enable {
                     self.write_cmos(((a - 0x0140_0000) >> 4) as usize, val);
@@ -350,6 +332,41 @@ impl TmsBus for WunitHw {
             }
             _ => {}
         }
+    }
+}
+
+impl TmsBus for WunitHw {
+    #[inline(always)]
+    fn read_u16(&mut self, bit_addr: u32) -> u16 {
+        let a = bit_addr & !0xF;
+        if a >= 0xFF80_0000 {
+            return self.rom[((a - 0xFF80_0000) >> 4) as usize];
+        }
+        if (0x0100_0000..=0x013F_FFF0).contains(&a) {
+            return self.dram[((a - 0x0100_0000) >> 4) as usize & (DRAM_WORDS - 1)];
+        }
+        if a <= 0x003F_FFF0 {
+            return self.video.read_vram(((a >> 4) & 0x3_FFFF) as usize);
+        }
+        self.read_u16_slow(a)
+    }
+
+    #[inline(always)]
+    fn write_u16(&mut self, bit_addr: u32, val: u16) {
+        let a = bit_addr & !0xF;
+        if (0x0100_0000..=0x013F_FFF0).contains(&a) {
+            let idx = ((a - 0x0100_0000) >> 4) as usize & (DRAM_WORDS - 1);
+            self.dram[idx] = val;
+            if self.variant == WunitVariant::Umk3 && (0x0106_A060..=0x0106_A090).contains(&a) {
+                self.penalty_cycles = self.penalty_cycles.saturating_add(100);
+            }
+            return;
+        }
+        if a <= 0x003F_FFF0 {
+            self.video.write_vram(((a >> 4) & 0x3_FFFF) as usize, val);
+            return;
+        }
+        self.write_u16_slow(a, val);
     }
 
     #[inline]

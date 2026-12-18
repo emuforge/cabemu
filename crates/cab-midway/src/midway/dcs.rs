@@ -59,6 +59,7 @@ struct DcsBus<'a> {
     dm_low: &'a mut [u16; 0x800],
     internal_dm: &'a mut [u16; 0x200],
     sounddata_bank: &'a mut u16,
+    rom_bank_byte_base: usize,
     latch_control: &'a mut u16,
     input_data: u16,
     output_data: &'a mut u16,
@@ -69,19 +70,24 @@ struct DcsBus<'a> {
 }
 
 impl DcsBus<'_> {
-    #[inline]
+    #[inline(always)]
     fn read_rom_word(&self, offset: u16) -> u16 {
         if self.rom_banks == 0 {
             return 0xFFFF;
         }
-        let bank = usize::from(*self.sounddata_bank) % self.rom_banks;
-        let word_idx = bank * 0x1000 + usize::from(offset & 0x0FFF);
-        let byte_idx = word_idx * 2;
+        let byte_idx = self.rom_bank_byte_base + (usize::from(offset & 0x0FFF) << 1);
         if byte_idx + 1 < self.rom.len() {
             u16::from_le_bytes([self.rom[byte_idx], self.rom[byte_idx + 1]])
         } else {
             0xFFFF
         }
+    }
+
+    #[inline]
+    fn set_sounddata_bank(&mut self, bank: u16) {
+        *self.sounddata_bank = bank;
+        self.rom_bank_byte_base =
+            if self.rom_banks == 0 { 0 } else { (usize::from(bank) % self.rom_banks) * 0x2000 };
     }
 
     #[inline]
@@ -226,21 +232,21 @@ impl AdspBus for DcsBus<'_> {
         match self.variant {
             DcsVariant::Dcs2k => {
                 if (0x3000..0x3400).contains(&a) {
-                    *self.sounddata_bank = val & 0x07FF;
+                    self.set_sounddata_bank(val & 0x07FF);
                 } else if (0x3400..0x3800).contains(&a) {
                     self.write_output_latch(val);
                 }
             }
             DcsVariant::Dcs2kUart => {
                 if (0x3000..0x3400).contains(&a) {
-                    *self.sounddata_bank = val & 0x07FF;
+                    self.set_sounddata_bank(val & 0x07FF);
                 } else if a == 0x3403 {
                     self.write_output_latch(val);
                 }
             }
             DcsVariant::Dcs8k => {
                 if a == 0x3000 {
-                    *self.sounddata_bank = val & 0x07FF;
+                    self.set_sounddata_bank(val & 0x07FF);
                 } else if (0x3400..=0x3403).contains(&a) {
                     self.write_output_latch(val);
                 }
@@ -426,6 +432,11 @@ impl DcsBoard {
         let mut output_written = false;
 
         {
+            let rom_bank_byte_base = if self.rom_banks == 0 {
+                0
+            } else {
+                (usize::from(self.sounddata_bank) % self.rom_banks) * 0x2000
+            };
             let mut bus = DcsBus {
                 variant: self.variant,
                 rom: &self.rom,
@@ -435,6 +446,7 @@ impl DcsBoard {
                 dm_low: &mut self.dm_low,
                 internal_dm: &mut self.internal_dm,
                 sounddata_bank: &mut self.sounddata_bank,
+                rom_bank_byte_base,
                 latch_control: &mut self.latch_control,
                 input_data: self.input_data,
                 output_data: &mut self.output_data,

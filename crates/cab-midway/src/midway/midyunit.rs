@@ -919,15 +919,27 @@ impl YunitBus<'_> {
 }
 
 impl TmsBus for YunitBus<'_> {
-    #[inline]
+    #[inline(always)]
     fn read_u16(&mut self, bit_addr: u32) -> u16 {
         let addr = bit_addr & 0xFFFF_FFF0;
         let hw = &mut *self.0;
-        match addr {
-            0x0000_0000..=0x001F_FFFF => hw.read_vram((addr >> 4) as usize),
-            0x0100_0000..=0x010F_FFFF => {
-                hw.main_ram[((addr - 0x0100_0000) >> 4) as usize & (MAIN_RAM_WORDS - 1)]
+        if addr >= 0xFF80_0000 {
+            if hw.term2_hack != Term2Hack::None {
+                hw.last_rom_addr = addr;
             }
+            if hw.turbo_prot && (0xFFFF_F400..=0xFFFF_F40F).contains(&addr) {
+                hw.turbo_counter = hw.turbo_counter.wrapping_add(0x1357) ^ 0xA55A;
+                return hw.turbo_counter;
+            }
+            return hw.main_rom[((addr - 0xFF80_0000) >> 4) as usize & 0x7_FFFF];
+        }
+        if (0x0100_0000..=0x010F_FFFF).contains(&addr) {
+            return hw.main_ram[((addr - 0x0100_0000) >> 4) as usize & (MAIN_RAM_WORDS - 1)];
+        }
+        if addr <= 0x001F_FFFF {
+            return hw.read_vram((addr >> 4) as usize);
+        }
+        match addr {
             0x0140_0000..=0x0140_FFFF => {
                 let off = ((addr - 0x0140_0000) >> 4) as usize & 0x0FFF;
                 hw.cmos_ram[hw.cmos_page + off]
@@ -942,16 +954,6 @@ impl TmsBus for YunitBus<'_> {
             0x01C0_0000..=0x01C0_005F => hw.read_input(((addr - 0x01C0_0000) >> 4) as usize),
             0x01C0_0060..=0x01C0_007F => hw.prot_result,
             0x0200_0000..=0x05FF_FFFF => hw.read_gfxrom(((addr - 0x0200_0000) >> 4) as usize),
-            0xFF80_0000..=0xFFFF_FFFF => {
-                if hw.term2_hack != Term2Hack::None {
-                    hw.last_rom_addr = addr;
-                }
-                if hw.turbo_prot && (0xFFFF_F400..=0xFFFF_F40F).contains(&addr) {
-                    hw.turbo_counter = hw.turbo_counter.wrapping_add(0x1357) ^ 0xA55A;
-                    return hw.turbo_counter;
-                }
-                hw.main_rom[((addr - 0xFF80_0000) >> 4) as usize & 0x7_FFFF]
-            }
             _ => 0xFFFF,
         }
     }

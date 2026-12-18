@@ -584,25 +584,13 @@ impl TunitHw {
             0xFFFF
         }
     }
-}
 
-impl TmsBus for TunitHw {
-    #[inline]
-    fn read_u16(&mut self, bit_addr: u32) -> u16 {
-        let a = bit_addr & !0xF;
-
+    #[cold]
+    #[inline(never)]
+    fn read_u16_slow(&mut self, a: u32) -> u16 {
         // Per-game protection read overlays (exact MAME `midtunit_m.cpp` ranges).
         match self.variant {
-            TunitVariant::Mk => {
-                if (0x01B0_0000..=0x01B6_FFF0).contains(&a) {
-                    return self.mk_prot_r();
-                }
-            }
-            TunitVariant::MkTurbo => {
-                if a == 0xFFFF_F400 {
-                    self.mk_turbo_counter = self.mk_turbo_counter.wrapping_add(0x5A3D) ^ 0xA5C3;
-                    return self.mk_turbo_counter;
-                }
+            TunitVariant::Mk | TunitVariant::MkTurbo => {
                 if (0x01B0_0000..=0x01B6_FFF0).contains(&a) {
                     return self.mk_prot_r();
                 }
@@ -633,10 +621,6 @@ impl TmsBus for TunitHw {
         }
 
         match a {
-            0x0000_0000..=0x003F_FFF0 => self.video.read_vram(((a >> 4) & 0x3_FFFF) as usize),
-            0x0100_0000..=0x013F_FFF0 => {
-                self.dram[((a - 0x0100_0000) >> 4) as usize & (DRAM_WORDS - 1)]
-            }
             0x0140_0000..=0x0141_FFF0 => self.read_cmos(((a - 0x0140_0000) >> 4) as usize),
             0x0160_0000 => self.in0,
             0x0160_0010 => self.in1,
@@ -663,15 +647,13 @@ impl TmsBus for TunitHw {
                 self.video.read_gfxrom(&self.gfxrom, ((a - 0x0200_0000) >> 4) as usize)
             }
             0x1F80_0000..=0x1FFF_FFF0 => self.rom[((a - 0x1F80_0000) >> 4) as usize],
-            0xFF80_0000..=0xFFFF_FFF0 => self.rom[((a - 0xFF80_0000) >> 4) as usize],
             _ => 0xFFFF,
         }
     }
 
-    #[inline]
-    fn write_u16(&mut self, bit_addr: u32, val: u16) {
-        let a = bit_addr & !0xF;
-
+    #[cold]
+    #[inline(never)]
+    fn write_u16_slow(&mut self, a: u32, val: u16) {
         // Per-game protection write overlays (exact MAME `midtunit_m.cpp` ranges).
         match self.variant {
             TunitVariant::Mk | TunitVariant::MkTurbo => {
@@ -713,12 +695,6 @@ impl TmsBus for TunitHw {
         }
 
         match a {
-            0x0000_0000..=0x003F_FFF0 => {
-                self.video.write_vram(((a >> 4) & 0x3_FFFF) as usize, val);
-            }
-            0x0100_0000..=0x013F_FFF0 => {
-                self.dram[((a - 0x0100_0000) >> 4) as usize & (DRAM_WORDS - 1)] = val;
-            }
             0x0140_0000..=0x0141_FFF0 => {
                 self.write_cmos(((a - 0x0140_0000) >> 4) as usize, val);
                 self.cmos_write_enable = false;
@@ -757,6 +733,41 @@ impl TmsBus for TunitHw {
             },
             _ => {}
         }
+    }
+}
+
+impl TmsBus for TunitHw {
+    #[inline(always)]
+    fn read_u16(&mut self, bit_addr: u32) -> u16 {
+        let a = bit_addr & !0xF;
+        if a >= 0xFF80_0000 {
+            if self.variant != TunitVariant::MkTurbo || a != 0xFFFF_F400 {
+                return self.rom[((a - 0xFF80_0000) >> 4) as usize];
+            }
+            self.mk_turbo_counter = self.mk_turbo_counter.wrapping_add(0x5A3D) ^ 0xA5C3;
+            return self.mk_turbo_counter;
+        }
+        if (0x0100_0000..=0x013F_FFF0).contains(&a) {
+            return self.dram[((a - 0x0100_0000) >> 4) as usize & (DRAM_WORDS - 1)];
+        }
+        if a <= 0x003F_FFF0 {
+            return self.video.read_vram(((a >> 4) & 0x3_FFFF) as usize);
+        }
+        self.read_u16_slow(a)
+    }
+
+    #[inline(always)]
+    fn write_u16(&mut self, bit_addr: u32, val: u16) {
+        let a = bit_addr & !0xF;
+        if (0x0100_0000..=0x013F_FFF0).contains(&a) {
+            self.dram[((a - 0x0100_0000) >> 4) as usize & (DRAM_WORDS - 1)] = val;
+            return;
+        }
+        if a <= 0x003F_FFF0 {
+            self.video.write_vram(((a >> 4) & 0x3_FFFF) as usize, val);
+            return;
+        }
+        self.write_u16_slow(a, val);
     }
 
     #[inline]
