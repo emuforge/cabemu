@@ -81,7 +81,7 @@ pub use super::cps3::watch::{Event, Kind, Report};
 /// Starts the set on our boot program and notes what the game does at the boundary over
 /// `frames` frames (see [`Kind`]), with input from `input_for(frame)`. `pokes` change bytes
 /// of our boot program first (CPU view), for experiments; `shots_at` keeps pictures; `erase`
-/// starts with blank SIMMs.
+/// starts with blank SIMMs (a CD set is then installed from its CD at load).
 ///
 /// # Errors
 /// Returns an error if the driver does not start.
@@ -93,10 +93,8 @@ pub fn watch(
     shots_at: &[usize],
     erase: bool,
 ) -> Result<Report, String> {
-    let mut drv = super::cps3::Cps3Driver::new(rom_set, &cab_board::DriverConfig::default())?;
-    if erase {
-        drv.erase_simms();
-    }
+    let mut drv =
+        super::cps3::Cps3Driver::new_with(rom_set, &cab_board::DriverConfig::default(), !erase)?;
     drv.poke_boot_flash(pokes);
     Ok(super::cps3::watch::run(&mut drv, frames, input_for, shots_at))
 }
@@ -104,10 +102,8 @@ pub fn watch(
 /// What `install_check` found.
 #[derive(Debug)]
 pub struct InstallCheck {
-    /// Frames until the CPU ran the game's program (or the frames given, if it never did).
-    pub frames: usize,
-    /// Whether the CPU reached the game's program.
-    pub handed_off: bool,
+    /// Host time to start the set with blank SIMMs, which installs it from the CD.
+    pub load_seconds: f64,
     /// Bytes of the program SIMMs, and of the graphics and sound SIMMs, that differ from
     /// the set's dumps.
     pub diff_main: usize,
@@ -117,32 +113,24 @@ pub struct InstallCheck {
     pub first_diff: (Option<usize>, Option<usize>),
 }
 
-/// Starts a CD set whose zip holds SIMM dumps with its SIMMs erased instead, lets our
-/// boot program install the game from the CD, and compares what it wrote with the dumps.
+/// Starts a CD set whose zip holds SIMM dumps twice: with blank SIMMs, so our boot
+/// program installs the game from the CD at load, and with the dumps; compares the two.
 ///
 /// # Errors
-/// Returns an error if the driver does not start.
-pub fn install_check(rom_set: &LoadedRomSet, max_frames: usize) -> Result<InstallCheck, String> {
-    let mut drv = super::cps3::Cps3Driver::new(rom_set, &cab_board::DriverConfig::default())?;
-    let (main, gfx) = drv.erase_simms();
-    cab_board::ArcadeDriver::reset(&mut drv);
-    let input = cab_board::FrameInput::default();
-    let mut frames = 0;
-    let mut handed_off = false;
-    while frames < max_frames {
-        cab_board::ArcadeDriver::step_frame(&mut drv, &input, false, false);
-        frames += 1;
-        if (0x0600_0000..0x0700_0000).contains(&drv.pc()) {
-            handed_off = true;
-            break;
-        }
-    }
-    let (m, g) = drv.simms();
+/// Returns an error if a driver does not start.
+pub fn install_check(rom_set: &LoadedRomSet) -> Result<InstallCheck, String> {
+    let cfg = cab_board::DriverConfig::default();
+    let t0 = std::time::Instant::now();
+    let installed = super::cps3::Cps3Driver::new_with(rom_set, &cfg, false)?;
+    let load_seconds = t0.elapsed().as_secs_f64();
+    let dumped = super::cps3::Cps3Driver::new_with(rom_set, &cfg, true)?;
+    let (m, g) = installed.simms();
+    let (dm, dg) = dumped.simms();
     let diff = |a: &[u8], b: &[u8]| {
         let n = a.iter().zip(b).filter(|(x, y)| x != y).count();
         (n, a.iter().zip(b).position(|(x, y)| x != y))
     };
-    let (diff_main, f0) = diff(m, &main);
-    let (diff_gfx, f1) = diff(g, &gfx);
-    Ok(InstallCheck { frames, handed_off, diff_main, diff_gfx, first_diff: (f0, f1) })
+    let (diff_main, f0) = diff(m, dm);
+    let (diff_gfx, f1) = diff(g, dg);
+    Ok(InstallCheck { load_seconds, diff_main, diff_gfx, first_diff: (f0, f1) })
 }

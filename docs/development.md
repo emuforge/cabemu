@@ -302,7 +302,7 @@ cabemu-dev cps3 words  GAME.zip 0x06000000 [count]   # the game's program SIMMs,
 cabemu-dev cps3 disasm GAME.zip 0x06000EA0 [count]   # ... as SH-2 instructions
 cabemu-dev cps3 watch [--frames N] [--coin-at F] [--poke ADDR=BYTE] [--shots DIR:F1,F2] [--erase] GAME.zip
 cabemu-dev cps3 cd DISC.chd [LBA [COUNT]]            # the CD's files, or a sector
-cabemu-dev cps3 install GAME.zip [MAX_FRAMES]        # install from the CD into erased SIMMs, compare with the dumps
+cabemu-dev cps3 install GAME.zip                     # start with blank SIMMs (install from the CD), compare with the dumps
 ```
 
 `watch` runs the game on our boot program one instruction at a time and lists
