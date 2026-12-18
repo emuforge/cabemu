@@ -289,8 +289,13 @@ impl WilliamsExtSoundBoard {
 
     #[inline]
     fn push_sample(&mut self) {
-        // MC1408 8-bit unsigned DAC centered around 0 + single-pole DC blocker.
-        let dac_scale = if self.cfg.has_cvsd { 112 } else { 160 };
+        // MC1408 8-bit unsigned DAC centered around 0 + single-pole DC blocker. Its full swing
+        // reaches the speaker at 0.25 on the first boards and 0.5 on the second generation
+        // (`williams.cpp` williams_base, williams2_base).
+        let dac_scale = match self.cfg.map_kind {
+            SoundMapKind::Gen1 => 64,
+            SoundMapKind::Gen2 => 128,
+        };
         let dx = (i32::from(self.dac_level) - 128) * dac_scale;
         let dy = dx - self.dac_dc_prev_in + ((self.dac_dc_prev_out * 255) >> 8);
         self.dac_dc_prev_in = dx;
@@ -658,5 +663,31 @@ impl Stateful for S11ObgSoundBoard {
         self.cvsd_dc_prev_in.state(io);
         self.cvsd_dc_prev_out.state(io);
         self.cb2_state.state(io);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SoundBoardConfig, SoundMapKind, WilliamsExtSoundBoard};
+
+    fn first_step(map_kind: SoundMapKind) -> i16 {
+        let cfg = SoundBoardConfig {
+            clock_hz: 894_886,
+            extended_ram: false,
+            has_cvsd: true,
+            map_kind,
+            pia_pa_input_override: false,
+        };
+        let mut board = WilliamsExtSoundBoard::new(&[0; 0x10000], cfg);
+        board.dac_level = 0xFF;
+        board.push_sample();
+        board.samples[0]
+    }
+
+    #[test]
+    fn dac_full_swing_reaches_the_speaker_at_a_quarter_then_a_half() {
+        // From the 0x80 rest level to 0xFF: half of the swing, at route 0.25 and 0.5.
+        assert_eq!(first_step(SoundMapKind::Gen1), 127 * 64);
+        assert_eq!(first_step(SoundMapKind::Gen2), 127 * 128);
     }
 }
