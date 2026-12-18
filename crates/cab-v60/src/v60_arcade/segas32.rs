@@ -1681,7 +1681,13 @@ impl S32Board {
         let which = if is_m32 && (a & 0x08_0000) != 0 { 1 } else { 0 };
         let sub = (a & 0x7F) as usize;
         let lo = if sub < 0x20 {
-            self.io_chip[which].read(sub >> 1, self.io_in[which])
+            let mut inputs = self.io_in[which];
+            // 93C46 DO is wired live to port F bit 7 of the chip that drives the EEPROM
+            // (chip 0 on System 32, chip 1 on Multi 32; `segas32.cpp` SERVICE34 ports).
+            if which == usize::from(is_m32) {
+                inputs[5] = (inputs[5] & 0x7F) | if self.eeprom.do_pin { 0x80 } else { 0 };
+            }
+            self.io_chip[which].read(sub >> 1, inputs)
         } else if which == 0
             && (0x40..0x48).contains(&sub)
             && self.cfg.board == super::segas32_roms::S32BoardKind::System32Trackball
