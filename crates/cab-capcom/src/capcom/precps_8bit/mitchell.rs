@@ -74,6 +74,9 @@ struct GameProfile {
     bootleg_split: bool,
     refresh_hz: f64,
     has_nvram: bool,
+    /// With a blank EEPROM the game waits at power on for START 2, which initializes it
+    /// (the operator's setup); START 2 reads pressed until the game first writes the EEPROM.
+    blank_eeprom_start2: bool,
 }
 
 const KEY_MGAKUEN2: KabukiKey = KabukiKey::new(0x7654_3210, 0x0123_4567, 0xAA55, 0xA5);
@@ -97,6 +100,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 60.0,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "mgakuen2" | "pkladies" | "pkladiesl" | "pkladiesla" => GameProfile {
             variant: MitchellVariant::Marukin,
@@ -105,6 +109,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 60.0,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "marukin" | "marukina" => GameProfile {
             variant: MitchellVariant::Marukin,
@@ -113,6 +118,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 60.0,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "dokaben" | "dokaben2" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -121,6 +127,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "pang" | "bbros" | "pompingw" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -129,6 +136,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "pangb" | "pangbold" | "pangb2" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -137,6 +145,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: true,
             refresh_hz: 57.42,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "cworld" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -145,6 +154,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "hatena" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -153,6 +163,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "spang" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -161,6 +172,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: true,
+            blank_eeprom_start2: false,
         },
         "sbbros" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -169,6 +181,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: true,
+            blank_eeprom_start2: false,
         },
         "spangj" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -177,6 +190,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: true,
+            blank_eeprom_start2: false,
         },
         "mstworld" => GameProfile {
             variant: MitchellVariant::Mstworld,
@@ -185,6 +199,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: true,
             refresh_hz: 60.0,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
         "qtono1" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -193,6 +208,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: false,
+            blank_eeprom_start2: true,
         },
         "qsangoku" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -201,6 +217,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: false,
+            blank_eeprom_start2: true,
         },
         "block" | "blockr1" | "blockr2" | "blockj" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -209,6 +226,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: true,
+            blank_eeprom_start2: false,
         },
         "blockbl" => GameProfile {
             variant: MitchellVariant::Pang,
@@ -217,6 +235,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: true,
             refresh_hz: 57.42,
             has_nvram: true,
+            blank_eeprom_start2: false,
         },
         _ => GameProfile {
             variant: MitchellVariant::Pang,
@@ -225,6 +244,7 @@ fn game_profile(shortname: &str) -> GameProfile {
             bootleg_split: false,
             refresh_hz: 57.42,
             has_nvram: false,
+            blank_eeprom_start2: false,
         },
     }
 }
@@ -528,7 +548,10 @@ impl MitchellMainBus<'_> {
                 }
             }
             InputMode::Quiz => {
-                if p.has(ArcadePad::START) {
+                let first_boot = player == 1
+                    && self.drv.profile.blank_eeprom_start2
+                    && self.drv.eeprom.data.iter().all(|&b| b == 0xFF);
+                if p.has(ArcadePad::START) || first_boot {
                     v &= !0x04;
                 }
                 if p.has(ArcadePad::BTN1) {

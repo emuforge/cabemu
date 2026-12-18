@@ -35,6 +35,9 @@ The 8-bit generation spans three audio/video eras:
    - `blktiger` (*Black Tiger*): 6 MHz Z80 + i8751 MCU + Z80 sound + 2x YM2203, 256x224, paged 16x16 BG with color split priority.
 3. **Mitchell / Comad derivatives (1989-1995)**:
    - `mitchell` (*Pang* / *Super Pang* / *Block Block* / *Super Buster Bros.* / *Mahjong*): Kabuki-encrypted Z80 + YM2413 (OPLL) + OKI MSM6295, 384x240, optional 93C46 EEPROM / NVRAM.
+     The quiz boards *Quiz Tonosama no Yabou* and *Quiz Sangokushi* wait at power on with a
+     blank EEPROM until START 2 is pressed, which has them initialize it (the operator's
+     setup); cabemu reads START 2 pressed while their EEPROM is blank, so a first boot plays.
    - `egghunt` (*Egg Hunt*): Mitchell-style unencrypted Z80 + OKI MSM6295.
    - `supduck` (*Super Duck*): 8 MHz MC68000 + 2 MHz Z80 + banked OKI MSM6295 + Tiger Road sprites.
 
