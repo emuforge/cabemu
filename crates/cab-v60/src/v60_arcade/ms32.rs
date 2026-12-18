@@ -773,6 +773,10 @@ struct Ms32State {
     z80_ram: Vec<u8>, // 16 KiB (0x4000..=0x7FFF)
     z80_banks: [u8; 2],
     sound_latch: u8,
+    sound_queue: [u8; 32],
+    sound_q_head: u8,
+    sound_q_len: u8,
+    sound_nmi_cooldown: u32,
     to_main: u8,
     z80_nmi_pending: bool,
     z80_reset_req: bool,
@@ -849,6 +853,10 @@ impl Ms32State {
             z80_ram: vec![0; 0x4000],
             z80_banks: [0, 1],
             sound_latch: 0,
+            sound_queue: [0; 32],
+            sound_q_head: 0,
+            sound_q_len: 0,
+            sound_nmi_cooldown: 0,
             to_main: 0,
             z80_nmi_pending: false,
             z80_reset_req: false,
@@ -894,6 +902,10 @@ impl Ms32State {
         self.z80_ram.fill(0);
         self.z80_banks = [0, 1];
         self.sound_latch = 0;
+        self.sound_queue = [0; 32];
+        self.sound_q_head = 0;
+        self.sound_q_len = 0;
+        self.sound_nmi_cooldown = 0;
         self.to_main = 0;
         self.z80_nmi_pending = false;
         self.z80_reset_req = false;
@@ -1033,6 +1045,10 @@ impl Ms32State {
 
     fn read_dsw(&self) -> u32 {
         let mut dsw = 0xFFFF_FFFFu32;
+        if matches!(self.rom_set.shortname, "p47aces" | "p47acesa") {
+            // MAME default for p47aces SW3:1 (bit 23) is 0 = English (1 = Japanese).
+            dsw &= !0x0080_0000;
+        }
         if self.config.free_play {
             dsw &= !0x0000_0200;
         }
@@ -1079,10 +1095,10 @@ impl Ms32State {
         self.ymf_cycle_rem += v70_cycles * 44_100;
         while self.ymf_cycle_rem >= V70_CLOCK_HZ {
             self.ymf_cycle_rem -= V70_CLOCK_HZ;
-            let (l, r) = self.ymf.step_sample(&self.ymf_rom);
+            let ch = self.ymf.step_channels(&self.ymf_rom);
             if self.render_audio {
-                self.ymf_stereo_buf.push(l);
-                self.ymf_stereo_buf.push(r);
+                self.ymf_stereo_buf.push(ch[0]);
+                self.ymf_stereo_buf.push(ch[1]);
             }
         }
     }
@@ -1385,8 +1401,15 @@ impl Ms32V70Bus<'_> {
                 self.0.nvram[((off >> 2) & 0x1FFF) as usize] = val as u8;
             }
             0x0080_0000..=0x0080_0003 => {
-                self.0.sound_latch = val as u8;
-                self.0.z80_nmi_pending = true;
+                let len = usize::from(self.0.sound_q_len);
+                if len < self.0.sound_queue.len() {
+                    let idx = (usize::from(self.0.sound_q_head) + len) % self.0.sound_queue.len();
+                    self.0.sound_queue[idx] = val as u8;
+                    self.0.sound_q_len += 1;
+                } else {
+                    self.0.sound_latch = val as u8;
+                    self.0.z80_nmi_pending = true;
+                }
             }
             0x00E0_0000..=0x00E0_005F => {
                 let reg = ((off - 0x00E0_0000) >> 1) as u8;
@@ -1533,7 +1556,8 @@ impl V60Bus for Ms32V70Bus<'_> {
     }
 
     fn acknowledge_irq(&mut self) -> u8 {
-        self.0.sysctrl.highest_irq()
+        // V70 external maskable interrupt vectors map into SBT entries 0x40..=0xFF.
+        0x40 + self.0.sysctrl.highest_irq()
     }
 }
 
@@ -1595,7 +1619,7 @@ impl Z80Bus for Ms32Z80Bus<'_> {
     }
 
     fn int(&mut self, _at: u64) -> bool {
-        (self.0.ymf.status & 0x03) != 0
+        false
     }
 }
 
@@ -1681,13 +1705,27 @@ impl ArcadeDriver for Ms32Driver {
             self.z80_cycle_rem = z_num % V70_CLOCK_HZ;
             if z_budget > 0 {
                 let z_target = self.sound_cpu.cycles() + z_budget;
-                if self.state.z80_nmi_pending {
-                    self.state.z80_nmi_pending = false;
-                    self.sound_cpu.nmi();
-                }
-                let mut sbus = Ms32Z80Bus(&mut self.state);
                 while self.sound_cpu.cycles() < z_target {
-                    self.sound_cpu.step(&mut sbus);
+                    if self.state.sound_nmi_cooldown == 0 && self.state.sound_q_len > 0 {
+                        let head = usize::from(self.state.sound_q_head);
+                        self.state.sound_latch = self.state.sound_queue[head];
+                        self.state.sound_q_head =
+                            ((head + 1) % self.state.sound_queue.len()) as u8;
+                        self.state.sound_q_len -= 1;
+                        self.state.sound_nmi_cooldown = 320;
+                        self.sound_cpu.nmi();
+                    } else if self.state.z80_nmi_pending {
+                        self.state.z80_nmi_pending = false;
+                        self.sound_cpu.nmi();
+                    }
+                    let z_before = self.sound_cpu.cycles();
+                    {
+                        let mut sbus = Ms32Z80Bus(&mut self.state);
+                        self.sound_cpu.step(&mut sbus);
+                    }
+                    let z_ran = (self.sound_cpu.cycles() - z_before) as u32;
+                    self.state.sound_nmi_cooldown =
+                        self.state.sound_nmi_cooldown.saturating_sub(z_ran);
                 }
             }
 
@@ -1772,6 +1810,10 @@ impl ArcadeDriver for Ms32Driver {
             self.state.z80_ram.state(io);
             self.state.z80_banks.state(io);
             self.state.sound_latch.state(io);
+            self.state.sound_queue.state(io);
+            self.state.sound_q_head.state(io);
+            self.state.sound_q_len.state(io);
+            self.state.sound_nmi_cooldown.state(io);
             self.state.to_main.state(io);
             self.state.z80_nmi_pending.state(io);
             self.state.z80_reset_req.state(io);
@@ -1826,6 +1868,10 @@ struct BnStarsState {
     z80_ram: Vec<u8>,
     z80_banks: [u8; 2],
     sound_latch: u8,
+    sound_queue: [u8; 32],
+    sound_q_head: u8,
+    sound_q_len: u8,
+    sound_nmi_cooldown: u32,
     to_main: u8,
     z80_nmi_pending: bool,
     z80_reset_req: bool,
@@ -1885,6 +1931,10 @@ impl BnStarsState {
             z80_ram: vec![0; 0x4000],
             z80_banks: [0, 1],
             sound_latch: 0,
+            sound_queue: [0; 32],
+            sound_q_head: 0,
+            sound_q_len: 0,
+            sound_nmi_cooldown: 0,
             to_main: 0,
             z80_nmi_pending: false,
             z80_reset_req: false,
@@ -1921,6 +1971,10 @@ impl BnStarsState {
         self.z80_ram.fill(0);
         self.z80_banks = [0, 1];
         self.sound_latch = 0;
+        self.sound_queue = [0; 32];
+        self.sound_q_head = 0;
+        self.sound_q_len = 0;
+        self.sound_nmi_cooldown = 0;
         self.to_main = 0;
         self.z80_nmi_pending = false;
         self.z80_reset_req = false;
@@ -1962,6 +2016,10 @@ impl BnStarsState {
 
     fn read_dsw(&self) -> u32 {
         let mut dsw = 0xFFFF_FFFFu32;
+        if matches!(self.rom_set.shortname, "p47aces" | "p47acesa") {
+            // MAME default for p47aces SW3:1 (bit 23) is 0 = English (1 = Japanese).
+            dsw &= !0x0080_0000;
+        }
         if self.config.free_play {
             dsw &= !0x0000_0002;
         }
@@ -1975,11 +2033,11 @@ impl BnStarsState {
         self.ymf_cycle_rem += v70_cycles * 44_100;
         while self.ymf_cycle_rem >= V70_CLOCK_HZ {
             self.ymf_cycle_rem -= V70_CLOCK_HZ;
-            let (l0, r0) = self.ymf[0].step_sample(&self.ymf_rom[0]);
-            let (l1, r1) = self.ymf[1].step_sample(&self.ymf_rom[1]);
+            let ch0 = self.ymf[0].step_channels(&self.ymf_rom[0]);
+            let ch1 = self.ymf[1].step_channels(&self.ymf_rom[1]);
             if self.render_audio {
-                let l = ((i32::from(l0) + i32::from(l1)) >> 1).clamp(-32768, 32767) as i16;
-                let r = ((i32::from(r0) + i32::from(r1)) >> 1).clamp(-32768, 32767) as i16;
+                let l = (i32::from(ch0[0]) + i32::from(ch1[0])).clamp(-32768, 32767) as i16;
+                let r = (i32::from(ch0[1]) + i32::from(ch1[1])).clamp(-32768, 32767) as i16;
                 self.ymf_stereo_buf.push(l);
                 self.ymf_stereo_buf.push(r);
             }
@@ -2168,8 +2226,15 @@ impl BnStarsV70Bus<'_> {
         let m16 = mask as u16;
         match a {
             0xFC80_0000 => {
-                self.0.sound_latch = val as u8;
-                self.0.z80_nmi_pending = true;
+                let len = usize::from(self.0.sound_q_len);
+                if len < self.0.sound_queue.len() {
+                    let idx = (usize::from(self.0.sound_q_head) + len) % self.0.sound_queue.len();
+                    self.0.sound_queue[idx] = val as u8;
+                    self.0.sound_q_len += 1;
+                } else {
+                    self.0.sound_latch = val as u8;
+                    self.0.z80_nmi_pending = true;
+                }
             }
             0xFCE0_0000..=0xFCE0_005F => {
                 let reg = ((a - 0xFCE0_0000) >> 1) as u8;
@@ -2333,7 +2398,8 @@ impl V60Bus for BnStarsV70Bus<'_> {
     }
 
     fn acknowledge_irq(&mut self) -> u8 {
-        self.0.sysctrl.highest_irq()
+        // V70 external maskable interrupt vectors map into SBT entries 0x40..=0xFF.
+        0x40 + self.0.sysctrl.highest_irq()
     }
 }
 
@@ -2397,7 +2463,7 @@ impl Z80Bus for BnStarsZ80Bus<'_> {
     }
 
     fn int(&mut self, _at: u64) -> bool {
-        ((self.0.ymf[0].status | self.0.ymf[1].status) & 0x03) != 0
+        false
     }
 }
 
@@ -2473,13 +2539,27 @@ impl ArcadeDriver for BnStarsDriver {
             self.z80_cycle_rem = z_num % V70_CLOCK_HZ;
             if z_budget > 0 {
                 let z_target = self.sound_cpu.cycles() + z_budget;
-                if self.state.z80_nmi_pending {
-                    self.state.z80_nmi_pending = false;
-                    self.sound_cpu.nmi();
-                }
-                let mut sbus = BnStarsZ80Bus(&mut self.state);
                 while self.sound_cpu.cycles() < z_target {
-                    self.sound_cpu.step(&mut sbus);
+                    if self.state.sound_nmi_cooldown == 0 && self.state.sound_q_len > 0 {
+                        let head = usize::from(self.state.sound_q_head);
+                        self.state.sound_latch = self.state.sound_queue[head];
+                        self.state.sound_q_head =
+                            ((head + 1) % self.state.sound_queue.len()) as u8;
+                        self.state.sound_q_len -= 1;
+                        self.state.sound_nmi_cooldown = 320;
+                        self.sound_cpu.nmi();
+                    } else if self.state.z80_nmi_pending {
+                        self.state.z80_nmi_pending = false;
+                        self.sound_cpu.nmi();
+                    }
+                    let z_before = self.sound_cpu.cycles();
+                    {
+                        let mut sbus = BnStarsZ80Bus(&mut self.state);
+                        self.sound_cpu.step(&mut sbus);
+                    }
+                    let z_ran = (self.sound_cpu.cycles() - z_before) as u32;
+                    self.state.sound_nmi_cooldown =
+                        self.state.sound_nmi_cooldown.saturating_sub(z_ran);
                 }
             }
 
@@ -2546,6 +2626,10 @@ impl ArcadeDriver for BnStarsDriver {
             self.state.z80_ram.state(io);
             self.state.z80_banks.state(io);
             self.state.sound_latch.state(io);
+            self.state.sound_queue.state(io);
+            self.state.sound_q_head.state(io);
+            self.state.sound_q_len.state(io);
+            self.state.sound_nmi_cooldown.state(io);
             self.state.to_main.state(io);
             self.state.z80_nmi_pending.state(io);
             self.state.z80_reset_req.state(io);

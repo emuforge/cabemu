@@ -737,7 +737,7 @@ impl MechattState {
             pal_rgba: vec![[0, 0, 0, 0xFF]; 1024],
             sprite_buf: vec![0xFFFF; 512 * 256],
             gun_x: [128.0; 2],
-            gun_y: [120.0; 2],
+            gun_y: [128.0; 2],
             gun_recoil: 0,
             coin_counters: 0,
             irq4_pending: false,
@@ -766,7 +766,7 @@ impl MechattState {
         self.pf_scroll = [[0; 2]; 2];
         self.pal_ram.fill(0);
         self.gun_x = [128.0; 2];
-        self.gun_y = [120.0; 2];
+        self.gun_y = [128.0; 2];
         self.gun_recoil = 0;
         self.coin_counters = 0;
         self.irq4_pending = false;

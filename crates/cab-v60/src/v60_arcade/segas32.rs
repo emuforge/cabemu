@@ -762,6 +762,9 @@ impl S32Board {
         match self.cfg.protection {
             S32Protection::Ga2 => {
                 let msg = b"wake up! GOLDEN AXE The Revenge of Death-Adder! ";
+                // V25 MCU places the wakeup string at 0xA00100 (dpram byte offset 0x80)
+                // and sprite protection table at 0xA00000 / 0xA00800.
+                self.dpram[0x80..0x80 + msg.len()].copy_from_slice(msg);
                 self.dpram[..msg.len()].copy_from_slice(msg);
                 // Sprite protection reply table used by Golden Axe II (`segas32_m.cpp`).
                 let spr_prot: [u8; 16] =
@@ -784,7 +787,8 @@ impl S32Board {
         }
         for (vec_idx, &vec) in self.v60_irq_control.iter().enumerate().take(5) {
             if (eff & (1 << vec_idx)) != 0 {
-                return Some(vec);
+                // External maskable interrupt vectors map into SBT entries 0x40..=0xFF.
+                return Some(if vec < 0x40 { vec + 0x40 } else { vec });
             }
         }
         None

@@ -482,6 +482,7 @@ struct SsvBoard {
     irq_vectors: [u16; 0x40],
     requested_int: u8,
     irq_enable: u16,
+    irq_line: bool,
     enable_video: bool,
     interrupt_ultrax: bool,
     raster_irq_enabled: bool,
@@ -928,6 +929,7 @@ impl SsvBoard {
         if (0x24_0000..0x24_0072).contains(&a) {
             let level = ((a & 0x70) >> 4) as u8;
             self.requested_int &= !(1u8 << level);
+            self.irq_line = (self.requested_int & (self.irq_enable as u8)) != 0;
             return;
         }
         if a == 0x26_0000 {
@@ -1199,6 +1201,7 @@ impl SsvBoard {
                         if self.adc_start_prev && !start {
                             // Conversion completes on falling edge of START: fire IRQ level 6.
                             self.requested_int |= 1 << 6;
+                            self.irq_line = (self.requested_int & (self.irq_enable as u8)) != 0;
                         }
                         self.adc_start_prev = start;
                     }
@@ -1308,17 +1311,20 @@ impl V60Bus for SsvBoard {
 
     #[inline]
     fn irq_pending(&mut self) -> bool {
-        (self.requested_int & (self.irq_enable as u8)) != 0
+        self.irq_line
     }
 
     #[inline]
     fn acknowledge_irq(&mut self) -> u8 {
+        let active = self.requested_int & (self.irq_enable as u8);
+        let mask = if active != 0 { active } else { self.requested_int };
         for i in 0..8usize {
-            if (self.requested_int & (1u8 << i)) != 0 {
-                return (self.irq_vectors[i * 8] & 7) as u8;
+            if (mask & (1u8 << i)) != 0 {
+                // V60 external maskable interrupt vectors map into SBT entries 0x40..=0xFF.
+                return 0x40 + ((self.irq_vectors[i * 8] & 7) as u8);
             }
         }
-        0
+        0x40
     }
 }
 
@@ -1497,6 +1503,7 @@ impl SsvDriver {
             irq_vectors: [0; 0x40],
             requested_int: 0,
             irq_enable: 0,
+            irq_line: false,
             enable_video: true,
             interrupt_ultrax,
             raster_irq_enabled: raster_irq,
@@ -2229,6 +2236,7 @@ impl ArcadeDriver for SsvDriver {
         self.board.irq_vectors.fill(0);
         self.board.requested_int = 0;
         self.board.irq_enable = 0;
+        self.board.irq_line = false;
         self.board.enable_video = true;
         self.board.input_sel = 0;
         self.board.srmp7_snd_bank = 0;
@@ -2271,10 +2279,16 @@ impl ArcadeDriver for SsvDriver {
             self.board.in_vblank = line >= VBLANK_LINE;
             if line == 0 && self.board.interrupt_ultrax {
                 self.board.requested_int |= 1 << 1;
+                self.board.irq_line =
+                    (self.board.requested_int & (self.board.irq_enable as u8)) != 0;
             } else if line == 120 && self.board.raster_irq_enabled {
                 self.board.requested_int |= 1 << 2;
+                self.board.irq_line =
+                    (self.board.requested_int & (self.board.irq_enable as u8)) != 0;
             } else if line == VBLANK_LINE {
                 self.board.requested_int |= 1 << 3;
+                self.board.irq_line =
+                    (self.board.requested_int & (self.board.irq_enable as u8)) != 0;
             }
 
             self.cpu_cycle_frac += cycles_per_line;
@@ -2331,7 +2345,7 @@ impl ArcadeDriver for SsvDriver {
 
         self.mixer.begin_frame(SAMPLES_PER_FRAME);
         if render_audio && !self.es_stereo_buf.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.es_stereo_buf, 256);
+            self.mixer.mix_resampled_stereo(&self.es_stereo_buf, 1024);
         }
         self.mixer.finish_frame(false);
 
@@ -2388,6 +2402,8 @@ impl Stateful for SsvDriver {
             self.board.irq_vectors.state(io);
             self.board.requested_int.state(io);
             self.board.irq_enable.state(io);
+            self.board.irq_line.state(io);
+            self.board.irq_line.state(io);
             self.board.enable_video.state(io);
             self.board.input_sel.state(io);
             self.board.srmp7_snd_bank.state(io);
