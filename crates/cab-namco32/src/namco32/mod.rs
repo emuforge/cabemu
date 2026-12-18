@@ -294,12 +294,24 @@ mod tests {
         let mut hle = NamcoC65C68Hle::new(S2InputProfile::FinalLap, false);
         hle.on_reset_release(&mut dpram);
         let mut inp = FrameInput::default();
+        hle.tick_frame(&inp, &mut dpram);
+        assert_eq!(dpram[0x3A], 0x00); // not ready until the start-up tick has passed
         inp.pads[0] = ArcadePad(ArcadePad::COIN | ArcadePad::START);
         inp.triggers[0] = [0, 255];
         hle.tick_frame(&inp, &mut dpram);
-        assert_eq!(dpram[0x46], 1); // 1 Coin 1 pulse added
-        assert_eq!(dpram[0x0F], 0x80); // full accelerator on AN7
         assert_eq!(dpram[0x3A], 0xA6); // MCU ready signature
+        assert_eq!(dpram[0x02], 0x10); // Coin 1 held
+        assert_eq!(dpram[0x46], 0); // a coin counts on release
+        assert_eq!(dpram[0x0F], 0x80); // full accelerator on AN7
+        assert_eq!(dpram[0x13], 0x00); // DIP switches all off
+        inp.pads[0] = ArcadePad(0);
+        hle.tick_frame(&inp, &mut dpram);
+        assert_eq!(dpram[0x46], 1); // Coin 1 counted
+        assert_eq!(dpram[0x19], 1);
+        assert_eq!(dpram[0x05], 0x10); // released this tick
+        dpram[0x16] = 1; // the 68000 takes one coin
+        hle.tick_frame(&inp, &mut dpram);
+        assert_eq!((dpram[0x16], dpram[0x19]), (0, 0));
         assert_eq!(dpram[0x100], 0xAA); // 6809 region untouched
     }
 

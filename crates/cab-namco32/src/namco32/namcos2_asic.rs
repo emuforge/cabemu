@@ -1029,10 +1029,11 @@ pub struct NamcoC65C68Hle {
     pub gear_high: bool,
     /// Previous gear button state for edge-triggered toggle.
     prev_gear_btn: bool,
-    /// Previous P1/P2/coin switch state for edge detection.
+    /// Previous P1/P2 switch state for edge detection.
     prev_p1: u8,
     prev_p2: u8,
-    prev_coin: u8,
+    /// Previous coin/service byte (`0x02`), for the edges posted at `0x05`.
+    prev_sys: u8,
     /// Accumulated coin/credit counters managed by the I/O MCU.
     pub credits: u8,
     /// Frame heartbeat counter incremented every scanline-200 MCU tick.
@@ -1045,6 +1046,10 @@ pub struct NamcoC65C68Hle {
     pub out_recoil: [bool; 2],
     /// 7-segment display digits (8 digits from DPRAM `0x62..0x65`).
     pub out_digits: [u8; 8],
+    /// Service ticks left before the MCU posts its ready byte after a reset release.
+    boot_ticks: u8,
+    /// Coins counted and not yet taken by the 68000 (`[coin 1, coin 2]`), posted at `0x19`/`0x1B`.
+    coin_count: [u8; 2],
 }
 
 impl NamcoC65C68Hle {
@@ -1063,13 +1068,15 @@ impl NamcoC65C68Hle {
             prev_gear_btn: false,
             prev_p1: 0,
             prev_p2: 0,
-            prev_coin: 0,
+            prev_sys: 0,
             credits: 0,
             tick_counter: 0,
             analog: [0x80; 8],
             out_diorama: [false; 6],
             out_recoil: [false; 2],
             out_digits: [0; 8],
+            boot_ticks: 0,
+            coin_count: [0; 2],
         };
         hle.reset_analog_defaults();
         hle
@@ -1081,12 +1088,14 @@ impl NamcoC65C68Hle {
         self.prev_gear_btn = false;
         self.prev_p1 = 0;
         self.prev_p2 = 0;
-        self.prev_coin = 0;
+        self.prev_sys = 0;
         self.credits = 0;
         self.tick_counter = 0;
         self.out_diorama = [false; 6];
         self.out_recoil = [false; 2];
         self.out_digits = [0; 8];
+        self.boot_ticks = 0;
+        self.coin_count = [0; 2];
         self.reset_analog_defaults();
     }
 
@@ -1132,13 +1141,15 @@ impl NamcoC65C68Hle {
     }
 
     /// Initializes the MCU region of DPRAM (`0x000..0x0FF`) when sub-CPU reset is released.
+    ///
+    /// The ready byte (`0xA6` at `0x3A`) reads `0x00` until the MCU has run its start-up:
+    /// Final Lap's 68000 waits for `0x3A` to clear after the reset and only then for `0xA6`,
+    /// and reports "I/O CPU RESET ERROR" when the byte never clears.
     pub fn on_reset_release(&mut self, dpram: &mut [u8; 0x800]) {
         self.reset();
         dpram[0x00..0x100].fill(0);
-        // Active-high idle switch bytes (0x00 = released) and MCU ready signature (0xA6 at DPRAM[0x3A]).
         dpram[0x08..0x10].copy_from_slice(&self.analog);
-        dpram[0x3A] = 0xA6;
-        dpram[0x3B] = 0x00;
+        self.boot_ticks = 1;
     }
 
     /// Observes a 68000 write into DPRAM (`offset < 0x800`) to capture cabinet outputs and commands.
@@ -1171,6 +1182,10 @@ impl NamcoC65C68Hle {
     /// Runs one scanline-200 I/O MCU service tick, refreshing DPRAM (`0x000..0x0FF`)
     /// from the current player inputs.
     pub fn tick_frame(&mut self, input: &FrameInput, dpram: &mut [u8; 0x800]) {
+        if self.boot_ticks > 0 {
+            self.boot_ticks -= 1;
+            return;
+        }
         self.tick_counter = self.tick_counter.wrapping_add(1);
 
         let p1_pad = input.pads[0];
@@ -1583,38 +1598,50 @@ impl NamcoC65C68Hle {
             }
         }
 
-        // Coin & service buttons.
-        let mut coin_bits = 0u8;
-        if p1_pad.has(ArcadePad::COIN) {
-            coin_bits |= 0x20;
-        }
-        if p2_pad.has(ArcadePad::COIN) {
-            coin_bits |= 0x10;
-        }
-        if p1_pad.has(ArcadePad::SERVICE) || input.service_active {
-            coin_bits |= 0x80;
-        }
         if p1_pad.has(ArcadePad::TEST) {
             self.dsw &= !0x80;
         } else {
             self.dsw |= 0x80;
         }
 
+        // Coin and service switches as port C shifted down one bit: 6 Service, 4 Coin 1,
+        // 3 Coin 2. A coin counts when its switch opens again, as MAME 0.289 shows: the count
+        // and its bit in 0x05 appear on the tick after release; service shows in 0x05 on press.
+        let mut sys_bits = 0u8;
+        if p1_pad.has(ArcadePad::SERVICE) || input.service_active {
+            sys_bits |= 0x40;
+        }
+        if p1_pad.has(ArcadePad::COIN) {
+            sys_bits |= 0x10;
+        }
+        if p2_pad.has(ArcadePad::COIN) {
+            sys_bits |= 0x08;
+        }
+        let coin_released = self.prev_sys & !sys_bits & 0x18;
+        let sys_edge = (sys_bits & !self.prev_sys & 0x60) | coin_released;
+        self.prev_sys = sys_bits;
+
         let p1_edge = p1_bits & !self.prev_p1;
         let p2_edge = p2_bits & !self.prev_p2;
-        let coin_edge = coin_bits & !self.prev_coin;
-        if (coin_edge & 0x20) != 0 {
-            self.credits = self.credits.saturating_add(1).min(99);
-            dpram[0x46] = dpram[0x46].saturating_add(1);
+        for (i, (bit, pulse)) in [(0x10u8, 0x46usize), (0x08, 0x47)].into_iter().enumerate() {
+            if coin_released & bit != 0 {
+                self.credits = self.credits.saturating_add(1).min(99);
+                dpram[pulse] = dpram[pulse].saturating_add(1);
+                self.coin_count[i] = self.coin_count[i].saturating_add(1);
+            }
         }
-        if (coin_edge & 0x10) != 0 {
-            self.credits = self.credits.saturating_add(1).min(99);
-            dpram[0x47] = dpram[0x47].saturating_add(1);
+        // Coin counts at 0x19/0x1B: the 68000 writes the number it took to 0x16/0x17 and waits
+        // for the MCU to clear that byte (Four Trax, Suzuka 8 Hours, Lucky & Wild, Bubble Trouble).
+        for (i, (ack, count)) in [(0x16, 0x19), (0x17, 0x1B)].into_iter().enumerate() {
+            if dpram[ack] != 0 {
+                self.coin_count[i] = self.coin_count[i].saturating_sub(dpram[ack]);
+                dpram[ack] = 0;
+            }
+            dpram[count] = self.coin_count[i];
         }
 
         self.prev_p1 = p1_bits;
         self.prev_p2 = p2_bits;
-        self.prev_coin = coin_bits;
 
         // Compute digital threshold byte (Port D) from analog channels.
         let mut port_d = 0u8;
@@ -1624,43 +1651,40 @@ impl NamcoC65C68Hle {
             }
         }
 
-        // Service/Test/Coin active-high raw port (DPRAM[0x05]: bit 6 = Service, bit 7 = Test).
-        let mut sys_bits = 0u8;
-        if p1_pad.has(ArcadePad::SERVICE) || input.service_active {
-            sys_bits |= 0x40;
-        }
-        if p1_pad.has(ArcadePad::TEST) {
-            sys_bits |= 0x80;
-        }
-        if p1_pad.has(ArcadePad::COIN) {
-            sys_bits |= 0x20;
-        }
-        if p2_pad.has(ArcadePad::COIN) {
-            sys_bits |= 0x10;
-        }
-
         // Populate DPRAM C65/C68 I/O region (0x00..0x4F) without touching 6809 area (0x100..0x7FF).
-        // Observed from System 2 68000/6809 game code:
-        // - 0x00/0x01: P1/P2 active-high held switch state bytes;
-        // - 0x02: active-high DIP switches (0x00 = all OFF);
-        // - 0x03/0x04: P1/P2 active-high rising-edge switch bytes;
-        // - 0x05: active-high system/service/test switches (bit 6 = Service, bit 7 = Test);
+        // From System 2 68000 game code and the DPRAM bytes MAME 0.289 shows for each switch:
+        // - 0x00/0x01: P1/P2 held switches (7 Start, 6..4 Btn3..1, 3 Up, 2 Down, 1 Left, 0 Right);
+        // - 0x02: held coin and service switches, port C shifted down one bit (6 Service,
+        //   5 second service button, 4 and 3 coins);
+        // - 0x03/0x04: P1/P2 switches newly pressed this tick;
+        // - 0x05: service switches of 0x02 newly pressed and coins released this tick;
+        // - 0x19/0x1B and 0x46/0x47: coin 1 / coin 2 counts (see above);
+        // - 0x13: DIP switches, active high (bit 7 = test mode); 0x14/0x15 its high/low nibble;
         // - 0x08..0x0F: 8-channel A/D converter results (AN0..AN7);
         // - 0x10..0x11: dial/paddle counters;
         // - 0x3A = 0xA6, 0x3B = 0x00: MCU ready signature checked by Master 68K & Sound 6809;
-        // - 0x46/0x47: Coin 1 / Coin 2 pulse counters cleared by 68000 upon consumption;
+        // - 0x43: nonzero once the MCU has posted inputs; Cosmo Gang's VBLANK handler and Super
+        //   World Stadium's main loop wait for it and never write it;
+        // - 0x44: set to 1 every tick; games clear it and count the ticks they see (MAME 0.289
+        //   shows 1 there at each frame end);
+        // - 0x46/0x47: also cleared by the 68000 when it takes them;
         // - 0x48: MCU command byte cleared to 0 upon acknowledgement.
         dpram[0x00] = p1_bits;
         dpram[0x01] = p2_bits;
-        dpram[0x02] = !self.dsw;
+        dpram[0x02] = sys_bits;
         dpram[0x03] = p1_edge;
         dpram[0x04] = p2_edge;
-        dpram[0x05] = sys_bits;
+        dpram[0x05] = sys_edge;
+        dpram[0x13] = !self.dsw;
+        dpram[0x14] = !self.dsw >> 4;
+        dpram[0x15] = !self.dsw & 0x0F;
         dpram[0x07] = port_d;
         dpram[0x08..0x10].copy_from_slice(&self.analog);
         dpram[0x10] = dial0;
         dpram[0x3A] = 0xA6;
         dpram[0x3B] = 0x00;
+        dpram[0x43] = 0x01;
+        dpram[0x44] = 0x01;
         if dpram[0x48] != 0 {
             dpram[0x48] = 0x00;
         }
@@ -1701,19 +1725,26 @@ const fn pack_std_player(pad: ArcadePad) -> u8 {
 
 impl Stateful for NamcoC65C68Hle {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"C65H", 1, |io, _| {
+        io.section(*b"C65H", 2, |io, ver| {
             self.dsw.state(io);
             self.gear_high.state(io);
             self.prev_gear_btn.state(io);
             self.prev_p1.state(io);
             self.prev_p2.state(io);
-            self.prev_coin.state(io);
+            self.prev_sys.state(io);
             self.credits.state(io);
             self.tick_counter.state(io);
             self.analog.state(io);
             self.out_diorama.state(io);
             self.out_recoil.state(io);
             self.out_digits.state(io);
+            if ver >= 2 {
+                self.boot_ticks.state(io);
+                self.coin_count.state(io);
+            } else {
+                self.boot_ticks = 0;
+                self.coin_count = [0; 2];
+            }
         });
     }
 }
