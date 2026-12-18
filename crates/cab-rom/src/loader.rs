@@ -617,6 +617,18 @@ pub fn identify_path(
     identify_bytes(&bytes, hint, catalog)
 }
 
+/// Lists the entries of a `.zip` on disk from its central directory alone, without reading or
+/// decompressing its contents.
+///
+/// # Errors
+/// Returns an error if the file cannot be opened or is not a valid ZIP archive.
+#[cfg(not(target_family = "wasm"))]
+pub fn read_zip_directory(path: &Path) -> Result<Vec<forge_zip::Entry>, String> {
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    forge_zip::read_directory(&mut std::io::BufReader::new(file))
+}
+
 /// How many of `desc`'s required ROMs (not optional, not fill) `archive` lacks.
 fn missing_required(archive: &Archive<'_>, desc: &RomSetDesc) -> usize {
     desc.regions

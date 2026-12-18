@@ -15,9 +15,10 @@ pub use disks::{
     DiskCheck, DiskDesc, DiskFlags, DiskSource, LoadedDisk, SetDisks, attach_disks, check_disks,
     disk_paths, disks_for, missing_disk_message,
 };
+pub use forge_zip::Entry as ZipEntry;
 pub use hash::{Sha1, canonical_parent_id, crc32, hex20, sha1, sha1_hex};
 #[cfg(not(target_family = "wasm"))]
-pub use loader::{DirRomSource, identify_path};
+pub use loader::{DirRomSource, identify_path, read_zip_directory};
 pub use loader::{
     EmptyRomSource, FnRomSource, LoadedRomSet, MemoryRomSource, RomIdentity, RomSource,
     build_stored_zip, identify_bytes, load_rom_set,
