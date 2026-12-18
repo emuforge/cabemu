@@ -282,6 +282,8 @@ Submodules: 11 drivers, 27 parents, 45 clones (72 ROM sets).
     custom `WipingSound` (8-channel wavetable + one-shot at 24/48 kHz) and
     `GomokuSound` (4-channel wavetable + one-shot) synthesizers resampled
     through `cab_sched::AudioMixer`, plus DC-blocked DAC/AY/MSM5205 mixing.
+    Clash-Road's two 512-pixel layers show map pixel `x + scroll + 0x30` at screen
+    column `x` (`+ 0x2A` on Fire Battle).
 
 ## Savestates and Determinism
 

@@ -439,11 +439,7 @@ impl ClshroadBoard {
             let py = (map_y & 15) as usize;
 
             for sx in 0..SCREEN_W as i32 {
-                let map_x = if flip {
-                    (511 - sx - scrollx + dx) & 0x1FF
-                } else {
-                    (sx + scrollx + dx) & 0x1FF
-                };
+                let map_x = layer0_map_x(sx, scrollx, dx, flip);
                 let col = (map_x >> 4) as usize;
                 let px = (map_x & 15) as usize;
 
@@ -720,5 +716,22 @@ impl ArcadeDriver for ClshroadBoard {
             self.sound_irq_phase.state(io);
             self.mixer.state(io);
         });
+    }
+}
+
+/// The layer 0 map column shown at screen column `sx`. MAME puts a tilemap's origin at
+/// `dx - scroll` (`tilemap.cpp` effective_rowscroll), so column `sx` shows `sx + scroll - dx`.
+fn layer0_map_x(sx: i32, scrollx: i32, dx: i32, flip: bool) -> i32 {
+    if flip { (511 - sx - scrollx + dx) & 0x1FF } else { (sx + scrollx - dx) & 0x1FF }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layer0_map_x;
+
+    #[test]
+    fn layer0_shows_map_pixel_scroll_minus_dx_at_the_left_edge() {
+        assert_eq!(layer0_map_x(0, 0, -0x30, false), 0x30);
+        assert_eq!(layer0_map_x(10, 0x1F0, -0x2A, false), (10 + 0x1F0 + 0x2A) & 0x1FF);
     }
 }
