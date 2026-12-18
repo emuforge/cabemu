@@ -267,6 +267,23 @@ about half of its cycles in a fight are real work (the other half, a
 vertical-blank poll with a counter, is skipped). What is left is the interpreter
 itself.
 
+A second round on the R4600 path, `1,500` frames, two alternating runs each, hashes equal:
+`SPECIAL` instructions run inline in the dispatch, a bus's wait cycles touch the
+cycle count only when there are some, and the board reads and writes doublewords in
+RAM directly (`LDL`/`LDR`/`SDL`/`SDR` copies are much of Killer Instinct's work).
+
+| Title | Before (us/f) | After (us/f) | Cycles Delta | Insn Delta |
+|---|---:|---:|---:|---:|
+| `kinst` | 4,113 | 3,861 | -5.2% | -2.5% |
+| `kinst2` | 4,919 | 4,635 | -7.2% | -2.7% |
+
+The interpreter is not held back by branch mispredictions (0.55% of branches) or by
+latency (3.3 instructions a cycle): it runs about 40 host instructions of
+bookkeeping per R4600 instruction (cycle count, PC and delay slot, address check,
+fetch, dispatch). A decoded-instruction cache would only replace the fetch part of
+that (the decode is a shift and a table jump); what would pay is running a block
+with its bookkeeping once per block, a larger change.
+
 ## Notes on what did not help
 
 - **Aggressive `#[inline(always)]` on `forge-v30` memory/ModR/M helpers and
