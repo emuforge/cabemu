@@ -11,14 +11,15 @@ use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
 
 use super::mcr_common::{
-    Adc0844, decode_mcr_bg_tiles, decode_mcr_sprites, mcr_rbg333_to_rgba, pal5bit, racing_brake,
-    racing_gas, racing_steer, read_49way_stick, spinner_delta, trackball_delta,
+    Adc0844, decode_mcr_bg_tiles, decode_mcr_sprites, mcr_rbg333_to_rgba, pal5bit, racing_gas,
+    racing_steer, read_49way_stick, spinner_delta, trackball_delta,
 };
 use super::sound::{
     M68K_SOUND_CPU_HZ, M68kDacBoard, Pia6821, S11BG_CPU_HZ, S11BgSoundBoard, TCS_CPU_HZ,
     TurboChipSqueak,
 };
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::drive::{Drive, Shifter};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Bally Midway MCR-68k and Zwackery systems.
 pub const DRIVER_ID: &str = "bally_mcr68";
@@ -620,18 +621,18 @@ impl Mcr68Driver {
                 self.dial_pos = (self.dial_pos - d).rem_euclid(256.0);
             }
             Mcr68Game::SpyHunt2 => {
+                // The driving layout: no brake; R1 and L1 move through the three gears.
                 for p in 0..2 {
+                    let drive = Drive::read(input, p);
                     self.steer[p] = racing_steer(input, p);
-                    let g = racing_gas(input, p);
-                    let b = racing_brake(input, p);
-                    self.gas[p] = (g - b).clamp(0.0, 1.0);
-                    let shift = input.pads[p].has(ArcadePad::BTN3)
-                        || input.pads[p].has(ArcadePad::BTN5)
-                        || input.pads[p].has(ArcadePad::BTN6);
-                    if shift && !self.spyhunt2_prev_shift[p] {
-                        self.spyhunt2_gear[p] = (self.spyhunt2_gear[p] + 1) % 3;
+                    self.gas[p] = racing_gas(input, p);
+                    let held = drive.gear_up || drive.gear_down;
+                    if held && !self.spyhunt2_prev_shift[p] {
+                        let gear = &mut self.spyhunt2_gear[p];
+                        *gear =
+                            if drive.gear_up { (*gear + 1).min(2) } else { gear.saturating_sub(1) };
                     }
-                    self.spyhunt2_prev_shift[p] = shift;
+                    self.spyhunt2_prev_shift[p] = held;
                 }
             }
             _ => {}
@@ -759,29 +760,18 @@ impl Mcr68Driver {
                 ports[1] = 0xFF7F;
                 ports[1] &= !(1u16 << self.spyhunt2_gear[1].min(2));
                 ports[1] &= !(1u16 << (4 + self.spyhunt2_gear[0].min(2)));
-                if p2.has(ArcadePad::BTN3) {
-                    ports[1] &= !0x0100;
-                }
-                if p2.has(ArcadePad::BTN2) {
-                    ports[1] &= !0x0200;
-                }
-                if p2.has(ArcadePad::BTN1) {
-                    ports[1] &= !0x0400;
-                }
-                if p2.has(ArcadePad::BTN4) {
-                    ports[1] &= !0x0800;
-                }
-                if p1.has(ArcadePad::BTN3) {
-                    ports[1] &= !0x1000;
-                }
-                if p1.has(ArcadePad::BTN2) {
-                    ports[1] &= !0x2000;
-                }
-                if p1.has(ArcadePad::BTN1) {
-                    ports[1] &= !0x4000;
-                }
-                if p1.has(ArcadePad::BTN4) {
-                    ports[1] &= !0x8000;
+                // X right trigger, Y left trigger, B left button, L2 right button (`mcr68.cpp`
+                // names); P2 in the low byte, P1 in the high one.
+                for (p, shift) in [(1usize, 8u32), (0, 12)] {
+                    let [right_trigger, left_trigger, left_button, right_button] =
+                        Drive::read(input, p).extra;
+                    for (held, bit) in
+                        [(left_trigger, 0), (left_button, 1), (right_trigger, 2), (right_button, 3)]
+                    {
+                        if held {
+                            ports[1] &= !(1u16 << (shift + bit));
+                        }
+                    }
                 }
 
                 ports[2] = if free { 0xFFEB } else { 0xFFEF };
@@ -1834,6 +1824,18 @@ impl Mcr68MainBus<'_> {
 }
 
 impl ArcadeDriver for Mcr68Driver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.game == Mcr68Game::SpyHunt2 {
+            crate::drive::hints(
+                Shifter::UpDown,
+                false,
+                &["right trigger", "left trigger", "left button", "right button"],
+            )
+        } else {
+            Vec::new()
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

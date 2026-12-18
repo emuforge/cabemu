@@ -33,8 +33,9 @@ use super::decrypt::{
     init_woodpek,
 };
 use super::manifests_pacman::PACMAN_EXT_PLANS;
+use crate::drive::{Drive, Shifter};
 use crate::golden::pacman::{build_mspacman_banks, mspacman_trap};
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for extended Pac-Man hardware sets.
 pub const DRIVER_ID: &str = "pacman_ext";
@@ -1463,7 +1464,6 @@ impl PacmanExtDriver {
         let p2 = input.pads[1];
         let ax1 = input.axes[0];
         let ax2 = input.axes[1];
-        let trig1 = input.triggers[0];
 
         let p1_up = p1.has(ArcadePad::UP) || ax1[1] > 12_000;
         let p1_down = p1.has(ArcadePad::DOWN) || ax1[1] < -12_000;
@@ -1876,14 +1876,15 @@ impl PacmanExtDriver {
                 dsw2 = 0xFF;
             }
             InputProfile::Drivfrcp => {
-                // Driving cabinet modern gamepad adaptation:
-                // Left Stick X / D-pad L/R = Steer; R2 / BTN1 / UP / Right Stick Up = Gas;
-                // L2 / BTN2 / DOWN / Right Stick Down = Brake/Shift.
+                // The driving layout (`cab_board::drive`): the stick or the D-pad steers (a
+                // two-way joystick here), R2/A is the gas (button 1, which also starts) and L2/B
+                // the brake (button 2).
+                let drive = Drive::read(input, 0);
                 in0 = 0xFF;
-                if p1_left {
+                if drive.left_on() {
                     in0 &= !0x02;
                 }
-                if p1_right {
+                if drive.right_on() {
                     in0 &= !0x04;
                 }
                 if p1.has(ArcadePad::COIN) {
@@ -1896,16 +1897,8 @@ impl PacmanExtDriver {
                     in0 &= !0x80;
                 }
                 in1 = 0xFF;
-                let gas = trig1[1] > 40
-                    || p1.has(ArcadePad::BTN1)
-                    || p1.has(ArcadePad::START)
-                    || p1_up
-                    || ax1[3] > 12_000;
-                let brake = trig1[0] > 40
-                    || p1.has(ArcadePad::BTN2)
-                    || p1.has(ArcadePad::BTN3)
-                    || p1_down
-                    || ax1[3] < -12_000;
+                let gas = drive.gas_on() || p1.has(ArcadePad::START);
+                let brake = drive.brake_on();
                 if gas {
                     in1 &= !0x20;
                 }
@@ -2104,6 +2097,14 @@ pub fn create_driver(
 }
 
 impl ArcadeDriver for PacmanExtDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.profile.input == InputProfile::Drivfrcp {
+            crate::drive::hints(Shifter::None, true, &[])
+        } else {
+            Vec::new()
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

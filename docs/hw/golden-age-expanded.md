@@ -157,10 +157,10 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   X/Y-scaled sprite engine).
 - **Audio & Modern Gamepad Controls**: PPI2 ports A/B/C drive engine RPM,
   traffic engine, ambulance siren, tire screech/spin, crash, and chime triggers.
-  Steering maps to Left Stick X / D-pad Left+Right; Gas maps to analog `R2`,
-  `BTN1`, `UP`, or Right Stick Up (encoded into Turbo's inverted 2-bit optical
-  Gray code); Brake maps to `L2`, `BTN2`, `DOWN`, or Right Stick Down; Low/High
-  Gear toggles on `BTN3`, `L1`, or `R1`.
+  Turbo plays on the driving layout (`cab_board::drive`,
+  [using](../using.md#driving-games)): the stick turns the endless wheel as far as it is
+  pushed, `R2`/`A` is the gas (encoded into Turbo's inverted 2-bit optical Gray code; the
+  cabinet has no brake), and `R1` changes the Low/High Gear Shift lever (`L1` is Low).
 
 ## Bally Midway MCR 1/2/3/68k and Astrocade (`bally/`)
 
@@ -183,9 +183,12 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   Votrax SC-01 speech synthesis (`gorf`, `wow`, `seawolf2`, `spacezap`, `robby`;
   zero external `votrax.zip` required).
 - **Modern Gamepad Controls**: `tron` / `dotron` spinner maps to `L1`/`R1` +
-  Right Stick + Mouse/Pointer; `spyhunt` / `spyhunt2` / `maxrpm` / `demoderb` /
-  `powerdrv` map Gas to `R2`/`BTN1`/`UP`, Brake to `L2`/`BTN2`/`DOWN`, Steering
-  to Left Stick / D-pad, and Gear Shift to `BTN3`/`L1`/`R1`; 49-way joystick
+  Right Stick + Mouse/Pointer; `spyhunt`, `turbotag`, `spyhunt2`, `maxrpm` and
+  `demoderb` play on the driving layout ([using](../using.md#driving-games)): wheel on the
+  stick, gas on `R2`/`A` (Demolition Derby's reverse on `L2`/`B`), Spy Hunter's and Turbo
+  Tag's Low/High lever and Max RPM's and Spy Hunter II's gears on `R1`/`L1`, and the weapons
+  on `X`, `Y`, `B` and `L2` (these have no brake; Spy Hunter's weapons van stays on Start);
+  `powerdrv` keeps its own buttons; 49-way joystick
   and trackball titles map to Left Stick analog + Mouse/Pointer + D-pad.
 
 ## Wave 1 Board Family Completers (`wave1/`)

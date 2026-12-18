@@ -3,10 +3,11 @@
 //! - National Semiconductor ADC0844 4-channel 8-bit A/D converter
 //! - MCR tile/sprite ROM decoders (`mcr_bg_layout`, `mcr_sprite_layout`, Spy Hunter layouts)
 //! - MCR 9-bit `xRBG_333` and 12-bit `xRBG_444` palette converters
-//! - Modern gamepad adaptation helpers (spinner, trackball, racing wheel/pedal/shifter, 49-way)
+//! - Modern gamepad adaptation helpers (spinner, trackball, the driving layout's wheel and pedals, 49-way)
 
 use forge_state::{StateIo, Stateful};
 
+use crate::drive::Drive;
 use crate::{ArcadePad, FrameInput};
 
 // ---------------------------------------------------------------------------
@@ -510,42 +511,22 @@ pub fn trackball_delta(input: &FrameInput, player: usize, include_dpad: bool) ->
     (dx, dy)
 }
 
-/// Computes normalized steering in `-1.0..=1.0` from Left Stick X and D-pad Left/Right.
+/// Steering in `-1.0..=1.0` on the driving layout (`cab_board::drive`).
 #[must_use]
 pub fn racing_steer(input: &FrameInput, player: usize) -> f32 {
-    let pad = input.pads[player];
-    let lx = f32::from(input.axes[player][0]) / 32767.0;
-    if lx.abs() > 0.12 {
-        return lx.clamp(-1.0, 1.0);
-    }
-    let mut s = 0.0f32;
-    if pad.has(ArcadePad::LEFT) {
-        s -= 1.0;
-    }
-    if pad.has(ArcadePad::RIGHT) {
-        s += 1.0;
-    }
-    s
+    f32::from(Drive::read(input, player).steer) / 32767.0
 }
 
-/// Computes normalized gas pedal pressure in `0.0..=1.0` from `R2`, `BTN1`, `UP`, or Right Stick Y Up.
+/// The gas pedal in `0.0..=1.0` on the driving layout.
 #[must_use]
 pub fn racing_gas(input: &FrameInput, player: usize) -> f32 {
-    let pad = input.pads[player];
-    let r2 = f32::from(input.triggers[player][1]) / 255.0;
-    let ry = (f32::from(input.axes[player][3]) / 32767.0).max(0.0);
-    let digital = if pad.has(ArcadePad::BTN1) || pad.has(ArcadePad::UP) { 1.0 } else { 0.0 };
-    r2.max(ry).max(digital)
+    f32::from(Drive::read(input, player).gas) / 255.0
 }
 
-/// Computes normalized brake pressure in `0.0..=1.0` from `L2`, `BTN2`, `DOWN`, or Right Stick Y Down.
+/// The brake (or reverse) pedal in `0.0..=1.0` on the driving layout.
 #[must_use]
 pub fn racing_brake(input: &FrameInput, player: usize) -> f32 {
-    let pad = input.pads[player];
-    let l2 = f32::from(input.triggers[player][0]) / 255.0;
-    let ry_down = (-f32::from(input.axes[player][3]) / 32767.0).max(0.0);
-    let digital = if pad.has(ArcadePad::BTN2) || pad.has(ArcadePad::DOWN) { 1.0 } else { 0.0 };
-    l2.max(ry_down).max(digital)
+    f32::from(Drive::read(input, player).brake) / 255.0
 }
 
 /// Translates a Williams/Midway 49-way joystick axis (`-1.0..=1.0`) into its 4-bit optical code.

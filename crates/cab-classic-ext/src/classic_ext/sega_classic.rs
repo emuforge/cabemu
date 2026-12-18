@@ -22,7 +22,8 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::sega_classic_roms::{SegaClassicVariant, rom_chunk_map, variant_for};
 use super::vicdual_io::{self, Layout, Machine, Reads, Signal};
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::drive::{Drive, LowHigh, Shifter};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Sega Vic Dual boards.
 pub const VICDUAL_DRIVER_ID: &str = "vicdual";
@@ -2803,8 +2804,8 @@ struct TurboBoard {
     wheel_pos: u8,
     last_analog: u8,
     pedal_val: u8,
-    gear_high: bool,
-    prev_gear_btn: bool,
+    /// The two-position Gear Shift lever.
+    gear: LowHigh,
     in0_buttons: u8,
     in1_buttons: u8,
     dsw1: u8,
@@ -2903,8 +2904,7 @@ impl TurboBoard {
             wheel_pos: 0,
             last_analog: 0,
             pedal_val: 0,
-            gear_high: false,
-            prev_gear_btn: false,
+            gear: LowHigh::default(),
             in0_buttons: 0xF8,
             in1_buttons: 0xFF,
             dsw1: 0xFB,
@@ -3004,43 +3004,22 @@ impl TurboBoard {
             return;
         }
 
-        let ax = input.axes[0];
-        let trig = input.triggers[0];
-
-        // Modern gamepad driving adaptation (AGENTS.md):
-        // Steering: Left Stick X + D-pad LEFT/RIGHT.
-        let mut steer_delta: i32 = 0;
-        if ax[0].abs() > 4000 {
-            steer_delta = i32::from(ax[0]) / 2400;
+        // The driving layout (`cab_board::drive`): the wheel is an endless dial that turns as
+        // far as the stick is pushed (the D-pad a step a frame), R2/A is the gas pedal (Turbo has
+        // no brake), and R1/L1 work the Low/High Gear Shift lever (`PORT_TOGGLE`).
+        let drive = Drive::read(input, 0);
+        let steer_delta = if p1.has(ArcadePad::LEFT) {
+            -6
+        } else if p1.has(ArcadePad::RIGHT) {
+            6
+        } else if drive.steer.abs() > 4000 {
+            i32::from(drive.steer) / 2400
         } else {
-            if p1.has(ArcadePad::LEFT) {
-                steer_delta -= 6;
-            }
-            if p1.has(ArcadePad::RIGHT) {
-                steer_delta += 6;
-            }
-        }
+            0
+        };
         self.wheel_pos = self.wheel_pos.wrapping_add(steer_delta as u8);
-
-        // Gas: R2 analog trigger, BTN1 (South/A), UP, or Right Stick Y Up.
-        // Brake: L2 analog trigger, BTN2 (East/B), DOWN, or Right Stick Y Down.
-        let mut gas: u8 = trig[1];
-        if p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) {
-            gas = 255;
-        } else if ax[3] > 6000 {
-            gas = gas.max(((i32::from(ax[3]) * 255) / 32767) as u8);
-        }
-        let brake =
-            trig[0] > 64 || p1.has(ArcadePad::BTN2) || p1.has(ArcadePad::DOWN) || ax[3] < -8000;
-        self.pedal_val = if brake { 0 } else { gas };
-
-        // Gear shift toggle: BTN3 (West/X), BTN5 (L1), or BTN6 (R1).
-        let gear_btn =
-            p1.has(ArcadePad::BTN3) || p1.has(ArcadePad::BTN5) || p1.has(ArcadePad::BTN6);
-        if gear_btn && !self.prev_gear_btn {
-            self.gear_high = !self.gear_high;
-        }
-        self.prev_gear_btn = gear_btn;
+        self.pedal_val = drive.gas;
+        self.gear.step(drive);
 
         // IN0 bits 3..7 (active low): Start1=bit3, Test=bit4, Service=bit5, Coin2=bit6, Coin1=bit7.
         let mut btns = 0xF8u8;
@@ -3062,7 +3041,7 @@ impl TurboBoard {
     fn read_in0(&self) -> u8 {
         // Inverted 2-bit Gray code for optical gas pedal (`turbo_base_state::pedal_r`).
         let gray = ((self.pedal_val >> 6) ^ (self.pedal_val >> 7) ^ 0x03) & 0x03;
-        let gear = if self.gear_high { 0x04 } else { 0x00 };
+        let gear = if self.gear.high() { 0x04 } else { 0x00 };
         (self.in0_buttons & 0xF8) | gear | gray
     }
 
@@ -3777,6 +3756,14 @@ impl Z80Bus for BuckSubZ80Bus<'_> {
 }
 
 impl ArcadeDriver for TurboBoard {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.variant == SegaClassicVariant::Turbo {
+            crate::drive::hints(Shifter::LowHigh, false, &[])
+        } else {
+            Vec::new()
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -3883,8 +3870,7 @@ impl ArcadeDriver for TurboBoard {
         self.wheel_pos = 0;
         self.last_analog = 0;
         self.pedal_val = 0;
-        self.gear_high = false;
-        self.prev_gear_btn = false;
+        self.gear.reset();
         self.i8279_cmd = 0;
         self.irq_pending = false;
         self.sub_irq_pending = false;
@@ -3939,8 +3925,7 @@ impl ArcadeDriver for TurboBoard {
             self.wheel_pos.state(io);
             self.last_analog.state(io);
             self.pedal_val.state(io);
-            self.gear_high.state(io);
-            self.prev_gear_btn.state(io);
+            self.gear.state(io);
             self.i8279_cmd.state(io);
             self.irq_pending.state(io);
             self.mixer.state(io);
