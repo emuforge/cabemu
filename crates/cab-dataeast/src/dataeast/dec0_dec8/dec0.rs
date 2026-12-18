@@ -371,6 +371,20 @@ impl Dec0AudioState {
     }
 }
 
+impl Dec0AudioState {
+    /// What a read of the sound CPU gives when it is plain memory: its RAM and ROM (MAME
+    /// `dec0.cpp` `dec0_s_map`), which nothing else writes while it runs.
+    fn peek(&self, addr: u16) -> Option<u8> {
+        match addr {
+            0x0000..=0x07FF => Some(self.ram[usize::from(addr)]),
+            0x8000..=0xFFFF if !self.rom.is_empty() => {
+                Some(self.rom[usize::from(addr) % self.rom.len()])
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Bus6502 for Dec0AudioState {
     fn read(&mut self, addr: u16) -> u8 {
         match addr {
@@ -2218,7 +2232,13 @@ impl ArcadeDriver for Dec0Driver {
                     self.audio_cyc_rem -= ac as f64;
                     let target = self.audio_6502.cycles().saturating_add(ac);
                     while self.audio_6502.cycles() < target && !self.audio_6502.halted() {
+                        let from = self.audio_6502.pc;
                         self.audio_6502.step(&mut self.core.audio);
+                        let left = target.saturating_sub(self.audio_6502.cycles());
+                        if left > 0 && self.audio_6502.branched_back(from) {
+                            let audio = &self.core.audio;
+                            self.audio_6502.pass_wait(left, |a| audio.peek(a));
+                        }
                     }
                 }
             }
