@@ -8,6 +8,7 @@
 //! - `midxunit` (`williams/midxunit.cpp`, 3 sets: 1 parent + 2 clones)
 //! - `exidy440` (`exidy/exidy440.cpp`, 15 sets: 11 parents + 4 clones)
 //! - `artmagic` (`misc/artmagic.cpp`, 6 sets: 3 parents + 3 clones)
+//! - `kinst` (`rare/kinst.cpp`, 11 sets: 2 parents + 9 clones, one per boot ROM revision)
 
 #![forbid(unsafe_code)]
 
@@ -20,6 +21,8 @@ pub mod dcs;
 pub mod dma2;
 pub mod exidy440;
 mod exidy440_manifest;
+pub mod kinst;
+mod kinst_manifest;
 pub mod midtunit;
 mod midtunit_manifest;
 pub mod midway_pic;
@@ -61,6 +64,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Art & Magic 68000 + TMS34010",
         create: artmagic::create_driver,
     },
+    DriverFactory {
+        driver_id: kinst::DRIVER_ID,
+        family_name: kinst::FAMILY_NAME,
+        create: kinst::create_driver,
+    },
 ];
 
 /// Returns all registered board driver factories in this family.
@@ -72,13 +80,14 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// Returns all static ROM set descriptors in this family.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    let mut out = Vec::with_capacity(132);
+    let mut out = Vec::with_capacity(143);
     out.extend(midyunit::ROM_SETS.iter());
     out.extend_from_slice(midtunit::ROM_SETS);
     out.extend_from_slice(midwunit::ROM_SETS);
     out.extend_from_slice(midxunit::ROM_SETS);
     out.extend_from_slice(exidy440::EXIDY_SETS);
     out.extend_from_slice(artmagic::ROM_SETS);
+    out.extend_from_slice(kinst::ROM_SETS);
     out
 }
 
@@ -158,11 +167,11 @@ mod tests {
     fn catalog_integrity_and_counts() {
         let drvs = drivers();
         let sets = rom_sets();
-        assert_eq!(drvs.len(), 6);
-        assert_eq!(sets.len(), 132);
+        assert_eq!(drvs.len(), 7);
+        assert_eq!(sets.len(), 143);
 
         let drv_ids: HashSet<&str> = drvs.iter().map(|d| d.driver_id).collect();
-        assert_eq!(drv_ids.len(), 6);
+        assert_eq!(drv_ids.len(), 7);
 
         let mut shortnames = HashSet::new();
         let mut parents = 0usize;
@@ -215,8 +224,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(parents, 35);
-        assert_eq!(clones, 97);
+        assert_eq!(parents, 37);
+        assert_eq!(clones, 106);
 
         // Every clone's parent must exist in our catalog (including midyunit MK clones -> midtunit "mk").
         for set in &sets {

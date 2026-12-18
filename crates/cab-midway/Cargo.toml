@@ -20,6 +20,7 @@ forge-adsp21xx.workspace = true
 forge-hc55516.workspace = true
 forge-m68000.workspace = true
 forge-m6809.workspace = true
+forge-mips3.workspace = true
 forge-oki6295.workspace = true
 forge-pic16c5x.workspace = true
 forge-state.workspace = true
@@ -29,4 +30,4 @@ forge-ym2151.workspace = true
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = ["forge-tms34010/dyn-bus", "forge-adsp21xx/dyn-bus", "forge-m6809/dyn-bus", "forge-m68000/dyn-bus", "cab-board/dyn-bus"]
+dyn-bus = ["forge-tms34010/dyn-bus", "forge-mips3/dyn-bus", "forge-adsp21xx/dyn-bus", "forge-m6809/dyn-bus", "forge-m68000/dyn-bus", "cab-board/dyn-bus"]
