@@ -118,7 +118,7 @@ Shared by `midyunit` and `midtunit`:
   - `term2` aims with the shared `cab_drivers::gun` aim (stick position or mouse, see `docs/using.md`): `FrameInput::guns[0..2]` feed the ADC channels 0-3 (P1 X, P1 Y, P2 X, P2 Y) as `0..=255`, X falling to the right (`PORT_REVERSE` in MAME `midyunit.cpp`; the picture is mirrored with it), trigger and second button to `IN0` bits `0x0010`/`0x0020` (P1) and `0x1000`/`0x2000` (P2).
   - With no saved CMOS, `term2` first asks to calibrate both guns on three targets (upper left, centre, lower right). With the sight on each target the readouts are the linear `0..=255` values of that pixel (upper left at `(16, 6)` reads `10, 6`), so a calibration made with the sight puts later shots under it.
   - `revx` takes the shared aim for its three guns on ADC0848 channels 0-5 (X falling to the right, `PORT_REVERSE` in MAME `midxunit.cpp`), trigger and bomb in `IN0`/`IN1`. Its first boot asks to calibrate the guns like `term2`; the readouts match the aim (`0.27, 0.36` reads `69, 91`).
-  - `exidy440` keeps its own aim code until it moves to the shared aim.
+  - `exidy440` gun games (all but *Top Secret*, *Showdown* and *Yukon*) take the shared aim as `an0`/`an1` `0..=255`, the beam at `an * 320 / 256` across and `an * height / 256` down; *Cheyenne*'s "choose a gang" screen picks the panel under the sight.
   - `topsecex`: Pointer X delta or analog stick drives the rotary dial; `BTN1`/`BTN2` fire/action.
 - **6-button fighters (`mk*`, `mk2*`, `mk3*`, `umk3*`, `wwfmania*`)**:
   - Standard 6-button layout (`BTN1`..`BTN6`: High Punch, Block, High Kick, Low Punch, Low Kick, Run / Block 2).
