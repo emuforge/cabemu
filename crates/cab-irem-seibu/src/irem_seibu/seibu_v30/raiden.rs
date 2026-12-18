@@ -360,6 +360,11 @@ impl V30Bus for MainV30Bus<'_> {
     fn ack_irq(&mut self, _vec: u8) {
         self.0.main_irq_pending = false;
     }
+    /// The main RAM and the program ROM (MAME `raiden.cpp` `main_map`); the sub CPU runs only
+    /// between this CPU's runs.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr & 0xF_FFFF, 0x00000..=0x06FFF | 0xA0000..=0xFFFFF)
+    }
 }
 
 struct SubV30Bus<'a>(&'a mut RaidenBoard);
@@ -375,6 +380,12 @@ impl V30Bus for SubV30Bus<'_> {
     }
     fn ack_irq(&mut self, _vec: u8) {
         self.0.sub_irq_pending = false;
+    }
+    /// The sub CPU's RAM and program ROM (MAME `raiden.cpp` `sub_map`).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        let ram_end = if self.0.variant == RaidenVariant::Sei8904 { 0x05FFF } else { 0x01FFF };
+        let a = addr & 0xF_FFFF;
+        a <= ram_end || a >= 0xC0000
     }
 }
 

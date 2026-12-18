@@ -96,8 +96,10 @@ together.
      during that CPU's run; for the 68EC020 also `write_is_plain` for RAM). A board that
      answers `true` for any range promises that it changes that CPU's interrupt inputs only
      between runs (or, on the 68EC020, at `next_interrupt` and after writes it flags). A board
-     that steps a V60 itself calls `V60::branched_back` and `V60::pass_wait` with the cycles
-     to its next event, as System 32 does short of its V60 timers.
+     that steps a V60, 6809, HD6309 or 6502 itself calls `branched_back` after each step and
+     `pass_wait` with the cycles it would still step (System 32 stops short of its V60 timers;
+     the 6502 takes a `peek` of the RAM and ROM instead); it is worth it only on runs of 64
+     cycles or more.
 3. Video renders into a pre-allocated RGBA8888 framebuffer; `cab_sched::Rotator`
    applies `RotationMode` (`Auto`, `0`, `90 CW`, `90 CCW`, `180`, `TATE`) with
    zero copies when effective rotation is `0` degrees.

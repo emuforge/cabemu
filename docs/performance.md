@@ -420,10 +420,44 @@ Where no wait is found the cost is the check after each backward branch: `gratia
 host instructions. `nebulray`'s 68EC020 idle loop calls a random-number routine
 that changes RAM every pass, so only its C75 is passed.
 
-Not done yet: the TMS34010 (Midway boards run it in 64-cycle slices, shorter than
-the trial of one iteration), and the 6809, HD6309 and 6502 sound and main CPUs,
-which the boards step one instruction at a time and would call `pass_wait`-style
-entry points from their own loops.
+Not done: the TMS34010 (Midway boards run it in 64-cycle slices, shorter than the
+trial of one iteration).
+
+### Second round: boards that step the CPU, and more opt-ins
+
+`forge-m6809` and `forge-hd6309` gained `branched_back`/`pass_wait` for boards that step the
+CPU themselves (the same watched iteration, the board giving the cycles it would still step),
+and `forge-6502` the same entry points on top of its `waiting`/`pass_waits`. All three try
+only when the board gives at least 64 cycles: the Data East 8-bit boards (`dec8`, 16 slices a
+line of about 6 CPU cycles), Karnov's sound CPU and the Konami boards that run a CPU one line at
+a time (`simpsons`) were tried, stayed bit-identical, got 2 to 17% slower and were left out.
+Boards that step a CPU give the next turn to `pass_wait` after a step that branched back, so
+their checks after each step (interrupt clears, latches) run after it as after any step.
+
+Same method as above (cabemu `72bbf4f`, forge `7c70da6` before), two alternating runs; the
+machine was busy with other lanes and with this lane's tests during the runs, so wall times and
+cycles are noisy and host instructions are the steadier column. Hashes equal on every title;
+`reload` passes on 11:
+
+| Board | Title | CPU with the wait | Before (us/f) | After (us/f) | Cycles | Insns |
+|---|---|---|---:|---:|---:|---:|
+| `contra` | `contra` | HD6309, 6809 sound | 1,038 | 889 | -11.2% | -8.2% |
+| `hcastle` | `hcastle` | HD6309 | 997 | 816 | -14.4% | -8.8% |
+| `dec0` | `hbarrel` | 6502 sound | 1,011 | 966 | -5.8% | -4.8% |
+| `dec0` | `robocop` | 6502 sound | 1,000 | 979 | -1.9% | -1.2% |
+| `m72` | `rtype2` | V30 | 1,276 | 1,191 | -7.2% | -4.0% |
+| `m72` | `hharry` | V30 | 2,593 | 1,800 | -23.5% | -5.7% |
+| `m72` | `dbreed` | V30 | 1,862 | 2,014 | +11.5% | -9.3% |
+| `m72` | `airduel` | none found | 1,355 | 1,561 | +9.2% | +0.1% |
+| `raiden` | `raiden` | V30 main and sub | 1,200 | 1,147 | -4.5% | -4.5% |
+| `raiden2` | `raiden2` | V30 | 1,609 | 1,450 | -8.1% | -0.5% |
+| `r2dx_v33` | `r2dx_v33` | V33 | 2,286 | 1,377 | -35.8% | -36.9% |
+| `r2dx_v33` | `nzeroteam` | V33 | 2,335 | 1,481 | -33.5% | -39.7% |
+| `macrossp` | `macrossp` | 68EC020 | 1,573 | 1,007 | -32.4% | -38.8% |
+| `macrossp` | `quizmoon` | 68EC020 | 1,521 | 638 | -53.9% | -50.3% |
+| `dreamwld` | `dreamwld` | 68EC020 | 1,025 | 695 | -31.0% | -31.0% |
+| `dreamwld` | `baryon` | 68EC020 | 860 | 514 | -38.9% | -44.2% |
+| `dreamwld` | `cutefght` | 68EC020 | 1,014 | 682 | -31.7% | -31.6% |
 
 ## Notes on what did not help
 

@@ -137,6 +137,12 @@ impl Hd6309Bus for HcastleMainState {
             _ => {}
         }
     }
+
+    /// The inputs and switches, the banked and work RAM and the program ROM (MAME `hcastle.cpp`
+    /// `main_map`); the board changes none of them while it steps this CPU.
+    fn read_is_pure(&self, addr: u16) -> bool {
+        matches!(addr, 0x0410..=0x0415 | 0x0800..=0x1FFF | 0x6000..=0xFFFF)
+    }
 }
 
 struct HcastleSoundState {
@@ -526,8 +532,18 @@ impl ArcadeDriver for HcastleDriver {
             }
 
             self.main_frac += main_per_slice;
+            // After a step that branched back, the next turn passes the wait instead of a step.
+            let mut wait = false;
             while self.main_frac >= 1.0 {
-                let cyc = self.main_cpu.step(&mut self.main);
+                let cyc = if wait {
+                    wait = false;
+                    self.main_cpu.pass_wait(&mut self.main, self.main_frac as u32)
+                } else {
+                    let pc = self.main_cpu.pc;
+                    let cyc = self.main_cpu.step(&mut self.main);
+                    wait = self.main_cpu.branched_back(pc);
+                    cyc
+                };
                 self.main_frac -= f64::from(cyc);
                 if self.main.main_irq_clear {
                     self.main.main_irq_clear = false;
