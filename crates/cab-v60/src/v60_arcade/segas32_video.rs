@@ -174,6 +174,8 @@ pub struct S32Video {
     tiles: Vec<u8>,
     /// Mask / count of decoded 16x16 tiles.
     tile_count: usize,
+    /// Power-of-two mask when `tile_count.is_power_of_two()`.
+    tile_count_mask: Option<usize>,
     /// Interleaved big-endian 32-bit sprite ROM words.
     sprite_rom: Vec<u32>,
     /// Number of 4 MiB (`0x10_0000` `u32` words) sprite banks.
@@ -200,6 +202,7 @@ impl S32Video {
     pub fn new(is_multi32: bool, flip_y: bool, tile_rom: &[u8], sprite_rom: Vec<u32>) -> Self {
         let tiles = decode_s32_tiles(tile_rom);
         let tile_count = (tiles.len() / 256).max(1);
+        let tile_count_mask = tile_count.is_power_of_two().then_some(tile_count - 1);
         let sprite_num_banks = sprite_rom.len() >> 20;
 
         let mut v = Self {
@@ -219,6 +222,7 @@ impl S32Video {
             cur_width: 320,
             tiles,
             tile_count,
+            tile_count_mask,
             sprite_rom,
             sprite_num_banks,
             layers: core::array::from_fn(|_| vec![0u16; LAYER_PIXELS]),
@@ -920,38 +924,46 @@ impl S32Video {
                             // Fast horizontal span path for 1:1 unflipped zoom tilemaps.
                             let mut sx = ((srcx >> 20) & 0x3FF) as usize;
                             let mut x = x0;
+                            let tile_mask = self.tile_count_mask;
+                            let tile_count = self.tile_count;
                             while x < x1 {
                                 let page = if (sx & 0x200) != 0 { p1 } else { p0 };
                                 let tx = (sx >> 4) & 31;
                                 let sub = sx & 15;
                                 let span = (16 - sub).min(x1 - x);
                                 let data = self.videoram[(page << 9) | (ty << 5) | tx];
-                                let code = ((tilebank << 13) | usize::from(data & 0x1FFF))
-                                    % self.tile_count;
+                                let raw_code = (tilebank << 13) | usize::from(data & 0x1FFF);
+                                let code = match tile_mask {
+                                    Some(mask) => raw_code & mask,
+                                    None => raw_code % tile_count,
+                                };
                                 let pal = data & 0x1FF0;
                                 let py = if (data & 0x8000) != 0 { 15 - py_base } else { py_base };
-                                let tile_row = &self.tiles
-                                    [(code << 8) + (py << 4)..(code << 8) + (py << 4) + 16];
+                                let row_base = (code << 8) + (py << 4);
+                                let tile_row = &self.tiles[row_base..row_base + 16];
                                 let dst = &mut self.layers[layer_idx]
                                     [row_start + x..row_start + x + span];
-                                if (data & 0x4000) == 0 {
-                                    for i in 0..span {
-                                        let pen = tile_row[sub + i];
+                                if tile_row == [0u8; 16] {
+                                    dst.fill(0);
+                                    transparent += span;
+                                } else if (data & 0x4000) == 0 {
+                                    let src_span = &tile_row[sub..sub + span];
+                                    for (d, &pen) in dst.iter_mut().zip(src_span) {
                                         if pen == 0 {
-                                            dst[i] = 0;
+                                            *d = 0;
                                             transparent += 1;
                                         } else {
-                                            dst[i] = pal | u16::from(pen);
+                                            *d = pal | u16::from(pen);
                                         }
                                     }
                                 } else {
-                                    for i in 0..span {
+                                    for (i, d) in dst.iter_mut().enumerate() {
                                         let pen = tile_row[15 - (sub + i)];
                                         if pen == 0 {
-                                            dst[i] = 0;
+                                            *d = 0;
                                             transparent += 1;
                                         } else {
-                                            dst[i] = pal | u16::from(pen);
+                                            *d = pal | u16::from(pen);
                                         }
                                     }
                                 }
@@ -1069,38 +1081,46 @@ impl S32Video {
                         if srcxstep == 1 {
                             let mut sx = (srcx as usize) & 0x3FF;
                             let mut x = x0;
+                            let tile_mask = self.tile_count_mask;
+                            let tile_count = self.tile_count;
                             while x < x1 {
                                 let page = if (sx & 0x200) != 0 { p1 } else { p0 };
                                 let tx = (sx >> 4) & 31;
                                 let sub = sx & 15;
                                 let span = (16 - sub).min(x1 - x);
                                 let data = self.videoram[(page << 9) | (ty << 5) | tx];
-                                let code = ((tilebank << 13) | usize::from(data & 0x1FFF))
-                                    % self.tile_count;
+                                let raw_code = (tilebank << 13) | usize::from(data & 0x1FFF);
+                                let code = match tile_mask {
+                                    Some(mask) => raw_code & mask,
+                                    None => raw_code % tile_count,
+                                };
                                 let pal = data & 0x1FF0;
                                 let py = if (data & 0x8000) != 0 { 15 - py_base } else { py_base };
-                                let tile_row = &self.tiles
-                                    [(code << 8) + (py << 4)..(code << 8) + (py << 4) + 16];
+                                let row_base = (code << 8) + (py << 4);
+                                let tile_row = &self.tiles[row_base..row_base + 16];
                                 let dst = &mut self.layers[layer_idx]
                                     [row_start + x..row_start + x + span];
-                                if (data & 0x4000) == 0 {
-                                    for i in 0..span {
-                                        let pen = tile_row[sub + i];
+                                if tile_row == [0u8; 16] {
+                                    dst.fill(0);
+                                    transparent += span;
+                                } else if (data & 0x4000) == 0 {
+                                    let src_span = &tile_row[sub..sub + span];
+                                    for (d, &pen) in dst.iter_mut().zip(src_span) {
                                         if pen == 0 {
-                                            dst[i] = 0;
+                                            *d = 0;
                                             transparent += 1;
                                         } else {
-                                            dst[i] = pal | u16::from(pen);
+                                            *d = pal | u16::from(pen);
                                         }
                                     }
                                 } else {
-                                    for i in 0..span {
+                                    for (i, d) in dst.iter_mut().enumerate() {
                                         let pen = tile_row[15 - (sub + i)];
                                         if pen == 0 {
-                                            dst[i] = 0;
+                                            *d = 0;
                                             transparent += 1;
                                         } else {
-                                            dst[i] = pal | u16::from(pen);
+                                            *d = pal | u16::from(pen);
                                         }
                                     }
                                 }
@@ -1578,10 +1598,98 @@ impl S32Video {
                 &self.layers[LAYER_BACKGROUND][row_off..row_off + MAX_WIDTH],
             ];
 
+            // Compact non-transparent non-sprite layers for scanline `y` (typically 1..=4 layers
+            // instead of scanning all 8 layers per pixel).
+            let mut active_mask: u8 = (1 << LAYER_SPRITES) | (1 << LAYER_BACKGROUND);
+            let mut active_bg_rows: [&[u16]; 8] = [&self.solid_0000; 8];
+            let mut active_bg_info: [MixerLayerInfo; 8] = [MixerLayerInfo::default(); 8];
+            let mut active_bg_count = 0usize;
+            for lay in &layersort[..numlayers] {
+                let laynum = usize::from(lay.index);
+                if laynum == LAYER_BACKGROUND || !self.layer_trans[laynum][y] {
+                    active_mask |= 1 << laynum;
+                    active_bg_rows[active_bg_count] = line_ptrs[laynum];
+                    active_bg_info[active_bg_count] = *lay;
+                    active_bg_count += 1;
+                }
+            }
+
+            let spr_slice = line_ptrs[LAYER_SPRITES];
             let mut sprx = sprx_start;
             for (x, dst_px) in out_px.iter_mut().enumerate() {
-                let sprpix = line_ptrs[LAYER_SPRITES][sprx as usize];
+                let sprpix = spr_slice[sprx as usize];
                 sprx += sprdx;
+
+                if sprpix == 0xFFFF {
+                    // Fast path: no sprite or shadow pixel here (80%+ of pixels).
+                    let mut first_idx = active_bg_count - 1;
+                    let mut firstpix = 0u16;
+                    for (i, row) in active_bg_rows[..active_bg_count].iter().enumerate() {
+                        let p = row[x] & 0x1FFF;
+                        if p != 0 || i == active_bg_count - 1 {
+                            first_idx = i;
+                            firstpix = p;
+                            break;
+                        }
+                    }
+
+                    let first = &active_bg_info[first_idx];
+                    let pal_off = usize::from(
+                        first
+                            .palbase
+                            .wrapping_add((firstpix >> first.mixshift) & 0xFFF0)
+                            .wrapping_add(firstpix & 0x000F),
+                    ) & 0x3FFF;
+                    let raw1 = palram[pal_off];
+                    let delta1 = &rgboffs[usize::from(first.coloroffs)];
+                    let mut r = i32::from(raw1 & 0x1F) + delta1[0];
+                    let mut g = i32::from((raw1 >> 5) & 0x1F) + delta1[1];
+                    let mut b = i32::from((raw1 >> 10) & 0x1F) + delta1[2];
+
+                    if first.blendmask != 0 && first_idx + 1 < active_bg_count {
+                        let mut second_idx = active_bg_count - 1;
+                        let mut secondpix = 0u16;
+                        for (i, row) in
+                            active_bg_rows[..active_bg_count].iter().enumerate().skip(first_idx + 1)
+                        {
+                            let p = row[x] & 0x1FFF;
+                            if p != 0 || i == active_bg_count - 1 {
+                                second_idx = i;
+                                secondpix = p;
+                                break;
+                            }
+                        }
+                        let second = &active_bg_info[second_idx];
+                        let laynum = usize::from(second.index);
+                        if (first.blendmask & (1 << laynum)) != 0 {
+                            let pal_off2 = usize::from(
+                                second
+                                    .palbase
+                                    .wrapping_add((secondpix >> second.mixshift) & 0xFFF0)
+                                    .wrapping_add(secondpix & 0x000F),
+                            ) & 0x3FFF;
+                            let raw2 = palram[pal_off2];
+                            let delta2 = &rgboffs[usize::from(second.coloroffs)];
+                            r = (r * (7 - blendfactor)
+                                + (i32::from(raw2 & 0x1F) + delta2[0]) * (blendfactor + 1))
+                                >> 3;
+                            g = (g * (7 - blendfactor)
+                                + (i32::from((raw2 >> 5) & 0x1F) + delta2[1]) * (blendfactor + 1))
+                                >> 3;
+                            b = (b * (7 - blendfactor)
+                                + (i32::from((raw2 >> 10) & 0x1F) + delta2[2]) * (blendfactor + 1))
+                                >> 3;
+                        }
+                    }
+
+                    let r5 = r.clamp(0, 31) as u8;
+                    let g5 = g.clamp(0, 31) as u8;
+                    let b5 = b.clamp(0, 31) as u8;
+                    *dst_px =
+                        [(r5 << 3) | (r5 >> 2), (g5 << 3) | (g5 >> 2), (b5 << 3) | (b5 >> 2), 255];
+                    continue;
+                }
+
                 let sprgroup = ((sprpix >> sprgroup_shift) as usize) & sprgroup_mask;
                 let order = &layerorder[sprgroup][..total_layers];
 
@@ -1591,6 +1699,9 @@ impl S32Video {
 
                 for (idx, info) in order.iter().enumerate() {
                     let laynum = usize::from(info.index);
+                    if (active_mask & (1 << laynum)) == 0 {
+                        continue;
+                    }
                     if laynum != LAYER_SPRITES {
                         let p = line_ptrs[laynum][x] & 0x1FFF;
                         if p != 0 || laynum == LAYER_BACKGROUND {
@@ -1630,6 +1741,9 @@ impl S32Video {
                     let mut secondpix = 0u16;
                     for (idx, info) in order.iter().enumerate().skip(first_idx + 1) {
                         let laynum = usize::from(info.index);
+                        if (active_mask & (1 << laynum)) == 0 {
+                            continue;
+                        }
                         if laynum != LAYER_SPRITES {
                             let p = line_ptrs[laynum][x] & 0x1FFF;
                             if p != 0 || laynum == LAYER_BACKGROUND {

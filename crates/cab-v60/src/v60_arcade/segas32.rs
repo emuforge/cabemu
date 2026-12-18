@@ -621,6 +621,7 @@ struct S32Board {
 
     // Per-game protection state
     mcu_rom: Vec<u8>,
+    mcu_op_rom: Vec<u8>,
     protram: [u16; 0x800],
     dpram: [u8; 0x800],
     arescue_dsp_io: [u16; 4],
@@ -675,6 +676,15 @@ impl S32Board {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
+        let mcu_op_rom = if mcu_rom.is_empty() {
+            Vec::new()
+        } else {
+            let table = match cfg.protection {
+                S32Protection::ArabFgt => &ARF_V25_OPCODE_TABLE,
+                _ => &GA2_V25_OPCODE_TABLE,
+            };
+            mcu_rom.iter().map(|&b| table[usize::from(b)]).collect()
+        };
 
         let mut b = Self {
             cfg,
@@ -710,6 +720,7 @@ impl S32Board {
             s32comm_fg: 0,
             dual_pcb_comms: [0xFFFF; 0x800],
             mcu_rom,
+            mcu_op_rom,
             protram: [0; 0x800],
             dpram: [0; 0x800],
             arescue_dsp_io: [0; 4],
@@ -1890,16 +1901,32 @@ impl S32Board {
 impl V60Bus for S32Board {
     #[inline]
     fn read_u8(&mut self, addr: u32) -> u8 {
-        let w = self.read_word_aligned(addr);
-        if (addr & 1) == 0 { (w & 0xFF) as u8 } else { (w >> 8) as u8 }
+        let a = addr & 0x00FF_FFFF;
+        if a < 0x20_0000 {
+            return self.main_rom[a as usize];
+        }
+        if a >= 0xF0_0000 {
+            return self.main_rom[(a & 0x0F_FFFF) as usize];
+        }
+        let w = self.read_word_aligned(a);
+        if (a & 1) == 0 { (w & 0xFF) as u8 } else { (w >> 8) as u8 }
     }
 
     #[inline]
     fn read_u16(&mut self, addr: u32) -> u16 {
-        if (addr & 1) == 0 {
-            self.read_word_aligned(addr)
+        let a = addr & 0x00FF_FFFF;
+        if (a & 1) == 0 {
+            if a < 0x20_0000 {
+                let off = a as usize;
+                return u16::from_le_bytes([self.main_rom[off], self.main_rom[off + 1]]);
+            }
+            if a >= 0xF0_0000 {
+                let off = (a & 0x0F_FFFF) as usize;
+                return u16::from_le_bytes([self.main_rom[off], self.main_rom[off + 1]]);
+            }
+            self.read_word_aligned(a)
         } else {
-            let lo = self.read_u8(addr);
+            let lo = self.read_u8(a);
             let hi = self.read_u8(addr.wrapping_add(1));
             u16::from_le_bytes([lo, hi])
         }
@@ -2172,12 +2199,13 @@ fn decrypt_v25_protrom(raw: &[u8]) -> Vec<u8> {
 /// MB8421 dual-port RAM mirrored across `0x10000..=0x1FFFF`.
 struct V25BusView<'a> {
     rom: &'a [u8],
+    op_rom: &'a [u8],
     dpram: &'a mut [u8; 0x800],
     opcode_table: &'static [u8; 256],
 }
 
 impl V30Bus for V25BusView<'_> {
-    #[inline]
+    #[inline(always)]
     fn read_u8(&mut self, addr: u32) -> u8 {
         let a = addr & 0xF_FFFF;
         match a >> 16 {
@@ -2187,7 +2215,24 @@ impl V30Bus for V25BusView<'_> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
+    fn read_u16(&mut self, addr: u32) -> u16 {
+        let a = addr & 0xF_FFFF;
+        let seg = a >> 16;
+        let off = (a as usize) & 0xFFFF;
+        if (seg == 0x0 || seg == 0xF) && off < 0xFFFF {
+            return u16::from_le_bytes([self.rom[off], self.rom[off + 1]]);
+        }
+        if seg == 0x1 && (off & 0x07FF) < 0x07FF {
+            let d = off & 0x07FF;
+            return u16::from_le_bytes([self.dpram[d], self.dpram[d + 1]]);
+        }
+        let lo = self.read_u8(addr);
+        let hi = self.read_u8((addr + 1) & 0xF_FFFF);
+        u16::from_le_bytes([lo, hi])
+    }
+
+    #[inline(always)]
     fn write_u8(&mut self, addr: u32, val: u8) {
         let a = addr & 0xF_FFFF;
         if (a >> 16) == 0x1 {
@@ -2195,10 +2240,45 @@ impl V30Bus for V25BusView<'_> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
+    fn write_u16(&mut self, addr: u32, val: u16) {
+        let a = addr & 0xF_FFFF;
+        if (a >> 16) == 0x1 {
+            let d = (a as usize) & 0x07FF;
+            let [lo, hi] = val.to_le_bytes();
+            self.dpram[d] = lo;
+            self.dpram[(d + 1) & 0x07FF] = hi;
+        }
+    }
+
+    #[inline(always)]
+    fn fetch_u8(&mut self, addr: u32) -> u8 {
+        let a = addr & 0xF_FFFF;
+        let seg = a >> 16;
+        if seg == 0x0 || seg == 0xF {
+            self.rom[(a as usize) & 0xFFFF]
+        } else if seg == 0x1 {
+            self.dpram[(a as usize) & 0x07FF]
+        } else {
+            0xFF
+        }
+    }
+
+    #[inline(always)]
     fn fetch_op_u8(&mut self, addr: u32) -> u8 {
-        let raw = self.read_u8(addr);
-        self.opcode_table[usize::from(raw)]
+        let a = addr & 0xF_FFFF;
+        let seg = a >> 16;
+        if seg == 0x0 || seg == 0xF {
+            self.op_rom[(a as usize) & 0xFFFF]
+        } else {
+            let raw = self.read_u8(addr);
+            self.opcode_table[usize::from(raw)]
+        }
+    }
+
+    #[inline(always)]
+    fn fetch_u16(&mut self, addr: u32) -> u16 {
+        self.read_u16(addr)
     }
 }
 
@@ -2389,6 +2469,7 @@ impl ArcadeDriver for SegaS32Driver {
                     };
                     let mut vbus = V25BusView {
                         rom: &self.board.mcu_rom,
+                        op_rom: &self.board.mcu_op_rom,
                         dpram: &mut self.board.dpram,
                         opcode_table: table,
                     };
