@@ -43,7 +43,7 @@ pub fn cmd(args: &[String]) -> Result<(), DevErr> {
         Some("watch") => cmd_watch(&args[1..]),
         Some("cd") => cmd_cd(&args[1..]),
         Some("install") => cmd_install(&args[1..]),
-        _ => Err(DevErr::Fatal("usage: cabemu-dev cps3 <words|disasm> <rom.zip> <addr> [count] | cps3 watch [--frames N] [--coin-at F] [--poke ADDR=BYTE] [--shots DIR:F1,F2] [--erase] <rom.zip> | cps3 cd <disc.chd> [LBA [COUNT]] | cps3 install <rom.zip> [MAX_FRAMES]".into())),
+        _ => Err(DevErr::Fatal("usage: cabemu-dev cps3 <words|disasm> <rom.zip> <addr> [count] | cps3 watch [--frames N] [--coin-at F] [--poke ADDR=BYTE] [--shots DIR:F1,F2] [--erase] <rom.zip> | cps3 cd <disc.chd> [LBA [COUNT]] | cps3 install <rom.zip>".into())),
     }
 }
 
@@ -269,23 +269,15 @@ fn cmd_cd(args: &[String]) -> Result<(), DevErr> {
     Ok(())
 }
 
-/// Erases a CD set's SIMMs, lets our boot program install the game from its CD, and
-/// compares the SIMMs with the zip's dumps: `cps3 install <rom.zip> [MAX_FRAMES]`.
+/// Starts a CD set with blank SIMMs, so our boot program installs the game from its CD
+/// at load, and compares the SIMMs with the zip's dumps: `cps3 install <rom.zip>`.
 fn cmd_install(args: &[String]) -> Result<(), DevErr> {
-    let path = args.first().ok_or("cps3 install requires <rom.zip> [MAX_FRAMES]")?;
-    let max = args.get(1).map(|s| parse_u32(s)).transpose()?.unwrap_or(20_000) as usize;
+    let path = args.first().ok_or("cps3 install requires <rom.zip>")?;
     let set = load_set(path)?;
-    let t0 = std::time::Instant::now();
-    let r = cps3_dev::install_check(&set, max).map_err(DevErr::Refused)?;
+    let r = cps3_dev::install_check(&set).map_err(DevErr::Refused)?;
     println!(
-        "set={} frames={} handed_off={} diff_main={} diff_gfx={} first_diff={:?} host_s={:.1}",
-        set.desc.shortname,
-        r.frames,
-        r.handed_off,
-        r.diff_main,
-        r.diff_gfx,
-        r.first_diff,
-        t0.elapsed().as_secs_f64()
+        "set={} load_s={:.2} diff_main={} diff_gfx={} first_diff={:?}",
+        set.desc.shortname, r.load_seconds, r.diff_main, r.diff_gfx, r.first_diff
     );
     Ok(())
 }

@@ -5,29 +5,28 @@
 //! decryption). The driver stores it encrypted with the set's keys, as the flash would
 //! hold it, so the SH-2 DMA path that bypasses decryption sees what hardware would.
 //!
+//! At load, before the SH-2 starts, a CD set with blank program SIMMs and its CD gets its
+//! game installed from the CD (`install_from_cd`): the door in our program where the board's
+//! own would copy the CD into the SIMMs, in Rust, leaving the same bytes.
+//!
 //! What it does at power on:
 //! 1. On a CD cart (bit 0 of `0x0001_FECC` clear), it resets the WD33C93A and asks the
 //!    CD-ROM drive at SCSI ID 1 TEST UNIT READY (with REQUEST SENSE after a CHECK
 //!    CONDITION) until it is ready, at most four times: the drive's first answer after
 //!    power on is UNIT ATTENTION, which the games do not expect.
-//! 2. If program SIMM 1 is erased (first word `0xFFFF_FFFF`) and the drive is ready, it
-//!    installs the game from the CD: it reads the CD's ISO 9660 root directory, and copies
-//!    each file named for a SIMM into that SIMM's flash (below), with its own screen up.
-//! 3. If SIMM 1 still holds no game, it shows its "no game" screen and waits.
-//! 4. Otherwise it hands off as a power-on reset of the game would: `VBR` at the game's
+//! 2. If program SIMM 1 holds no game (erased), it shows its "no game" screen and waits.
+//! 3. Otherwise it hands off as a power-on reset of the game would: `VBR` at the game's
 //!    vector table at `0x0600_0000`, SP and PC from it.
 //!
 //! What each part rests on:
 //! - The SH-2 reset sequence (PC from vector 0, SP from vector 1, `VBR = 0`) and
 //!   instruction encodings: Hitachi's public *SH7604 Hardware Manual* and *SH-1/SH-2
 //!   Programming Manual*.
-//! - The memory map, the SIMM flash windows (`0x0600_0000` and `0x0680_0000` for program
-//!   SIMMs 1 and 2, `0x0420_0000` banked through `0x040C_0088` for SIMMs 3 to 6), the SS
+//! - The memory map, the SIMMs (program SIMMs 1 and 2 at `0x0600_0000`, SIMMs 3 to 6 for
+//!   graphics and sound), the SS
 //!   text layer and colour RAM: MAME 0.289 `capcom/cps3.cpp` (BSD-3-Clause), as hardware.
-//! - The flash commands (unlock `AA`/`55` at `555`/`2AA`, program `A0`): Fujitsu's public
-//!   MBM29F016A data sheet.
 //! - The WD33C93A (Select-And-Transfer, polled Data register): Western Digital's public
-//!   data sheet (`forge-wd33c93`); TEST UNIT READY, REQUEST SENSE and READ(10): SCSI-2.
+//!   data sheet (`forge-wd33c93`); TEST UNIT READY and REQUEST SENSE: SCSI-2.
 //! - The CD's layout, from the CDs themselves (game data, `cabemu-dev cps3 cd`): ISO 9660
 //!   files named `10`, `20` (program SIMMs 1 and 2, the SIMM's four chips byte by byte,
 //!   as the CPU's 32-bit word sees them) and `30`/`31` ... `60`/`61` (SIMMs 3 to 6: chips
@@ -61,9 +60,6 @@ const TILES_AT: u32 = 0x0000_8000;
 /// The "no game" screen's SS tilemap (28 rows of 64 two-byte entries).
 const NO_GAME_MAP_AT: u32 = 0x0000_9000;
 
-/// The install screen's SS tilemap.
-const INSTALL_MAP_AT: u32 = 0x0000_A000;
-
 /// SCSI command blocks of ours, 12 bytes each: TEST UNIT READY, then REQUEST SENSE.
 const CDBS_AT: u32 = 0x0000_B000;
 
@@ -86,13 +82,8 @@ const CRAM: u32 = 0x0408_0000;
 /// The WD33C93A's address port (and Auxiliary Status), then its data port.
 const SBIC: u32 = 0x0514_0000;
 
-/// Work RAM of ours while we run: CD data, a directory sector, a command block.
+/// Work RAM of ours while we run: what REQUEST SENSE returns.
 const BUF: u32 = 0x0204_0000;
-const DIR_BUF: u32 = 0x0206_0000;
-const CDB_RAM: u32 = 0x0206_1000;
-
-/// Sectors read at a time while installing (128 KiB).
-const CHUNK_SECTORS: u32 = 64;
 
 /// What the cart's boot flash tells the game, at the addresses games read (see
 /// `docs/hw/cps3-bios.md` for the game and read that shows each).
@@ -124,10 +115,6 @@ pub const FONT_PTR_AT: u32 = 0x0001_FEB4;
 /// Text lines of the "no game" screen, by tilemap row.
 const NO_GAME_TEXT: [(usize, &str); 2] =
     [(11, "EMUFORGE CPS-3 BOOT"), (14, "NO GAME IN THE PROGRAM SIMMS")];
-
-/// Text lines of the install screen.
-const INSTALL_TEXT: [(usize, &str); 3] =
-    [(11, "EMUFORGE CPS-3 BOOT"), (14, "INSTALLING THE GAME FROM ITS CD"), (16, "INTO THE SIMMS")];
 
 /// Visible columns of the 384-pixel screen.
 const COLUMNS: usize = 48;
@@ -239,10 +226,6 @@ impl Asm {
     fn stw(&mut self, m: u16, n: u16) {
         self.op(0x2001 | (n << 8) | (m << 4));
     }
-    /// `MOV.L Rm,@Rn`.
-    fn stl(&mut self, m: u16, n: u16) {
-        self.op(0x2002 | (n << 8) | (m << 4));
-    }
     /// `MOV.B Rm,@Rn`.
     fn stb(&mut self, m: u16, n: u16) {
         self.op(0x2000 | (n << 8) | (m << 4));
@@ -255,22 +238,6 @@ impl Asm {
     fn ldb_inc(&mut self, m: u16, n: u16) {
         self.op(0x6004 | (n << 8) | (m << 4));
     }
-    /// `MOV.W @Rm+,Rn`.
-    fn ldw_inc(&mut self, m: u16, n: u16) {
-        self.op(0x6005 | (n << 8) | (m << 4));
-    }
-    /// `MOV.L @Rm+,Rn`.
-    fn ldl_inc(&mut self, m: u16, n: u16) {
-        self.op(0x6006 | (n << 8) | (m << 4));
-    }
-    /// `MOV.L Rm,@-R15`.
-    fn push(&mut self, m: u16) {
-        self.op(0x2F06 | (m << 4));
-    }
-    /// `MOV.L @R15+,Rn`.
-    fn pop(&mut self, n: u16) {
-        self.op(0x60F6 | (n << 8));
-    }
     fn push_pr(&mut self) {
         self.op(0x4F22);
     }
@@ -280,10 +247,6 @@ impl Asm {
     /// `ADD #imm,Rn`.
     fn add_i(&mut self, n: u16, imm: i8) {
         self.op(0x7000 | (n << 8) | u16::from(imm as u8));
-    }
-    /// `ADD Rm,Rn`.
-    fn add(&mut self, m: u16, n: u16) {
-        self.op(0x300C | (n << 8) | (m << 4));
     }
     /// `EXTU.B Rm,Rn`.
     fn extub(&mut self, m: u16, n: u16) {
@@ -301,35 +264,15 @@ impl Asm {
     fn cmpeq_i(&mut self, imm: i8) {
         self.op(0x8800 | u16::from(imm as u8));
     }
-    /// `CMP/HS Rm,Rn`: T when `Rn >= Rm`, unsigned.
-    fn cmphs(&mut self, m: u16, n: u16) {
-        self.op(0x3002 | (n << 8) | (m << 4));
-    }
-    /// `OR Rm,Rn`.
-    fn or(&mut self, m: u16, n: u16) {
-        self.op(0x200B | (n << 8) | (m << 4));
-    }
     /// `DT Rn`.
     fn dt(&mut self, n: u16) {
         self.op(0x4010 | (n << 8));
-    }
-    fn shll8(&mut self, n: u16) {
-        self.op(0x4018 | (n << 8));
-    }
-    fn shll16(&mut self, n: u16) {
-        self.op(0x4028 | (n << 8));
     }
     fn shlr8(&mut self, n: u16) {
         self.op(0x4019 | (n << 8));
     }
     fn shlr16(&mut self, n: u16) {
         self.op(0x4029 | (n << 8));
-    }
-    fn shll2(&mut self, n: u16) {
-        self.op(0x4008 | (n << 8));
-    }
-    fn shll(&mut self, n: u16) {
-        self.op(0x4000 | (n << 8));
     }
     /// Branch-to-self loop.
     fn halt(&mut self) {
@@ -386,18 +329,15 @@ const R6: u16 = 6;
 const R7: u16 = 7;
 const R8: u16 = 8;
 const R9: u16 = 9;
-const R10: u16 = 10;
-const R11: u16 = 11;
 const R12: u16 = 12;
 const R13: u16 = 13;
-const R14: u16 = 14;
 
-/// The power-on path: drive, install, hand-off or "no game".
+/// The power-on path: the drive, then the hand-off or "no game".
 fn emit_boot(a: &mut Asm, erased: u32) {
     a.label("boot");
     a.lit(R8, SBIC);
     a.lit(R9, SBIC + 2);
-    // R12 = 0 when a CD cart's drive is ready, else not 0.
+    // R12 = 0 when a CD cart's drive is ready, else not 0 (kept for the hand-off).
     a.mov_i(R12, -1);
     a.lit(R1, FECC_AT);
     a.op(0x6010); // MOV.B @R1,R0
@@ -412,11 +352,7 @@ fn emit_boot(a: &mut Asm, erased: u32) {
     a.lit(R2, erased);
     a.op(0x3020); // CMP/EQ R2,R0
     a.bf("handoff");
-    a.tst(R12, R12);
-    a.bf("no_game"); // erased, and no ready drive
-    a.bsr("install");
-    a.mov_i(R12, -1); // installed once: do not install again
-    a.bra("simms");
+    a.bra("no_game");
     a.label("handoff");
     a.op(0x412E); // LDC R1,VBR
     a.op(0x5F11); // MOV.L @(4,R1),R15
@@ -573,240 +509,6 @@ fn emit_sbic(a: &mut Asm) {
     a.pop_pr();
     a.rts();
     a.pool();
-
-    // read_sectors: READ(10) of R6 sectors from LBA R4 into R5; R0 = the status byte.
-    a.label("read_sectors");
-    a.push_pr();
-    a.lit(R7, CDB_RAM);
-    a.mov_i(R0, 0x28);
-    a.stb(R0, R7);
-    a.add_i(R7, 1);
-    a.mov_i(R0, 0);
-    a.stb(R0, R7);
-    a.add_i(R7, 1);
-    for shift in [24u8, 16, 8, 0] {
-        a.mov(R4, R0);
-        match shift {
-            24 => {
-                a.shlr16(R0);
-                a.shlr8(R0);
-            }
-            16 => a.shlr16(R0),
-            8 => a.shlr8(R0),
-            _ => {}
-        }
-        a.stb(R0, R7);
-        a.add_i(R7, 1);
-    }
-    a.mov_i(R0, 0);
-    a.stb(R0, R7);
-    a.add_i(R7, 1);
-    a.mov(R6, R0);
-    a.shlr8(R0);
-    a.stb(R0, R7);
-    a.add_i(R7, 1);
-    a.mov(R6, R0);
-    a.stb(R0, R7);
-    a.lit(R4, CDB_RAM);
-    // Transfer count: sectors x 2048.
-    a.shll8(R6);
-    a.shll2(R6);
-    a.shll(R6);
-    a.bsr("scsi_cmd");
-    a.pop_pr();
-    a.rts();
-    a.pool();
-
-    // le32: the little-endian word at R4 (any alignment) in R0.
-    a.label("le32");
-    a.ldb_inc(R4, R0);
-    a.extub(R0, R0);
-    for shift in [8u8, 16, 24] {
-        a.ldb_inc(R4, R1);
-        a.extub(R1, R1);
-        match shift {
-            8 => a.shll8(R1),
-            16 => a.shll16(R1),
-            _ => {
-                a.shll16(R1);
-                a.shll8(R1);
-            }
-        }
-        a.or(R1, R0);
-    }
-    a.rts();
-}
-
-/// `install`: the install screen, then every SIMM file of the CD's root directory into
-/// its SIMM's flash.
-fn emit_install(a: &mut Asm) {
-    a.label("install");
-    a.push_pr();
-    a.lit(R1, INSTALL_MAP_AT);
-    a.bsr("screen");
-    // The primary volume descriptor (sector 16): the root directory's LBA at byte 158.
-    a.mov_i(R4, 16);
-    a.lit(R5, DIR_BUF);
-    a.mov_i(R6, 1);
-    a.bsr("read_sectors");
-    a.lit(R4, DIR_BUF + 158);
-    a.bsr("le32");
-    a.mov(R0, R4);
-    a.lit(R5, DIR_BUF);
-    a.mov_i(R6, 1);
-    a.bsr("read_sectors");
-    a.lit(R13, DIR_BUF);
-    a.label("dir_record");
-    a.op(0x60D0); // MOV.B @R13,R0
-    a.extub(R0, R0);
-    a.tst(R0, R0);
-    a.bt("dir_done");
-    a.push(R0);
-    a.mov(R13, R4);
-    a.add_i(R4, 32);
-    a.ldb_inc(R4, R0); // name length
-    a.mov_i(R1, 2);
-    a.op(0x3013); // CMP/GE R1,R0
-    a.bf("dir_next");
-    a.ldb_inc(R4, R10);
-    a.extub(R10, R10);
-    a.add_i(R10, -48); // SIMM digit
-    a.ldb_inc(R4, R11);
-    a.extub(R11, R11);
-    a.add_i(R11, -48); // half: 0 or 1
-    a.mov_i(R1, 1);
-    a.cmphs(R1, R10); // x >= 1
-    a.bf("dir_next");
-    a.mov_i(R1, 6);
-    a.cmphs(R10, R1); // 6 >= x
-    a.bf("dir_next");
-    a.mov_i(R1, 1);
-    a.cmphs(R11, R1); // 1 >= h
-    a.bf("dir_next");
-    a.mov(R13, R4);
-    a.add_i(R4, 2);
-    a.bsr("le32");
-    a.mov(R0, R12); // LBA
-    a.mov(R13, R4);
-    a.add_i(R4, 10);
-    a.bsr("le32");
-    a.mov(R0, R14); // size
-    a.bsr("install_file");
-    a.label("dir_next");
-    a.pop(R0);
-    a.add(R0, R13);
-    a.bra("dir_record");
-    a.label("dir_done");
-    a.pop_pr();
-    a.rts();
-    a.pool();
-
-    // install_file: SIMM R10, half R11, from LBA R12, R14 bytes, 128 KiB at a time.
-    a.label("install_file");
-    a.push_pr();
-    a.push(R13);
-    a.mov_i(R13, 0);
-    a.label("file_chunk");
-    a.cmphs(R14, R13); // offset >= size
-    a.bt("file_done");
-    a.mov(R12, R4);
-    a.lit(R5, BUF);
-    a.mov_i(R6, CHUNK_SECTORS as i8);
-    a.bsr("read_sectors");
-    a.bsr("program_chunk");
-    a.add_i(R12, CHUNK_SECTORS as i8);
-    a.lit(R0, CHUNK_SECTORS * 2048);
-    a.add(R0, R13);
-    a.bra("file_chunk");
-    a.label("file_done");
-    a.pop(R13);
-    a.pop_pr();
-    a.rts();
-    a.pool();
-
-    // program_chunk: 128 KiB from BUF into SIMM R10, half R11, at file offset R13.
-    a.label("program_chunk");
-    a.push(R10);
-    a.push(R11);
-    a.lit(R1, BUF);
-    a.mov(R10, R0);
-    a.cmpeq_i(1);
-    a.bt("prog_main");
-    a.cmpeq_i(2);
-    a.bt("prog_main");
-    // SIMMs 3-6: bank (x-3)*8 + h*4 + offset/2 MiB, written to 0x040C_0088 as (bank+2)<<16.
-    a.add_i(R0, -3);
-    a.shll2(R0);
-    a.shll(R0);
-    a.mov(R11, R2);
-    a.shll2(R2);
-    a.add(R2, R0);
-    a.mov(R13, R2);
-    a.shlr16(R2);
-    a.op(0x4209); // SHLR2 R2
-    a.op(0x4209); // SHLR2 R2
-    a.op(0x4201); // SHLR R2: offset >> 21
-    a.add(R2, R0);
-    a.add_i(R0, 2);
-    a.shll16(R0);
-    a.lit(R2, 0x040C_0088);
-    a.stl(R0, R2);
-    // Window address: 0x0420_0000 + offset & 0x1F_FFFF.
-    a.lit(R0, 0x001F_FFFF);
-    a.mov(R13, R2);
-    a.op(0x2209); // AND R0,R2
-    a.lit(R0, 0x0420_0000);
-    a.add(R0, R2);
-    a.lit(R7, 0x0420_0AAA); // chip address 555 (odd byte lanes)
-    a.lit(R10, 0x0420_0554); // chip address 2AA (even byte lanes)
-    a.lit(R4, 0xAAAA);
-    a.lit(R5, 0x5555);
-    a.lit(R6, 0xA0A0);
-    a.lit(R3, CHUNK_SECTORS * 1024);
-    a.label("prog_gfx");
-    a.stw(R4, R7);
-    a.stw(R5, R10);
-    a.stw(R6, R7);
-    a.ldw_inc(R1, R0);
-    a.stw(R0, R2);
-    a.add_i(R2, 2);
-    a.dt(R3);
-    a.bf("prog_gfx");
-    a.bra("prog_done");
-    // SIMMs 1-2: 0x0600_0000 / 0x0680_0000 + offset, four chips in each 32-bit word.
-    a.label("prog_main");
-    // R2 = SIMM base: 0x0600_0000 + (x - 1) << 23.
-    a.add_i(R0, -1);
-    a.shll16(R0);
-    a.shll8(R0);
-    a.op(0x4001); // SHLR R0
-    a.lit(R2, GAME_BASE);
-    a.add(R0, R2);
-    a.lit(R0, 0x1554);
-    a.mov(R2, R7);
-    a.add(R0, R7); // chip address 555
-    a.lit(R0, 0x0AA8);
-    a.mov(R2, R10);
-    a.add(R0, R10); // chip address 2AA
-    a.add(R13, R2);
-    a.lit(R4, 0xAAAA_AAAA);
-    a.lit(R5, 0x5555_5555);
-    a.lit(R6, 0xA0A0_A0A0);
-    a.lit(R3, CHUNK_SECTORS * 512);
-    a.label("prog_word");
-    a.stl(R4, R7);
-    a.stl(R5, R10);
-    a.stl(R6, R7);
-    a.ldl_inc(R1, R0);
-    a.stl(R0, R2);
-    a.add_i(R2, 4);
-    a.dt(R3);
-    a.bf("prog_word");
-    a.label("prog_done");
-    a.pop(R11);
-    a.pop(R10);
-    a.rts();
-    a.pool();
 }
 
 /// Assembles our boot program image (the CPU's decrypted view of the boot flash).
@@ -826,7 +528,6 @@ pub fn build(cart: CartConfig) -> Vec<u8> {
     let tiles = cps3_font::tiles(1);
     rom[TILES_AT as usize..][..tiles.len()].copy_from_slice(&tiles);
     rom[NO_GAME_MAP_AT as usize..][..28 * 128].copy_from_slice(&text_map(&NO_GAME_TEXT));
-    rom[INSTALL_MAP_AT as usize..][..28 * 128].copy_from_slice(&text_map(&INSTALL_TEXT));
     // TEST UNIT READY, then REQUEST SENSE of 18 bytes.
     rom[CDBS_AT as usize + 12..][..6].copy_from_slice(&[0x03, 0, 0, 0, 18, 0]);
 
@@ -848,7 +549,6 @@ pub fn build(cart: CartConfig) -> Vec<u8> {
     emit_boot(&mut a, cart.erased);
     emit_screen(&mut a);
     emit_sbic(&mut a);
-    emit_install(&mut a);
     assert!(a.pc <= TILES_AT, "boot code runs into its data");
     a.finish()
 }
@@ -868,4 +568,83 @@ mod tests {
         assert_eq!(w(PALETTE_PTR_AT as usize), PALETTES_AT);
         assert_eq!(w(FONT_PTR_AT as usize), FONT_AT);
     }
+}
+
+/// Bytes a SIMM file of the CD fills, per chip pair of SIMMs 3 to 6.
+const PAIR_BYTES: usize = 0x40_0000;
+
+/// The install, at load: the door in our boot program where the board's own program
+/// would copy the CD into the SIMMs. Into the erased images (`user4`: program SIMMs as
+/// the driver keeps them, four chips byte by byte; `user5`: SIMMs 3 to 6, each pair's
+/// bytes swapped by halfword), it copies each file of the CD's ISO 9660 root directory
+/// named for a SIMM (`10`, `20`, `30`/`31` ... `60`/`61`), into the chips `chips` says the
+/// set has. The bytes are those a CPU writing the flash with the program command leaves
+/// (checked against SIMM dumps by `cabemu-dev cps3 install`).
+///
+/// # Errors
+/// Returns an error if the CD cannot be read or holds no ISO 9660 volume.
+pub fn install_from_cd(
+    disc: &mut forge_disc::Disc,
+    chips: &[u8; 6],
+    user4: &mut [u8],
+    user5: &mut [u8],
+) -> Result<(), String> {
+    let mut sector = [0u8; 2048];
+    let mut read = |lba: u32, buf: &mut [u8; 2048]| {
+        disc.read_user_sector(lba, buf).map_err(|e| format!("cps3: CD sector {lba}: {e}"))
+    };
+    let le32 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    read(16, &mut sector)?;
+    if &sector[1..6] != b"CD001" {
+        return Err("cps3: the CD has no ISO 9660 volume".into());
+    }
+    let (root, root_size) = (le32(&sector[158..]), le32(&sector[166..]));
+    let mut files = Vec::new();
+    for s in 0..root_size.div_ceil(2048) {
+        read(root + s, &mut sector)?;
+        let mut o = 0usize;
+        while o < 2048 && sector[o] != 0 {
+            let len = usize::from(sector[o]);
+            let rec = &sector[o..(o + len).min(2048)];
+            o += len;
+            if rec.len() < 35 || rec[32] < 2 {
+                continue;
+            }
+            let (x, h) = (rec[33].wrapping_sub(b'0'), rec[34].wrapping_sub(b'0'));
+            if (1..=6).contains(&x) && h <= 1 && (x > 2 || h == 0) {
+                files.push((x, h, le32(&rec[2..]), le32(&rec[10..]) as usize));
+            }
+        }
+    }
+    let mut data = [0u8; 2048];
+    for (x, h, lba, size) in files {
+        let mut off = 0usize;
+        while off < size {
+            read(lba + (off / 2048) as u32, &mut data)?;
+            let n = (size - off).min(2048);
+            if x <= 2 {
+                // Program SIMMs: four chips present, the file as the image is laid out.
+                if chips[usize::from(x) - 1] >= 4 {
+                    let base = usize::from(x - 1) * 0x80_0000 + off;
+                    if let Some(dst) = user4.get_mut(base..base + n) {
+                        dst.copy_from_slice(&data[..n]);
+                    }
+                }
+            } else {
+                let pair = usize::from(h) * 2 + off / PAIR_BYTES;
+                if pair < usize::from(chips[usize::from(x) - 1]) / 2 {
+                    let base = (usize::from(x - 3) * 4 + pair) * PAIR_BYTES + off % PAIR_BYTES;
+                    if let Some(dst) = user5.get_mut(base..base + n) {
+                        for (d, s) in
+                            dst.as_chunks_mut::<2>().0.iter_mut().zip(data[..n].as_chunks::<2>().0)
+                        {
+                            *d = [s[1], s[0]];
+                        }
+                    }
+                }
+            }
+            off += 2048;
+        }
+    }
+    Ok(())
 }

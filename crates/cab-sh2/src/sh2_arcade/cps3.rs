@@ -565,13 +565,20 @@ struct Cps3Hardware {
 }
 
 impl Cps3Hardware {
-    fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
+    /// The board for `rom_set`; `simm_dumps == false` leaves a zip's SIMM dumps out, as
+    /// if the SIMMs were blank (for `cabemu-dev cps3`).
+    fn new_with(
+        rom_set: &LoadedRomSet,
+        config: &DriverConfig,
+        simm_dumps: bool,
+    ) -> Result<Self, String> {
         let meta = meta_for(rom_set.desc.shortname);
+        let dump = |name: &str| if simm_dumps { rom_set.region(name) } else { None };
 
         // The boot flash holds our boot program, encrypted with the cart's keys as the flash
         // would hold it; the XOR mask is its own inverse.
         // The set's CD, in the drive at SCSI ID 1 (`cps3_disks`).
-        let disc = match rom_set.take_disk("cdrom") {
+        let mut disc = match rom_set.take_disk("cdrom") {
             Some(src) => {
                 Some(forge_disc::Disc::from_chd(src).map_err(|e| format!("cps3: CD: {e}"))?)
             }
@@ -591,7 +598,7 @@ impl Cps3Hardware {
                 if c < count {
                     *chip = Fujitsu29f016a::new(true);
                     let rname = format!("simm{}.{}", slot + 1, c);
-                    slot_roms[c] = rom_set.region(&rname);
+                    slot_roms[c] = dump(&rname);
                 }
             }
             if count >= 4 {
@@ -623,7 +630,7 @@ impl Cps3Hardware {
                 if c < count {
                     *chip = Fujitsu29f016a::new(true);
                     let rname = format!("simm{simm_num}.{c}");
-                    slot_roms[c] = rom_set.region(&rname);
+                    slot_roms[c] = dump(&rname);
                 }
             }
             let pairs = count / 2;
@@ -643,6 +650,16 @@ impl Cps3Hardware {
                     user5[dst + 3] = b01;
                 }
             }
+        }
+
+        // A CD set with blank program SIMMs and its CD: our boot program's install, done
+        // here at load (`cps3_bios::install_from_cd`).
+        if meta.is_cd_set
+            && user4_raw[..4] == [0xFF; 4]
+            && let Some(d) = disc.as_mut()
+        {
+            cps3_bios::install_from_cd(d, &meta.simms.chips, &mut user4_raw, &mut user5)?;
+            Self::decrypt_region_into(&user4_raw, &mut decrypted_gamerom, 0x0600_0000, meta);
         }
 
         let mut spritelist = vec![0u32; SPRITE_RAM_WORDS];
@@ -2510,20 +2527,6 @@ pub struct Cps3Driver {
 }
 
 impl Cps3Driver {
-    /// Erases every SIMM (as blank SIMMs would be) and returns what they held, for
-    /// `cabemu-dev cps3 install`: `(program SIMMs, graphics and sound SIMMs)`.
-    pub(crate) fn erase_simms(&mut self) -> (Vec<u8>, Vec<u8>) {
-        let main = std::mem::replace(&mut self.hw.user4_raw, vec![0xFF; USER4_SIZE]);
-        let gfx = std::mem::replace(&mut self.hw.user5, vec![0xFF; USER5_SIZE]);
-        self.hw.rebuild_decrypted_caches();
-        (main, gfx)
-    }
-
-    /// The CPU's program counter.
-    pub(crate) const fn pc(&self) -> u32 {
-        self.cpu.pc
-    }
-
     /// The SIMMs as they are now: `(program SIMMs, graphics and sound SIMMs)`.
     pub(crate) fn simms(&self) -> (&[u8], &[u8]) {
         (&self.hw.user4_raw, &self.hw.user5)
@@ -2626,7 +2629,17 @@ impl Cps3Driver {
     /// # Errors
     /// Returns an error if the driver cannot start (it needs no file beyond the game's SIMMs).
     pub fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
-        let mut hw = Cps3Hardware::new(rom_set, config)?;
+        Self::new_with(rom_set, config, true)
+    }
+
+    /// As [`Self::new`]; `simm_dumps == false` starts with blank SIMMs whatever the zip
+    /// holds (for `cabemu-dev cps3`).
+    pub(crate) fn new_with(
+        rom_set: &LoadedRomSet,
+        config: &DriverConfig,
+        simm_dumps: bool,
+    ) -> Result<Self, String> {
+        let mut hw = Cps3Hardware::new_with(rom_set, config, simm_dumps)?;
         let mut cpu = Sh2::new();
         cpu.reset(&mut hw);
         Ok(Self {
