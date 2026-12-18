@@ -246,6 +246,24 @@ pub struct S32GameConfig {
     pub dip_cd_off: bool,
 }
 
+/// Program of the link board a game drives at `0x800000` (`segas32.cpp` `set_linktype`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum S32Link {
+    /// No link program modelled: the board only holds its RAM and CN/FG flags.
+    None,
+    /// EPR-14084 (Rad Rally).
+    Epr14084,
+}
+
+/// Looks up the link board program of a shortname.
+#[must_use]
+pub fn link_program(shortname: &str) -> S32Link {
+    match shortname {
+        "radr" | "radru" | "radrj" => S32Link::Epr14084,
+        _ => S32Link::None,
+    }
+}
+
 /// Looks up the [`S32GameConfig`] for a Sega System 32 / Multi 32 shortname.
 #[must_use]
 pub fn game_config(shortname: &str) -> S32GameConfig {

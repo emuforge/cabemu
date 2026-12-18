@@ -35,8 +35,8 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame, z80};
 
 use super::segas32_roms::{
-    MainRomMirror, S32ControlScheme, S32GameConfig, S32Protection, SoundRomMirror, SpriteRomLayout,
-    game_config,
+    MainRomMirror, S32ControlScheme, S32GameConfig, S32Link, S32Protection, SoundRomMirror,
+    SpriteRomLayout, game_config, link_program,
 };
 use super::segas32_video::{S32Video, SCREEN_HEIGHT};
 
@@ -54,6 +54,8 @@ const SAMPLES_PER_FRAME: usize = 735; // 44,100 / 60 Hz
 const TOTAL_LINES: u32 = 262;
 const VBLANK_START_LINE: u32 = 224;
 
+// VBLANKs a link board master waits before it finds its ring (`s32comm.cpp`: 58 fps * 4 s).
+const LINK_MASTER_WAIT: u16 = 0xE8;
 const MAIN_IRQ_VBSTART: u8 = 0;
 const MAIN_IRQ_VBSTOP: u8 = 1;
 const MAIN_IRQ_SOUND: u8 = 2;
@@ -617,6 +619,8 @@ struct S32Board {
     s32comm_ram: [u8; 0x1000],
     s32comm_cn: u8,
     s32comm_fg: u8,
+    link: S32Link,
+    link_timer: u16,
     // Shared RAM of a twin cabinet's two PCBs; the PCB that runs holds the box.
     dual_pcb_comms: Box<[u16; 0x800]>,
     // This board is the second PCB of a twin cabinet (reads 1 at `0x818000`).
@@ -721,6 +725,8 @@ impl S32Board {
             s32comm_ram: [0; 0x1000],
             s32comm_cn: 0,
             s32comm_fg: 0,
+            link: S32Link::None,
+            link_timer: 0,
             dual_pcb_comms: Box::new([0xFFFF; 0x800]),
             sub_pcb: false,
             mcu_rom,
@@ -769,6 +775,7 @@ impl S32Board {
         self.s32comm_ram.fill(0);
         self.s32comm_cn = 0;
         self.s32comm_fg = 0;
+        self.link_timer = 0;
         self.dual_pcb_comms.fill(if self.cfg.protection == S32Protection::F1En {
             0xFFFF
         } else {
@@ -889,6 +896,37 @@ impl S32Board {
                 self.signal_v60_irq(MAIN_IRQ_TIMER1);
             }
         }
+    }
+
+    /// One VBLANK of the link board with its ring closed on itself (one cabinet, its optical
+    /// out cabled to its in): a master waits about four seconds of frames, then finds itself
+    /// the only node (id 1 of 1) and copies its own ready frame into the ring buffer. A slave
+    /// never hears a master and stays offline. Layout and timing from `s32comm.cpp`
+    /// `comm_tick_14084`.
+    fn link_vblank(&mut self) {
+        if self.s32comm_cn == 0 || self.link == S32Link::None {
+            return;
+        }
+        // Shared byte k sits at byte address 2k: count 0, id 1, mode 2, ready 3, status 4.
+        let master = self.s32comm_ram[2 * 2] == 1;
+        if self.s32comm_ram[2 * 4] != 1 {
+            self.s32comm_ram[2 * 4] = 0;
+            if !master {
+                return;
+            }
+            if self.link_timer > 0 {
+                self.link_timer -= 1;
+                return;
+            }
+            self.s32comm_ram[2 * 4] = 1;
+            self.s32comm_ram[2] = 1;
+            self.s32comm_ram[0] = 1;
+        }
+        if self.s32comm_ram[2 * 3] != 0 {
+            // Frame 0x480..0x500 of node 1 lands at 0x080..0x100.
+            self.s32comm_ram.copy_within(2 * 0x480..2 * 0x500, 2 * 0x80);
+        }
+        self.s32comm_ram[2 * 3] = 0;
     }
 
     fn prot_vblank(&mut self) {
@@ -1656,9 +1694,11 @@ impl S32Board {
             let off = (a as usize) & 0x0FFE;
             0xFF00 | u16::from(self.s32comm_ram[off])
         } else if a == 0x80_1000 {
-            0xFF00 | u16::from(self.s32comm_cn)
+            0xFFFE | u16::from(self.s32comm_cn)
         } else if a == 0x80_1002 {
-            0xFF00 | u16::from(self.s32comm_fg)
+            // Bit 7 is the link board's own Z80 flag inverted; with no link partner that Z80
+            // never raises it (`s32comm.cpp` `fg_r`).
+            0xFFFE | u16::from(self.s32comm_fg)
         } else {
             0xFFFF
         }
@@ -1836,9 +1876,16 @@ impl S32Board {
             if a <= 0x80_0FFE {
                 self.s32comm_ram[(a as usize) & 0x0FFE] = b;
             } else if a == 0x80_1000 {
-                self.s32comm_cn = b;
-            } else if a == 0x80_1002 {
-                self.s32comm_fg = b;
+                // CN low holds the link board in reset (`s32comm.cpp` `cn_w`).
+                let was_on = self.s32comm_cn != 0;
+                self.s32comm_cn = b & 1;
+                if self.s32comm_cn == 0 {
+                    self.s32comm_fg = 0;
+                } else if !was_on {
+                    self.link_timer = LINK_MASTER_WAIT;
+                }
+            } else if a == 0x80_1002 && self.s32comm_cn != 0 {
+                self.s32comm_fg = b & 1;
             }
         }
     }
@@ -2396,7 +2443,8 @@ impl SegaS32Driver {
         }
         let cfg = game_config(rom_set.desc.shortname);
         let model = if cfg.board.is_multi32() { V60Model::V70 } else { V60Model::V60 };
-        let board = S32Board::new(rom_set, cfg);
+        let mut board = S32Board::new(rom_set, cfg);
+        board.link = link_program(rom_set.desc.shortname);
         // Air Rescue runs a second PCB that answers the first through shared RAM (`segas32.cpp`
         // `init_arescue`); F1 Exhaust Note's sees an empty link and runs alone.
         let sub = (cfg.board == super::segas32_roms::S32BoardKind::System32DualDsp).then(|| {
@@ -2540,6 +2588,7 @@ impl ArcadeDriver for SegaS32Driver {
                 // Start of VBLANK -> MAIN_IRQ_VBSTART + protection VBLANK hook.
                 self.board.signal_v60_irq(MAIN_IRQ_VBSTART);
                 self.board.prot_vblank();
+                self.board.link_vblank();
             }
 
             let target_main = (main_frame_cycles * u64::from(line + 1)) / u64::from(TOTAL_LINES);
@@ -2661,6 +2710,9 @@ impl ArcadeDriver for SegaS32Driver {
             self.pcm_last.0.state(io);
             self.pcm_last.1.state(io);
             self.frame_count.state(io);
+            if v >= 3 {
+                self.board.link_timer.state(io);
+            }
             if v >= 3
                 && let Some(sub) = &mut self.sub
             {
