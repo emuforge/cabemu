@@ -1333,6 +1333,13 @@ impl m020::Bus for DreamBus {
     }
 
     #[inline]
+    fn next_interrupt(&mut self, _at: u64) -> u64 {
+        // The level changes only between runs (with `invalidate_irq_cache`) and on acknowledge; a
+        // masked level is looked at again when `SR` changes.
+        u64::MAX
+    }
+
+    #[inline]
     fn acknowledge_irq(&mut self, level: u8, _at: u64) -> Option<u8> {
         if level == 4 {
             self.vblank_irq = false;
@@ -1343,6 +1350,15 @@ impl m020::Bus for DreamBus {
     #[inline]
     fn write_may_affect_ipl(&self, _addr: u32) -> bool {
         false
+    }
+
+    /// The program ROM and the work RAM (MAME `dreamwld.cpp` `dreamwld_map`).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr, 0x00_0000..=0x1F_FFFF | 0xFE_0000..=0xFF_FFFF)
+    }
+
+    fn write_is_plain(&self, addr: u32) -> bool {
+        matches!(addr, 0xFE_0000..=0xFF_FFFF)
     }
 }
 
