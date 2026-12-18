@@ -524,7 +524,8 @@ problems here, and not to them.
     (`BSD-3-Clause`)
 - Wave 4 V60/V70 and OPNA (`crates/cab-v60/`):
   - `src/mame/sega/segas32.cpp`, `segas32.h`, `segas32_v.cpp`,
-    `segas32_m.cpp` (`BSD-3-Clause`)
+    `segas32_m.cpp`, `s32comm.cpp`, `s32comm.h` (`BSD-3-Clause`; Ariane Fugmann wrote the
+    link board model)
   - `src/mame/seta/ssv.cpp`, `ssv.h`, `ssv_v.cpp`, `st0020.cpp`
     (`BSD-3-Clause`)
   - `src/mame/jaleco/ms32.cpp`, `ms32.h`, `ms32_v.cpp`, `ms32_sprite.cpp`,
