@@ -228,7 +228,7 @@ fn eval_protection(kind: ProtKind, input: u8) -> u8 {
             (nbit(input, 1) & bit(input, 6)) ^ (nbit(input, 5) & bit(input, 7)),
             (bit(input, 0) & nbit(input, 5)) ^ (nbit(input, 3) | bit(input, 4)),
             (bit(input, 2) & nbit(input, 3)) ^ (bit(input, 4) & nbit(input, 5)),
-            (bit(input, 0) & nbit(input, 4)) ^ (bit(input, 2) & nbit(input, 6)),
+            (bit(input, 0) & nbit(input, 4)) ^ (nbit(input, 2) & nbit(input, 6)),
         ),
     };
     (b3 << 3) | (b2 << 2) | (b1 << 1) | b0
@@ -1616,6 +1616,9 @@ mod tests {
         let p0 = eval_protection(ProtKind::Puyo, 0x00);
         let p2 = eval_protection(ProtKind::PuyoPuy2, 0x00);
         assert!(c0 < 16 && p0 < 16 && p2 < 16);
+        // 317-0221: bit 3 is (I0 & !I4) ^ (!I2 & !I6) (MAME segac2.cpp `prot_func_zunkyou`).
+        assert_eq!(eval_protection(ProtKind::Zunkyou, 0x00), 0x0A);
+        assert_eq!(eval_protection(ProtKind::Zunkyou, 0x04), 0x06);
         assert_ne!(
             (0..=255u8).map(|x| eval_protection(ProtKind::Columns, x)).collect::<Vec<_>>(),
             (0..=255u8).map(|x| eval_protection(ProtKind::Puyo, x)).collect::<Vec<_>>()
