@@ -289,7 +289,8 @@ problems here, and not to them.
   Atari Millipede/Warlords):
   - `src/mame/galaxian/galaxian.cpp`, `galaxian_v.cpp`, `galaxian_a.cpp`,
     `scramble.cpp`, `scramble_m.cpp`, `scobra.cpp`, `fastfred.cpp`,
-    `fastfred_v.cpp`, `galaxold_m.cpp` (`BSD-3-Clause`)
+    `fastfred_v.cpp`, `galaxold_m.cpp`, `galaxold_v.cpp` (`BSD-3-Clause`)
+  - `src/devices/sound/ay8910.cpp` and `dac.cpp` for speaker levels (`BSD-3-Clause`)
   - `src/mame/pacman/pacman.h`, `pacman.cpp`, `pacman_m.cpp`, `pacman_v.cpp`,
     `pacplus.cpp`, `jumpshot.cpp`, `pengo.cpp`, `jrpacman.cpp` (`BSD-3-Clause`)
   - `src/devices/machine/segacrpt_device.cpp`, `segacrpt_device.h`
