@@ -114,7 +114,10 @@ clean-room so zero `namcoc65.zip` or `namcoc68.zip` BIOS files are required:
     triggers, so P1's gun aims with the right stick or the mouse
     (`ArcadeDriver::gun_right_stick_only`). Golly! Ghost! and Bubble Trouble draw a reticle
     for each gun all through play, so the core draws none; the reticles of Steel Gunner,
-    Golly! Ghost!, Bubble Trouble and Lucky & Wild appear under the aimed spot.
+    Golly! Ghost!, Bubble Trouble and Lucky & Wild appear under the aimed spot. Open:
+    Bubble Trouble lacks the map background with "GRAND MANSION" in one attract scene that
+    MAME shows (its ROZ is never written and `gfx_ctrl` stays 0; C123 layers 0-5 are all on), and
+    Golly! Ghost!'s "BYE!" bubbles are drawn upside down, which may or may not be the game's own.
 
 ### CPU interleave
 
