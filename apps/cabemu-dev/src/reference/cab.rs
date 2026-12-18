@@ -35,6 +35,7 @@ pub fn run(
 ) -> Result<Run, String> {
     let nvram = warm_nvram(zip);
     let settings = CoreSettings {
+        crosshair: false,
         save_nvram: nvram.is_some(),
         rotation: RotationMode::Rot0,
         ..CoreSettings::default()
@@ -72,8 +73,12 @@ pub fn run(
 /// Runs `zip` with nothing pressed to frame `to`, the CPU MAME tags `cpu` traced into `path` in frames
 /// `from..=to` (`cab_drivers::trace`).
 pub fn trace(zip: &Path, path: &Path, cpu: &str, from: i64, to: i64) -> Result<(), String> {
-    let settings =
-        CoreSettings { save_nvram: false, rotation: RotationMode::Rot0, ..CoreSettings::default() };
+    let settings = CoreSettings {
+        save_nvram: false,
+        rotation: RotationMode::Rot0,
+        crosshair: false,
+        ..CoreSettings::default()
+    };
     let mut console = Console::load_file(zip, settings)?;
     cab_drivers::trace::select(cpu);
     cab_drivers::trace::start(&path.display().to_string(), from as u64, to as u64)
@@ -98,7 +103,7 @@ pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     {
         return nvram.clone();
     }
-    let settings = CoreSettings { save_nvram: true, ..CoreSettings::default() };
+    let settings = CoreSettings { save_nvram: true, crosshair: false, ..CoreSettings::default() };
     let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
         for _ in 0..super::WARM {
             console.step_frame_opts(&RawInput::default(), false, false);
