@@ -60,6 +60,9 @@ Module: `crates/cab-drivers/src/shmup16/cave/` (3 drivers, 21 parents, 63 ROM se
   Auto-Shot / C button, plus Fighter 6-button layouts on *Power Instinct 2* /
   *Legends*) mapped directly to modern gamepad face buttons, D-pad, and left
   analog stick.
+  *Gaia Crusaders* / *Tarot Heroes* (Noise Factory) read player 1 and 2 at `$D00010` and
+  coins, the test switch, SERVICE 1 and the starts at `$D00012` bits 0-5; the DIPs at
+  `$D00014` default to English (MAME `cave.cpp` `gaia`).
 
 ## 2. Kaneko 16, Snow Bros, EXPRO-02, and Kaneko Siblings
 

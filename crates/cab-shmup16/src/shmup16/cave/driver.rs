@@ -1775,24 +1775,26 @@ impl CaveBoard {
                 }
                 v
             }
+            // Coins at bits 0-1, the test switch at 2, SERVICE 1 at 3, starts at 4-5 (MAME
+            // `cave.cpp` `gaia` IN1).
             CaveMachine::Gaia | CaveMachine::Theroes => {
                 let mut v = 0xFFFFu16;
-                if p1.has(ArcadePad::START) {
+                if p1.has(ArcadePad::COIN) {
                     v &= !0x0001;
                 }
-                if p2.has(ArcadePad::START) {
+                if p2.has(ArcadePad::COIN) {
                     v &= !0x0002;
                 }
-                if p1.has(ArcadePad::COIN) {
+                if svc {
                     v &= !0x0004;
                 }
-                if p2.has(ArcadePad::COIN) {
+                if p1.has(ArcadePad::SERVICE) {
                     v &= !0x0008;
                 }
-                if svc {
+                if p1.has(ArcadePad::START) {
                     v &= !0x0010;
                 }
-                if p1.has(ArcadePad::SERVICE) {
+                if p2.has(ArcadePad::START) {
                     v &= !0x0020;
                 }
                 v
@@ -1865,13 +1867,11 @@ impl CaveBoard {
     }
 
     fn read_gaia_dsw(&self) -> u16 {
-        let mut v = 0xFFFFu16;
-        if self.machine == CaveMachine::Theroes {
-            // English language default (bit 2 = 0).
-            v &= !0x0004;
-        }
+        // Language (bit 2) defaults to English on both sets; Free Play is bit 6 alone (MAME
+        // `cave.cpp` `gaia` DSW).
+        let mut v = 0xFFFBu16;
         if self.free_play {
-            v &= !0x00F0; // Coinage = Free Play
+            v &= !0x0040;
         }
         let diff_bits: u16 = match self.difficulty {
             Difficulty::Default | Difficulty::Normal => 0xC000,
