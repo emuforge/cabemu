@@ -74,9 +74,9 @@ enum Port {
 /// Everything on the main CPU's bus.
 struct KinstHw {
     variant: Variant,
-    ram: Vec<u8>,
-    ram2: Vec<u8>,
-    rom: Vec<u8>,
+    ram: Box<[u8; RAM_SIZE]>,
+    ram2: Box<[u8; RAM2_SIZE]>,
+    rom: Box<[u8; ROM_SIZE]>,
     dcs: DcsBoard,
     p1: u32,
     p2: u32,
@@ -232,13 +232,22 @@ impl KinstHw {
     }
 }
 
-#[inline(always)]
-fn rd32(m: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes([m[o], m[o + 1], m[o + 2], m[o + 3]])
+/// A zeroed memory of `N` bytes on the heap.
+fn zeroed<const N: usize>() -> Box<[u8; N]> {
+    vec![0u8; N].into_boxed_slice().try_into().unwrap_or_else(|_| unreachable!())
 }
 
 #[inline(always)]
-fn wr32(m: &mut [u8], o: usize, v: u32) {
+fn rd32<const N: usize>(m: &[u8; N], o: usize) -> u32 {
+    let o = o & (N - 1) & !3;
+    let mut w = [0; 4];
+    w.copy_from_slice(&m[o..o + 4]);
+    u32::from_le_bytes(w)
+}
+
+#[inline(always)]
+fn wr32<const N: usize>(m: &mut [u8; N], o: usize, v: u32) {
+    let o = o & (N - 1) & !3;
     m[o..o + 4].copy_from_slice(&v.to_le_bytes());
 }
 
@@ -373,13 +382,15 @@ impl KinstDriver {
         mut drive: AtaDrive,
         config: &DriverConfig,
     ) -> Self {
-        let mut rom = boot.to_vec();
-        rom.resize(ROM_SIZE, 0xFF);
+        let mut rom = zeroed::<ROM_SIZE>();
+        rom.fill(0xFF);
+        let n = boot.len().min(ROM_SIZE);
+        rom[..n].copy_from_slice(&boot[..n]);
         let variant = Variant::from_set(desc);
         let hw = KinstHw {
             variant,
-            ram: vec![0; RAM_SIZE],
-            ram2: vec![0; RAM2_SIZE],
+            ram: zeroed(),
+            ram2: zeroed(),
             rom,
             dcs: DcsBoard::new(DcsVariant::Dcs2k, dcs_rom),
             p1: 0xFFFF_FFFF,
@@ -593,7 +604,7 @@ impl ArcadeDriver for KinstDriver {
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        Some(&mut self.hw.ram)
+        Some(&mut self.hw.ram[..])
     }
 
     fn state(&mut self, io: &mut StateIo) {
@@ -616,8 +627,6 @@ impl ArcadeDriver for KinstDriver {
             self.audio_phase.state(io);
             self.dcs_debt.state(io);
             if io.loading() {
-                self.hw.ram.resize(RAM_SIZE, 0);
-                self.hw.ram2.resize(RAM2_SIZE, 0);
                 self.hw.wait = 0;
             }
         });
