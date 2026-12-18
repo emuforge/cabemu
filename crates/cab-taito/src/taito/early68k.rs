@@ -884,7 +884,9 @@ impl Early68kState {
                 self.cchip.sram[0x004] = pb;
                 self.cchip.sram[0x005] = pc;
                 self.cchip.sram[0x006] = ad;
-                if self.kind == BoardKind::Rbisland && self.cchip.started() {
+                if self.kind == BoardKind::Volfied {
+                    cchip_prog::volfied::frame(&mut self.cchip.sram, &self.cchip_eprom);
+                } else if self.cchip.started() {
                     cchip_prog::rbisland::frame(&mut self.cchip.sram, &self.cchip_eprom);
                 }
             }

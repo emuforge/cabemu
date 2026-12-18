@@ -102,6 +102,63 @@ pub mod rbisland {
     }
 }
 
+/// *Volfied* (`c04-23`). Every frame it answers what the 68000 left in its mailboxes:
+///
+/// - `0/3FE` = `n` (1..=0x11): round `n`'s palette, 0x50 colours, to `0/010..=0AF`;
+///   `0/3FE` = `0x80`. Rounds 1-16 are five 32-byte blocks: one shared by all (`0x378`), the
+///   round's first, the shared one again, the round's second and third (from `0x398`, 0x60
+///   bytes a round); round 0x11's palette is 0xA0 bytes in a row after round 16's blocks.
+/// - `0/3FE` = `0x80 + n`: the round's byte (one a round at `0x368`) to `0/023`; `0/3FE` = 0.
+/// - `2/004` = `0x65`: `2/005` becomes `0xD0 - 2/005 - 2 * 2/006`, and `2/004` is cleared. This
+///   fits the chip's answers to every pair of values we tried but `(0xFF, 0xFF)` (one less);
+///   the game sends `(0xAA, 0x55)`, answered `0x7C`, and without it no enemy appears in round 1.
+///   Other values of `2/004` are cleared and leave `2/005` as it is.
+pub mod volfied {
+    use super::{at, copy};
+
+    const PAL_SHARED: usize = 0x378;
+    const PAL_ROUNDS: usize = 0x398;
+    const PAL_STRIDE: usize = 0x60;
+    const ROUND_BYTES: usize = 0x368;
+
+    /// One frame of the chip's work.
+    pub fn frame(ram: &mut [u8], eprom: &[u8]) {
+        let cmd = ram[at(0, 0x3FE)];
+        match cmd {
+            0x01..=0x10 => {
+                let round = PAL_ROUNDS + PAL_STRIDE * usize::from(cmd - 1);
+                for (i, from) in [PAL_SHARED, round, PAL_SHARED, round + 0x20, round + 0x40]
+                    .into_iter()
+                    .enumerate()
+                {
+                    copy(ram, at(0, 0x010 + 0x20 * i), eprom, from, 0x20);
+                }
+                ram[at(0, 0x3FE)] = 0x80;
+            }
+            0x11 => {
+                copy(ram, at(0, 0x010), eprom, PAL_ROUNDS + PAL_STRIDE * 16, 0xA0);
+                ram[at(0, 0x3FE)] = 0x80;
+            }
+            0x81..=0x91 => {
+                if let Some(&b) = eprom.get(ROUND_BYTES + usize::from(cmd - 0x81)) {
+                    ram[at(0, 0x023)] = b;
+                }
+                ram[at(0, 0x3FE)] = 0;
+            }
+            _ => {}
+        }
+        match ram[at(2, 0x004)] {
+            0 => {}
+            0x65 => {
+                let (a, b) = (ram[at(2, 0x005)], ram[at(2, 0x006)]);
+                ram[at(2, 0x005)] = 0xD0u8.wrapping_sub(a).wrapping_sub(b.wrapping_mul(2));
+                ram[at(2, 0x004)] = 0;
+            }
+            _ => ram[at(2, 0x004)] = 0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::at;
@@ -135,5 +192,26 @@ mod tests {
         assert_eq!(ram[at(6, 0x002)], 0x05);
         assert_eq!(ram[at(5, 0x000)], 0xFF);
         assert_eq!(ram[at(1, 0x149)], 0xFF);
+    }
+
+    #[test]
+    fn volfied_answers_palette_round_byte_and_check_requests() {
+        let mut eprom = vec![0u8; 0x2000];
+        eprom[0x378] = 0x11;
+        eprom[0x398 + 0x60] = 0x22;
+        eprom[0x398 + 0x60 + 0x40] = 0x33;
+        eprom[0x368 + 1] = 0x01;
+        let mut ram = vec![0u8; 0x2000];
+        ram[at(0, 0x3FE)] = 2;
+        super::volfied::frame(&mut ram, &eprom);
+        assert_eq!([ram[0x010], ram[0x030], ram[0x050], ram[0x090]], [0x11, 0x22, 0x11, 0x33]);
+        assert_eq!(ram[at(0, 0x3FE)], 0x80);
+        ram[at(0, 0x3FE)] = 0x82;
+        ram[at(2, 0x005)] = 0xAA;
+        ram[at(2, 0x006)] = 0x55;
+        ram[at(2, 0x004)] = 0x65;
+        super::volfied::frame(&mut ram, &eprom);
+        assert_eq!((ram[at(0, 0x023)], ram[at(0, 0x3FE)]), (0x01, 0));
+        assert_eq!((ram[at(2, 0x005)], ram[at(2, 0x004)]), (0x7C, 0));
     }
 }

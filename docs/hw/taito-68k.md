@@ -88,6 +88,20 @@ The chip picks the goal-in set at random; ours takes the frame count's low four 
 inputs are in `0/003..=006`; `0/000..=002`, `0/008` and `0/00A..=00C` are the 68000's (port
 setup, coin lockout and counters).
 
+*Volfied* (`c04-23`):
+
+| When | The chip does |
+|---|---|
+| `0/3FE` = `n`, 1 to 0x10 | round `n`'s 0x50 colours to `0/010..=0AF`: five 32-byte blocks, one shared by every round (EPROM `0x378`), the round's first, the shared one again, the round's second and third (`0x398 + 0x60 * (n - 1)`); `0/3FE` = `0x80` |
+| `0/3FE` = `0x11` | 0xA0 bytes in a row from `0x998` to `0/010`; `0/3FE` = `0x80` |
+| `0/3FE` = `0x80 + n` | round `n`'s byte (`0x368 + n - 1`) to `0/023`; `0/3FE` = 0 |
+| `2/004` = `0x65` | `2/005` = `0xD0 - 2/005 - 2 * 2/006`; `2/004` = 0 |
+
+The last is a fit: it gives the chip's answer to every pair we tried but (`0xFF`, `0xFF`),
+one less. The game sends (`0xAA`, `0x55`), answered `0x7C`; without the answer no enemy
+appears in round 1. Other values of `2/004` are cleared and leave `2/005` as it is. Without
+the palette answer the game waits for `0/3FE` at the start of every round.
+
 ## Taito F2 System architecture
 
 ### Clocks and interrupts
