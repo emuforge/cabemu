@@ -483,6 +483,13 @@ problems here, and not to them.
 - Wave 4 SH-2 (`crates/cab-sh2/`):
   - `src/mame/capcom/cps3.cpp`, `cps3.h`, `cps3_a.cpp`, `cps3_a.h`
     (`BSD-3-Clause`)
+  - The CPS-3 boot program (`cps3_bios.rs`) is ours. It rests on Hitachi's
+    public SH7604 and SH-1/SH-2 manuals, on `cps3.cpp` for the hardware, and on
+    what the games' own programs do at the boundary
+    ([docs/hw/cps3-bios.md](docs/hw/cps3-bios.md)). Capcom's boot program was
+    never disassembled, read or watched, and none of its bytes are in the
+    repository. That cannot rule out that a value of ours equals one of its own
+    where the hardware leaves one choice (the SH-2 reset vectors).
   - `src/mame/kaneko/suprnova.cpp`, `suprnova.h`, `suprnova_v.cpp`,
     `kaneko_rlespr.cpp`, `kaneko_rlespr.h` (`BSD-3-Clause`)
   - `src/mame/psikyo/psikyosh.cpp`, `psikyosh.h`, `psikyosh_v.cpp`,

@@ -16,6 +16,8 @@
 
 mod common;
 mod cps3;
+mod cps3_bios;
+pub mod cps3_dev;
 mod cps3_manifest;
 mod psikyo4;
 mod psikyo4_manifest;
@@ -159,6 +161,16 @@ mod tests {
             .filter(|s| cps3_manifest::meta_for(s.shortname).is_cd_set)
             .count();
         assert_eq!((nocd, cd), (18, 43));
+
+        // No set names the cart's boot flash: the boot program is ours.
+        for s in cps3_manifest::ROM_SETS {
+            for r in s.regions {
+                assert!(r.name.starts_with("simm"), "{} lists region {}", s.shortname, r.name);
+                for e in r.entries {
+                    assert!(!e.name.contains("29f400"), "{} lists {}", s.shortname, e.name);
+                }
+            }
+        }
     }
 
     #[test]
@@ -225,6 +237,23 @@ mod tests {
     }
 
     /// Builds a minimal big-endian SH-2 reset table + tight `BRA -2; NOP` loop.
+    macro_rules! synth_simm {
+        ($region:expr, $file:expr) => {
+            RomRegionDesc {
+                name: $region,
+                total_size: 0x20_0000,
+                fill_byte: 0xFF,
+                entries: &[RomEntry {
+                    name: $file,
+                    size: 0x20_0000,
+                    crc32: 0,
+                    offset: 0,
+                    flags: RomFlags::NONE,
+                }],
+            }
+        };
+    }
+
     fn make_sh2_loop_rom(size: usize, code_pc: u32, sp: u32) -> Vec<u8> {
         let mut rom = vec![0u8; size];
         // Vector 0: initial PC; Vector 1: initial SP.
@@ -293,21 +322,23 @@ mod tests {
             buttons: 6,
             uses_pointer: false,
             uses_analog: false,
-            regions: &[RomRegionDesc {
-                name: "bios",
-                total_size: 0x08_0000,
-                fill_byte: 0x00,
-                entries: &[RomEntry {
-                    name: "bios.bin",
-                    size: 0x08_0000,
-                    crc32: 0,
-                    offset: 0,
-                    flags: RomFlags::NONE,
-                }],
-            }],
+            regions: &[
+                synth_simm!("simm1.0", "c0"),
+                synth_simm!("simm1.1", "c1"),
+                synth_simm!("simm1.2", "c2"),
+                synth_simm!("simm1.3", "c3"),
+            ],
         };
-        let bios = make_sh2_loop_rom(0x08_0000, 0x0000_0100, 0x0207_FFF0);
-        verify_driver_step_and_savestate(&SYNTH_CPS3, &[("bios.bin", &bios)]);
+        // A game program at 0x0600_0000 (unencrypted set): vectors, then a loop at +0x100.
+        let game = make_sh2_loop_rom(0x200, 0x0600_0100, 0x0207_FFF0);
+        let mut chips = vec![vec![0xFFu8; 0x20_0000]; 4];
+        for (o, &b) in game.iter().enumerate() {
+            chips[o % 4][o / 4] = b;
+        }
+        verify_driver_step_and_savestate(
+            &SYNTH_CPS3,
+            &[("c0", &chips[0]), ("c1", &chips[1]), ("c2", &chips[2]), ("c3", &chips[3])],
+        );
     }
 
     #[test]

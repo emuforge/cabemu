@@ -4,10 +4,10 @@
 //! `src/mame/capcom/cps3.cpp`, `cps3.h`, `cps3_a.cpp`, `cps3_a.h`,
 //! BSD-3-Clause):
 //! - CPU: Hitachi SH7604 (SH-2) @ 25 MHz (`6.25 MHz * 4`)
-//! - Security: 2-key 32-bit Feistel XOR cipher on BIOS, SIMM1/SIMM2 program
+//! - Security: 2-key 32-bit Feistel XOR cipher on the cart boot flash, SIMM1/SIMM2 program
 //!   flash, and opcode fetches (pre-decrypted at load time; caches never
 //!   serialized in savestates)
-//! - Memory: 512 KiB BIOS flash (`0x0000_0000`), 512 KiB main RAM
+//! - Memory: 512 KiB cart boot flash (`0x0000_0000`, our boot program: `cps3_bios`), 512 KiB main RAM
 //!   (`0x0200_0000`), 1 KiB FRAM (`0x0300_0000`), 512 KiB sprite/tilemap RAM
 //!   (`0x0400_0000`), 256 KiB / 131,072-entry 15-bit CRAM (`0x0408_0000`),
 //!   8 MiB banked character RAM (`0x0410_0000`), 32 KiB SS foreground RAM
@@ -28,7 +28,10 @@ use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_sh2::{Bus as Sh2Bus, Sh2};
 use forge_state::{StateIo, Stateful};
 
+pub mod watch;
+
 use super::common::{effective_pad, frame_audio_samples};
+use super::cps3_bios::{self, BIOS_SIZE};
 use super::cps3_manifest::{Cps3Meta, meta_for};
 
 /// SH7604 CPU clock frequency (25 MHz = 6.25 MHz x 4).
@@ -46,7 +49,6 @@ pub const SOUND_RATE_NUM: u64 = 42_954_545;
 /// Custom CPS-3 sound ASIC sample rate denominator (`3 * 384 = 1,152`, ~37,286.93 Hz).
 pub const SOUND_RATE_DEN: u64 = 3 * 384;
 
-const BIOS_SIZE: usize = 0x08_0000;
 const MAIN_RAM_SIZE: usize = 0x08_0000;
 const FRAM_SIZE: usize = 0x0400;
 const SPRITE_RAM_WORDS: usize = 0x08_0000 / 4;
@@ -550,15 +552,11 @@ impl Cps3Hardware {
     fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let meta = meta_for(rom_set.desc.shortname);
 
-        let bios_src = rom_set.region("bios").ok_or_else(|| {
-            format!("cps3: missing required 'bios' region for '{}'", rom_set.desc.shortname)
-        })?;
+        // The boot flash holds our boot program, encrypted with the cart's keys as the flash
+        // would hold it; the XOR mask is its own inverse.
+        let bios_decrypted = cps3_bios::build();
         let mut bios_raw = vec![0u8; BIOS_SIZE];
-        let copy_len = bios_src.len().min(BIOS_SIZE);
-        bios_raw[..copy_len].copy_from_slice(&bios_src[..copy_len]);
-
-        let mut bios_decrypted = vec![0u8; BIOS_SIZE];
-        Self::decrypt_region_into(&bios_raw, &mut bios_decrypted, 0, meta);
+        Self::decrypt_region_into(&bios_decrypted, &mut bios_raw, 0, meta);
 
         // Initialize SIMM1 & SIMM2 (program flash, 4 chips x 2 MiB per SIMM -> 16 MiB user4).
         let mut user4_raw = vec![0xFFu8; USER4_SIZE];
@@ -2386,44 +2384,16 @@ pub struct Cps3Driver {
 }
 
 impl Cps3Driver {
-    /// Creates and resets a new Capcom CPS-3 driver instance.
-    ///
-    /// # Errors
-    /// Returns an error if the required `"bios"` ROM region is missing.
-    pub fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
-        let mut hw = Cps3Hardware::new(rom_set, config)?;
-        let mut cpu = Sh2::new();
-        cpu.reset(&mut hw);
-        Ok(Self {
-            rom_set: rom_set.desc,
-            cpu,
-            hw,
-            fb: vec![0u8; DEFAULT_WIDTH * SCREEN_HEIGHT * 4],
-            sound_buf: Vec::with_capacity(2048),
-            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
-            snd_frac: 0,
-            out_frac: 0,
-            frame_count: 0,
-        })
-    }
-}
-
-impl ArcadeDriver for Cps3Driver {
-    fn rom_set(&self) -> &'static cab_rom::RomSetDesc {
-        self.rom_set
-    }
-
-    fn hardware_summary(&self) -> String {
-        let media = if self.hw.meta.is_cd_set { "CD" } else { "NO-CD SIMM" };
-        format!(
-            "Capcom CPS-3 ({media}): SH7604 @ 25 MHz, CPS-3 PPU + SS ({}x{SCREEN_HEIGHT}), 16-ch CPS-3 PCM",
-            self.hw.screen_width
-        )
-    }
-
-    fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
+    /// One frame, with `run` stepping the CPU to each stop: `Sh2::run` for play, or a
+    /// watching loop for `cabemu-dev cps3 watch`.
+    fn run_frame<R: FnMut(&mut Sh2, &mut Cps3Hardware, u64)>(
+        &mut self,
+        input: &FrameInput,
+        render_video: bool,
+        render_audio: bool,
+        mut run: R,
+    ) {
         self.hw.latch_inputs(input);
-
         let (start_i64, frame_end) =
             frame::bounds_rate(self.cpu.cycles(), CPU_CLOCK_HZ, REFRESH_NUM, REFRESH_DEN);
         let start_cyc = start_i64.max(0) as u64;
@@ -2455,7 +2425,7 @@ impl ArcadeDriver for Cps3Driver {
                 if !vbl_fired && vbl_cyc < next_stop {
                     next_stop = vbl_cyc;
                 }
-                self.cpu.run(&mut self.hw, next_stop);
+                run(&mut self.cpu, &mut self.hw, next_stop);
                 let now = self.cpu.cycles();
                 self.hw.check_timers(now);
                 if !vbl_fired && now >= vbl_cyc {
@@ -2493,6 +2463,45 @@ impl ArcadeDriver for Cps3Driver {
             self.hw.render_frame(&mut self.fb);
         }
         self.frame_count = self.frame_count.wrapping_add(1);
+    }
+
+    /// Creates and resets a new Capcom CPS-3 driver instance.
+    ///
+    /// # Errors
+    /// Returns an error if the driver cannot start (it needs no file beyond the game's SIMMs).
+    pub fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
+        let mut hw = Cps3Hardware::new(rom_set, config)?;
+        let mut cpu = Sh2::new();
+        cpu.reset(&mut hw);
+        Ok(Self {
+            rom_set: rom_set.desc,
+            cpu,
+            hw,
+            fb: vec![0u8; DEFAULT_WIDTH * SCREEN_HEIGHT * 4],
+            sound_buf: Vec::with_capacity(2048),
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            snd_frac: 0,
+            out_frac: 0,
+            frame_count: 0,
+        })
+    }
+}
+
+impl ArcadeDriver for Cps3Driver {
+    fn rom_set(&self) -> &'static cab_rom::RomSetDesc {
+        self.rom_set
+    }
+
+    fn hardware_summary(&self) -> String {
+        let media = if self.hw.meta.is_cd_set { "CD" } else { "NO-CD SIMM" };
+        format!(
+            "Capcom CPS-3 ({media}): SH7604 @ 25 MHz, CPS-3 PPU + SS ({}x{SCREEN_HEIGHT}), 16-ch CPS-3 PCM",
+            self.hw.screen_width
+        )
+    }
+
+    fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
+        self.run_frame(input, render_video, render_audio, |cpu, hw, until| cpu.run(hw, until));
     }
 
     fn reset(&mut self) {

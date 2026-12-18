@@ -30,7 +30,8 @@ visible resolution of 384x224 pixels and dynamic widescreen switching to
 ### Security encryption and SIMM flash layout
 
 - **2-key 32-bit Feistel XOR cipher:** `cps3_mask(addr, key1, key2)` decrypts
-  the 512 KiB BIOS (`0x0000_0000`) and SIMM1/SIMM2 program flash
+  the 512 KiB cart boot flash (`0x0000_0000`, which holds our boot program:
+  [CPS-3 boot program](cps3-bios.md)) and SIMM1/SIMM2 program flash
   (`0x0600_0000..0x06FF_FFFF`). Decrypted caches (`bios_decrypted` and
   `decrypted_gamerom`) are pre-computed at load time and rebuilt on reset or
   savestate load, and are never serialized in savestates.
@@ -42,9 +43,12 @@ visible resolution of 384x224 pixels and dynamic widescreen switching to
   `redearthnr1`, `sfiiin`, `sfiiina`, `sfiii2n`, `jojon`, `jojonr1`, `jojonr2`,
   `sfiii3n`, `sfiii3na`, `sfiii3nr1`, `sfiii3nar1`, `jojoba`, `jojoban`,
   `jojobanr1`, `jojobaner1`, `jojobanr2`, `jojobaner2`) include their complete
-  SIMM1-SIMM6 flash chip regions. The 43 CD-ROM sets declare their BIOS ROM and
-  are tagged `is_cd_set: true` (external SCSI CD-ROM CHD media is not yet
-  wired).
+  SIMM1-SIMM6 flash chip regions. The 43 CD-ROM sets (`is_cd_set: true`) list
+  the same SIMM chips as optional: a zip that holds SIMM dumps runs from them,
+  otherwise the SIMMs start erased. No set lists the cart's boot flash file
+  (`*.29f400.u2`); a zip that holds one is identified by name and the file is
+  never read. Installing a game from the CD (SCSI CD-ROM CHD through the
+  WD33C93) is not wired yet.
 - **Minimal Fujitsu 29F016A FSM:** Tracks Read Array (`0xF0`), Autoselect
   (`0x90`, returning Fujitsu `0x04` / 29F016A `0xAD`), Byte Program (`0xA0`),
   and Sector/Chip Erase (`0x80`/`0x30`/`0x10`) directly over the linearized
@@ -54,7 +58,7 @@ visible resolution of 384x224 pixels and dynamic widescreen switching to
 
 | Address range | Access | Hardware target |
 |---|---|---|
-| `0x0000_0000-0x0007_FFFF` | R | 512 KiB pre-decrypted BIOS ROM |
+| `0x0000_0000-0x0007_FFFF` | R | 512 KiB cart boot flash: our boot program ([doc](cps3-bios.md)), pre-decrypted |
 | `0x0200_0000-0x0207_FFFF` | R/W | 512 KiB Main Work RAM |
 | `0x0300_0000-0x0300_03FF` | R/W | 1 KiB FRAM (memory test scratch RAM) |
 | `0x0400_0000-0x0407_FFFF` | R/W | 512 KiB Sprite / Tilemap RAM |
@@ -68,6 +72,7 @@ visible resolution of 384x224 pixels and dynamic widescreen switching to
 | `0x0504_0000-0x0504_FFFF` | R/W | 32 KiB SS foreground tilemap/rowscroll/4bpp tiles (odd bytes) |
 | `0x0505_0000-0x0505_002B` | W | SS scroll and palette base registers |
 | `0x0510_0000-0x0513_0003` | W | IRQ acknowledge lines (IRL 12 VBlank, IRL 10 DMA, IRL 14, IRL 6) |
+| `0x0514_0000-0x0514_0003` | R/W | WD33C93 SCSI controller (not emulated yet; reads return 0) |
 | `0x0600_0000-0x06FF_FFFF` | R/W | SIMM1 (`0x0600_0000`) and SIMM2 (`0x0680_0000`) program flash |
 
 ### Controls
