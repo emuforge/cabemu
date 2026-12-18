@@ -491,6 +491,34 @@ struct BoardState {
     port_p1: u8,
     port_p2: u8,
     port_service: u8,
+    /// Command state of the `25pacman` AM29LV200T flash (`FLASH_*`).
+    flash_mode: u8,
+}
+
+/// AM29LV200T command states: array read, first and second unlock cycle seen, autoselect.
+const FLASH_READ: u8 = 0;
+const FLASH_UNLOCK1: u8 = 1;
+const FLASH_UNLOCK2: u8 = 2;
+const FLASH_AUTOSELECT: u8 = 3;
+/// Autoselect codes in byte mode: AMD maker 0x01 at 0x00, AM29LV200T (top boot) 0x3B at 0x02
+/// (MAME 0.289 `intelfsh.cpp`, `amd_29lv200t_device`).
+const FLASH_MAKER_AMD: u8 = 0x01;
+const FLASH_DEVICE_29LV200T: u8 = 0x3B;
+
+/// Steps the byte-mode command decoder: `AA` to `0xAAA`, `55` to `0x555`, then `90` to `0xAAA`
+/// enters autoselect; `F0` anywhere returns to array read. Program and erase commands leave the
+/// array as it is (the board's flash holds the game, which never rewrites it in play).
+fn flash_command(mode: u8, addr: usize, val: u8) -> u8 {
+    if val == 0xF0 {
+        return FLASH_READ;
+    }
+    match (mode, addr & 0xFFF, val) {
+        (FLASH_READ | FLASH_AUTOSELECT, 0xAAA, 0xAA) => FLASH_UNLOCK1,
+        (FLASH_UNLOCK1, 0x555, 0x55) => FLASH_UNLOCK2,
+        (FLASH_UNLOCK2, 0xAAA, 0x90) => FLASH_AUTOSELECT,
+        (FLASH_AUTOSELECT, _, _) => FLASH_AUTOSELECT,
+        _ => FLASH_READ,
+    }
 }
 
 impl BoardState {
@@ -522,6 +550,12 @@ impl BoardState {
             return match p {
                 0x04000..=0x047FF => self.video_ram[p - 0x04000],
                 0x04800..=0x05FFF => self.work_ram[p - 0x04800],
+                _ if self.flash_mode == FLASH_AUTOSELECT => match p & 0xFF {
+                    0x00 => FLASH_MAKER_AMD,
+                    0x02 => FLASH_DEVICE_29LV200T,
+                    0x04 => 0x00,
+                    _ => self.rom.get(p & 0x3FFFF).copied().unwrap_or(0xFF),
+                },
                 _ => self.rom.get(p & 0x3FFFF).copied().unwrap_or(0xFF),
             };
         }
@@ -553,6 +587,8 @@ impl BoardState {
                 0x06000..=0x06FFF => self.char_gfx_ram[p - 0x06000] = val,
                 0x07000..=0x0717F => self.sprite_ram[p - 0x07000] = val,
                 0x0A000..=0x0BFFF => self.sprite_gfx_ram[p - 0x0A000] = val,
+                0x08000..=0x09FFF | 0x0C000..=0x0FFFF | 0x1C000..=0x1FFFF => {}
+                0x00000..=0x3FFFF => self.flash_mode = flash_command(self.flash_mode, p, val),
                 _ => {}
             }
             return;
@@ -752,6 +788,7 @@ impl Namco20PacGalDriver {
             dac_val: 0x80,
             wsg,
             eeprom: Eeprom93c46::new(),
+            flash_mode: FLASH_READ,
             palette_rgba: Vec::new(),
             port_p1: 0xFF,
             port_p2: 0xFF,
@@ -1125,6 +1162,7 @@ impl ArcadeDriver for Namco20PacGalDriver {
         self.state.game_selected = 0;
         self.state.irq_mask = 0;
         self.state.dac_val = 0x80;
+        self.state.flash_mode = FLASH_READ;
         self.state.wsg.reset(true);
         self.state.rebuild_palette();
         self.mixer.reset();
@@ -1145,7 +1183,7 @@ impl ArcadeDriver for Namco20PacGalDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"20PG", 1, |io, _| {
+        io.section(*b"20PG", 2, |io, ver| {
             self.cpu.state(io);
             self.state.z180.state(io);
             io.bytes(&mut self.state.video_ram);
@@ -1164,6 +1202,11 @@ impl ArcadeDriver for Namco20PacGalDriver {
             self.state.dac_val.state(io);
             self.state.wsg.state(io);
             self.state.eeprom.state(io);
+            if ver >= 2 {
+                self.state.flash_mode.state(io);
+            } else {
+                self.state.flash_mode = FLASH_READ;
+            }
             self.wsg_accum.state(io);
             let mut audio_frac_bits = self.audio_frac.to_bits();
             audio_frac_bits.state(io);

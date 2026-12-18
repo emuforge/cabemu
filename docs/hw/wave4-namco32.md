@@ -77,8 +77,26 @@ I/O MCU communicating with the Master 68000 through the low 256 bytes of the
 the MC6809 sound CPU). `NamcoC65C68Hle` implements the full DPRAM I/O protocol
 clean-room so zero `namcoc65.zip` or `namcoc68.zip` BIOS files are required:
 
-- Edge-triggered Coin 1/2 and Service credit accounting (`dpram[0x02]`),
-  Test/Service DIP switches, and P1/P2/P3/P4 digital switch words.
+- The DPRAM bytes it posts once a frame (scanline 200), from what the 68000
+  programs read and the bytes MAME 0.289 shows there for each switch and DIP
+  switch:
+
+  | Offset | Contents |
+  |---|---|
+  | `0x00` / `0x01` | P1 / P2 held: 7 Start, 6..4 Button 3..1, 3 Up, 2 Down, 1 Left, 0 Right |
+  | `0x02` | Held coin and service switches, port C shifted down one bit: 6 Service, 4 Coin 1, 3 Coin 2 |
+  | `0x03` / `0x04` | P1 / P2 switches newly pressed this tick |
+  | `0x05` | Service newly pressed, coins newly released this tick |
+  | `0x08..0x0F` | A/D channels `AN0..AN7` |
+  | `0x13`, `0x14`, `0x15` | DIP switches active high (bit 7 test mode), its high nibble, its low nibble |
+  | `0x19` / `0x1B` | Coin 1 / Coin 2 counts; the 68000 writes the number it took to `0x16` / `0x17` and the MCU clears that byte |
+  | `0x3A` | `0xA6` once the MCU has started; `0x00` from reset release until its first tick (Final Lap waits for the `0x00` before it waits for `0xA6`) |
+  | `0x43` | Nonzero while the input block is complete (the slave or the VBLANK handler waits for it) |
+  | `0x44` | `1` every tick; games clear it |
+  | `0x46` / `0x47` | Coin 1 / Coin 2 counts the 68000 clears when it takes them |
+
+  A coin counts when its switch opens again: the count and its bit in `0x05`
+  appear on the tick after release, as on the board in MAME.
 - Modern gamepad + pointer mapping profiles (`S2InputProfile`):
   - **Driving (`FinalLap`, `FourTrax`, `Suzuka8h`, `DirtFox`)**: Left stick X
     or D-pad Left/Right -> steering pot (`AN5` / `AN6`), Right trigger / BTN1
@@ -92,6 +110,34 @@ clean-room so zero `namcoc65.zip` or `namcoc68.zip` BIOS files are required:
     Pointer X/Y (or left stick cursor fallback) -> gun ADC channels (`AN0..AN3`),
     pointer click / BTN1 -> trigger, BTN2 -> secondary / missile; *Lucky & Wild*
     combines driving steering/pedals with P1/P2 light guns simultaneously.
+
+### CPU interleave
+
+The master and slave 68000 take turns four times a scanline, each turn's
+overshoot carried into its next one so both run their full 12.288 MHz. Games
+hand work between the two through shared RAM a few instructions apart:
+*Kyuukai Douchuuki*'s slave counts frames right after the master releases it,
+and the master tests that count soon after. With one turn a line the order of
+the two flipped from frame to frame and its attract never saw the count it
+waits for.
+
+### Road boards: sixteen priority levels
+
+The Final Lap, Four Trax, Suzuka 8 Hours and Lucky & Wild boards mix sixteen
+levels (MAME 0.289 `namcos2_v.cpp`, `screen_update_finallap` and
+`screen_update_luckywld`): tilemap priority `n` at level `2n`, the C45 road
+(and Lucky & Wild's C169 ROZ) at every level. Sprites keep all four priority
+bits there: System 2 sprites on the Final Lap boards
+(`metlhawk_state::sprite_pri_callback_ns2`) and C355 sprites everywhere
+(`namco_c355spr.h`, `default_priority`). The other boards mix eight levels and
+three sprite priority bits.
+
+### First boot
+
+A blank NVRAM fails the games' own settings check: the screen shows an error
+such as `33 TIP` and `EXIT = 1P START`, and waits for Player 1 Start, as on the
+board and in MAME. The game writes its settings then, and later boots go
+straight to the attract.
 
 ### KeyCus and board protection
 
@@ -175,6 +221,7 @@ tile, ROZ, and sprite ROM bank swizzles.
 | Audio | Namco 3-voice WSG (`forge-namco-wsg`, `Variant::Wsg3`) + 8-bit DAC | `96,000 Hz` WSG + per-line DAC | Classic Pac-Man/Galaga 3-voice wavetable sound plus digitized speech/SFX DAC |
 | Video | FPGA Pac-Man / Galaga hybrid | `288x224 @ 60.6061 Hz` (`Rotate90` TATE) | 36x28 8x8 tilemap with Galaga/Ms. Pac-Man RAM bank switching, 64 16x16 sprites, LFSR scrolling starfield, 256-color palette |
 | EEPROM | Serial 93LC46A (128 bytes, 7-bit address) | Inline clean-room FSM | High scores and reunion cabinet configuration (omitted on `25pacman` rev 3.00 which uses flash storage) |
+| Flash (`25pacman`) | AMD AM29LV200T (256 KiB, byte mode) | Command decoder | Holds the program; the boot test reads its autoselect codes (maker `0x01`, device `0x3B`, MAME 0.289 `intelfsh.cpp`) after `AA`/`55`/`90` to `0xAAA`/`0x555`/`0xAAA`, and `F0` returns to array reads. Program and erase leave the array as it is |
 
 Covers both parent boards and all audited revisions: `20pacgal` (V1.08, plus
 clones `20pacgalr4`, `20pacgalr3`, `20pacgalr2`, `20pacgalr1`, `20pacgalr0`)
@@ -187,10 +234,10 @@ serialization (including fractional audio resampler phase accumulators):
 
 | Tag | Component |
 |---|---|
-| `NS20` | `NamcoS2Driver` top-level board state (CPUs, RAM, NVRAM, DPRAM, YM2151, C140, audio phases) |
+| `NS20` | `NamcoS2Driver` top-level board state (CPUs, RAM, NVRAM, DPRAM, YM2151, C140, audio phases); version 2 adds the master and slave turn overshoot |
 | `NNA1` | `NamcoNa1Driver` top-level board state (68000, M37710, work/video/gfx/shape RAM, mailbox, C219, mixer) |
 | `NNB1` | `NamcoNb1Driver` top-level board state (68EC020, M37702, RAM, banks, gun coords, C352, mixer) |
-| `20PG` | `Namco20PacGalDriver` top-level board state (Z180, VRAM, sprites, starfield, WSG, 93LC46A EEPROM, mixer) |
+| `20PG` | `Namco20PacGalDriver` top-level board state (Z180, VRAM, sprites, starfield, WSG, 93LC46A EEPROM, mixer); version 2 adds the flash command state |
 | `C116` | Shared `NamcoC116` palette RAM and raster registers |
 | `C123` | Shared `NamcoC123` tilemap VRAM and control registers |
 | `C148` | Shared `NamcoC148` interrupt/bus controller |
@@ -200,7 +247,7 @@ serialization (including fractional audio resampler phase accumulators):
 | `S2SP` | `NamcoS2Sprites` System 2 sprite RAM |
 | `S2RZ` | `NamcoS2Roz` System 2 C102 ROZ RAM and control registers |
 | `C139` | `NamcoC139Sci` serial interface RAM and status |
-| `C65H` | `NamcoC65C68Hle` C65/C68 I/O MCU HLE credits, edge latches, and analog axes |
+| `C65H` | `NamcoC65C68Hle` C65/C68 I/O MCU HLE credits, edge latches, and analog axes; version 2 adds the start-up tick and the `0x19`/`0x1B` coin counts |
 
 ## Crate Dependency Note
 
