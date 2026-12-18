@@ -30,7 +30,9 @@ FD1089A, FD1089B, or FD1094 security module containing an 8 KiB key table (`main
   state register and an IRQ-mode flag. Reset vectors (`$000000..$000007`) are decrypted
   using the dedicated vector key; interrupt acknowledge enters IRQ state (`key[0]`),
   `RTE` (`0x4E73`) restores the normal state, and `CMPI.L #$xxxxFFFF, D0` (`0x0C80`)
-  switches states directly.
+  switches states directly. Words that decrypt to one of the PC-relative opcodes in MAME's
+  list (`s_masked_opcodes`, 387 words) read as `$FFFF`; every other word, operands
+  included, reads as decrypted.
 
 ### NEC MC-8123 and Sega 315-5xxx Z80 encryption
 
@@ -49,6 +51,10 @@ FD1089A, FD1089B, or FD1094 security module containing an 8 KiB key table (`main
   to the mapper's own odd-byte control registers (`$00..$1F`), which also provide the
   68000-to-Z80 sound latch (`reg $03`), 68000 reset/IRQ control (`regs $02/$04`), and
   i8751 MCU bus-mastering word reads/writes (`reg $05`).
+  MAME synchronizes the CPUs on each sound latch write, so the Z80 takes every byte at the
+  time it was written: the OutRun board queues the main CPU's writes with their cycles and
+  runs the Z80 to each before latching it. Super Hang-On sends eight bytes a frame, some
+  closer together than one scanline.
 - **315-5296** (`Io315_5296`): 8-port bidirectional I/O controller (Ports A through H),
   control outputs `CNT0..CNT2` (`$0E`), direction mask (`$0F`), and fixed `'SEGA'`
   identification bytes at offsets `$08..$0B`. Used on System 18, System 24, and
@@ -102,7 +108,7 @@ uses a linear `sRRR RRGG GGGB BBBB` layout instead.
 
 | Driver ID | Family | CPUs | Audio | Video |
 |---|---|---|---|---|
-| `sega_s16a` | System 16A | MC68000 (10 MHz, optional FD1089/FD1094) + Z80 (4 MHz) + optional i8751 MCU | YM2151 (4 MHz) | 320x224, `315-5049` tilemap, S16A sprites, 2048-color palette |
+| `sega_s16a` | System 16A | MC68000 (10 MHz, optional FD1089/FD1094) + Z80 (4 MHz) + optional i8751 MCU | YM2151 (4 MHz) + uPD7751 sample player (MCS-48, 6 MHz) with 8-bit DAC | 320x224, `315-5049` tilemap, S16A sprites, 2048-color palette |
 | `sega_s16b` | System 16B / 16C / ISGSM | MC68000 (10 MHz; 16 MHz ISGSM; optional FD1089/FD1094) + Z80 (5 MHz, optional MC-8123) + optional i8751 MCU | YM2151 (4 MHz) + uPD7759 slave ADPCM (640 kHz); YM2413 on Korean `atomicp` | 320x224 at 60.054 Hz (25.1748 MHz / 4, 400x262), `315-5197` tilemap, S16B sprites, `315-5195` mapper |
 | `sega_s18` | System 18 | MC68000 (10 MHz, optional FD1094) + Z80 (8 MHz) + optional i8751 MCU | Dual YM3438 (8 MHz) + Ricoh RF5C68 8-ch PCM (10 MHz) | 320x224, `315-5197` tilemap + S16B sprites + clean-room `315-5313` Mode 5 VDP layer + grayscale mode |
 | `sega_hangon` | Hang-On / Space Harrier | Dual MC68000 (10 MHz) + Z80 (4 MHz) + optional i8751 | YM2203 / YM2151 + SegaPCM 16-ch PCM (4 MHz) | 320x224, 4-page tilemap + scaling sprites + Hang-On/Space Harrier road |
@@ -123,6 +129,11 @@ of the `315-5195` mapper and uPD7759 sound ROM banking:
 | `171-5797` | ROM `0x00000..0x7FFFF` | `315-5248` mul + `315-5250` #1 + tile bank | `315-5250` #2 | Linear (`0..15`) |
 | Korean (`atomicp`) | ROM `0x00000..0x3FFFF` | Direct YM2413 writes | Unmapped (mapper regs) | Linear (`0..15`) |
 
+Philko's Lock On board (`lockonph`) has no uPD7759: its Z80 runs flat from ROM up to `$F7FF`,
+reads the sound latch at port `$C0` (an IRQ, not an NMI) and drives an MSM6295 at port `$80`
+(1 MHz, pin 7 low), as MAME `segas16b.cpp` has it. The speech plays at MAME's balance with the
+YM2151 (routes 0.5 and 0.4).
+
 ### System 18 VDP layer mixing
 
 System 18 pairs a standard System 16B tilemap/sprite pipeline with a clean-room Sega
@@ -141,6 +152,25 @@ and 4 tile layers with window/linescroll, `315-5293` linked-list tile-based spri
 `315-5294` priority mixer, and `315-5242` 4096-entry 15-bit palette).
 A frame is 424 lines of 656 pixels and starts at VBLANK, line 384, with the VBLANK interrupt;
 the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
+
+### Sound levels
+
+System 16A and 16B, System 24 and the OutRun, X-Board and Y-Board mix their chips at the levels
+of MAME's routes for them; Sega's System 16B mixer, a netlist in MAME, at MAME's measured output.
+`forge-segapcm` sums its channels at an eighth of MAME's scale and `forge-oki6295` at a quarter.
+`forge-ym2151` sums its channels at a quarter of the operator scale, so a YM2151 that MAME
+routes at `r` takes a gain of `4 r`: on System 24 the YM2151 and the 8-bit DAC are both routed
+at 0.5, and the YM2151 takes 2.0. System 16A has a mono speaker: the YM2151's two outputs are
+summed into it at 0.43 each, and the uPD7751's DAC at 0.4.
+
+### System 16A sample player
+
+Most System 16A sets carry a NEC uPD7751 (an MCS-48 at 6 MHz, `forge-mcs48`) that plays
+speech and effects from its own sample ROMs (`upd7751`, `upd7751data`; `sega16::upd7751`),
+wired as MAME `segas16a.cpp` has it: the Z80 writes the command and the sample ROM selects
+at port `$80`, the YM2151's `CT1` and `CT2` pins drive the uPD7751's `/RESET` and `/INT`,
+an i8243 expander on ports 4 to 7 holds the sample address, and port 1 drives the DAC,
+sampled at 25 kHz. Sets MAME builds without it (`no7751`) have none.
 
 ## Controls, DIP switches, and savestates
 
@@ -172,7 +202,9 @@ the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
   about 12..307 across and 41..209 down).
 - System 16B's sound board sums the YM2151 and the uPD7759 in an op-amp whose feedback
   (47 kOhm || 1000 pF) is a low-pass at 3.39 kHz, then couples to the amplifier through 2.2 uF
-  capacitors (a high-pass near 1.5 Hz), as MAME's netlist `nl_segas16b.cpp` models it.
+  capacitors (a high-pass near 1.5 Hz), as MAME's netlist `nl_segas16b.cpp` models it. Philko's
+  Lock On board has no such stage. A savestate keeps the stage's filters and the frame count
+  that shares the chips' samples among frames.
 - The two DIP switch banks of System 16A, 16B and 18 default to MAME's settings for each set
   (`dips.tsv`: `DSW1`/`DSW2`, on System 18 `COINAGE`/`DSW`).
 - Complete board state (all CPUs, FD1094 state, mappers, I/O chips, math ASICs,

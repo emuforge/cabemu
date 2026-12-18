@@ -637,8 +637,8 @@ impl S24Board {
             if self.ym_reset_n {
                 if self.render_audio {
                     let (l, r) = self.ym2151.step_sample();
-                    self.ym_buf.push(l >> 1);
-                    self.ym_buf.push(r >> 1);
+                    self.ym_buf.push(l);
+                    self.ym_buf.push(r);
                 } else {
                     self.ym2151.step_timers_only(1);
                 }
@@ -2974,7 +2974,9 @@ impl ArcadeDriver for SegaS24Driver {
             self.board.audio_frac_accum %= CPU_CLOCK_HZ;
 
             self.audio_mixer.begin_frame(out_frames);
-            self.audio_mixer.mix_resampled_stereo(&self.board.ym_buf, 320);
+            // MAME segas24.cpp routes the YM2151 at 0.5 and the DAC at 0.5; forge-ym2151 sums its
+            // channels at a quarter of the operator scale, so the YM2151 takes 4 x 0.5.
+            self.audio_mixer.mix_resampled_stereo(&self.board.ym_buf, 512);
             self.audio_mixer.mix_resampled_mono(&self.board.dac_buf, 256);
             self.audio_mixer.finish_frame(false);
         } else {
