@@ -29,12 +29,14 @@
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
+use forge_msm5205::Msm5205;
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use super::cchip_prog;
 use super::taito_z::{assemble_64bit_words_region, decode_taito_z_sprites};
 use crate::cps1::eeprom::Eeprom93c46;
 use crate::taito::chips::{
@@ -79,6 +81,63 @@ const SCANLINES_PER_FRAME: u32 = 262;
 const OPWOLF_DIFFICULTY: [[u8; 4]; 4] =
     [[0x20, 6, 0x07, 0x03], [0x25, 6, 0x0E, 0x06], [0x3C, 4, 0x13, 0x0F], [0x31, 5, 0x0F, 0x0B]];
 const VBLANK_LINE: u32 = 240;
+
+/// One of Operation Wolf's two MSM5205 voices at 8 kHz (384 kHz / 48), playing 4-bit ADPCM
+/// from the `adpcm` region, high nibble first (MAME `opwolf.cpp` `adpcm_w`, `msm5205_vck_w`).
+#[derive(Clone, Default)]
+struct OpwolfAdpcm {
+    /// Registers 0-7: start (0-1) and end (2-3) in 16-byte units, 4 starts it, 5 the volume.
+    regs: [u8; 8],
+    pos: u32,
+    end: u32,
+    /// The byte whose low nibble goes out at the next clock.
+    low: Option<u8>,
+    msm: Msm5205,
+}
+
+impl OpwolfAdpcm {
+    fn write(&mut self, offset: usize, data: u8) {
+        self.regs[offset & 7] = data;
+        if offset == 4 {
+            self.pos = u32::from(u16::from_le_bytes([self.regs[0], self.regs[1]])) << 4;
+            self.end = u32::from(u16::from_le_bytes([self.regs[2], self.regs[3]])) << 4;
+            self.msm.set_reset(false);
+        }
+    }
+
+    /// One clock of the voice: the next nibble to the chip, then the chip's step.
+    fn clock(&mut self, rom: &[u8]) {
+        if let Some(byte) = self.low.take() {
+            self.msm.write_data(byte & 0x0F);
+            if self.pos == self.end {
+                self.msm.set_reset(true);
+            }
+        } else {
+            let byte = rom.get(self.pos as usize).copied().unwrap_or(0);
+            self.pos = (self.pos + 1) & 0x7_FFFF;
+            self.msm.write_data(byte >> 4);
+            self.low = Some(byte);
+        }
+        self.msm.step_vck();
+    }
+
+    fn state(&mut self, io: &mut StateIo) {
+        io.bytes(&mut self.regs);
+        self.pos.state(io);
+        self.end.state(io);
+        let mut low = self.low.map_or(-1i16, i16::from);
+        low.state(io);
+        self.low = u8::try_from(low).ok();
+        self.msm.state(io);
+    }
+}
+
+/// TC0060DCA gain of a volume byte in 1/4096 (`1 / (1 + e^(-10 (v / 256 - 0.6)))`, the curve MAME
+/// `tc0060dca.cpp` gives as measured).
+fn tc0060dca_gain(v: u8) -> i32 {
+    let x = f64::from(v) / 256.0 - 0.6;
+    (4096.0 / (1.0 + (-10.0 * x).exp())).round() as i32
+}
 /// 68000 cycles (12 MHz) from an ADC0808 start to its end of conversion: about 72 clocks at
 /// 500 kHz (16 MHz / 32 on the Operation Thunderbolt board; 64 clocks a conversion, data sheet).
 const ADC0808_CONVERSION_CYCLES: u64 = 72 * 24;
@@ -320,6 +379,13 @@ struct Early68kState {
     z80_reset_requested: bool,
     syt_prev_nmi: bool,
     opwolf_coin_prev: u8,
+    /// Operation Wolf's ADPCM voices, their ROM and the two TC0060DCA volume pairs: the
+    /// voices' (`adpcm_w` register 5) and the master left and right (`0xD000`, `0xE000`).
+    opwolf_adpcm: [OpwolfAdpcm; 2],
+    opwolf_adpcm_rom: Vec<u8>,
+    opwolf_vol: [u8; 4],
+    opwolf_gain: [i32; 4],
+    opwolf_adpcm_acc: u32,
     track_x: u8,
     track_y: u8,
 
@@ -683,6 +749,15 @@ impl Early68kState {
             z80_reset_requested: false,
             syt_prev_nmi: false,
             opwolf_coin_prev: 0,
+            opwolf_adpcm: Default::default(),
+            opwolf_adpcm_rom: if kind == BoardKind::Opwolf {
+                rom_set.region("adpcm").unwrap_or(&[]).to_vec()
+            } else {
+                Vec::new()
+            },
+            opwolf_vol: [0xFF; 4],
+            opwolf_gain: [tc0060dca_gain(0xFF); 4],
+            opwolf_adpcm_acc: 0,
             track_x: 0,
             track_y: 0,
             z80_rom,
@@ -774,6 +849,13 @@ impl Early68kState {
         self.z80_reset_requested = false;
         self.syt_prev_nmi = false;
         self.opwolf_coin_prev = 0;
+        for v in &mut self.opwolf_adpcm {
+            *v = OpwolfAdpcm::default();
+            v.msm.set_reset(true);
+        }
+        self.opwolf_vol = [0xFF; 4];
+        self.opwolf_gain = [tc0060dca_gain(0xFF); 4];
+        self.opwolf_adpcm_acc = 0;
         self.track_x = 0;
         self.track_y = 0;
         self.z80_ram.fill(0);
@@ -883,8 +965,10 @@ impl Early68kState {
                 self.cchip.sram[0x004] = pb;
                 self.cchip.sram[0x005] = pc;
                 self.cchip.sram[0x006] = ad;
-                if self.cchip.sram[0x008] != 0 {
-                    self.cchip.sram[0x008] = 0;
+                if self.kind == BoardKind::Volfied {
+                    cchip_prog::volfied::frame(&mut self.cchip.sram, &self.cchip_eprom);
+                } else if self.cchip.started() {
+                    cchip_prog::rbisland::frame(&mut self.cchip.sram, &self.cchip_eprom);
                 }
             }
             BoardKind::Opwolf => {
@@ -2087,6 +2171,11 @@ impl Early68kState {
                             self.cchip.mem68_w(((a - 0x80_0000) >> 1) as usize, data as u8);
                         }
                         0x80_0800..=0x80_0FFE if (mask & 0x00FF) != 0 => {
+                            let off = ((a - 0x80_0800) >> 1) as usize;
+                            if off == 1 && data & 2 != 0 && !self.cchip.started() {
+                                self.cchip.start();
+                                cchip_prog::rbisland::boot(&mut self.cchip.sram, &self.cchip_eprom);
+                            }
                             self.cchip.asic68_w(((a - 0x80_0800) >> 1) as usize, data as u8);
                         }
                         0xC0_0000..=0xC0_FFFE => {
@@ -2537,6 +2626,36 @@ impl Early68kState {
         }
     }
 
+    fn set_opwolf_vol(&mut self, which: usize, v: u8) {
+        self.opwolf_vol[which] = v;
+        self.opwolf_gain[which] = tc0060dca_gain(v);
+    }
+
+    /// Clocks Operation Wolf's ADPCM voices for one 62.5 kHz YM2151 sample (8 kHz voices).
+    fn step_opwolf_adpcm(&mut self) {
+        self.opwolf_adpcm_acc += 8_000;
+        while self.opwolf_adpcm_acc >= 62_500 {
+            self.opwolf_adpcm_acc -= 62_500;
+            for v in &mut self.opwolf_adpcm {
+                v.clock(&self.opwolf_adpcm_rom);
+            }
+        }
+    }
+
+    /// Operation Wolf's mix (MAME `opwolf.cpp`): both YM2151 outputs at 0.35 and the two voices
+    /// through the first TC0060DCA go to both inputs of the second, whose gains are the master
+    /// left and right. A voice at full scale is half of full scale (MAME `msm5205.cpp`: signal
+    /// / 4096).
+    fn opwolf_mix(&self, (l, r): (i16, i16)) -> (i16, i16) {
+        let [g0, g1, gl, gr] = self.opwolf_gain;
+        let voices = (i32::from(self.opwolf_adpcm[0].msm.output()) * g0
+            + i32::from(self.opwolf_adpcm[1].msm.output()) * g1)
+            >> 13;
+        let mono = (i32::from(l) + i32::from(r)) * 35 / 100 + voices;
+        let out = |g: i32| ((mono * g) >> 12).clamp(-32768, 32767) as i16;
+        (out(gl), out(gr))
+    }
+
     fn catch_up_audio(&mut self, z80_at: u64) {
         if z80_at <= self.last_z80_cycle {
             return;
@@ -2567,6 +2686,11 @@ impl Early68kState {
                 SoundKind::Ym2610F2 => self.ym2610.step_timers_only(samples),
                 SoundKind::Ym2151F2 | SoundKind::Ym2151Early => {
                     self.ym2151.step_timers_only(samples);
+                    if !self.opwolf_adpcm_rom.is_empty() {
+                        for _ in 0..samples {
+                            self.step_opwolf_adpcm();
+                        }
+                    }
                 }
                 SoundKind::Ym2203Volfied => self.ym2203_a.step_timers_only(samples),
                 SoundKind::DualYm2203Darius | SoundKind::DualYm2203Jumping => {
@@ -2582,6 +2706,13 @@ impl Early68kState {
                 SoundKind::Ym2610F2 => {
                     let b_rom = if self.adpcm_b.is_empty() { &self.adpcm_a } else { &self.adpcm_b };
                     self.ym2610.step_sample(&self.adpcm_a, b_rom)
+                }
+                SoundKind::Ym2151F2 | SoundKind::Ym2151Early
+                    if !self.opwolf_adpcm_rom.is_empty() =>
+                {
+                    let ym = self.ym2151.step_sample();
+                    self.step_opwolf_adpcm();
+                    self.opwolf_mix(ym)
                 }
                 SoundKind::Ym2151F2 | SoundKind::Ym2151Early => self.ym2151.step_sample(),
                 SoundKind::Ym2203Volfied => self.ym2203_a.step_sample_stereo(),
@@ -2871,6 +3002,18 @@ impl Z80Bus for EarlyZ80Bus<'_> {
             },
             SoundKind::Ym2151Early => match address {
                 0x8000..=0x8FFF => self.0.z80_ram[usize::from(address - 0x8000)] = value,
+                0xB000..=0xB006 | 0xC000..=0xC006 if !self.0.opwolf_adpcm_rom.is_empty() => {
+                    self.0.catch_up_audio(at);
+                    let n = usize::from(address >= 0xC000);
+                    self.0.opwolf_adpcm[n].write(usize::from(address & 7), value);
+                    if address & 7 == 4 {
+                        self.0.set_opwolf_vol(n, self.0.opwolf_adpcm[n].regs[5]);
+                    }
+                }
+                0xD000 | 0xE000 if !self.0.opwolf_adpcm_rom.is_empty() => {
+                    self.0.catch_up_audio(at);
+                    self.0.set_opwolf_vol(2 + usize::from(address == 0xE000), value);
+                }
                 0x9000..=0x9001 => {
                     self.0.catch_up_audio(at);
                     self.0.ym2151.write_port((address & 1) as u8, value);
@@ -2885,7 +3028,6 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                         self.0.syt_prev_nmi = false;
                     }
                 }
-                0xE000 | 0xF000 => self.0.z80_bank = value & 0x07,
                 _ => {}
             },
             SoundKind::Ym2203Volfied => match address {
@@ -4235,7 +4377,7 @@ impl ArcadeDriver for Early68kBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TE68", 4, |io, ver| {
+        io.section(*b"TE68", 5, |io, ver| {
             self.cpua.state(io);
             self.cpub.state(io);
             self.z80.state(io);
@@ -4315,6 +4457,16 @@ impl ArcadeDriver for Early68kBoard {
             self.state.synth_cycle_rem.state(io);
             self.state.last_z80_cycle.state(io);
             self.audio_sample_rem.state(io);
+            if ver >= 5 {
+                for v in &mut self.state.opwolf_adpcm {
+                    v.state(io);
+                }
+                io.bytes(&mut self.state.opwolf_vol);
+                self.state.opwolf_adpcm_acc.state(io);
+                if io.loading() {
+                    self.state.opwolf_gain = self.state.opwolf_vol.map(tc0060dca_gain);
+                }
+            }
             self.mixer.state(io);
         });
     }
@@ -4449,6 +4601,36 @@ mod tests {
     use super::*;
     use crate::taito::m68k_sub_mod::early68k_roms;
     use cab_rom::{EmptyRomSource, build_stored_zip, load_rom_set};
+
+    #[test]
+    fn opwolf_adpcm_voice_plays_from_start_to_end_and_round_trips() {
+        let mut rom = vec![0u8; 0x40];
+        rom[0x10..0x20].fill(0x77);
+        let mut v = OpwolfAdpcm::default();
+        v.msm.set_reset(true);
+        for (off, data) in [(0, 0x01), (1, 0), (2, 0x02), (3, 0), (5, 0xFF), (4, 0)] {
+            v.write(off, data);
+        }
+        assert_eq!((v.pos, v.end, v.msm.is_reset()), (0x10, 0x20, false));
+        for _ in 0..16 {
+            v.clock(&rom);
+        }
+        assert!(v.msm.signal() > 0, "positive nibbles raise the signal");
+        for _ in 0..16 {
+            v.clock(&rom);
+        }
+        assert!(v.msm.is_reset(), "the voice stops at its end");
+
+        let mut io = StateIo::save();
+        v.state(&mut io);
+        let mut w = OpwolfAdpcm::default();
+        let mut io = StateIo::load(io.into_bytes());
+        w.state(&mut io);
+        assert_eq!(
+            (w.regs, w.pos, w.end, w.low, w.msm.signal()),
+            (v.regs, v.pos, v.end, v.low, v.msm.signal())
+        );
+    }
 
     fn rbisland_desc() -> &'static RomSetDesc {
         early68k_roms::ROM_SETS

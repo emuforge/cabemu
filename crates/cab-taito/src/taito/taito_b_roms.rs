@@ -1718,6 +1718,7 @@ static TETRIST_REGIONS: &[RomRegionDesc] = &[
             flags: RomFlags::NONE,
         }],
     },
+    RomRegionDesc { name: "tc0180vcu", total_size: 0x100000, fill_byte: 0x0, entries: &[] },
     RomRegionDesc {
         name: "gfx2",
         total_size: 0x100000,
@@ -1834,6 +1835,7 @@ static TETRISTA_REGIONS: &[RomRegionDesc] = &[
             flags: RomFlags::NONE,
         }],
     },
+    RomRegionDesc { name: "tc0180vcu", total_size: 0x100000, fill_byte: 0x0, entries: &[] },
     RomRegionDesc {
         name: "gfx2",
         total_size: 0x100000,

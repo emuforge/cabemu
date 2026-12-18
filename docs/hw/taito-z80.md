@@ -40,7 +40,7 @@ and Motorola MC6821 Peripheral Interface Adapters (PIAs).
 |---|---|---|---|
 | Data CPU | MC6809E (`forge-m6809`) | 1.25 MHz (1.33125 MHz on *Slither*) | Game logic, input PIAs, sound commands, VSYNC IRQ |
 | Video CPU | MC6809E (`forge-m6809`) | 1.25 MHz (1.33125 MHz on *Slither*) | Direct/latched 256x256 VRAM writes, palette, CRTC, CMOS NVRAM |
-| Audio CPU | MC6802 (`forge-m6800`) | 0.9216 MHz E-clock (7.3728 MHz / 8) | Sample/effect playback to 8-bit DAC via PIA 4 |
+| Audio CPU | MC6802 (`forge-m6800`) | 0.9216 MHz E-clock (7.3728 MHz / 8) | Sample/effect playback to 8-bit DAC via PIA 4 (`data * 128 - 16384` into the attenuators, MAME `qix_a.cpp`); its interrupt handler clears the PIA flag in the instruction after `CLI`, which the 6802 runs before it takes the next interrupt |
 | Coin MCU (selected titles) | MC68705P3 (`forge-m6805`) | 1.0 MHz E-clock (4 MHz / 4) | Coin handling and protection on *Space Dungeon*, *Electric Yo-Yo*, *Kram*, *Zoo Keeper* |
 | Slither PSG | 2x SN76489 (`forge-sn76489`) | 1.33125 MHz | Replaces MC6802 + DAC on *Slither*, driven via PIA 1/2 CB2 strobes |
 
@@ -115,6 +115,10 @@ Taito SJ System (1982-1985) powers *Elevator Action*, *Jungle King*, *Alpine Ski
   scrollable 3bpp tilemap layers, 32 16x16 sprites, 64-entry palette RAM, and
   per-frame hardware sprite-to-sprite and sprite-to-playfield collision latches
   read back by the main Z80.
+- **Inputs**: the coins in `IN2` are active high on *Alpine Ski*, *Bio Attack*,
+  *Adventure Canoe* and *Kick Start* and active low on the rest (MAME
+  `taitosj.cpp`); *Kick Start* stops at power on when it sees a coin held. *Kick Start* maps only `0x8800-0x8801` of the MCU window;
+  `0x8802` and up read 0, and its program waits while `0x8802` bit 0 is set.
 
 ## Taito Arkanoid (`arkanoid`)
 

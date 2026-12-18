@@ -445,6 +445,9 @@ pub struct Tc0100Scn {
     pub multiscrn_hack: bool,
     /// Optional bank high-bit for BG tile codes (used by `mjnquest`).
     pub tile_bank_hi: u32,
+    /// The bits of a BG tile code that address the graphics: all 16 (MAME `tc0100scn.cpp`),
+    /// or 15 where a board bank bit replaces the top one (`mjnquest`).
+    pub code_mask: u32,
 }
 
 impl Tc0100Scn {
@@ -467,6 +470,7 @@ impl Tc0100Scn {
             multiscrn_xoffs: 0,
             multiscrn_hack: false,
             tile_bank_hi: 0,
+            code_mask: 0xFFFF,
         }
     }
 
@@ -711,7 +715,8 @@ impl Tc0100Scn {
                 let tile_idx = (ty_px >> 3) * cols + (tx_px >> 3);
                 let attr = self.ram[map_base + tile_idx * 2];
                 let code_lo = u32::from(self.ram[map_base + tile_idx * 2 + 1]);
-                let code = wrap_mod(((code_lo & 0x7FFF) | self.tile_bank_hi) as usize, tile_count);
+                let code =
+                    wrap_mod(((code_lo & self.code_mask) | self.tile_bank_hi) as usize, tile_count);
                 let color_hi = (((attr & 0x00FF).wrapping_add(colbank)) & 0x00FF) << 4;
                 let fx = (attr & 0x4000) != 0;
                 let fy = (attr & 0x8000) != 0;
@@ -3223,7 +3228,8 @@ pub struct CChipHle {
     pub dsw_a: u8,
     /// DIP B byte.
     pub dsw_b: u8,
-    /// Frame/interrupt counter for periodic C-Chip updates.
+    /// Frames since the chip's program started (0: not started; `start`), or VBlanks seen by
+    /// `vblank_tick`.
     pub tick_count: u32,
 }
 
@@ -3358,6 +3364,17 @@ impl CChipHle {
             }
             CChipGame::Generic => {}
         }
+    }
+
+    /// Marks the chip's program as started (the 68000 set ASIC byte 1 bit 1).
+    pub fn start(&mut self) {
+        self.tick_count = 1;
+    }
+
+    /// Whether the chip's program has started since the last reset.
+    #[must_use]
+    pub fn started(&self) -> bool {
+        self.tick_count != 0
     }
 
     /// Reads from the 68000-side 1 KiB shared RAM window (`offset` in `0..=0x3FF`).

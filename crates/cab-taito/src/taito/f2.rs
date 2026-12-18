@@ -2567,6 +2567,9 @@ impl TaitoF2Board {
         };
         let mut scn0 = Tc0100Scn::new(scn0_gfx);
         scn0.x_offset = profile.scn0_xoff;
+        if machine == F2Machine::Mjnquest {
+            scn0.code_mask = 0x7FFF;
+        }
         scn0.y_offset = profile.scn0_yoff;
         [scn0.flip_xoffs, scn0.flip_yoffs, scn0.flip_text_xoffs, scn0.flip_text_yoffs] =
             profile.scn0_flip;

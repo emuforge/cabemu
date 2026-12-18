@@ -31,7 +31,7 @@ with full `forge-state` serialization and zero `unsafe` code.
 
 | ASIC | Function | Used by |
 |---|---|---|
-| `TC0100SCN` | 3-layer tilemap generator: two 64x64 (or 128x64 double-width) 8x8 4bpp ROM BG layers with per-row X scroll and BG1 per-column Y scroll, plus a 2bpp 8x8 RAM text layer (`FG0`) | F2, Z, Asuka, OThunder, NinjaW, WarriorB |
+| `TC0100SCN` | 3-layer tilemap generator: two 64x64 (or 128x64 double-width) 8x8 4bpp ROM BG layers with per-row X scroll and BG1 per-column Y scroll, plus a 2bpp 8x8 RAM text layer (`FG0`); BG tile codes use all 16 bits (2 MiB of tiles; *Warrior Blade*'s title), 15 on *Mahjong Quest*, whose board bank bit is the 16th | F2, Z, Asuka, OThunder, NinjaW, WarriorB |
 | `TC0480SCP` | 5-layer tilemap generator: four 32x32 (or 64x32 double-width) 16x16 4bpp zooming/rowscroll BG layers with programmable priority order, plus a 64x64 8x8 4bpp RAM text layer (`FG0`) | F2 (*Metal Black*, *Dead Connection*, *Football Champ*, *Hat Trick Hero*) |
 | `TC0280GRD` / `TC0430GRW` | Affine rotating/zooming 64x64 8x8 4bpp tilemap (`24-bit` fixed-point start and `16-bit` affine matrix; `x_multiply = 2` on `TC0280GRD`, `1` on `TC0430GRW`) | F2 (*Don Doko Don*, *Cameltry*, *PuLiRuLa*, *Drift Out*) |
 | `TC0110PCR` | 4096-entry (or 8192-entry direct palette RAM) color controller supporting `xBGR555`, `xRGB555`, `RGBx444`, `xRGB444`, `xBGR444`, and split-LSB `RRRRGGGGBBBBRGBx` | All 14 boards |
@@ -63,6 +63,54 @@ C-Chip external bus contract so no external `cchip.zip` ROM archive is required:
 - On each VBlank interrupt (`vblank_tick`), per-game HLE profiles update the shared
   bank 0 input, DIP, coin, analog gun, and mailbox handshake bytes expected by the
   68000 game program.
+
+### The C-Chip programs we replace (`cchip_prog.rs`)
+
+A game's C-Chip program hands the 68000 data that lives only in the C-Chip EPROM of the
+game's own set (`cchip:cchip_eprom`). Our replacement of each program reads that EPROM at run
+time; no byte of it is in our source. Where each table lies, and what each request returns,
+was found by driving MAME 0.289's C-Chip (which runs the EPROM) with each request, writing the
+request bytes into its shared RAM, and finding the answers in the EPROM. Bank `b` offset `o`
+is written `b/o`.
+
+*Rainbow Islands* (`b22-15`; the Extra version's `b39-05` has the same layout, with the
+worlds' tables in another order):
+
+| When | The chip does |
+|---|---|
+| the 68000 sets ASIC byte 1 bit 1 (after it clears and tests the RAM) | start values to `1/005..=0FF` (EPROM `0x370`), `1/105..=140` (`0x580`) and `2/000..=061` (`0x5F8`) |
+| every frame | frame count in `0/00E`, one less in `1/000`; `1/001` = the 16-bit word of the round in `0/00D` (a word a round at `0x1FC`) |
+| `1/100` = 1 | the 68000 address of the round in `1/141` (a 32-bit word a round at `0x49E`) to `1/142..=145`; `1/100` = `0xFF` |
+| `5/000` = 1 | world `0/00D / 4`: banks 4, 5 and 7 from offset 2, each from a table of ten pointers then ten lengths (`0xFA5`, `0x8C9`, `0x854`); bank 6 from offset 2 (`0x13E` bytes at `0x714`); `5/000` = `0xFF` |
+| `1/149` = 1 | one of sixteen 12-byte goal-in position sets (`0x299`) to `1/14A..=155`; `1/149` = `0xFF` |
+
+The chip picks the goal-in set at random; ours takes the frame count's low four bits. The
+inputs are in `0/003..=006`; `0/000..=002`, `0/008` and `0/00A..=00C` are the 68000's (port
+setup, coin lockout and counters).
+
+*Volfied* (`c04-23`):
+
+| When | The chip does |
+|---|---|
+| `0/3FE` = `n`, 1 to 0x10 | round `n`'s 0x50 colours to `0/010..=0AF`: five 32-byte blocks, one shared by every round (EPROM `0x378`), the round's first, the shared one again, the round's second and third (`0x398 + 0x60 * (n - 1)`); `0/3FE` = `0x80` |
+| `0/3FE` = `0x11` | 0xA0 bytes in a row from `0x998` to `0/010`; `0/3FE` = `0x80` |
+| `0/3FE` = `0x80 + n` | round `n`'s byte (`0x368 + n - 1`) to `0/023`; `0/3FE` = 0 |
+| `2/004` = `0x65` | `2/005` = `0xD0 - 2/005 - 2 * 2/006`; `2/004` = 0 |
+
+The last is a fit: it gives the chip's answer to every pair we tried but (`0xFF`, `0xFF`),
+one less. The game sends (`0xAA`, `0x55`), answered `0x7C`; without the answer no enemy
+appears in round 1. Other values of `2/004` are cleared and leave `2/005` as it is. Without
+the palette answer the game waits for `0/3FE` at the start of every round.
+
+*Bonze Adventure* (`b41-05`), round 0 to 10 in `0/010`:
+
+| When | The chip does |
+|---|---|
+| the 68000 starts it | `0/00D` = `0xFF` |
+| `0/00F` set | the round's start data to `0/011..=02A`: 8 bytes from `0x339 + 8 * round`, 16 from `0x289 + 16 * round`, 2 from `0x391 + 2 * round`; `0/00F` = 0 |
+| `0/00E` set (`0x55`) | a restart point for the position in `0/011..=018` (16-bit scroll x, scroll y, player x, player y): the round's table (16-bit pointers from `0x271`) is a 16-bit count and 16-byte records `x0, y0, x1, y1, sx, sy, px, py`; the first record with `x0 <= scroll x + player x < x1` and `y0 <= scroll y + player y < y1` gives the four new words; `0/00E` = 0, or `0xFF` when none does (the game then shows START POSITION ERROR); the position's y and x to `0/02D` and `0/02F` |
+
+Ours answers these the moment the 68000 writes `0/00E` or `0/00F`, as well as at each frame.
 
 ## Taito F2 System architecture
 
@@ -187,7 +235,14 @@ Single MC68000 paired with `PC090OJ` sprites, `PC080SN` or `TC0100SCN` tilemaps,
   for levels 1-7 match them but for one byte each) and sets `0x7A`; it clears the level's state
   bytes while `0x34` is 0 or 1, sets `0x32` when no enemies are left, answers `0x0E`, and
   writes four play parameters for the difficulty switch, without which no enemy appears. Not
-  done: what the bootleg's sub CPU does on level 6 and when `0x7F` reads `0x0A`. *Operation Bear* (`opwolfb`) replaces the C-Chip with a Z80 at 4 MHz: it reads
+  done: what the bootleg's sub CPU does on level 6 and when `0x7F` reads `0x0A`. *Operation
+  Wolf*'s voices and effects are two MSM5205s at 8 kHz (384 kHz / 48) playing the `adpcm`
+  region, high nibble first: the sound Z80 writes start and end (16-byte units) to registers
+  0-3 of `0xB000` or `0xC000`, the volume to 5, and starts the voice with 4; `0xD000` and
+  `0xE000` set the master left and right volume. Two TC0060DCA volume chips mix them (MAME
+  `opwolf.cpp`, `tc0060dca.cpp`: gain `1 / (1 + e^(-10 (v / 256 - 0.6)))`); the YM2151 goes
+  in at 0.35 and a voice at full scale is half of full scale. The sound Z80 of Rastan, Rainbow
+  Islands and Operation Wolf banks its ROM only through the YM2151's CT pins. *Operation Bear* (`opwolfb`) replaces the C-Chip with a Z80 at 4 MHz: it reads
   `IN1` (trigger, grenade, service, start, active low) at `0x8800` and `IN0` (coins active high)
   at `0x9800`, shares RAM with the 68000 at `0xC000-0xC7FF` (`0x0F0000` on the 68000, low bytes),
   and takes an interrupt at each vertical blank, held until it is acknowledged (`irq0_line_hold`
