@@ -223,6 +223,14 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
     ports. `0xB001` enables the main `/NMI`, `0xB003` picks which switch
     (service or speech) `IN0` bit 6 reads, `IN1` bit 5 is the noise line, and
     there are no stars.
+  - Harem draws its tilemap opaque: pen 0 shows the colour of each tile, which paints
+    the sky, river and sand.
+  - Pisces-style tile banking extends tile codes by the whole latched bank byte (bits 8
+    up) and sprite codes from bit 6 up. On Moon Cresta boards (Port Man, Sky Base) the
+    latch sits at `0xA002`, where the coin lockout was.
+  - Strategy X fills each 8-pixel column with the background latches (red `0x7C`, green
+    `0x3C`, blue `0x47`), gated by its 32-byte column PROM: bit 1 low passes red and
+    green, bit 0 low passes blue.
 - **Pac-Man / Pengo / Jr. Pac-Man (`pacman_ext`, `pengo`, `jrpacman`)**:
   Remaining `pacman.cpp` conversions (`crush`, `eyes`, `mrtnt`, `eggor`,
   `jumpshot`, `alibaba`, `ponpoko`, `lizwiz`, `theglobp`, `vanvan`, `pacplus`),
