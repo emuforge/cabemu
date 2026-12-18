@@ -166,6 +166,9 @@ runs:
 | Light-Gun Stick Dead Zone | `0%` to `20%` (step `1%`) | `6%` | Live |
 | Light-Gun Stick Edge | `0%` to `15%` (step `1%`) | `4%` | Live |
 
+The three light-gun settings are shown only for games with light guns, in the menu, as
+libretro core options and through the control messages; they are kept for the others.
+
 ## Data directory and savestates
 
 Settings, controls, NVRAM/EEPROM saves (`saves/`), screenshots, and ten

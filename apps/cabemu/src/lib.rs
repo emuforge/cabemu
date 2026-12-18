@@ -232,6 +232,12 @@ impl Console for Game {
         ("Board", self.console.hardware_summary())
     }
 
+    fn shows_setting(&self, setting: usize) -> bool {
+        // The light-gun settings apply only to a board with guns.
+        !matches!(setting, SETTING_CROSSHAIR | SETTING_GUN_DEAD_ZONE | SETTING_GUN_EDGE)
+            || self.console.light_guns() > 0
+    }
+
     fn hints(&self) -> Vec<(String, String)> {
         let hints = self.console.control_hints().into_iter();
         hints.map(|(control, does)| (control.to_owned(), does.to_owned())).collect()
@@ -436,5 +442,16 @@ mod tests {
         let analog_game = Game::load(&test_zip(), &analog_start).unwrap();
         assert_eq!(analog_game.axes().len(), 4);
         assert_eq!(analog_game.analog(), &[13, 14]);
+    }
+
+    #[test]
+    fn a_board_without_guns_hides_the_light_gun_settings() {
+        let defaults = default_settings();
+        let start = Start::for_tests(&defaults).with_game_name("cabtest.zip");
+        let game = Game::load(&test_zip(), &start).unwrap();
+        for setting in [SETTING_CROSSHAIR, SETTING_GUN_DEAD_ZONE, SETTING_GUN_EDGE] {
+            assert!(!game.shows_setting(setting), "{setting}");
+        }
+        assert!(game.shows_setting(SETTING_ROTATION) && game.shows_setting(SETTING_FAST_BOOT));
     }
 }
