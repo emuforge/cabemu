@@ -583,6 +583,12 @@ impl TaitoZState {
     }
 
     fn sample_adc(&self, ch: u8) -> u8 {
+        if self.spec.variant == ZVariant::Spacegun {
+            // Potentiometer guns, P1 on channels 0/1 and P2 on 2/3; X falls to the right
+            // (`PORT_REVERSE` in MAME `taito_z.cpp`).
+            let g = self.input.guns[usize::from((ch >> 1) & 1)];
+            return if ch & 1 == 0 { g.scale_x(255, 0) as u8 } else { g.scale_y(0, 255) as u8 };
+        }
         let p1 = self.input.pads[0];
         let ax = self.input.axes[0];
         let x_axis = if ax[0].abs() > 512 { ax[0] } else { ax[2] };
@@ -1000,19 +1006,15 @@ impl TaitoZState {
                 v
             }
             ZVariant::Spacegun => {
-                // bit 0/1 = P1/P2 BTN1, bit 2/3 = P1/P2 BTN2.
+                // bit 0/1 = P1/P2 trigger, bit 2/3 = P1/P2 second button.
                 let mut v = 0xFFu8;
-                if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
-                    v &= !0x01;
-                }
-                if p2.has(ArcadePad::BTN1) {
-                    v &= !0x02;
-                }
-                if p1.has(ArcadePad::BTN2) || self.input.pointer.right {
-                    v &= !0x04;
-                }
-                if p2.has(ArcadePad::BTN2) {
-                    v &= !0x08;
+                for (p, g) in self.input.guns[..2].iter().enumerate() {
+                    if g.fire {
+                        v &= !(0x01 << p);
+                    }
+                    if g.second {
+                        v &= !(0x04 << p);
+                    }
                 }
                 v
             }
@@ -2702,10 +2704,20 @@ impl TaitoZBoard {
         }
 
         blit_indexed_to_fb(&self.indexed, &self.state.palette, &mut self.fb);
+        if self.state.spec.variant == ZVariant::Spacegun {
+            // The cabinet shows the monitor in a mirror (`ORIENTATION_FLIP_X` in MAME `taito_z.cpp`).
+            for row in self.fb.rgba_mut().as_chunks_mut::<{ SCREEN_WIDTH * 4 }>().0 {
+                row.as_chunks_mut::<4>().0.reverse();
+            }
+        }
     }
 }
 
 impl ArcadeDriver for TaitoZBoard {
+    fn light_guns(&self) -> usize {
+        if self.state.spec.variant == ZVariant::Spacegun { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

@@ -73,6 +73,9 @@ pub const WARRIORB_DRIVER_ID: &str = "taito_warriorb";
 
 const SCANLINES_PER_FRAME: u32 = 262;
 const VBLANK_LINE: u32 = 240;
+/// 68000 cycles (12 MHz) from an ADC0808 start to its end of conversion: about 72 clocks at
+/// 500 kHz (16 MHz / 32 on the Operation Thunderbolt board; 64 clocks a conversion, data sheet).
+const ADC0808_CONVERSION_CYCLES: u64 = 72 * 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BoardKind {
@@ -240,6 +243,9 @@ struct Early68kState {
     has_eeprom: bool,
     is_jumping: bool,
     is_opwolfb: bool,
+    /// Operation Wolf's gun offsets `(x, y)` added to the beam position, from the bytes the
+    /// program keeps at `0x3FFB1` and `0x3FFAF` (`init_opwolf` in MAME `opwolf.cpp`).
+    gun_offs: (i32, i32),
     is_syvalion: bool,
     is_tetristh: bool,
     is_dleague: bool,
@@ -296,6 +302,10 @@ struct Early68kState {
     sound_latch: u8,
     adc_latch: u8,
     adc_irq: bool,
+    /// CPU A cycle at which the ADC0808's conversion ends and raises IRQ 6 (`u64::MAX`: none).
+    adc_due: u64,
+    /// CPU A's cycle at the access being made (not saved: set before each write).
+    cpua_now: u64,
     irq_vbl_a: bool,
     irq_vbl_b: bool,
     z80_reset_requested: bool,
@@ -337,6 +347,12 @@ impl Early68kState {
 
         let is_jumping = kind == BoardKind::Rbisland && sn.starts_with("jumping");
         let is_opwolfb = kind == BoardKind::Opwolf && sn == "opwolfb";
+        let rom_byte = |a: usize| i32::from(main_rom.get(a).copied().unwrap_or(0));
+        let gun_offs = match kind {
+            BoardKind::Opwolf if is_opwolfb => (-2, 17),
+            BoardKind::Opwolf => (0xEC - rom_byte(0x3_FFB1), 0x1C - rom_byte(0x3_FFAF)),
+            _ => (0, 0),
+        };
         let is_syvalion = kind == BoardKind::TaitoH && sn.starts_with("syvalion");
         let is_tetristh = kind == BoardKind::TaitoH && sn == "tetristh";
         let is_dleague = kind == BoardKind::TaitoH && sn.starts_with("dleague");
@@ -599,6 +615,7 @@ impl Early68kState {
             has_eeprom,
             is_jumping,
             is_opwolfb,
+            gun_offs,
             is_syvalion,
             is_tetristh,
             is_dleague,
@@ -649,6 +666,8 @@ impl Early68kState {
             sound_latch: 0,
             adc_latch: 0x80,
             adc_irq: false,
+            adc_due: u64::MAX,
+            cpua_now: 0,
             irq_vbl_a: false,
             irq_vbl_b: false,
             z80_reset_requested: false,
@@ -739,6 +758,7 @@ impl Early68kState {
         self.sound_latch = 0;
         self.adc_latch = 0x80;
         self.adc_irq = false;
+        self.adc_due = u64::MAX;
         self.irq_vbl_a = false;
         self.irq_vbl_b = false;
         self.z80_reset_requested = false;
@@ -870,10 +890,10 @@ impl Early68kState {
                     in0 |= 0x02;
                 }
                 let mut in1 = 0xFFu8;
-                if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
+                if self.input.guns[0].fire {
                     in1 &= !0x01;
                 }
-                if p1.has(ArcadePad::BTN2) || self.input.pointer.right {
+                if self.input.guns[0].second {
                     in1 &= !0x02;
                 }
                 if p1.has(ArcadePad::SERVICE) {
@@ -981,24 +1001,6 @@ impl Early68kState {
         v
     }
 
-    fn gun_coords(&self) -> (u8, u8) {
-        let x = if self.input.pointer.on_screen {
-            (self.input.pointer.x.clamp(0.0, 1.0) * 255.0) as u8
-        } else if self.input.axes[0][0] != 0 {
-            ((i32::from(self.input.axes[0][0]) + 32768) >> 8).clamp(0, 255) as u8
-        } else {
-            0x80
-        };
-        let y = if self.input.pointer.on_screen {
-            (self.input.pointer.y.clamp(0.0, 1.0) * 255.0) as u8
-        } else if self.input.axes[0][1] != 0 {
-            ((i32::from(self.input.axes[0][1]) + 32768) >> 8).clamp(0, 255) as u8
-        } else {
-            0x80
-        };
-        (x, y)
-    }
-
     fn read_ioc(&self, offset: usize) -> u8 {
         let p1 = self.input.pads[0];
         let p2 = self.input.pads[1];
@@ -1024,17 +1026,14 @@ impl Early68kState {
                 }
                 let eep = if self.eeprom.output() { 0x80 } else { 0x00 };
                 let mut in2 = 0xFFu8;
-                if p1.has(ArcadePad::BTN1) || self.input.pointer.left {
-                    in2 &= !0x01;
-                }
-                if p2.has(ArcadePad::BTN1) {
-                    in2 &= !0x02;
-                }
-                if p1.has(ArcadePad::BTN2) || self.input.pointer.right {
-                    in2 &= !0x04;
-                }
-                if p2.has(ArcadePad::BTN2) {
-                    in2 &= !0x08;
+                let guns = &self.input.guns;
+                for (p, (fire, grenade)) in [(0x01, 0x04), (0x02, 0x08)].into_iter().enumerate() {
+                    if guns[p].fire {
+                        in2 &= !fire;
+                    }
+                    if guns[p].second {
+                        in2 &= !grenade;
+                    }
                 }
                 self.ioc.read(offset, self.effective_dswa(), self.dsw_b, in0, eep, in2)
             }
@@ -1619,13 +1618,15 @@ impl Early68kState {
                 0x20_0000..=0x20_0FFE => self.pal[0].direct_r(((a - 0x20_0000) >> 1) as usize),
                 0x38_0000 => u16::from(self.effective_dswa()),
                 0x38_0002 => u16::from(self.dsw_b),
+                // The gun's beam position: picture column plus 0x15, 8-bit row less 0x24, plus
+                // the set's offsets (`gun_x_r` / `gun_y_r` in MAME `opwolf.cpp`).
                 0x3A_0000 => {
-                    let (gx, _) = self.gun_coords();
-                    0xFE00 | u16::from(gx)
+                    let x = self.input.guns[0].scale_x(0, 319) + 0x15 + self.gun_offs.0;
+                    0xFE00 | (x as u16 & 0x1FF)
                 }
                 0x3A_0002 => {
-                    let (_, gy) = self.gun_coords();
-                    0xFE00 | u16::from(gy)
+                    let y = self.input.guns[0].scale_y(0, 255) - 0x24 + self.gun_offs.1;
+                    0xFE00 | (y as u16 & 0x1FF)
                 }
                 0x3E_0000..=0x3E_0002 => {
                     if (a & 2) != 0 {
@@ -2131,13 +2132,12 @@ impl Early68kState {
                 }
                 0x50_0000..=0x50_0006 if (mask & 0x00FF) != 0 => {
                     let ch = ((a - 0x50_0000) >> 1) as u8 & 3;
-                    let (gx, gy) = self.gun_coords();
-                    self.adc_latch = match ch {
-                        0 => gx,
-                        1 => gy,
-                        _ => 0x80,
-                    };
-                    self.adc_irq = true;
+                    // Potentiometer guns: X falls to the right (`PORT_REVERSE` in MAME `othunder.cpp`);
+                    // Y rises down the picture, with impacts on the row aimed at in this picture.
+                    let g = self.input.guns[usize::from(ch >> 1)];
+                    self.adc_latch =
+                        if ch & 1 == 0 { g.scale_x(255, 0) as u8 } else { g.scale_y(0, 255) as u8 };
+                    self.adc_due = self.cpua_now + ADC0808_CONVERSION_CYCLES;
                 }
                 0x60_0000 => self.irq_vbl_a = false,
                 0x60_0002 => self.adc_irq = false,
@@ -2575,17 +2575,23 @@ impl M68kBus for EarlyCpuABus<'_> {
     fn read_word(&mut self, addr: u32, _at: u64) -> u16 {
         self.0.read_cpua_word(addr)
     }
-    fn write_byte(&mut self, addr: u32, val: u8, _at: u64) {
+    fn write_byte(&mut self, addr: u32, val: u8, at: u64) {
+        self.0.cpua_now = at;
         if (addr & 1) == 0 {
             self.0.write_cpua_word(addr & !1, u16::from(val) << 8, 0xFF00);
         } else {
             self.0.write_cpua_word(addr & !1, u16::from(val), 0x00FF);
         }
     }
-    fn write_word(&mut self, addr: u32, val: u16, _at: u64) {
+    fn write_word(&mut self, addr: u32, val: u16, at: u64) {
+        self.0.cpua_now = at;
         self.0.write_cpua_word(addr, val, 0xFFFF);
     }
-    fn ipl(&mut self, _at: u64) -> u8 {
+    fn ipl(&mut self, at: u64) -> u8 {
+        if at >= self.0.adc_due {
+            self.0.adc_due = u64::MAX;
+            self.0.adc_irq = true;
+        }
         let mut lvl = if self.0.irq_vbl_a { self.0.vblank_irq } else { 0 };
         if self.0.adc_irq {
             lvl = lvl.max(6);
@@ -2593,7 +2599,7 @@ impl M68kBus for EarlyCpuABus<'_> {
         lvl
     }
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.0.irq_vbl_a || self.0.adc_irq { at } else { u64::MAX }
+        if self.0.irq_vbl_a || self.0.adc_irq { at } else { self.0.adc_due }
     }
     fn acknowledge_interrupt(&mut self, level: u8, _at: u64) -> Option<u8> {
         // Operation Thunderbolt clears IRQs via 0x600000/0x600002; others use HOLD_LINE.
@@ -3977,6 +3983,14 @@ impl Early68kBoard {
 }
 
 impl ArcadeDriver for Early68kBoard {
+    fn light_guns(&self) -> usize {
+        match self.state.kind {
+            BoardKind::Opwolf => 1,
+            BoardKind::Othunder => 2,
+            _ => 0,
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -4146,7 +4160,7 @@ impl ArcadeDriver for Early68kBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TE68", 2, |io, ver| {
+        io.section(*b"TE68", 3, |io, ver| {
             self.cpua.state(io);
             self.cpub.state(io);
             self.z80.state(io);
@@ -4196,6 +4210,11 @@ impl ArcadeDriver for Early68kBoard {
             self.state.sound_latch.state(io);
             self.state.adc_latch.state(io);
             self.state.adc_irq.state(io);
+            if ver >= 3 {
+                self.state.adc_due.state(io);
+            } else if io.loading() {
+                self.state.adc_due = u64::MAX;
+            }
             self.state.irq_vbl_a.state(io);
             self.state.irq_vbl_b.state(io);
             self.state.z80_reset_requested.state(io);

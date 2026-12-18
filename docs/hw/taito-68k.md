@@ -138,6 +138,12 @@ RAM), `TC0100SCN` / `TC0080VCO` background and sprite generators, the `TC0150ROD
 dual-road scanline engine, `TC0110PCR` palette, analog steering/accelerator/light-gun
 ADC inputs, and a Z80 + `YM2610` (`TC0140SYT`) sound board.
 
+*Space Gun* (`spacegun*`) shows its monitor through a mirror (`ORIENTATION_FLIP_X` in MAME
+`taito_z.cpp`): the driver mirrors each row of the finished picture, so its text reads the
+right way round. Its two potentiometer guns take the shared aim on ADC channels 0-3 (P1 X,
+P1 Y, P2 X, P2 Y), X falling to the right (`PORT_REVERSE`); the game's own sight and its
+muzzle flashes then sit under the drawn sight, at the corners too.
+
 ### Asuka / Cadash (`taito_asuka`)
 
 Single MC68000 paired with `PC090OJ` sprites, `PC080SN` or `TC0100SCN` tilemaps,
@@ -155,10 +161,20 @@ Single MC68000 paired with `PC090OJ` sprites, `PC080SN` or `TC0100SCN` tilemaps,
   *Syvalion*), Z80 + `YM2151`.
 - **Rainbow Islands / Operation Wolf / Volfied** (`taito_rbisland`, `taito_opwolf`,
   `taito_volfied`): MC68000, `PC080SN` / bitmap RAM + `PC090OJ`, clean-room
-  `CChipHle`, light-gun pointer input on *Operation Wolf*, Z80 + `YM2151`.
+  `CChipHle`, Z80 + `YM2151`. *Operation Wolf*'s gun reads the shared aim as the
+  beam position of `gun_x_r`/`gun_y_r` in MAME `opwolf.cpp`: picture column + `0x15`
+  and 8-bit row - `0x24`, plus the offsets the program keeps at `0x3FFB1`/`0x3FFAF`
+  (`opwolfb`: -2, 17).
 - **Operation Thunderbolt / Darius / Ninja Warriors / Warrior Blade** (`taito_othunder`,
   `taito_darius`, `taito_ninjaw`, `taito_warriorb`): Single or dual MC68000, wide
   `PC080SN` or `TC0100SCN` tilemaps, zooming sprites, and `YM2610` / `YM2203` Z80 sound.
+  *Operation Thunderbolt*'s two potentiometer guns go through an ADC0808 at
+  `0x500000`: a write starts a conversion of channel 0-3 (P1 X, P1 Y, P2 X, P2 Y) and
+  IRQ 6 comes at its end, 72 ADC clocks (500 kHz) later. The game acknowledges
+  IRQ 6 at `0x600002` after starting the next conversion, so an end of conversion
+  at the write was lost and the guns read nothing. X falls to the right
+  (`PORT_REVERSE`); Y rises down the picture: impact puffs land on the row aimed
+  at with no offset, where MAME draws its crosshair 0.057 of the range higher.
 
 ## Savestates and determinism
 
