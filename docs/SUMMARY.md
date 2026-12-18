@@ -45,6 +45,7 @@
 - [Data East DECO16, DEC0/DEC8, and DECO Cassette](hw/dataeast.md)
 - [Mid-90s and Classic Arcade Families (NMK, Jaleco, Seta, Technos, Tecmo, Nichibutsu)](hw/mid90s-arcade.md)
 - [Wave 4 SH-2 Arcade Family (CPS-3, Kaneko SuperNova, Psikyo SH-2/PS4)](hw/wave4-sh2.md)
+  - [CPS-3 boot program (ours)](hw/cps3-bios.md)
 - [Wave 4 MC68020 Arcade Family (Taito F3, ITech32, Psikyo, CPS1-BL-PIC, Dream World, Rabbit, Macross Plus)](hw/wave4-m68020.md)
 - [Wave 4 Midway TMS34010/34020, Exidy 440, and ArtMagic](hw/wave4-midway.md)
 - [Wave 4 Namco System 2, NA-1, NB-1, and 20PacGal](hw/wave4-namco32.md)

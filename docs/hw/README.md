@@ -129,6 +129,8 @@ facts come from, and what is simplified or missing.
   ASIC, CPS-3 PPU), Kaneko SuperNova (clean-room SKNS BIOS HLE requiring no
   `skns.zip`, RLE sprites, dual ROZ tilemaps, YMZ280B), and Psikyo SH-2 / PS4
   (PS6406B/PS5/PS6807 video, YMF278B OPL4 audio, 93C56 EEPROM).
+- **[CPS-3 boot program (ours)](cps3-bios.md)**: the cart boot flash's program,
+  written by us; what it does, what it rests on, and what games read of it.
 - **[Wave 4 MC68020 Arcade Family (Taito F3, ITech32, Psikyo, CPS1-BL-PIC, Dream World, Rabbit, Macross Plus)](wave4-m68020.md)**:
   Motorola MC68EC020 / MC68020 boards: Taito F3 (`taito_en` ES5505/ES5510 sound,
   TC0630FDP video), Incredible Technologies ITech32 (ES5506, 6522 VIA, 32-bit

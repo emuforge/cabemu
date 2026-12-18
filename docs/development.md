@@ -249,6 +249,20 @@ cargo run --release -p cabemu-dev --features firmware -- firmware-id path/to/dum
 cargo run --release -p cabemu-dev --features firmware -- run --firmware path/to/dump.bin path/to/game.zip
 ```
 
+Capcom CPS-3 has no dump of anyone's own cart here, so its boot program is never
+watched; `cabemu-dev cps3` looks at what the games do from outside instead
+([cps3-bios.md](hw/cps3-bios.md)). Nothing in it opens a `*.29f400.u2` file:
+
+```text
+cabemu-dev cps3 words  GAME.zip 0x06000000 [count]   # the game's program SIMMs, decrypted
+cabemu-dev cps3 disasm GAME.zip 0x06000EA0 [count]   # ... as SH-2 instructions
+cabemu-dev cps3 watch [--frames N] [--coin-at F] GAME.zip
+```
+
+`watch` runs the game on our boot program one instruction at a time and lists
+its reads of the boot flash area, jumps into it, reads of main RAM it never
+wrote, reads that no hardware answers, and WD33C93 accesses.
+
 ## The lab (`cabemu-lab`)
 
 `cabemu-lab` wraps `forge-sweep` to run unattended library sweeps and identify

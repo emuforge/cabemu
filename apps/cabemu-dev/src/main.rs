@@ -5,6 +5,7 @@
 //! boundary hooks.
 #![forbid(unsafe_code)]
 
+mod cps3;
 mod reference;
 
 use std::fs;
@@ -62,6 +63,7 @@ fn main() {
         "verify" => cmd_verify(&args[1..]),
         "core" => cmd_core(&args[1..]),
         "reload" => cmd_reload(&args[1..]),
+        "cps3" => cps3::cmd(&args[1..]),
         "reference" => reference::cmd(&args[1..]).map_err(DevErr::Fatal),
         #[cfg(feature = "firmware")]
         "firmware-id" => cmd_firmware_id(&args[1..]),

@@ -697,6 +697,7 @@ name = "cabemu-dev"
 version = "0.1.0"
 dependencies = [
  "cab-drivers",
+ "cab-rom",
  "cabemu-core",
  "forge-firmware",
  "forge-state",

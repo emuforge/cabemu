@@ -8,7 +8,12 @@
 //! sets (`redearthn`, `redearthnr1`, `sfiiin`, `sfiiina`, `sfiii2n`, `jojon`,
 //! `jojonr1`, `jojonr2`, `sfiii3n`, `sfiii3na`, `sfiii3nr1`, `sfiii3nar1`,
 //! `jojoba`, `jojoban`, `jojobanr1`, `jojobaner1`, `jojobanr2`, `jojobaner2`)
-//! plus all 43 CD-based BIOS/CHD sets (marked `is_cd_set: true`).
+//! plus all 43 CD sets (marked `is_cd_set: true`), whose SIMM chips are optional: a zip
+//! that holds SIMM dumps runs from them, otherwise the game is installed from the CD.
+//!
+//! No set lists the cart's boot flash (`*.29f400.u2`): the board's boot program is ours
+//! (`cps3_bios`), and a zip that still holds that file is identified by its name and the
+//! file is never read.
 
 use cab_rom::{Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec};
 
@@ -53,7 +58,7 @@ pub struct Cps3Meta {
     pub alt_encryption: u8,
     /// Installed flash chip counts per SIMM slot (`simm1`..=`simm6`).
     pub simms: SimmLayout,
-    /// True for CD-ROM sets that require an external SCSI CD-ROM CHD in addition to the BIOS ROM.
+    /// True for sets sold with a CD: the cart tells the boot program to check for the CD.
     pub is_cd_set: bool,
 }
 
@@ -172,47 +177,36 @@ pub fn meta_for(shortname: &str) -> Cps3Meta {
     }
 }
 
+/// SIMM chips a NO-CD set needs: the game is already in its SIMMs.
 const PLAIN: RomFlags = RomFlags::NONE;
+/// SIMM chips of a CD set: taken when the zip holds dumps of them, otherwise the SIMMs
+/// start erased and the boot program installs the game from the CD.
+const CD_SIMM: RomFlags = RomFlags::OPTIONAL;
 
-/// Helper macro to declare a single-entry 512 KiB CPS-3 BIOS region.
-macro_rules! bios_region {
-    ($name:expr, $crc:expr) => {
-        RomRegionDesc {
-            name: "bios",
-            total_size: 0x08_0000,
-            fill_byte: 0x00,
-            entries: &[RomEntry {
-                name: $name,
-                size: 0x08_0000,
-                crc32: $crc,
-                offset: 0x00_0000,
-                flags: PLAIN,
-            }],
-        }
-    };
-}
-
-/// Helper macro to declare a single-entry 2 MiB CPS-3 SIMM flash chip region.
+/// One 2 MiB Fujitsu 29F016A chip of a SIMM, erased (`0xFF`) where no dump is loaded.
 macro_rules! simm_region {
     ($region:expr, $file:expr, $crc:expr) => {
+        simm_region!($region, $file, $crc, PLAIN)
+    };
+    ($region:expr, $file:expr, $crc:expr, $flags:expr) => {
         RomRegionDesc {
             name: $region,
             total_size: 0x20_0000,
-            fill_byte: 0x00,
+            fill_byte: 0xFF,
             entries: &[RomEntry {
                 name: $file,
                 size: 0x20_0000,
                 crc32: $crc,
                 offset: 0x00_0000,
-                flags: PLAIN,
+                flags: $flags,
             }],
         }
     };
 }
 
-/// Helper macro for CD-only CPS-3 sets (BIOS ROM in ZIP, disc data on external CHD).
+/// A CD set: its game comes from the CD, or from SIMM dumps when the zip has them.
 macro_rules! cd_set {
-    ($id:ident, $short:expr, $parent:expr, $desc:expr, $year:expr, $mfg:expr, $bios_name:expr, $bios_crc:expr) => {
+    ($id:ident, $short:expr, $parent:expr, $desc:expr, $year:expr, $mfg:expr, $regions:expr) => {
         static $id: RomSetDesc = RomSetDesc {
             shortname: $short,
             parent: $parent,
@@ -226,8 +220,224 @@ macro_rules! cd_set {
             buttons: 6,
             uses_pointer: false,
             uses_analog: false,
-            regions: &[bios_region!($bios_name, $bios_crc)],
+            regions: $regions,
         };
+    };
+}
+
+macro_rules! redearth_regions {
+    ($f:expr, $s10:expr, $s11:expr, $s12:expr, $s13:expr) => {
+        &[
+            simm_region!("simm1.0", "redearth-simm1.0", $s10, $f),
+            simm_region!("simm1.1", "redearth-simm1.1", $s11, $f),
+            simm_region!("simm1.2", "redearth-simm1.2", $s12, $f),
+            simm_region!("simm1.3", "redearth-simm1.3", $s13, $f),
+            simm_region!("simm3.0", "redearth-simm3.0", 0x8335_0cc5, $f),
+            simm_region!("simm3.1", "redearth-simm3.1", 0x5673_4de6, $f),
+            simm_region!("simm3.2", "redearth-simm3.2", 0x800e_a0f1, $f),
+            simm_region!("simm3.3", "redearth-simm3.3", 0x97e9_146c, $f),
+            simm_region!("simm3.4", "redearth-simm3.4", 0x0cb1_d648, $f),
+            simm_region!("simm3.5", "redearth-simm3.5", 0x7a10_99f0, $f),
+            simm_region!("simm3.6", "redearth-simm3.6", 0xaeff_8f54, $f),
+            simm_region!("simm3.7", "redearth-simm3.7", 0xf770_acd0, $f),
+            simm_region!("simm4.0", "redearth-simm4.0", 0x301e_56f2, $f),
+            simm_region!("simm4.1", "redearth-simm4.1", 0x2048_e103, $f),
+            simm_region!("simm4.2", "redearth-simm4.2", 0xc943_3455, $f),
+            simm_region!("simm4.3", "redearth-simm4.3", 0xc021_71a8, $f),
+            simm_region!("simm4.4", "redearth-simm4.4", 0x2ddb_f276, $f),
+            simm_region!("simm4.5", "redearth-simm4.5", 0xfea8_20a6, $f),
+            simm_region!("simm4.6", "redearth-simm4.6", 0xc752_8df1, $f),
+            simm_region!("simm4.7", "redearth-simm4.7", 0x2449_cf3b, $f),
+            simm_region!("simm5.0", "redearth-simm5.0", 0x4244_51b9, $f),
+            simm_region!("simm5.1", "redearth-simm5.1", 0x9b8c_b56b, $f),
+        ]
+    };
+}
+
+macro_rules! sfiii_regions {
+    ($f:expr) => {
+        &[
+            simm_region!("simm1.0", "sfiii-simm1.0", 0xcfc9_e45a, $f),
+            simm_region!("simm1.1", "sfiii-simm1.1", 0x5792_0546, $f),
+            simm_region!("simm1.2", "sfiii-simm1.2", 0x0d8f_2680, $f),
+            simm_region!("simm1.3", "sfiii-simm1.3", 0xea4c_a054, $f),
+            simm_region!("simm3.0", "sfiii-simm3.0", 0x080b_3bd3, $f),
+            simm_region!("simm3.1", "sfiii-simm3.1", 0x5c35_6f2f, $f),
+            simm_region!("simm3.2", "sfiii-simm3.2", 0xf9c9_7a45, $f),
+            simm_region!("simm3.3", "sfiii-simm3.3", 0x09de_3ead, $f),
+            simm_region!("simm3.4", "sfiii-simm3.4", 0x7dd7_e1f3, $f),
+            simm_region!("simm3.5", "sfiii-simm3.5", 0x47a0_3a3a, $f),
+            simm_region!("simm3.6", "sfiii-simm3.6", 0xe9eb_7a26, $f),
+            simm_region!("simm3.7", "sfiii-simm3.7", 0x7f44_395c, $f),
+            simm_region!("simm4.0", "sfiii-simm4.0", 0x9ac0_80fc, $f),
+            simm_region!("simm4.1", "sfiii-simm4.1", 0x6e2c_4c94, $f),
+            simm_region!("simm4.2", "sfiii-simm4.2", 0x8afc_22d4, $f),
+            simm_region!("simm4.3", "sfiii-simm4.3", 0x9f38_73b8, $f),
+            simm_region!("simm4.4", "sfiii-simm4.4", 0x166b_3c97, $f),
+            simm_region!("simm4.5", "sfiii-simm4.5", 0xe5ea_2547, $f),
+            simm_region!("simm4.6", "sfiii-simm4.6", 0xe85b_9fdd, $f),
+            simm_region!("simm4.7", "sfiii-simm4.7", 0x362c_01b7, $f),
+            simm_region!("simm5.0", "sfiii-simm5.0", 0x9bc1_08b2, $f),
+            simm_region!("simm5.1", "sfiii-simm5.1", 0xc6f1_c066, $f),
+        ]
+    };
+}
+
+macro_rules! sfiii2_regions {
+    ($f:expr) => {
+        &[
+            simm_region!("simm1.0", "sfiii2-simm1.0", 0x2d66_6f0b, $f),
+            simm_region!("simm1.1", "sfiii2-simm1.1", 0x2a3a_8ef6, $f),
+            simm_region!("simm1.2", "sfiii2-simm1.2", 0x161d_2206, $f),
+            simm_region!("simm1.3", "sfiii2-simm1.3", 0x87de_d8a3, $f),
+            simm_region!("simm2.0", "sfiii2-simm2.0", 0x94a4_ce0f, $f),
+            simm_region!("simm2.1", "sfiii2-simm2.1", 0x6758_5033, $f),
+            simm_region!("simm2.2", "sfiii2-simm2.2", 0xfabf_fcd5, $f),
+            simm_region!("simm2.3", "sfiii2-simm2.3", 0x623c_09ca, $f),
+            simm_region!("simm3.0", "sfiii2-simm3.0", 0xdab2_d766, $f),
+            simm_region!("simm3.1", "sfiii2-simm3.1", 0x1f2a_a34b, $f),
+            simm_region!("simm3.2", "sfiii2-simm3.2", 0x6f1a_04eb, $f),
+            simm_region!("simm3.3", "sfiii2-simm3.3", 0xe05e_f205, $f),
+            simm_region!("simm3.4", "sfiii2-simm3.4", 0xaffb_074f, $f),
+            simm_region!("simm3.5", "sfiii2-simm3.5", 0x6962_872e, $f),
+            simm_region!("simm3.6", "sfiii2-simm3.6", 0x6eed_87de, $f),
+            simm_region!("simm3.7", "sfiii2-simm3.7", 0xe18f_479e, $f),
+            simm_region!("simm4.0", "sfiii2-simm4.0", 0x764c_2503, $f),
+            simm_region!("simm4.1", "sfiii2-simm4.1", 0x3e16_af6e, $f),
+            simm_region!("simm4.2", "sfiii2-simm4.2", 0x2157_05e6, $f),
+            simm_region!("simm4.3", "sfiii2-simm4.3", 0xe30c_bd9c, $f),
+            simm_region!("simm4.4", "sfiii2-simm4.4", 0x4185_ded9, $f),
+            simm_region!("simm4.5", "sfiii2-simm4.5", 0x4e8d_b013, $f),
+            simm_region!("simm4.6", "sfiii2-simm4.6", 0x08df_48ce, $f),
+            simm_region!("simm4.7", "sfiii2-simm4.7", 0xbb8f_80a5, $f),
+            simm_region!("simm5.0", "sfiii2-simm5.0", 0xebdc_4787, $f),
+            simm_region!("simm5.1", "sfiii2-simm5.1", 0x6b7c_550e, $f),
+            simm_region!("simm5.2", "sfiii2-simm5.2", 0x56ff_8c50, $f),
+            simm_region!("simm5.3", "sfiii2-simm5.3", 0x3f2a_c3e9, $f),
+            simm_region!("simm5.4", "sfiii2-simm5.4", 0x48cd_a50e, $f),
+            simm_region!("simm5.5", "sfiii2-simm5.5", 0x520c_0af6, $f),
+            simm_region!("simm5.6", "sfiii2-simm5.6", 0x2edc_5986, $f),
+            simm_region!("simm5.7", "sfiii2-simm5.7", 0x93ff_a199, $f),
+        ]
+    };
+}
+
+macro_rules! jojo_regions {
+    ($f:expr, $s10:expr, $s11:expr, $s12:expr, $s13:expr, $s20:expr, $s21:expr, $s22:expr, $s23:expr) => {
+        &[
+            simm_region!("simm1.0", "jojo-simm1.0", $s10, $f),
+            simm_region!("simm1.1", "jojo-simm1.1", $s11, $f),
+            simm_region!("simm1.2", "jojo-simm1.2", $s12, $f),
+            simm_region!("simm1.3", "jojo-simm1.3", $s13, $f),
+            simm_region!("simm2.0", "jojo-simm2.0", $s20, $f),
+            simm_region!("simm2.1", "jojo-simm2.1", $s21, $f),
+            simm_region!("simm2.2", "jojo-simm2.2", $s22, $f),
+            simm_region!("simm2.3", "jojo-simm2.3", $s23, $f),
+            simm_region!("simm3.0", "jojo-simm3.0", 0xde7f_c9c1, $f),
+            simm_region!("simm3.1", "jojo-simm3.1", 0x43d0_53d3, $f),
+            simm_region!("simm3.2", "jojo-simm3.2", 0x2ffd_7fa5, $f),
+            simm_region!("simm3.3", "jojo-simm3.3", 0x4da4_985b, $f),
+            simm_region!("simm3.4", "jojo-simm3.4", 0xfde9_8d72, $f),
+            simm_region!("simm3.5", "jojo-simm3.5", 0xedb2_a266, $f),
+            simm_region!("simm3.6", "jojo-simm3.6", 0xbe7c_f319, $f),
+            simm_region!("simm3.7", "jojo-simm3.7", 0x56fe_1a9f, $f),
+            simm_region!("simm4.0", "jojo-simm4.0", 0xc4e7_bf68, $f),
+            simm_region!("simm4.1", "jojo-simm4.1", 0xb62b_2719, $f),
+            simm_region!("simm4.2", "jojo-simm4.2", 0x18d1_5809, $f),
+            simm_region!("simm4.3", "jojo-simm4.3", 0x9af0_ad79, $f),
+            simm_region!("simm4.4", "jojo-simm4.4", 0x4124_c1f0, $f),
+            simm_region!("simm4.5", "jojo-simm4.5", 0x5e00_1fd1, $f),
+            simm_region!("simm4.6", "jojo-simm4.6", 0x9aff_a23b, $f),
+            simm_region!("simm4.7", "jojo-simm4.7", 0x2511_572a, $f),
+            simm_region!("simm5.0", "jojo-simm5.0", 0x7976_15fc, $f),
+            simm_region!("simm5.1", "jojo-simm5.1", 0x734f_d162, $f),
+        ]
+    };
+}
+
+macro_rules! sfiii3_regions {
+    ($f:expr, $s10:expr, $s11:expr, $s12:expr, $s13:expr) => {
+        &[
+            simm_region!("simm1.0", "sfiii3-simm1.0", $s10, $f),
+            simm_region!("simm1.1", "sfiii3-simm1.1", $s11, $f),
+            simm_region!("simm1.2", "sfiii3-simm1.2", $s12, $f),
+            simm_region!("simm1.3", "sfiii3-simm1.3", $s13, $f),
+            simm_region!("simm2.0", "sfiii3-simm2.0", 0x06eb_969e, $f),
+            simm_region!("simm2.1", "sfiii3-simm2.1", 0xe703_9f82, $f),
+            simm_region!("simm2.2", "sfiii3-simm2.2", 0x645c_96f7, $f),
+            simm_region!("simm2.3", "sfiii3-simm2.3", 0x610e_fab1, $f),
+            simm_region!("simm3.0", "sfiii3-simm3.0", 0x7baa_1f79, $f),
+            simm_region!("simm3.1", "sfiii3-simm3.1", 0x234b_f8fe, $f),
+            simm_region!("simm3.2", "sfiii3-simm3.2", 0xd9eb_c308, $f),
+            simm_region!("simm3.3", "sfiii3-simm3.3", 0x293c_ba77, $f),
+            simm_region!("simm3.4", "sfiii3-simm3.4", 0x6055_e747, $f),
+            simm_region!("simm3.5", "sfiii3-simm3.5", 0x499a_a6fc, $f),
+            simm_region!("simm3.6", "sfiii3-simm3.6", 0x6c13_879e, $f),
+            simm_region!("simm3.7", "sfiii3-simm3.7", 0xcf4f_8ede, $f),
+            simm_region!("simm4.0", "sfiii3-simm4.0", 0x091f_d5ba, $f),
+            simm_region!("simm4.1", "sfiii3-simm4.1", 0x0bca_8917, $f),
+            simm_region!("simm4.2", "sfiii3-simm4.2", 0xa0fd_578b, $f),
+            simm_region!("simm4.3", "sfiii3-simm4.3", 0x4bf8_c699, $f),
+            simm_region!("simm4.4", "sfiii3-simm4.4", 0x137b_8785, $f),
+            simm_region!("simm4.5", "sfiii3-simm4.5", 0x4fb7_0671, $f),
+            simm_region!("simm4.6", "sfiii3-simm4.6", 0x8323_74a4, $f),
+            simm_region!("simm4.7", "sfiii3-simm4.7", 0x1c88_576d, $f),
+            simm_region!("simm5.0", "sfiii3-simm5.0", 0xc67d_9190, $f),
+            simm_region!("simm5.1", "sfiii3-simm5.1", 0x6cb7_9868, $f),
+            simm_region!("simm5.2", "sfiii3-simm5.2", 0xdf69_930e, $f),
+            simm_region!("simm5.3", "sfiii3-simm5.3", 0x3337_54e0, $f),
+            simm_region!("simm5.4", "sfiii3-simm5.4", 0x78f6_d417, $f),
+            simm_region!("simm5.5", "sfiii3-simm5.5", 0x8cca_d9b1, $f),
+            simm_region!("simm5.6", "sfiii3-simm5.6", 0x85de_59e5, $f),
+            simm_region!("simm5.7", "sfiii3-simm5.7", 0xee7e_29b3, $f),
+            simm_region!("simm6.0", "sfiii3-simm6.0", 0x8da6_9042, $f),
+            simm_region!("simm6.1", "sfiii3-simm6.1", 0x1c8c_7ac4, $f),
+            simm_region!("simm6.2", "sfiii3-simm6.2", 0xa671_341d, $f),
+            simm_region!("simm6.3", "sfiii3-simm6.3", 0x1a99_0249, $f),
+            simm_region!("simm6.4", "sfiii3-simm6.4", 0x20cb_39ac, $f),
+            simm_region!("simm6.5", "sfiii3-simm6.5", 0x5f84_4b2f, $f),
+            simm_region!("simm6.6", "sfiii3-simm6.6", 0x450e_8d28, $f),
+            simm_region!("simm6.7", "sfiii3-simm6.7", 0xcc5f_4187, $f),
+        ]
+    };
+}
+
+macro_rules! jojoba_regions {
+    ($f:expr, $s10:expr, $s11:expr, $s12:expr, $s13:expr, $s20:expr, $s21:expr, $s22:expr, $s23:expr) => {
+        &[
+            simm_region!("simm1.0", "jojoba-simm1.0", $s10, $f),
+            simm_region!("simm1.1", "jojoba-simm1.1", $s11, $f),
+            simm_region!("simm1.2", "jojoba-simm1.2", $s12, $f),
+            simm_region!("simm1.3", "jojoba-simm1.3", $s13, $f),
+            simm_region!("simm2.0", "jojoba-simm2.0", $s20, $f),
+            simm_region!("simm2.1", "jojoba-simm2.1", $s21, $f),
+            simm_region!("simm2.2", "jojoba-simm2.2", $s22, $f),
+            simm_region!("simm2.3", "jojoba-simm2.3", $s23, $f),
+            simm_region!("simm3.0", "jojoba-simm3.0", 0x4d16_e111, $f),
+            simm_region!("simm3.1", "jojoba-simm3.1", 0x9b34_06d3, $f),
+            simm_region!("simm3.2", "jojoba-simm3.2", 0xf241_4997, $f),
+            simm_region!("simm3.3", "jojoba-simm3.3", 0x954b_9c7d, $f),
+            simm_region!("simm3.4", "jojoba-simm3.4", 0x625a_dc1d, $f),
+            simm_region!("simm3.5", "jojoba-simm3.5", 0x20a7_0bb4, $f),
+            simm_region!("simm3.6", "jojoba-simm3.6", 0xa10e_c5af, $f),
+            simm_region!("simm3.7", "jojoba-simm3.7", 0x0bd0_de7a, $f),
+            simm_region!("simm4.0", "jojoba-simm4.0", 0x6ea1_4adc, $f),
+            simm_region!("simm4.1", "jojoba-simm4.1", 0x8f4c_42fb, $f),
+            simm_region!("simm4.2", "jojoba-simm4.2", 0xef05_86d1, $f),
+            simm_region!("simm4.3", "jojoba-simm4.3", 0x93cc_c470, $f),
+            simm_region!("simm4.4", "jojoba-simm4.4", 0x3d9e_c7d2, $f),
+            simm_region!("simm4.5", "jojoba-simm4.5", 0x03e6_6850, $f),
+            simm_region!("simm4.6", "jojoba-simm4.6", 0x0160_6ac3, $f),
+            simm_region!("simm4.7", "jojoba-simm4.7", 0x3639_2b87, $f),
+            simm_region!("simm5.0", "jojoba-simm5.0", 0x2ef8_c60c, $f),
+            simm_region!("simm5.1", "jojoba-simm5.1", 0xcf7d_7ca6, $f),
+            simm_region!("simm5.2", "jojoba-simm5.2", 0xb781_5bfa, $f),
+            simm_region!("simm5.3", "jojoba-simm5.3", 0x9bfe_c049, $f),
+            simm_region!("simm5.4", "jojoba-simm5.4", 0xd167_536b, $f),
+            simm_region!("simm5.5", "jojoba-simm5.5", 0x55e7_a042, $f),
+            simm_region!("simm5.6", "jojoba-simm5.6", 0x4fb3_2906, $f),
+            simm_region!("simm5.7", "jojoba-simm5.7", 0x8c8b_e520, $f),
+        ]
     };
 }
 
@@ -242,8 +452,7 @@ cd_set!(
     "Red Earth (Europe 961121)",
     "1996",
     "Capcom",
-    "redearth_euro.29f400.u2",
-    0x02e0_f336
+    redearth_regions!(CD_SIMM, 0xcad4_68f8, 0xe972_1d89, 0x2889_ec98, 0x5a6c_d148)
 );
 cd_set!(
     WARZARD_SET,
@@ -252,8 +461,7 @@ cd_set!(
     "Warzard (Japan 961121)",
     "1996",
     "Capcom",
-    "warzard_japan.29f400.u2",
-    0xf8e2_f0c6
+    redearth_regions!(CD_SIMM, 0xcad4_68f8, 0xe972_1d89, 0x2889_ec98, 0x5a6c_d148)
 );
 cd_set!(
     REDEARTHR1_SET,
@@ -262,8 +470,7 @@ cd_set!(
     "Red Earth (Europe 961023)",
     "1996",
     "Capcom",
-    "redearth_euro.29f400.u2",
-    0x02e0_f336
+    redearth_regions!(CD_SIMM, 0x65ba_c346, 0xa8ec_4aae, 0x2caf_8995, 0x13eb_c21d)
 );
 cd_set!(
     WARZARDR1_SET,
@@ -272,8 +479,7 @@ cd_set!(
     "Warzard (Japan 961023)",
     "1996",
     "Capcom",
-    "warzard_japan.29f400.u2",
-    0xf8e2_f0c6
+    redearth_regions!(CD_SIMM, 0x65ba_c346, 0xa8ec_4aae, 0x2caf_8995, 0x13eb_c21d)
 );
 
 static REDEARTHN_SET: RomSetDesc = RomSetDesc {
@@ -289,31 +495,7 @@ static REDEARTHN_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: &[
-        bios_region!("redearth_asia_nocd.29f400.u2", 0x7a4f_0851),
-        simm_region!("simm1.0", "redearth-simm1.0", 0xcad4_68f8),
-        simm_region!("simm1.1", "redearth-simm1.1", 0xe972_1d89),
-        simm_region!("simm1.2", "redearth-simm1.2", 0x2889_ec98),
-        simm_region!("simm1.3", "redearth-simm1.3", 0x5a6c_d148),
-        simm_region!("simm3.0", "redearth-simm3.0", 0x8335_0cc5),
-        simm_region!("simm3.1", "redearth-simm3.1", 0x5673_4de6),
-        simm_region!("simm3.2", "redearth-simm3.2", 0x800e_a0f1),
-        simm_region!("simm3.3", "redearth-simm3.3", 0x97e9_146c),
-        simm_region!("simm3.4", "redearth-simm3.4", 0x0cb1_d648),
-        simm_region!("simm3.5", "redearth-simm3.5", 0x7a10_99f0),
-        simm_region!("simm3.6", "redearth-simm3.6", 0xaeff_8f54),
-        simm_region!("simm3.7", "redearth-simm3.7", 0xf770_acd0),
-        simm_region!("simm4.0", "redearth-simm4.0", 0x301e_56f2),
-        simm_region!("simm4.1", "redearth-simm4.1", 0x2048_e103),
-        simm_region!("simm4.2", "redearth-simm4.2", 0xc943_3455),
-        simm_region!("simm4.3", "redearth-simm4.3", 0xc021_71a8),
-        simm_region!("simm4.4", "redearth-simm4.4", 0x2ddb_f276),
-        simm_region!("simm4.5", "redearth-simm4.5", 0xfea8_20a6),
-        simm_region!("simm4.6", "redearth-simm4.6", 0xc752_8df1),
-        simm_region!("simm4.7", "redearth-simm4.7", 0x2449_cf3b),
-        simm_region!("simm5.0", "redearth-simm5.0", 0x4244_51b9),
-        simm_region!("simm5.1", "redearth-simm5.1", 0x9b8c_b56b),
-    ],
+    regions: redearth_regions!(PLAIN, 0xcad4_68f8, 0xe972_1d89, 0x2889_ec98, 0x5a6c_d148),
 };
 
 static REDEARTHNR1_SET: RomSetDesc = RomSetDesc {
@@ -329,31 +511,7 @@ static REDEARTHNR1_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: &[
-        bios_region!("redearth_asia_nocd.29f400.u2", 0x7a4f_0851),
-        simm_region!("simm1.0", "redearthr1-simm1.0", 0x65ba_c346),
-        simm_region!("simm1.1", "redearthr1-simm1.1", 0xa8ec_4aae),
-        simm_region!("simm1.2", "redearthr1-simm1.2", 0x2caf_8995),
-        simm_region!("simm1.3", "redearthr1-simm1.3", 0x13eb_c21d),
-        simm_region!("simm3.0", "redearth-simm3.0", 0x8335_0cc5),
-        simm_region!("simm3.1", "redearth-simm3.1", 0x5673_4de6),
-        simm_region!("simm3.2", "redearth-simm3.2", 0x800e_a0f1),
-        simm_region!("simm3.3", "redearth-simm3.3", 0x97e9_146c),
-        simm_region!("simm3.4", "redearth-simm3.4", 0x0cb1_d648),
-        simm_region!("simm3.5", "redearth-simm3.5", 0x7a10_99f0),
-        simm_region!("simm3.6", "redearth-simm3.6", 0xaeff_8f54),
-        simm_region!("simm3.7", "redearth-simm3.7", 0xf770_acd0),
-        simm_region!("simm4.0", "redearth-simm4.0", 0x301e_56f2),
-        simm_region!("simm4.1", "redearth-simm4.1", 0x2048_e103),
-        simm_region!("simm4.2", "redearth-simm4.2", 0xc943_3455),
-        simm_region!("simm4.3", "redearth-simm4.3", 0xc021_71a8),
-        simm_region!("simm4.4", "redearth-simm4.4", 0x2ddb_f276),
-        simm_region!("simm4.5", "redearth-simm4.5", 0xfea8_20a6),
-        simm_region!("simm4.6", "redearth-simm4.6", 0xc752_8df1),
-        simm_region!("simm4.7", "redearth-simm4.7", 0x2449_cf3b),
-        simm_region!("simm5.0", "redearth-simm5.0", 0x4244_51b9),
-        simm_region!("simm5.1", "redearth-simm5.1", 0x9b8c_b56b),
-    ],
+    regions: redearth_regions!(PLAIN, 0x65ba_c346, 0xa8ec_4aae, 0x2caf_8995, 0x13eb_c21d),
 };
 
 // =========================================================================
@@ -367,8 +525,7 @@ cd_set!(
     "Street Fighter III: New Generation (Europe 970204)",
     "1997",
     "Capcom",
-    "sfiii_euro.29f400.u2",
-    0x2769_9ddc
+    sfiii_regions!(CD_SIMM)
 );
 cd_set!(
     SFIIIU_SET,
@@ -377,8 +534,7 @@ cd_set!(
     "Street Fighter III: New Generation (USA 970204)",
     "1997",
     "Capcom",
-    "sfiii_usa_region_b1.29f400.u2",
-    0xfb17_2a8e
+    sfiii_regions!(CD_SIMM)
 );
 cd_set!(
     SFIIIA_SET,
@@ -387,8 +543,7 @@ cd_set!(
     "Street Fighter III: New Generation (Asia 970204)",
     "1997",
     "Capcom",
-    "sfiii_asia_region_bd.29f400.u2",
-    0xcbd2_8de7
+    sfiii_regions!(CD_SIMM)
 );
 cd_set!(
     SFIIIJ_SET,
@@ -397,8 +552,7 @@ cd_set!(
     "Street Fighter III: New Generation (Japan 970204)",
     "1997",
     "Capcom",
-    "sfiii_japan.29f400.u2",
-    0x7420_5250
+    sfiii_regions!(CD_SIMM)
 );
 cd_set!(
     SFIIIH_SET,
@@ -407,39 +561,8 @@ cd_set!(
     "Street Fighter III: New Generation (Hispanic 970204)",
     "1997",
     "Capcom",
-    "sfiii_hispanic.29f400.u2",
-    0xd2b3_cd48
+    sfiii_regions!(CD_SIMM)
 );
-
-macro_rules! sfiii_nocd_regions {
-    ($bios_crc:expr) => {
-        &[
-            bios_region!("sfiii_asia_nocd.29f400.u2", $bios_crc),
-            simm_region!("simm1.0", "sfiii-simm1.0", 0xcfc9_e45a),
-            simm_region!("simm1.1", "sfiii-simm1.1", 0x5792_0546),
-            simm_region!("simm1.2", "sfiii-simm1.2", 0x0d8f_2680),
-            simm_region!("simm1.3", "sfiii-simm1.3", 0xea4c_a054),
-            simm_region!("simm3.0", "sfiii-simm3.0", 0x080b_3bd3),
-            simm_region!("simm3.1", "sfiii-simm3.1", 0x5c35_6f2f),
-            simm_region!("simm3.2", "sfiii-simm3.2", 0xf9c9_7a45),
-            simm_region!("simm3.3", "sfiii-simm3.3", 0x09de_3ead),
-            simm_region!("simm3.4", "sfiii-simm3.4", 0x7dd7_e1f3),
-            simm_region!("simm3.5", "sfiii-simm3.5", 0x47a0_3a3a),
-            simm_region!("simm3.6", "sfiii-simm3.6", 0xe9eb_7a26),
-            simm_region!("simm3.7", "sfiii-simm3.7", 0x7f44_395c),
-            simm_region!("simm4.0", "sfiii-simm4.0", 0x9ac0_80fc),
-            simm_region!("simm4.1", "sfiii-simm4.1", 0x6e2c_4c94),
-            simm_region!("simm4.2", "sfiii-simm4.2", 0x8afc_22d4),
-            simm_region!("simm4.3", "sfiii-simm4.3", 0x9f38_73b8),
-            simm_region!("simm4.4", "sfiii-simm4.4", 0x166b_3c97),
-            simm_region!("simm4.5", "sfiii-simm4.5", 0xe5ea_2547),
-            simm_region!("simm4.6", "sfiii-simm4.6", 0xe85b_9fdd),
-            simm_region!("simm4.7", "sfiii-simm4.7", 0x362c_01b7),
-            simm_region!("simm5.0", "sfiii-simm5.0", 0x9bc1_08b2),
-            simm_region!("simm5.1", "sfiii-simm5.1", 0xc6f1_c066),
-        ]
-    };
-}
 
 static SFIIIN_SET: RomSetDesc = RomSetDesc {
     shortname: "sfiiin",
@@ -454,7 +577,7 @@ static SFIIIN_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: sfiii_nocd_regions!(0xca2b_715f),
+    regions: sfiii_regions!(PLAIN),
 };
 
 static SFIIINA_SET: RomSetDesc = RomSetDesc {
@@ -470,7 +593,7 @@ static SFIIINA_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: sfiii_nocd_regions!(0x73e3_2463),
+    regions: sfiii_regions!(PLAIN),
 };
 
 // =========================================================================
@@ -484,8 +607,7 @@ cd_set!(
     "Street Fighter III 2nd Impact: Giant Attack (USA 970930)",
     "1997",
     "Capcom",
-    "sfiii2_usa.29f400.u2",
-    0x75dd_72e0
+    sfiii2_regions!(CD_SIMM)
 );
 cd_set!(
     SFIII2J_SET,
@@ -494,8 +616,7 @@ cd_set!(
     "Street Fighter III 2nd Impact: Giant Attack (Japan 970930)",
     "1997",
     "Capcom",
-    "sfiii2_japan.29f400.u2",
-    0xfaea_0a3e
+    sfiii2_regions!(CD_SIMM)
 );
 cd_set!(
     SFIII2H_SET,
@@ -504,8 +625,7 @@ cd_set!(
     "Street Fighter III 2nd Impact: Giant Attack (Hispanic 970930)",
     "1997",
     "Capcom",
-    "sfiii2_hispanic.29f400.u2",
-    0x5c79_9526
+    sfiii2_regions!(CD_SIMM)
 );
 cd_set!(
     SFIII2A_SET,
@@ -514,8 +634,7 @@ cd_set!(
     "Street Fighter III 2nd Impact: Giant Attack (Asia 970930)",
     "1997",
     "Capcom",
-    "sfiii2_asia.29f400.u2",
-    0x4518_d589
+    sfiii2_regions!(CD_SIMM)
 );
 
 static SFIII2N_SET: RomSetDesc = RomSetDesc {
@@ -531,41 +650,7 @@ static SFIII2N_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: &[
-        bios_region!("sfiii2_asia_nocd.29f400.u2", 0xfd29_7c0d),
-        simm_region!("simm1.0", "sfiii2-simm1.0", 0x2d66_6f0b),
-        simm_region!("simm1.1", "sfiii2-simm1.1", 0x2a3a_8ef6),
-        simm_region!("simm1.2", "sfiii2-simm1.2", 0x161d_2206),
-        simm_region!("simm1.3", "sfiii2-simm1.3", 0x87de_d8a3),
-        simm_region!("simm2.0", "sfiii2-simm2.0", 0x94a4_ce0f),
-        simm_region!("simm2.1", "sfiii2-simm2.1", 0x6758_5033),
-        simm_region!("simm2.2", "sfiii2-simm2.2", 0xfabf_fcd5),
-        simm_region!("simm2.3", "sfiii2-simm2.3", 0x623c_09ca),
-        simm_region!("simm3.0", "sfiii2-simm3.0", 0xdab2_d766),
-        simm_region!("simm3.1", "sfiii2-simm3.1", 0x1f2a_a34b),
-        simm_region!("simm3.2", "sfiii2-simm3.2", 0x6f1a_04eb),
-        simm_region!("simm3.3", "sfiii2-simm3.3", 0xe05e_f205),
-        simm_region!("simm3.4", "sfiii2-simm3.4", 0xaffb_074f),
-        simm_region!("simm3.5", "sfiii2-simm3.5", 0x6962_872e),
-        simm_region!("simm3.6", "sfiii2-simm3.6", 0x6eed_87de),
-        simm_region!("simm3.7", "sfiii2-simm3.7", 0xe18f_479e),
-        simm_region!("simm4.0", "sfiii2-simm4.0", 0x764c_2503),
-        simm_region!("simm4.1", "sfiii2-simm4.1", 0x3e16_af6e),
-        simm_region!("simm4.2", "sfiii2-simm4.2", 0x2157_05e6),
-        simm_region!("simm4.3", "sfiii2-simm4.3", 0xe30c_bd9c),
-        simm_region!("simm4.4", "sfiii2-simm4.4", 0x4185_ded9),
-        simm_region!("simm4.5", "sfiii2-simm4.5", 0x4e8d_b013),
-        simm_region!("simm4.6", "sfiii2-simm4.6", 0x08df_48ce),
-        simm_region!("simm4.7", "sfiii2-simm4.7", 0xbb8f_80a5),
-        simm_region!("simm5.0", "sfiii2-simm5.0", 0xebdc_4787),
-        simm_region!("simm5.1", "sfiii2-simm5.1", 0x6b7c_550e),
-        simm_region!("simm5.2", "sfiii2-simm5.2", 0x56ff_8c50),
-        simm_region!("simm5.3", "sfiii2-simm5.3", 0x3f2a_c3e9),
-        simm_region!("simm5.4", "sfiii2-simm5.4", 0x48cd_a50e),
-        simm_region!("simm5.5", "sfiii2-simm5.5", 0x520c_0af6),
-        simm_region!("simm5.6", "sfiii2-simm5.6", 0x2edc_5986),
-        simm_region!("simm5.7", "sfiii2-simm5.7", 0x93ff_a199),
-    ],
+    regions: sfiii2_regions!(PLAIN),
 };
 
 // =========================================================================
@@ -579,8 +664,17 @@ cd_set!(
     "JoJo's Venture (Europe 990128)",
     "1998",
     "Capcom",
-    "jojo_euro.29f400.u2",
-    0x513e_40ec
+    jojo_regions!(
+        CD_SIMM,
+        0x9516_948b,
+        0xa847_848d,
+        0x853e_8846,
+        0xc04f_e00e,
+        0xe1a4_b3c8,
+        0x189c_ef95,
+        0x47db_5ec6,
+        0xe3d3_a155
+    )
 );
 cd_set!(
     JOJOU_SET,
@@ -589,8 +683,17 @@ cd_set!(
     "JoJo's Venture (USA 990128)",
     "1998",
     "Capcom",
-    "jojo_usa.29f400.u2",
-    0x8d40_f7be
+    jojo_regions!(
+        CD_SIMM,
+        0x9516_948b,
+        0xa847_848d,
+        0x853e_8846,
+        0xc04f_e00e,
+        0xe1a4_b3c8,
+        0x189c_ef95,
+        0x47db_5ec6,
+        0xe3d3_a155
+    )
 );
 cd_set!(
     JOJOA_SET,
@@ -599,8 +702,17 @@ cd_set!(
     "JoJo's Venture (Asia 990128)",
     "1998",
     "Capcom",
-    "jojo_asia.29f400.u2",
-    0x789a_a72a
+    jojo_regions!(
+        CD_SIMM,
+        0x9516_948b,
+        0xa847_848d,
+        0x853e_8846,
+        0xc04f_e00e,
+        0xe1a4_b3c8,
+        0x189c_ef95,
+        0x47db_5ec6,
+        0xe3d3_a155
+    )
 );
 cd_set!(
     JOJOJ_SET,
@@ -609,8 +721,17 @@ cd_set!(
     "JoJo no Kimyou na Bouken (Japan 990128)",
     "1998",
     "Capcom",
-    "jojo_japan.29f400.u2",
-    0x0277_8f60
+    jojo_regions!(
+        CD_SIMM,
+        0x9516_948b,
+        0xa847_848d,
+        0x853e_8846,
+        0xc04f_e00e,
+        0xe1a4_b3c8,
+        0x189c_ef95,
+        0x47db_5ec6,
+        0xe3d3_a155
+    )
 );
 cd_set!(
     JOJOR1_SET,
@@ -619,8 +740,17 @@ cd_set!(
     "JoJo's Venture (Europe 990108)",
     "1998",
     "Capcom",
-    "jojo_euro.29f400.u2",
-    0x513e_40ec
+    jojo_regions!(
+        CD_SIMM,
+        0xcfbc_38d6,
+        0x4257_8d94,
+        0x1b40_c566,
+        0xbba7_09b4,
+        0x417e_5dc1,
+        0xd3b3_267d,
+        0xc66d_96b1,
+        0xaa34_cc85
+    )
 );
 cd_set!(
     JOJOUR1_SET,
@@ -629,8 +759,17 @@ cd_set!(
     "JoJo's Venture (USA 990108)",
     "1998",
     "Capcom",
-    "jojo_usa.29f400.u2",
-    0x8d40_f7be
+    jojo_regions!(
+        CD_SIMM,
+        0xcfbc_38d6,
+        0x4257_8d94,
+        0x1b40_c566,
+        0xbba7_09b4,
+        0x417e_5dc1,
+        0xd3b3_267d,
+        0xc66d_96b1,
+        0xaa34_cc85
+    )
 );
 cd_set!(
     JOJOAR1_SET,
@@ -639,8 +778,17 @@ cd_set!(
     "JoJo's Venture (Asia 990108)",
     "1998",
     "Capcom",
-    "jojo_asia.29f400.u2",
-    0x789a_a72a
+    jojo_regions!(
+        CD_SIMM,
+        0xcfbc_38d6,
+        0x4257_8d94,
+        0x1b40_c566,
+        0xbba7_09b4,
+        0x417e_5dc1,
+        0xd3b3_267d,
+        0xc66d_96b1,
+        0xaa34_cc85
+    )
 );
 cd_set!(
     JOJOJR1_SET,
@@ -649,8 +797,17 @@ cd_set!(
     "JoJo no Kimyou na Bouken (Japan 990108)",
     "1998",
     "Capcom",
-    "jojo_japan.29f400.u2",
-    0x0277_8f60
+    jojo_regions!(
+        CD_SIMM,
+        0xcfbc_38d6,
+        0x4257_8d94,
+        0x1b40_c566,
+        0xbba7_09b4,
+        0x417e_5dc1,
+        0xd3b3_267d,
+        0xc66d_96b1,
+        0xaa34_cc85
+    )
 );
 cd_set!(
     JOJOR2_SET,
@@ -659,8 +816,17 @@ cd_set!(
     "JoJo's Venture (Europe 981202)",
     "1998",
     "Capcom",
-    "jojo_euro.29f400.u2",
-    0x513e_40ec
+    jojo_regions!(
+        CD_SIMM,
+        0xe06b_a886,
+        0x6dd1_77c8,
+        0xd35a_15e0,
+        0x66d8_65ac,
+        0x417e_5dc1,
+        0xc891_c887,
+        0x1e10_1f30,
+        0x1fd1_d3e4
+    )
 );
 cd_set!(
     JOJOUR2_SET,
@@ -669,8 +835,17 @@ cd_set!(
     "JoJo's Venture (USA 981202)",
     "1998",
     "Capcom",
-    "jojo_usa.29f400.u2",
-    0x8d40_f7be
+    jojo_regions!(
+        CD_SIMM,
+        0xe06b_a886,
+        0x6dd1_77c8,
+        0xd35a_15e0,
+        0x66d8_65ac,
+        0x417e_5dc1,
+        0xc891_c887,
+        0x1e10_1f30,
+        0x1fd1_d3e4
+    )
 );
 cd_set!(
     JOJOAR2_SET,
@@ -679,8 +854,17 @@ cd_set!(
     "JoJo's Venture (Asia 981202)",
     "1998",
     "Capcom",
-    "jojo_asia.29f400.u2",
-    0x789a_a72a
+    jojo_regions!(
+        CD_SIMM,
+        0xe06b_a886,
+        0x6dd1_77c8,
+        0xd35a_15e0,
+        0x66d8_65ac,
+        0x417e_5dc1,
+        0xc891_c887,
+        0x1e10_1f30,
+        0x1fd1_d3e4
+    )
 );
 cd_set!(
     JOJOJR2_SET,
@@ -689,43 +873,18 @@ cd_set!(
     "JoJo no Kimyou na Bouken (Japan 981202)",
     "1998",
     "Capcom",
-    "jojo_japan.29f400.u2",
-    0x0277_8f60
+    jojo_regions!(
+        CD_SIMM,
+        0xe06b_a886,
+        0x6dd1_77c8,
+        0xd35a_15e0,
+        0x66d8_65ac,
+        0x417e_5dc1,
+        0xc891_c887,
+        0x1e10_1f30,
+        0x1fd1_d3e4
+    )
 );
-
-macro_rules! jojo_nocd_regions {
-    ($s10:expr, $s11:expr, $s12:expr, $s13:expr, $s20:expr, $s21:expr, $s22:expr, $s23:expr) => {
-        &[
-            bios_region!("jojo_asia_nocd.29f400.u2", 0x05b4_f953),
-            simm_region!("simm1.0", "jojo-simm1.0", $s10),
-            simm_region!("simm1.1", "jojo-simm1.1", $s11),
-            simm_region!("simm1.2", "jojo-simm1.2", $s12),
-            simm_region!("simm1.3", "jojo-simm1.3", $s13),
-            simm_region!("simm2.0", "jojo-simm2.0", $s20),
-            simm_region!("simm2.1", "jojo-simm2.1", $s21),
-            simm_region!("simm2.2", "jojo-simm2.2", $s22),
-            simm_region!("simm2.3", "jojo-simm2.3", $s23),
-            simm_region!("simm3.0", "jojo-simm3.0", 0xde7f_c9c1),
-            simm_region!("simm3.1", "jojo-simm3.1", 0x43d0_53d3),
-            simm_region!("simm3.2", "jojo-simm3.2", 0x2ffd_7fa5),
-            simm_region!("simm3.3", "jojo-simm3.3", 0x4da4_985b),
-            simm_region!("simm3.4", "jojo-simm3.4", 0xfde9_8d72),
-            simm_region!("simm3.5", "jojo-simm3.5", 0xedb2_a266),
-            simm_region!("simm3.6", "jojo-simm3.6", 0xbe7c_f319),
-            simm_region!("simm3.7", "jojo-simm3.7", 0x56fe_1a9f),
-            simm_region!("simm4.0", "jojo-simm4.0", 0xc4e7_bf68),
-            simm_region!("simm4.1", "jojo-simm4.1", 0xb62b_2719),
-            simm_region!("simm4.2", "jojo-simm4.2", 0x18d1_5809),
-            simm_region!("simm4.3", "jojo-simm4.3", 0x9af0_ad79),
-            simm_region!("simm4.4", "jojo-simm4.4", 0x4124_c1f0),
-            simm_region!("simm4.5", "jojo-simm4.5", 0x5e00_1fd1),
-            simm_region!("simm4.6", "jojo-simm4.6", 0x9aff_a23b),
-            simm_region!("simm4.7", "jojo-simm4.7", 0x2511_572a),
-            simm_region!("simm5.0", "jojo-simm5.0", 0x7976_15fc),
-            simm_region!("simm5.1", "jojo-simm5.1", 0x734f_d162),
-        ]
-    };
-}
 
 static JOJON_SET: RomSetDesc = RomSetDesc {
     shortname: "jojon",
@@ -740,7 +899,8 @@ static JOJON_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojo_nocd_regions!(
+    regions: jojo_regions!(
+        PLAIN,
         0x9516_948b,
         0xa847_848d,
         0x853e_8846,
@@ -765,7 +925,8 @@ static JOJONR1_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojo_nocd_regions!(
+    regions: jojo_regions!(
+        PLAIN,
         0xcfbc_38d6,
         0x4257_8d94,
         0x1b40_c566,
@@ -790,7 +951,8 @@ static JOJONR2_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojo_nocd_regions!(
+    regions: jojo_regions!(
+        PLAIN,
         0xe06b_a886,
         0x6dd1_77c8,
         0xd35a_15e0,
@@ -813,8 +975,7 @@ cd_set!(
     "Street Fighter III 3rd Strike: Fight for the Future (Europe 990608)",
     "1999",
     "Capcom",
-    "sfiii3_euro.29f400.u2",
-    0x30bb_f293
+    sfiii3_regions!(CD_SIMM, 0x11df_d3cd, 0xc505_85e6, 0x8e01_1d9b, 0xdca8_d92f)
 );
 cd_set!(
     SFIII3U_SET,
@@ -823,8 +984,7 @@ cd_set!(
     "Street Fighter III 3rd Strike: Fight for the Future (USA 990608)",
     "1999",
     "Capcom",
-    "sfiii3_usa.29f400.u2",
-    0xecc5_45c1
+    sfiii3_regions!(CD_SIMM, 0x11df_d3cd, 0xc505_85e6, 0x8e01_1d9b, 0xdca8_d92f)
 );
 cd_set!(
     SFIII3J_SET,
@@ -833,8 +993,7 @@ cd_set!(
     "Street Fighter III 3rd Strike: Fight for the Future (Japan 990608)",
     "1999",
     "Capcom",
-    "sfiii3_japan.29f400.u2",
-    0x63f2_3d1f
+    sfiii3_regions!(CD_SIMM, 0x11df_d3cd, 0xc505_85e6, 0x8e01_1d9b, 0xdca8_d92f)
 );
 cd_set!(
     SFIII3R1_SET,
@@ -843,8 +1002,7 @@ cd_set!(
     "Street Fighter III 3rd Strike: Fight for the Future (Europe 990512)",
     "1999",
     "Capcom",
-    "sfiii3_euro.29f400.u2",
-    0x30bb_f293
+    sfiii3_regions!(CD_SIMM, 0x66e6_6235, 0x186e_8c5f, 0xbce1_8cab, 0x129d_c2c9)
 );
 cd_set!(
     SFIII3UR1_SET,
@@ -853,8 +1011,7 @@ cd_set!(
     "Street Fighter III 3rd Strike: Fight for the Future (USA 990512)",
     "1999",
     "Capcom",
-    "sfiii3_usa.29f400.u2",
-    0xecc5_45c1
+    sfiii3_regions!(CD_SIMM, 0x66e6_6235, 0x186e_8c5f, 0xbce1_8cab, 0x129d_c2c9)
 );
 cd_set!(
     SFIII3JR1_SET,
@@ -863,57 +1020,8 @@ cd_set!(
     "Street Fighter III 3rd Strike: Fight for the Future (Japan 990512)",
     "1999",
     "Capcom",
-    "sfiii3_japan.29f400.u2",
-    0x63f2_3d1f
+    sfiii3_regions!(CD_SIMM, 0x66e6_6235, 0x186e_8c5f, 0xbce1_8cab, 0x129d_c2c9)
 );
-
-macro_rules! sfiii3_nocd_regions {
-    ($bios_name:expr, $bios_crc:expr, $s10:expr, $s11:expr, $s12:expr, $s13:expr) => {
-        &[
-            bios_region!($bios_name, $bios_crc),
-            simm_region!("simm1.0", "sfiii3-simm1.0", $s10),
-            simm_region!("simm1.1", "sfiii3-simm1.1", $s11),
-            simm_region!("simm1.2", "sfiii3-simm1.2", $s12),
-            simm_region!("simm1.3", "sfiii3-simm1.3", $s13),
-            simm_region!("simm2.0", "sfiii3-simm2.0", 0x06eb_969e),
-            simm_region!("simm2.1", "sfiii3-simm2.1", 0xe703_9f82),
-            simm_region!("simm2.2", "sfiii3-simm2.2", 0x645c_96f7),
-            simm_region!("simm2.3", "sfiii3-simm2.3", 0x610e_fab1),
-            simm_region!("simm3.0", "sfiii3-simm3.0", 0x7baa_1f79),
-            simm_region!("simm3.1", "sfiii3-simm3.1", 0x234b_f8fe),
-            simm_region!("simm3.2", "sfiii3-simm3.2", 0xd9eb_c308),
-            simm_region!("simm3.3", "sfiii3-simm3.3", 0x293c_ba77),
-            simm_region!("simm3.4", "sfiii3-simm3.4", 0x6055_e747),
-            simm_region!("simm3.5", "sfiii3-simm3.5", 0x499a_a6fc),
-            simm_region!("simm3.6", "sfiii3-simm3.6", 0x6c13_879e),
-            simm_region!("simm3.7", "sfiii3-simm3.7", 0xcf4f_8ede),
-            simm_region!("simm4.0", "sfiii3-simm4.0", 0x091f_d5ba),
-            simm_region!("simm4.1", "sfiii3-simm4.1", 0x0bca_8917),
-            simm_region!("simm4.2", "sfiii3-simm4.2", 0xa0fd_578b),
-            simm_region!("simm4.3", "sfiii3-simm4.3", 0x4bf8_c699),
-            simm_region!("simm4.4", "sfiii3-simm4.4", 0x137b_8785),
-            simm_region!("simm4.5", "sfiii3-simm4.5", 0x4fb7_0671),
-            simm_region!("simm4.6", "sfiii3-simm4.6", 0x8323_74a4),
-            simm_region!("simm4.7", "sfiii3-simm4.7", 0x1c88_576d),
-            simm_region!("simm5.0", "sfiii3-simm5.0", 0xc67d_9190),
-            simm_region!("simm5.1", "sfiii3-simm5.1", 0x6cb7_9868),
-            simm_region!("simm5.2", "sfiii3-simm5.2", 0xdf69_930e),
-            simm_region!("simm5.3", "sfiii3-simm5.3", 0x3337_54e0),
-            simm_region!("simm5.4", "sfiii3-simm5.4", 0x78f6_d417),
-            simm_region!("simm5.5", "sfiii3-simm5.5", 0x8cca_d9b1),
-            simm_region!("simm5.6", "sfiii3-simm5.6", 0x85de_59e5),
-            simm_region!("simm5.7", "sfiii3-simm5.7", 0xee7e_29b3),
-            simm_region!("simm6.0", "sfiii3-simm6.0", 0x8da6_9042),
-            simm_region!("simm6.1", "sfiii3-simm6.1", 0x1c8c_7ac4),
-            simm_region!("simm6.2", "sfiii3-simm6.2", 0xa671_341d),
-            simm_region!("simm6.3", "sfiii3-simm6.3", 0x1a99_0249),
-            simm_region!("simm6.4", "sfiii3-simm6.4", 0x20cb_39ac),
-            simm_region!("simm6.5", "sfiii3-simm6.5", 0x5f84_4b2f),
-            simm_region!("simm6.6", "sfiii3-simm6.6", 0x450e_8d28),
-            simm_region!("simm6.7", "sfiii3-simm6.7", 0xcc5f_4187),
-        ]
-    };
-}
 
 static SFIII3N_SET: RomSetDesc = RomSetDesc {
     shortname: "sfiii3n",
@@ -928,14 +1036,7 @@ static SFIII3N_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: sfiii3_nocd_regions!(
-        "sfiii3_japan_nocd.29f400.u2",
-        0x1edc_6366,
-        0x11df_d3cd,
-        0xc505_85e6,
-        0x8e01_1d9b,
-        0xdca8_d92f
-    ),
+    regions: sfiii3_regions!(PLAIN, 0x11df_d3cd, 0xc505_85e6, 0x8e01_1d9b, 0xdca8_d92f),
 };
 
 static SFIII3NA_SET: RomSetDesc = RomSetDesc {
@@ -951,14 +1052,7 @@ static SFIII3NA_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: sfiii3_nocd_regions!(
-        "sfiii3_asia_nocd.29f400.u2",
-        0xa12e_bcd1,
-        0x11df_d3cd,
-        0xc505_85e6,
-        0x8e01_1d9b,
-        0xdca8_d92f
-    ),
+    regions: sfiii3_regions!(PLAIN, 0x11df_d3cd, 0xc505_85e6, 0x8e01_1d9b, 0xdca8_d92f),
 };
 
 static SFIII3NR1_SET: RomSetDesc = RomSetDesc {
@@ -974,14 +1068,7 @@ static SFIII3NR1_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: sfiii3_nocd_regions!(
-        "sfiii3_japan_nocd.29f400.u2",
-        0x1edc_6366,
-        0x66e6_6235,
-        0x186e_8c5f,
-        0xbce1_8cab,
-        0x129d_c2c9
-    ),
+    regions: sfiii3_regions!(PLAIN, 0x66e6_6235, 0x186e_8c5f, 0xbce1_8cab, 0x129d_c2c9),
 };
 
 static SFIII3NAR1_SET: RomSetDesc = RomSetDesc {
@@ -997,59 +1084,12 @@ static SFIII3NAR1_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: sfiii3_nocd_regions!(
-        "sfiii3_asia_nocd.29f400.u2",
-        0xa12e_bcd1,
-        0x66e6_6235,
-        0x186e_8c5f,
-        0xbce1_8cab,
-        0x129d_c2c9
-    ),
+    regions: sfiii3_regions!(PLAIN, 0x66e6_6235, 0x186e_8c5f, 0xbce1_8cab, 0x129d_c2c9),
 };
 
 // =========================================================================
 // 6. JoJo's Bizarre Adventure (10 sets: 4 CD + 6 NO-CD)
 // =========================================================================
-
-macro_rules! jojoba_nocd_regions {
-    ($bios_name:expr, $bios_crc:expr, $s10:expr, $s11:expr, $s12:expr, $s13:expr, $s20:expr, $s21:expr, $s22:expr, $s23:expr) => {
-        &[
-            bios_region!($bios_name, $bios_crc),
-            simm_region!("simm1.0", "jojoba-simm1.0", $s10),
-            simm_region!("simm1.1", "jojoba-simm1.1", $s11),
-            simm_region!("simm1.2", "jojoba-simm1.2", $s12),
-            simm_region!("simm1.3", "jojoba-simm1.3", $s13),
-            simm_region!("simm2.0", "jojoba-simm2.0", $s20),
-            simm_region!("simm2.1", "jojoba-simm2.1", $s21),
-            simm_region!("simm2.2", "jojoba-simm2.2", $s22),
-            simm_region!("simm2.3", "jojoba-simm2.3", $s23),
-            simm_region!("simm3.0", "jojoba-simm3.0", 0x4d16_e111),
-            simm_region!("simm3.1", "jojoba-simm3.1", 0x9b34_06d3),
-            simm_region!("simm3.2", "jojoba-simm3.2", 0xf241_4997),
-            simm_region!("simm3.3", "jojoba-simm3.3", 0x954b_9c7d),
-            simm_region!("simm3.4", "jojoba-simm3.4", 0x625a_dc1d),
-            simm_region!("simm3.5", "jojoba-simm3.5", 0x20a7_0bb4),
-            simm_region!("simm3.6", "jojoba-simm3.6", 0xa10e_c5af),
-            simm_region!("simm3.7", "jojoba-simm3.7", 0x0bd0_de7a),
-            simm_region!("simm4.0", "jojoba-simm4.0", 0x6ea1_4adc),
-            simm_region!("simm4.1", "jojoba-simm4.1", 0x8f4c_42fb),
-            simm_region!("simm4.2", "jojoba-simm4.2", 0xef05_86d1),
-            simm_region!("simm4.3", "jojoba-simm4.3", 0x93cc_c470),
-            simm_region!("simm4.4", "jojoba-simm4.4", 0x3d9e_c7d2),
-            simm_region!("simm4.5", "jojoba-simm4.5", 0x03e6_6850),
-            simm_region!("simm4.6", "jojoba-simm4.6", 0x0160_6ac3),
-            simm_region!("simm4.7", "jojoba-simm4.7", 0x3639_2b87),
-            simm_region!("simm5.0", "jojoba-simm5.0", 0x2ef8_c60c),
-            simm_region!("simm5.1", "jojoba-simm5.1", 0xcf7d_7ca6),
-            simm_region!("simm5.2", "jojoba-simm5.2", 0xb781_5bfa),
-            simm_region!("simm5.3", "jojoba-simm5.3", 0x9bfe_c049),
-            simm_region!("simm5.4", "jojoba-simm5.4", 0xd167_536b),
-            simm_region!("simm5.5", "jojoba-simm5.5", 0x55e7_a042),
-            simm_region!("simm5.6", "jojoba-simm5.6", 0x4fb3_2906),
-            simm_region!("simm5.7", "jojoba-simm5.7", 0x8c8b_e520),
-        ]
-    };
-}
 
 static JOJOBA_SET: RomSetDesc = RomSetDesc {
     shortname: "jojoba",
@@ -1064,9 +1104,8 @@ static JOJOBA_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojoba_nocd_regions!(
-        "jojoba_euro_nocd.29f400.u2",
-        0x1ee2_d679,
+    regions: jojoba_regions!(
+        PLAIN,
         0xb3cc_516d,
         0xdab4_bdc7,
         0xa6a4_bf48,
@@ -1091,9 +1130,8 @@ static JOJOBAN_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojoba_nocd_regions!(
-        "jojoba_japan_nocd.29f400.u2",
-        0x4dab_19f5,
+    regions: jojoba_regions!(
+        PLAIN,
         0xb3cc_516d,
         0xdab4_bdc7,
         0xa6a4_bf48,
@@ -1112,8 +1150,17 @@ cd_set!(
     "JoJo's Bizarre Adventure (Europe 990927)",
     "1999",
     "Capcom",
-    "jojoba_euro.29f400.u2",
-    0x63cc_8800
+    jojoba_regions!(
+        CD_SIMM,
+        0xadcd_8377,
+        0xd759_0b59,
+        0xe62e_240b,
+        0xc954_50c3,
+        0x535f_2eba,
+        0x01dd_3a01,
+        0x6143_2672,
+        0xacdc_9aca
+    )
 );
 cd_set!(
     JOJOBAJR1_SET,
@@ -1122,8 +1169,17 @@ cd_set!(
     "JoJo no Kimyou na Bouken: Mirai e no Isan (Japan 990927)",
     "1999",
     "Capcom",
-    "jojoba_japan.29f400.u2",
-    0x3085_478c
+    jojoba_regions!(
+        CD_SIMM,
+        0xadcd_8377,
+        0xd759_0b59,
+        0xe62e_240b,
+        0xc954_50c3,
+        0x535f_2eba,
+        0x01dd_3a01,
+        0x6143_2672,
+        0xacdc_9aca
+    )
 );
 
 static JOJOBANR1_SET: RomSetDesc = RomSetDesc {
@@ -1139,9 +1195,8 @@ static JOJOBANR1_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojoba_nocd_regions!(
-        "jojoba_japan_nocd.29f400.u2",
-        0x4dab_19f5,
+    regions: jojoba_regions!(
+        PLAIN,
         0xadcd_8377,
         0xd759_0b59,
         0xe62e_240b,
@@ -1166,9 +1221,8 @@ static JOJOBANER1_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojoba_nocd_regions!(
-        "jojoba_euro_nocd.29f400.u2",
-        0x1ee2_d679,
+    regions: jojoba_regions!(
+        PLAIN,
         0xadcd_8377,
         0xd759_0b59,
         0xe62e_240b,
@@ -1187,8 +1241,17 @@ cd_set!(
     "JoJo's Bizarre Adventure (Europe 990913)",
     "1999",
     "Capcom",
-    "jojoba_euro.29f400.u2",
-    0x63cc_8800
+    jojoba_regions!(
+        CD_SIMM,
+        0x7697_6231,
+        0xcedd_78e7,
+        0x2955_b77f,
+        0x2801_39d7,
+        0x305c_4914,
+        0x18af_4f3b,
+        0x397e_5c9e,
+        0xa9d0_a7d7
+    )
 );
 cd_set!(
     JOJOBAJR2_SET,
@@ -1197,8 +1260,17 @@ cd_set!(
     "JoJo no Kimyou na Bouken: Mirai e no Isan (Japan 990913)",
     "1999",
     "Capcom",
-    "jojoba_japan.29f400.u2",
-    0x3085_478c
+    jojoba_regions!(
+        CD_SIMM,
+        0x7697_6231,
+        0xcedd_78e7,
+        0x2955_b77f,
+        0x2801_39d7,
+        0x305c_4914,
+        0x18af_4f3b,
+        0x397e_5c9e,
+        0xa9d0_a7d7
+    )
 );
 
 static JOJOBANR2_SET: RomSetDesc = RomSetDesc {
@@ -1214,9 +1286,8 @@ static JOJOBANR2_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojoba_nocd_regions!(
-        "jojoba_japan_nocd.29f400.u2",
-        0x4dab_19f5,
+    regions: jojoba_regions!(
+        PLAIN,
         0x7697_6231,
         0xcedd_78e7,
         0x2955_b77f,
@@ -1241,9 +1312,8 @@ static JOJOBANER2_SET: RomSetDesc = RomSetDesc {
     buttons: 6,
     uses_pointer: false,
     uses_analog: false,
-    regions: jojoba_nocd_regions!(
-        "jojoba_euro_nocd.29f400.u2",
-        0x1ee2_d679,
+    regions: jojoba_regions!(
+        PLAIN,
         0x7697_6231,
         0xcedd_78e7,
         0x2955_b77f,
@@ -1266,8 +1336,7 @@ cd_set!(
     "CPS3 Multi-game bootleg for HD6417095 type SH2 (V4)",
     "1999",
     "bootleg",
-    "no-battery_bios_29f400_for_hd6417095_sh2.u2",
-    0xcb9b_d5b0
+    &[]
 );
 cd_set!(
     CPS3BOOTA_SET,
@@ -1276,8 +1345,7 @@ cd_set!(
     "CPS3 Multi-game bootleg for dead security cart (V5)",
     "1999",
     "bootleg",
-    "no-battery_bios_29f400_for_dead_security_cart.u2",
-    0x0fd5_6fb3
+    &[]
 );
 cd_set!(
     CPS3BOOTO_SET,
@@ -1286,8 +1354,7 @@ cd_set!(
     "CPS3 Multi-game bootleg for HD6417095 type SH2 (older)",
     "1999",
     "bootleg",
-    "no-battery_bios_29f400_for_hd6417095_sh2.u2",
-    0xcb9b_d5b0
+    &[]
 );
 cd_set!(
     CPS3BOOTAO_SET,
@@ -1296,8 +1363,7 @@ cd_set!(
     "CPS3 Multi-game bootleg for dead security cart (older)",
     "1999",
     "bootleg",
-    "no-battery_bios_29f400_for_dead_security_cart.u2",
-    0x0fd5_6fb3
+    &[]
 );
 cd_set!(
     CPS3BOOTO2_SET,
@@ -1306,8 +1372,7 @@ cd_set!(
     "CPS3 Multi-game bootleg for HD6417095 type SH2 (oldest)",
     "1999",
     "bootleg",
-    "no-battery_bios_29f400_for_hd6417095_sh2.u2",
-    0xcb9b_d5b0
+    &[]
 );
 cd_set!(
     CPS3BOOTAO2_SET,
@@ -1316,8 +1381,7 @@ cd_set!(
     "CPS3 Multi-game bootleg for dead security cart (oldest)",
     "1999",
     "bootleg",
-    "no-battery_bios_29f400_for_dead_security_cart.u2",
-    0x0fd5_6fb3
+    &[]
 );
 cd_set!(
     CPS3BS32_SET,
@@ -1326,8 +1390,7 @@ cd_set!(
     "Street Fighter III 2nd Impact: Giant Attack (USA 970930, bootleg for HD6417095 type SH2, V3)",
     "1999",
     "bootleg",
-    "no-battery_bios_29f400_for_hd6417095_sh2.u2",
-    0xcb9b_d5b0
+    &[]
 );
 cd_set!(
     CPS3BS32A_SET,
@@ -1336,8 +1399,7 @@ cd_set!(
     "Street Fighter III 2nd Impact: Giant Attack (USA 970930, bootleg for HD6417095 type SH2, older)",
     "1999",
     "bootleg",
-    "no-battery_bios_29f400_for_hd6417095_sh2.u2",
-    0xcb9b_d5b0
+    &[]
 );
 
 /// Complete audited MAME 0.289 ROM set catalog for `cps3` (61 sets: 7 parents, 54 clones).

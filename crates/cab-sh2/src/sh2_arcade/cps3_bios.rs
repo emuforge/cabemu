@@ -1,0 +1,159 @@
+//! Our CPS-3 boot program: the program the cart's boot flash holds, written by us.
+//!
+//! The board needs no file of Capcom's. This module assembles a 512 KiB image for the
+//! boot flash area (`0x0000_0000..=0x0007_FFFF`) as the CPU reads it (after the cart's
+//! decryption). The driver stores it encrypted with the set's keys, as the flash would
+//! hold it, so the SH-2 DMA path that bypasses decryption sees what hardware would.
+//!
+//! What each part rests on:
+//! - The SH-2 reset sequence (PC from vector 0, SP from vector 1, `VBR = 0`) and
+//!   instruction encodings: Hitachi's public *SH7604 Hardware Manual* and *SH-1/SH-2
+//!   Programming Manual*.
+//! - The memory map (boot flash, main RAM, program SIMMs at `0x0600_0000`): MAME 0.289
+//!   `capcom/cps3.cpp` (BSD-3-Clause), as hardware.
+//! - The hand-off: every game's program SIMM starts with an SH-2 vector table, power-on
+//!   PC at `+0` and SP at `+4` (`cabemu-dev cps3 words GAME 0x06000000`), and the game
+//!   sets up its own peripherals, VBR and stack from there (`cabemu-dev cps3 disasm`).
+//! - `0x0000_0400`: games fill unused entries of their vector tables with this address,
+//!   so an exception they do not handle lands here. Ours stops there.
+//!
+//! Capcom's boot program was never read or watched: nobody here has a dump of their
+//! own cart. `docs/hw/cps3-bios.md` lists what games do at the boundary.
+
+/// Size of the cart boot flash (Fujitsu 29F400, 512 KiB).
+pub const BIOS_SIZE: usize = 0x8_0000;
+
+/// Where our boot code starts (power-on reset vector 0 points here).
+pub const BOOT_PC: u32 = 0x0000_0600;
+
+/// Where every unhandled exception of ours, and of games' tables, lands.
+pub const STOP_PC: u32 = 0x0000_0400;
+
+/// Where ours waits when the program SIMMs hold no game (erased flash).
+pub const NO_GAME_PC: u32 = 0x0000_0420;
+
+/// Program SIMM 1: the game's vector table and code.
+pub const GAME_BASE: u32 = 0x0600_0000;
+
+/// Stack for our own code: the top of main RAM (`0x0200_0000..=0x0207_FFFF`).
+const BOOT_SP: u32 = 0x0208_0000;
+
+/// Our name, readable at `0x0000_0500` (`EMUFORGE CPS3 BOOT`).
+pub const BIOS_ID: &[u8; 18] = b"EMUFORGE CPS3 BOOT";
+
+/// A tiny SH-2 code emitter with a literal pool for `MOV.L @(disp,PC),Rn`.
+struct Asm {
+    rom: Vec<u8>,
+    pc: u32,
+    /// `(instruction address, register, value)` loads to place in the pool.
+    lits: Vec<(u32, u16, u32)>,
+}
+
+impl Asm {
+    fn new(rom: Vec<u8>, at: u32) -> Self {
+        Self { rom, pc: at, lits: Vec::new() }
+    }
+
+    fn op(&mut self, op: u16) {
+        let o = self.pc as usize;
+        self.rom[o..o + 2].copy_from_slice(&op.to_be_bytes());
+        self.pc += 2;
+    }
+
+    /// `MOV.L @(disp,PC),Rn` of `value`, resolved by [`Self::pool`].
+    fn lit(&mut self, rn: u16, value: u32) {
+        self.lits.push((self.pc, rn, value));
+        self.op(0);
+    }
+
+    /// Places the literal pool here (longword aligned) and fills in the loads.
+    fn pool(&mut self) {
+        if self.pc & 2 != 0 {
+            self.op(0x0009);
+        }
+        let lits = std::mem::take(&mut self.lits);
+        for (at, rn, value) in lits {
+            let slot = self.pc;
+            let o = slot as usize;
+            self.rom[o..o + 4].copy_from_slice(&value.to_be_bytes());
+            self.pc += 4;
+            let disp = (slot - ((at + 4) & !3)) / 4;
+            assert!(disp < 256, "literal out of reach");
+            let op = 0xD000 | (rn << 8) | disp as u16;
+            self.rom[at as usize..at as usize + 2].copy_from_slice(&op.to_be_bytes());
+        }
+    }
+
+    /// Branch-to-self loop: `BRA .` with a `NOP` in its delay slot.
+    fn halt(&mut self) {
+        self.op(0xAFFE);
+        self.op(0x0009);
+    }
+
+    fn into_rom(self) -> Vec<u8> {
+        assert!(self.lits.is_empty(), "literal pool not placed");
+        self.rom
+    }
+}
+
+/// Assembles our boot program image (the CPU's decrypted view of the boot flash).
+#[must_use]
+pub fn build() -> Vec<u8> {
+    let mut rom = vec![0u8; BIOS_SIZE];
+
+    // Vector table at 0: power-on and manual reset enter our boot code with our stack;
+    // every other vector stops.
+    for v in 0..256usize {
+        let target = match v {
+            0 | 2 => BOOT_PC,
+            1 | 3 => BOOT_SP,
+            _ => STOP_PC,
+        };
+        rom[v * 4..v * 4 + 4].copy_from_slice(&target.to_be_bytes());
+    }
+    rom[0x500..0x500 + BIOS_ID.len()].copy_from_slice(BIOS_ID);
+
+    let mut a = Asm::new(rom, BOOT_PC);
+    // R1 = the game's vector table; R0 = its power-on PC. Erased flash reads 0xFFFF_FFFF.
+    a.lit(1, GAME_BASE);
+    a.op(0x6012); // MOV.L @R1,R0
+    a.op(0x88FF); // CMP/EQ #-1,R0
+    a.op(0x8B01); // BF over the next two
+    let bra_at = a.pc;
+    a.op(0xA000); // BRA no_game (patched below)
+    a.op(0x0009); // NOP
+    // Hand off as a power-on reset of the game would: VBR at its table, SP and PC from it.
+    a.op(0x412E); // LDC R1,VBR
+    a.op(0x5F11); // MOV.L @(4,R1),R15
+    a.op(0x402B); // JMP @R0
+    a.op(0x0009); // NOP
+    a.pool();
+
+    a.pc = STOP_PC;
+    a.halt();
+
+    a.pc = NO_GAME_PC;
+    a.halt();
+    let mut rom = a.into_rom();
+    let disp = (NO_GAME_PC - (bra_at + 4)) / 2;
+    let op = 0xA000 | disp as u16;
+    rom[bra_at as usize..bra_at as usize + 2].copy_from_slice(&op.to_be_bytes());
+    rom
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vectors_and_entry() {
+        let rom = build();
+        let w = |a: usize| u32::from_be_bytes([rom[a], rom[a + 1], rom[a + 2], rom[a + 3]]);
+        assert_eq!(w(0), BOOT_PC);
+        assert_eq!(w(4), BOOT_SP);
+        assert_eq!(w(4 * 64), STOP_PC);
+        assert_eq!(&rom[0x500..0x512], BIOS_ID);
+        // MOV.L @(disp,PC),R1 first.
+        assert_eq!(rom[BOOT_PC as usize] & 0xFF, 0xD1);
+    }
+}
