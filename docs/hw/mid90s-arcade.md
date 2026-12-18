@@ -236,6 +236,7 @@ Submodules: 14 drivers, 29 parents, 67 clones (96 ROM sets).
   scrolling tilemaps + text layer, `tecmo_spr` multi-size sprites, and
   `tecmo_mix` alpha/shadow/highlight priority blender. `tecmosys` includes
   32-VBlank watchdog cold-boot reset handling.
+  On the Gaiden boards the sound Z80 reads 0 at `0xFC00` and at unmapped addresses.
 - **8-bit Tecmo/Tehkan (`tecmo`, `bombjack`, `solomon`, `tehkanwc`, `senjyo`,
   `wc90`, `pbaction`, `tbowl`, `lvcards`)**: Dual- and triple-Z80 boards
   covering 3x AY-3-8910 (*Bomb Jack*, *Solomon's Key*, *Pinball Action*),

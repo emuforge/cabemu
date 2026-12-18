@@ -545,9 +545,10 @@ impl Z80Bus for GaidenZ80Bus<'_> {
                     self.sync_to(at);
                     self.audio.ym2.read_port((address & 1) as u8)
                 }
-                0xFC00 => 0xFF,
+                // `0xFC00` and the unmapped addresses read 0 (`gaiden.cpp` sound_map, noprw at
+                // `0xFC00`); Raiga's sound program polls `0xFC00` and starts no voice on 0.
                 0xFC20 => self.audio.latch,
-                _ => 0xFF,
+                _ => 0x00,
             },
         }
     }
@@ -1755,4 +1756,18 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(GaidenBoard::new(rom_set, config)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GaidenAudio, GaidenVariant, GaidenZ80Bus, Z80Bus};
+
+    #[test]
+    fn sound_cpu_reads_zero_at_fc00_and_unmapped_addresses() {
+        let mut audio =
+            GaidenAudio::new(GaidenVariant::Raiga, vec![0; 0x10000], vec![0; 0x40000], 60.0);
+        let mut bus = GaidenZ80Bus { audio: &mut audio };
+        assert_eq!(bus.read(0xFC00, 0), 0x00);
+        assert_eq!(bus.read(0xFFFE, 0), 0x00);
+    }
 }
