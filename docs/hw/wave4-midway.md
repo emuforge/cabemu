@@ -115,8 +115,9 @@ Shared by `midyunit` and `midtunit`:
   - Aim / Fire: Right analog stick (`axes[p][2..4]`) OR 4-way face buttons (`BTN4` = Up, `BTN1` = Down, `BTN3` = Left, `BTN2` = Right).
   - Bomb (`totcarn`): `START` or `BTN5`.
 - **Light-gun shooters (`term2`, `revx`, `exidy440`)**:
-  - Player 1 pointer (`input.pointer.on_screen`): Direct absolute aiming from `(x, y)` (X inverted on `term2` for cabinet mirror), `pointer.left` = Trigger, `pointer.right` = Bomb / Secondary.
-  - Gamepad fallback (P1 when pointer inactive, plus P2/P3): Left analog stick or D-pad smoothly slews crosshair, `BTN1` = Trigger, `BTN2` = Bomb / Secondary.
+  - `term2` aims with the shared `cab_drivers::gun` aim (stick position or mouse, see `docs/using.md`): `FrameInput::guns[0..2]` feed the ADC channels 0-3 (P1 X, P1 Y, P2 X, P2 Y) as `0..=255`, X falling to the right (`PORT_REVERSE` in MAME `midyunit.cpp`; the picture is mirrored with it), trigger and second button to `IN0` bits `0x0010`/`0x0020` (P1) and `0x1000`/`0x2000` (P2).
+  - With no saved CMOS, `term2` first asks to calibrate both guns on three targets (upper left, centre, lower right). With the sight on each target the readouts are the linear `0..=255` values of that pixel (upper left at `(16, 6)` reads `10, 6`), so a calibration made with the sight puts later shots under it.
+  - `revx` and `exidy440` keep their own aim code until they move to the shared aim.
   - `topsecex`: Pointer X delta or analog stick drives the rotary dial; `BTN1`/`BTN2` fire/action.
 - **6-button fighters (`mk*`, `mk2*`, `mk3*`, `umk3*`, `wwfmania*`)**:
   - Standard 6-button layout (`BTN1`..`BTN6`: High Punch, Block, High Kick, Low Punch, Low Kick, Run / Block 2).

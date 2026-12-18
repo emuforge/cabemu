@@ -1400,33 +1400,20 @@ impl MidYUnitDriver {
                 }
             }
             YunitVariant::Term2 => {
-                // 2P Light-gun: pointer for P1, analog/D-pad slew fallback for P1 and P2.
-                if input.pointer.on_screen {
-                    let px = (input.pointer.x.clamp(0.0, 1.0) * 255.0) as u8;
-                    let py = (input.pointer.y.clamp(0.0, 1.0) * 255.0) as u8;
-                    // X is PORT_REVERSE in MAME due to mirrored cabinet display.
-                    self.hw.gun_pos[0] = 255 - px;
-                    self.hw.gun_pos[1] = py;
-                } else {
-                    self.slew_gun(0, p1, input.axes[0]);
-                }
-                self.slew_gun(1, p2, input.axes[1]);
-
-                let p1_trig =
-                    p1.has(ArcadePad::BTN1) || (input.pointer.on_screen && input.pointer.left);
-                let p1_bomb =
-                    p1.has(ArcadePad::BTN2) || (input.pointer.on_screen && input.pointer.right);
-                if p1_trig {
-                    in0 &= !0x0010;
-                }
-                if p1_bomb {
-                    in0 &= !0x0020;
-                }
-                if p2.has(ArcadePad::BTN1) {
-                    in0 &= !0x1000;
-                }
-                if p2.has(ArcadePad::BTN2) {
-                    in0 &= !0x2000;
+                // Two potentiometer guns from the shared aim; X falls to the right (`PORT_REVERSE`
+                // in MAME `midyunit.cpp`, whose picture is mirrored as this one is).
+                for (p, (trigger, bomb)) in
+                    [(0x0010, 0x0020), (0x1000, 0x2000)].into_iter().enumerate()
+                {
+                    let g = input.guns[p];
+                    self.hw.gun_pos[p * 2] = g.scale_x(255, 0) as u8;
+                    self.hw.gun_pos[p * 2 + 1] = g.scale_y(0, 255) as u8;
+                    if g.fire {
+                        in0 &= !trigger;
+                    }
+                    if g.second {
+                        in0 &= !bomb;
+                    }
                 }
                 if p1.has(ArcadePad::START) {
                     in1 &= !0x0004;
@@ -1512,42 +1499,13 @@ impl MidYUnitDriver {
         self.hw.ports[2] = in2;
         self.hw.ports[3] = self.hw.variant.default_dsw();
     }
-
-    fn slew_gun(&mut self, player: usize, pad: ArcadePad, axes: [i16; 4]) {
-        let mut dx: i32 = 0;
-        let mut dy: i32 = 0;
-        if axes[0].unsigned_abs() > 4_800 {
-            dx = (i32::from(axes[0]) * 6) / 32_767;
-        } else {
-            if pad.has(ArcadePad::LEFT) {
-                dx -= 4;
-            }
-            if pad.has(ArcadePad::RIGHT) {
-                dx += 4;
-            }
-        }
-        if axes[1].unsigned_abs() > 4_800 {
-            // `axes[1]` is positive up, while screen Y increases downward.
-            dy = (-i32::from(axes[1]) * 6) / 32_767;
-        } else {
-            if pad.has(ArcadePad::UP) {
-                dy -= 4;
-            }
-            if pad.has(ArcadePad::DOWN) {
-                dy += 4;
-            }
-        }
-        let ix = player * 2;
-        let iy = ix + 1;
-        // X is reversed on Terminator 2.
-        let nx = (i32::from(self.hw.gun_pos[ix]) - dx).clamp(0, 255) as u8;
-        let ny = (i32::from(self.hw.gun_pos[iy]) + dy).clamp(0, 255) as u8;
-        self.hw.gun_pos[ix] = nx;
-        self.hw.gun_pos[iy] = ny;
-    }
 }
 
 impl ArcadeDriver for MidYUnitDriver {
+    fn light_guns(&self) -> usize {
+        if self.hw.variant == YunitVariant::Term2 { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
