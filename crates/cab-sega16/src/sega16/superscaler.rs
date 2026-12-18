@@ -509,26 +509,6 @@ fn analog_throttle(
     analog_centered(axis, dec_held, inc_held, min_val, max_val, false)
 }
 
-/// Maps lightgun pointer (or fallback primary/secondary analog stick or digital pad) into
-/// `0x08..=0xF8`. Pass `reverse = true` for Y axes where `+32767` / `pos_held` is screen top.
-#[inline]
-fn analog_lightgun(
-    pointer_on: bool,
-    pointer_coord: f32,
-    axis_primary: i16,
-    axis_secondary: i16,
-    neg_held: bool,
-    pos_held: bool,
-    reverse: bool,
-) -> u8 {
-    if pointer_on {
-        (pointer_coord.clamp(0.0, 1.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
-    } else {
-        let axis = if axis_primary.abs() > 512 { axis_primary } else { axis_secondary };
-        analog_centered(axis, neg_held, pos_held, 0x08, 0xF8, reverse)
-    }
-}
-
 #[inline]
 fn read_be_u8(buf: &[u8], off: usize) -> u8 {
     buf.get(off).copied().unwrap_or(0xFF)
@@ -4032,9 +4012,7 @@ impl XBoardState {
     fn read_analog(&self) -> u8 {
         let which = usize::from((self.pc_0 >> 2) & 7);
         let p = self.input.pads[0];
-        let p2 = self.input.pads[1];
         let ax = self.input.axes[0];
-        let ax2 = self.input.axes[1];
         let trig = self.input.triggers[0];
 
         let mut val = match self.input_kind {
@@ -4095,41 +4073,12 @@ impl XBoardState {
                 ),
                 _ => 0x10,
             },
+            // Two light guns from the shared aim, 0..=255 across and down (`segaxbd.cpp`).
             XBoardInputKind::LineOfFire => match which {
-                0 => analog_lightgun(
-                    self.input.pointer.on_screen,
-                    self.input.pointer.x,
-                    ax[0],
-                    ax[2],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    false,
-                ),
-                1 => analog_lightgun(
-                    self.input.pointer.on_screen,
-                    self.input.pointer.y,
-                    ax[1],
-                    ax[3],
-                    p.has(ArcadePad::DOWN),
-                    p.has(ArcadePad::UP),
-                    true,
-                ),
-                2 => analog_centered(
-                    ax2[0],
-                    p2.has(ArcadePad::LEFT),
-                    p2.has(ArcadePad::RIGHT),
-                    0x08,
-                    0xF8,
-                    false,
-                ),
-                3 => analog_centered(
-                    ax2[1],
-                    p2.has(ArcadePad::DOWN),
-                    p2.has(ArcadePad::UP),
-                    0x08,
-                    0xF8,
-                    true,
-                ),
+                0..=3 => {
+                    let g = self.input.guns[usize::from(which >= 2)];
+                    if which & 1 == 0 { g.scale_x(0, 255) as u8 } else { g.scale_y(0, 255) as u8 }
+                }
                 _ => 0x80,
             },
             XBoardInputKind::RacingHero => match which {
@@ -4347,19 +4296,18 @@ impl XBoardState {
             }
             1 => match self.input_kind {
                 XBoardInputKind::LineOfFire => {
-                    let trig = self.input.triggers[0];
-                    let trig2 = self.input.triggers[1];
+                    let guns = &self.input.guns;
                     let mut v = 0xFFu8;
-                    if p2.has(ArcadePad::BTN2) || trig2[0] > 32 {
+                    if guns[1].second {
                         v &= !0x10;
                     }
-                    if p2.has(ArcadePad::BTN1) || trig2[1] > 32 {
+                    if guns[1].fire {
                         v &= !0x20;
                     }
-                    if p.has(ArcadePad::BTN2) || self.input.pointer.right || trig[0] > 32 {
+                    if guns[0].second {
                         v &= !0x40;
                     }
-                    if p.has(ArcadePad::BTN1) || self.input.pointer.left || trig[1] > 32 {
+                    if guns[0].fire {
                         v &= !0x80;
                     }
                     v
@@ -5228,6 +5176,10 @@ impl SegaXBoard {
 }
 
 impl ArcadeDriver for SegaXBoard {
+    fn light_guns(&self) -> usize {
+        if self.state.input_kind == XBoardInputKind::LineOfFire { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -5588,9 +5540,7 @@ impl YBoardState {
 
     fn read_adc_channel(&self, ch: usize) -> u8 {
         let p = self.input.pads[0];
-        let p2 = self.input.pads[1];
         let ax = self.input.axes[0];
-        let ax2 = self.input.axes[1];
         let trig = self.input.triggers[0];
 
         let eff_ch = if ch == 3 { 3 + usize::from(self.misc_io_data & 3) } else { ch };
@@ -5697,41 +5647,12 @@ impl YBoardState {
                 ),
                 _ => 0x7F,
             },
+            // Two light guns from the shared aim, 0..=255 across and down (`segaybd.cpp`).
             YBoardInputKind::RailChase => match eff_ch {
-                0 => analog_lightgun(
-                    self.input.pointer.on_screen,
-                    self.input.pointer.x,
-                    ax[0],
-                    ax[2],
-                    p.has(ArcadePad::LEFT),
-                    p.has(ArcadePad::RIGHT),
-                    false,
-                ),
-                1 => analog_lightgun(
-                    self.input.pointer.on_screen,
-                    self.input.pointer.y,
-                    ax[1],
-                    ax[3],
-                    p.has(ArcadePad::DOWN),
-                    p.has(ArcadePad::UP),
-                    true,
-                ),
-                2 => analog_centered(
-                    ax2[0],
-                    p2.has(ArcadePad::LEFT),
-                    p2.has(ArcadePad::RIGHT),
-                    0x08,
-                    0xF8,
-                    false,
-                ),
-                3 => analog_centered(
-                    ax2[1],
-                    p2.has(ArcadePad::DOWN),
-                    p2.has(ArcadePad::UP),
-                    0x08,
-                    0xF8,
-                    true,
-                ),
+                0..=3 => {
+                    let g = self.input.guns[usize::from(eff_ch >= 2)];
+                    if eff_ch & 1 == 0 { g.scale_x(0, 255) as u8 } else { g.scale_y(0, 255) as u8 }
+                }
                 _ => 0x80,
             },
         }
@@ -5745,13 +5666,11 @@ impl YBoardState {
             1 => {
                 // GENERAL
                 if self.input_kind == YBoardInputKind::RailChase {
-                    let trig = self.input.triggers[0];
-                    let trig2 = self.input.triggers[1];
                     let mut v = 0xFFu8;
-                    if p2.has(ArcadePad::BTN1) || trig2[1] > 32 {
+                    if self.input.guns[1].fire {
                         v &= !0x01;
                     }
-                    if p.has(ArcadePad::BTN1) || self.input.pointer.left || trig[1] > 32 {
+                    if self.input.guns[0].fire {
                         v &= !0x02;
                     }
                     if p.has(ArcadePad::TEST) || self.input.service_active {
@@ -6503,6 +6422,15 @@ impl SegaYBoard {
 }
 
 impl ArcadeDriver for SegaYBoard {
+    fn light_guns(&self) -> usize {
+        if self.state.input_kind == YBoardInputKind::RailChase { 2 } else { 0 }
+    }
+
+    /// Rail Chase draws a sight for each gun in play.
+    fn game_draws_sights(&self) -> bool {
+        self.state.input_kind == YBoardInputKind::RailChase
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -6928,8 +6856,6 @@ mod tests {
         assert_eq!(analog_throttle(0, 0, 0, false, false, 0x00, 0xFF), 0x7F);
         assert_eq!(analog_throttle(0, 255, 0, false, false, 0x00, 0xFF), 0xFF);
         assert_eq!(analog_throttle(255, 0, 0, false, false, 0x00, 0xFF), 0x00);
-        assert_eq!(analog_lightgun(false, 0.0, 0, 32767, false, false, true), 0x08);
-        assert_eq!(analog_lightgun(false, 0.0, 0, -32767, false, false, true), 0xF8);
     }
 
     #[test]

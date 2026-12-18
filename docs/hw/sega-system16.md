@@ -150,6 +150,13 @@ the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
 - Analog steering, throttle/brake, flight yokes, light guns, and trackballs on Super
   Scalers, System 16/18 special cabinets (`sdi`, `dunkshot`, `lghost`, `wwally`), and
   System 24 (`hotrod`, `roughrac`) read from `FrameInput::axes` and `FrameInput::pointer`.
+- Light guns take the shared `cab_drivers::gun` aim: *Shooting Master* (System 1) reads X
+  `0x00..=0xFE` and Y `0xF0` (top) to `0x10` (`system1.cpp`); *Line of Fire* (X-board) and
+  *Rail Chase* (Y-board) read `0..=255` on ADC channels 0-3 (P1 X, P1 Y, P2 X, P2 Y),
+  Line of Fire's Y reversed by the board. Rail Chase draws a sight for each gun
+  (`ArcadeDriver::game_draws_sights`), so the core draws none: with MAME's full-range
+  ports its sight sits up to 30 pixels from a sight drawn at the aim (its own range is
+  about 12..307 across and 41..209 down).
 - System 16B's sound board sums the YM2151 and the uPD7759 in an op-amp whose feedback
   (47 kOhm || 1000 pF) is a low-pass at 3.39 kHz, then couples to the amplifier through 2.2 uF
   capacitors (a high-pass near 1.5 Hz), as MAME's netlist `nl_segas16b.cpp` models it.
