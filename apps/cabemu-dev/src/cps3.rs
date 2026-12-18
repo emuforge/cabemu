@@ -20,7 +20,10 @@ fn load_set(path: &str) -> Result<LoadedRomSet, DevErr> {
     }
     let bytes = std::fs::read(p).map_err(|e| DevErr::Fatal(format!("cannot read {path}: {e}")))?;
     let source = DirRomSource::new(p.parent().unwrap_or_else(|| Path::new(".")));
-    load_rom_set(desc, &bytes, &source).map_err(DevErr::Refused)
+    let mut set = load_rom_set(desc, &bytes, &source).map_err(DevErr::Refused)?;
+    cab_rom::attach_disks(&mut set, cabemu_core::disks_of(desc), &source)
+        .map_err(DevErr::Refused)?;
+    Ok(set)
 }
 
 fn parse_u32(s: &str) -> Result<u32, DevErr> {
@@ -38,7 +41,9 @@ pub fn cmd(args: &[String]) -> Result<(), DevErr> {
         Some("words") => cmd_words(&args[1..]),
         Some("disasm") => cmd_disasm(&args[1..]),
         Some("watch") => cmd_watch(&args[1..]),
-        _ => Err(DevErr::Fatal("usage: cabemu-dev cps3 <words|disasm> <rom.zip> <addr> [count] | cps3 watch [--frames N] [--coin-at F] <rom.zip>".into())),
+        Some("cd") => cmd_cd(&args[1..]),
+        Some("install") => cmd_install(&args[1..]),
+        _ => Err(DevErr::Fatal("usage: cabemu-dev cps3 <words|disasm> <rom.zip> <addr> [count] | cps3 watch [--frames N] [--coin-at F] [--poke ADDR=BYTE] [--shots DIR:F1,F2] [--erase] <rom.zip> | cps3 cd <disc.chd> [LBA [COUNT]] | cps3 install <rom.zip> [MAX_FRAMES]".into())),
     }
 }
 
@@ -116,6 +121,10 @@ fn play_input(frame: usize, at: usize) -> FrameInput {
 fn cmd_watch(args: &[String]) -> Result<(), DevErr> {
     let mut frames = 1200usize;
     let mut coin_at = 600usize;
+    let mut pokes = Vec::new();
+    let mut shots_at = Vec::new();
+    let mut shot_dir = None;
+    let mut erase = false;
     let mut path = None;
     let mut i = 0;
     while i < args.len() {
@@ -128,6 +137,22 @@ fn cmd_watch(args: &[String]) -> Result<(), DevErr> {
                 i += 1;
                 coin_at = parse_u32(args.get(i).ok_or("--coin-at requires N")?)? as usize;
             }
+            "--erase" => erase = true,
+            "--poke" => {
+                i += 1;
+                let v = args.get(i).ok_or("--poke requires ADDR=BYTE")?;
+                let (a, b) = v.split_once('=').ok_or("--poke requires ADDR=BYTE")?;
+                pokes.push((parse_u32(a)?, parse_u32(b)? as u8));
+            }
+            "--shots" => {
+                i += 1;
+                let v = args.get(i).ok_or("--shots requires DIR:F1,F2,...")?;
+                let (dir, list) = v.split_once(':').ok_or("--shots requires DIR:F1,F2,...")?;
+                shot_dir = Some(dir.to_owned());
+                for f in list.split(',') {
+                    shots_at.push(parse_u32(f)? as usize);
+                }
+            }
             p => path = Some(p.to_owned()),
         }
         i += 1;
@@ -135,7 +160,19 @@ fn cmd_watch(args: &[String]) -> Result<(), DevErr> {
     let path = path.ok_or("cps3 watch requires <rom.zip>")?;
     let set = load_set(&path)?;
     let report =
-        cps3_dev::watch(&set, frames, &|f| play_input(f, coin_at)).map_err(DevErr::Refused)?;
+        cps3_dev::watch(&set, frames, &|f| play_input(f, coin_at), &pokes, &shots_at, erase)
+            .map_err(DevErr::Refused)?;
+    if let Some(dir) = &shot_dir {
+        std::fs::create_dir_all(dir).map_err(|e| DevErr::Fatal(format!("{dir}: {e}")))?;
+        for (f, w, h, rgba) in &report.shots {
+            let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+            for px in rgba.as_chunks::<4>().0 {
+                ppm.extend_from_slice(&px[..3]);
+            }
+            let p = format!("{dir}/frame_{f:05}.ppm");
+            std::fs::write(&p, ppm).map_err(|e| DevErr::Fatal(format!("{p}: {e}")))?;
+        }
+    }
     println!("set={} frames={frames} coin_at={coin_at}", set.desc.shortname);
     for ((kind, pc, addr), e) in &report.events {
         let what = match kind {
@@ -159,8 +196,96 @@ fn cmd_watch(args: &[String]) -> Result<(), DevErr> {
             );
         }
     }
+    if std::env::var_os("CPS3_SCSI_LOG").is_some() {
+        for (f, pc, w, a, v) in &report.scsi_log {
+            let op = if *w { "W" } else { "R" };
+            println!("scsi {f:5} {pc:08X} {op} {a:08X} {v:02X}");
+        }
+    }
+    if std::env::var_os("CPS3_PC_BLOCKS").is_some() {
+        let mut blocks: Vec<(&u32, &u64)> = report.pc_blocks.iter().collect();
+        blocks.sort_by(|a, b| b.1.cmp(a.1));
+        let total: u64 = report.pc_blocks.values().sum();
+        for (b, n) in blocks.iter().take(12) {
+            println!("pc-block {b:08X} {n} {:.1}%", **n as f64 * 100.0 / total as f64);
+        }
+    }
     let tail: Vec<String> =
         report.frame_pc.iter().rev().take(8).rev().map(|p| format!("{p:08X}")).collect();
     println!("last frame PCs: {}", tail.join(" "));
+    Ok(())
+}
+
+/// Lists the files of a CPS-3 CD (ISO 9660), or prints `count` bytes of one sector:
+/// `cps3 cd <disc.chd> [LBA [COUNT]]`.
+fn cmd_cd(args: &[String]) -> Result<(), DevErr> {
+    let path = args.first().ok_or("cps3 cd requires <disc.chd> [LBA [COUNT]]")?;
+    let mut disc = forge_disc::Disc::open(Path::new(path)).map_err(DevErr::Refused)?;
+    let mut sector = [0u8; 2048];
+    let read = |disc: &mut forge_disc::Disc, lba: u32, buf: &mut [u8; 2048]| {
+        disc.read_user_sector(lba, buf).map_err(|e| DevErr::Fatal(format!("sector {lba}: {e}")))
+    };
+    if let Some(lba) = args.get(1) {
+        let lba = parse_u32(lba)?;
+        let count = args.get(2).map(|s| parse_u32(s)).transpose()?.unwrap_or(256) as usize;
+        read(&mut disc, lba, &mut sector)?;
+        for (i, row) in sector[..count.min(2048)].chunks(16).enumerate() {
+            let hex: Vec<String> = row.iter().map(|b| format!("{b:02X}")).collect();
+            println!("{:04X}: {}", i * 16, hex.join(" "));
+        }
+        return Ok(());
+    }
+    println!("sectors={} tracks={}", disc.sectors(), disc.tracks().len());
+    read(&mut disc, 16, &mut sector)?;
+    if &sector[1..6] != b"CD001" {
+        return Err(DevErr::Refused("no ISO 9660 volume descriptor at sector 16".into()));
+    }
+    let root = &sector[156..190];
+    let lba = u32::from_le_bytes([root[2], root[3], root[4], root[5]]);
+    let size = u32::from_le_bytes([root[10], root[11], root[12], root[13]]);
+    let mut dirs = vec![(String::from("/"), lba, size)];
+    while let Some((name, lba, size)) = dirs.pop() {
+        for s in 0..size.div_ceil(2048) {
+            read(&mut disc, lba + s, &mut sector)?;
+            let mut o = 0usize;
+            while o < 2048 && sector[o] != 0 {
+                let rec = &sector[o..o + usize::from(sector[o])];
+                let flba = u32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]);
+                let fsize = u32::from_le_bytes([rec[10], rec[11], rec[12], rec[13]]);
+                let id = &rec[33..33 + usize::from(rec[32])];
+                o += usize::from(sector[o]);
+                if id == [0] || id == [1] {
+                    continue;
+                }
+                let id = String::from_utf8_lossy(id).into_owned();
+                if rec[25] & 2 != 0 {
+                    dirs.push((format!("{name}{id}/"), flba, fsize));
+                } else {
+                    println!("{name}{id} lba={flba} size={fsize}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Erases a CD set's SIMMs, lets our boot program install the game from its CD, and
+/// compares the SIMMs with the zip's dumps: `cps3 install <rom.zip> [MAX_FRAMES]`.
+fn cmd_install(args: &[String]) -> Result<(), DevErr> {
+    let path = args.first().ok_or("cps3 install requires <rom.zip> [MAX_FRAMES]")?;
+    let max = args.get(1).map(|s| parse_u32(s)).transpose()?.unwrap_or(20_000) as usize;
+    let set = load_set(path)?;
+    let t0 = std::time::Instant::now();
+    let r = cps3_dev::install_check(&set, max).map_err(DevErr::Refused)?;
+    println!(
+        "set={} frames={} handed_off={} diff_main={} diff_gfx={} first_diff={:?} host_s={:.1}",
+        set.desc.shortname,
+        r.frames,
+        r.handed_off,
+        r.diff_main,
+        r.diff_gfx,
+        r.first_diff,
+        t0.elapsed().as_secs_f64()
+    );
     Ok(())
 }

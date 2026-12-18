@@ -34,7 +34,7 @@ emuforge.org, and never here.
 | Irem, Seibu Kaihatsu & Toaplan V25/V30/GP9001 (`m72`, `m90`, `m92`, `m107`, `irem_m52`..`irem_olibochu`, `raiden`, `raiden2`, `r2dx_v33`, `legionna`, `seibu_toki`..`seibu_metlfrzr`, `dogyuun`..`tekipaki` - 39 drivers) | done | NEC V25/V30/V33/V35 + Z80/68000/MC6803/HD647180X/i8751, Irem GA20 PCM, Seibu COP/CRTC/`r2crypt`, dual-GP9001 Toaplan 2, YM2151/YM3812/OKI6295/MSM5205 audio ([doc](hw/irem-seibu-toaplan.md)) |
 | Data East DECO16, DEC0/DEC8, Karnov & DECO Cassette (`btime`, `decocass`, `liberate`, `progolf`, `deco_dec0`..`deco_mirage` - 40 drivers) | done | Encrypted 6502/DECO16, clean-room zero-BIOS DECO Cassette HLE (no `decocass.zip`), DEC0/DEC8/Karnov/DECO16 68000 + HuC6280 audio, DECO 55/56/74/141/52/71/99/102/104/146/BAC06/MXC06 ASICs, rotary/twin-stick/trackball controls ([doc](hw/dataeast.md)) |
 | Mid-90s & Classic Families: NMK, Jaleco, Seta, Technos, Tecmo & Nichibutsu (`nmk16`..`quizpani`, `megasys1`..`skyfox`, `seta_downtown`..`seta_classic`, `technos_*`, `gaiden`..`lvcards`, `armedf`..`dacholer` - 71 drivers) | done | 68000/TMP68301/Z80/6809/HD6309/6502 + real TLCS-90 `NMK004`/protection MCUs + MC68705/HD63701, Seta X1-001/X1-012/X1-020/X1-010, NB1412M2/NB1414M4, YMZ280B/YM2151/YM2203/YM3812/OKI6295 audio ([doc](hw/mid90s-arcade.md)) |
-| Wave 4 SH-2 Boards (`cps3`, `suprnova`, `psikyosh`, `psikyo4` - 4 drivers) | done | Hitachi SH-2 (`SH7604`), CPS-3 Feistel cipher, 16-ch PCM ASIC and our own CPS-3 boot program (no `*.29f400.u2`; [doc](hw/cps3-bios.md); CD install and the cart bytes games read are open), clean-room SKNS BIOS HLE (no `skns.zip`), YMZ280B, YMF278B OPL4, 93C56 EEPROM ([doc](hw/wave4-sh2.md)) |
+| Wave 4 SH-2 Boards (`cps3`, `suprnova`, `psikyosh`, `psikyo4` - 4 drivers) | done | Hitachi SH-2 (`SH7604`), CPS-3 Feistel cipher, 16-ch PCM ASIC and our own CPS-3 boot program (no `*.29f400.u2`; [doc](hw/cps3-bios.md); CD sets without SIMM dumps install from the CD), clean-room SKNS BIOS HLE (no `skns.zip`), YMZ280B, YMF278B OPL4, 93C56 EEPROM ([doc](hw/wave4-sh2.md)) |
 | Wave 4 MC68020 Boards (`taito_f3`, `itech32`, `psikyo`, `cps1bl_pic`, `dreamwld`, `rabbit`, `macrossp` - 7 drivers) | done | MC68EC020/MC68020/MC68000, ES5505/ES5506/ES5510, PIC16C57, YM2610, OKI6295, TC0630FDP, ITech32 blitter, Imagetek I5000, trackball/dial controls ([doc](hw/wave4-m68020.md)) |
 | Wave 4 Midway, Exidy 440 & ArtMagic (`midyunit`, `midtunit`, `midwunit`, `midxunit`, `exidy440`, `artmagic` - 6 drivers) | done | TMS34010/TMS34020 GSP, ADSP-2105 DCS sound, PIC16C57 security, Williams CVSD/ADPCM, dual-6809 Exidy 440, twin-stick & light-gun controls ([doc](hw/wave4-midway.md)) |
 | Wave 4 Namco 32-Bit & Reunion (`namcos2`, `namcona1`, `namconb1`, `namco_20pacgal` - 4 drivers) | done | Dual-68000/68EC020/M37710/Z180, C140/C219/C352 PCM, shared C116/C123/C148/C169/C355/C45 ASICs, zero-BIOS C65/C68/C69/C70/C75 HLE, driving/light-gun/twin-stick controls ([doc](hw/wave4-namco32.md)) |
@@ -89,7 +89,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
   clean-room zero-BIOS loader HLE so no `bubsys.zip` or `decocass.zip` is
   required. See [neogeo-mvs.md](hw/neogeo-mvs.md), [igs-pgm.md](hw/igs-pgm.md),
   [konami-arcade.md](hw/konami-arcade.md), and [dataeast.md](hw/dataeast.md).
-- Capcom CPS-3 boots on our own boot program; no `*.29f400.u2` is read. Bytes
-  of the cart's boot flash that games read as data (region and CD flags,
-  JoJo's font pointer) are not filled in, and the CD install through the
-  WD33C93 is not wired yet. See [cps3-bios.md](hw/cps3-bios.md).
+- Capcom CPS-3 boots on our own boot program; no `*.29f400.u2` is read.  The
+  cart bytes games read (region, NO CD flag, JoJo's font and colours) hold our
+  own values; the CD-ROM drive on the WD33C93A holds the set's CD, and ours
+  installs a CD set's game from it when the zip has no SIMM dumps. See [cps3-bios.md](hw/cps3-bios.md).

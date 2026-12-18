@@ -284,12 +284,16 @@ watched; `cabemu-dev cps3` looks at what the games do from outside instead
 ```text
 cabemu-dev cps3 words  GAME.zip 0x06000000 [count]   # the game's program SIMMs, decrypted
 cabemu-dev cps3 disasm GAME.zip 0x06000EA0 [count]   # ... as SH-2 instructions
-cabemu-dev cps3 watch [--frames N] [--coin-at F] GAME.zip
+cabemu-dev cps3 watch [--frames N] [--coin-at F] [--poke ADDR=BYTE] [--shots DIR:F1,F2] [--erase] GAME.zip
+cabemu-dev cps3 cd DISC.chd [LBA [COUNT]]            # the CD's files, or a sector
+cabemu-dev cps3 install GAME.zip [MAX_FRAMES]        # install from the CD into erased SIMMs, compare with the dumps
 ```
 
 `watch` runs the game on our boot program one instruction at a time and lists
 its reads of the boot flash area, jumps into it, reads of main RAM it never
-wrote, reads that no hardware answers, and WD33C93 accesses.
+wrote, reads that no hardware answers, and WD33C93 accesses. With `CPS3_SCSI_LOG=1` set it also
+prints the first 40,000 WD33C93A accesses in order. With `CPS3_PC_BLOCKS=1` it prints the
+addresses where the most instructions ran.
 
 ## The lab (`cabemu-lab`)
 

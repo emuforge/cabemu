@@ -52,6 +52,12 @@ pub struct Report {
     pub events: BTreeMap<(Kind, u32, u32), Event>,
     /// PC at the end of each frame.
     pub frame_pc: Vec<u32>,
+    /// The first SCSI controller accesses in order: `(frame, pc, write, addr, value)`.
+    pub scsi_log: Vec<(usize, u32, bool, u32, u32)>,
+    /// Pictures taken at the frames asked for: `(frame, width, height, rgba)`.
+    pub shots: Vec<(usize, u32, u32, Vec<u8>)>,
+    /// Instructions executed, by 4-byte block of their address.
+    pub pc_blocks: BTreeMap<u32, u64>,
 }
 
 struct WatchBus<'a> {
@@ -68,6 +74,12 @@ const fn in_bios(a: u32) -> bool {
 }
 
 impl WatchBus<'_> {
+    fn log_scsi(&mut self, write: bool, addr: u32, value: u32) {
+        if self.report.scsi_log.len() < 40_000 {
+            self.report.scsi_log.push((self.frame, self.pc, write, addr, value));
+        }
+    }
+
     fn note(&mut self, kind: Kind, addr: u32, size: u8, value: u32) {
         let frame = self.frame;
         self.report
@@ -84,6 +96,7 @@ impl WatchBus<'_> {
         let a = addr & 0x1FFF_FFFF;
         if (0x0514_0000..0x0514_0004).contains(&a) {
             self.note(Kind::ScsiRead, a, size, value);
+            self.log_scsi(false, a, value);
         }
         if in_bios(a) {
             self.note(Kind::BiosRead, a, size, value);
@@ -105,6 +118,7 @@ impl WatchBus<'_> {
         let a = addr & 0x1FFF_FFFF;
         if (0x0514_0000..0x0514_0004).contains(&a) && !in_bios(self.pc) {
             self.note(Kind::ScsiWrite, a, size, value);
+            self.log_scsi(true, a, value);
         }
         if (0x0200_0000..0x0200_0000 + MAIN_RAM_SIZE as u32).contains(&a) {
             let off = (a - 0x0200_0000) as usize;
@@ -192,6 +206,7 @@ pub fn run(
     driver: &mut Cps3Driver,
     frames: usize,
     input_for: &dyn Fn(usize) -> FrameInput,
+    shots_at: &[usize],
 ) -> Report {
     let mut report = Report::default();
     let mut ram_written = vec![0u64; MAIN_RAM_SIZE / 64];
@@ -202,6 +217,7 @@ pub fn run(
         driver.run_frame(&input, true, true, |cpu: &mut Sh2, hw, until| {
             while cpu.cycles() < until {
                 let pc = cpu.pc;
+                *report_ref.pc_blocks.entry(pc & !0x3).or_default() += 1;
                 let mut bus = WatchBus {
                     hw,
                     pc,
@@ -227,6 +243,10 @@ pub fn run(
             }
         });
         report.frame_pc.push(driver.cpu.pc);
+        if shots_at.contains(&frame) {
+            let v = cab_board::ArcadeDriver::video_frame(driver);
+            report.shots.push((frame, v.width, v.height, v.rgba.to_vec()));
+        }
     }
     report
 }

@@ -215,6 +215,28 @@ bit-for-bit on final `fb`, `ram`, and `snd` hashes:
     `TaitoF3Video`, and converted `RabbitDriver::render_tilemap` to 16px/8px
     horizontal tile spans (plus per-tile caching on zoomed layers).
 
+## CPS-3 (bit-exact A/B)
+
+Two changes in `cab-sh2`'s `cps3.rs`, each giving the same frames, RAM and sound as
+before (900 frames, `--coin-start --fast-boot`, `fb`/`ram`/`snd` hashes equal):
+
+- Data reads of the program SIMMs (`0x0600_0000..0x0700_0000`) while their chips are
+  in read-array mode, which is always outside a flash write, go straight to the image
+  from `read_u8`/`read_u16`/`read_u32`, behind a flag kept after each flash write,
+  reset and load; before, each went through the MMIO match and the flash read helper.
+- The SS text layer skips a tile row whose four bytes are all pen 0.
+
+| Game | Before (us/f) | After (us/f) |
+|---|---|---|
+| `sfiii3n` | 2,679 / 2,673 | 2,303 / 2,308 |
+| `jojoba` | 2,724 / 2,624 | 2,296 / 2,342 |
+| `sfiiin` | 2,669 / 2,646 | 2,282 / 2,269 |
+
+(Two alternating rounds on a shared machine.) What is left is the SH-2 interpreter:
+73% of the time; 3rd Strike spends about half of its instructions in its own task
+loop (`0x0600_0856..0x0600_08CC`), which polls memory with interrupts masked and
+unmasked and is not a plain spin.
+
 ## Notes on what did not help
 
 - **Aggressive `#[inline(always)]` on `forge-v30` memory/ModR/M helpers and
