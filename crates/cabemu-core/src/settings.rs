@@ -109,6 +109,9 @@ pub struct CoreSettings {
     pub save_hiscores: bool,
     /// Deterministic fast-boot skip of power-on self-test (default `false`, zero-cost when off).
     pub fast_boot: bool,
+    /// Draw each light gun's sight over the picture (default `true`; boards without guns draw
+    /// nothing). A display choice: not kept in savestates.
+    pub crosshair: bool,
 }
 
 impl Default for CoreSettings {
@@ -129,6 +132,7 @@ impl Default for CoreSettings {
             arcade_lowpass: false,
             save_hiscores: false,
             fast_boot: false,
+            crosshair: true,
         }
     }
 }

@@ -13,7 +13,7 @@ top-level `forge-state` sections:
 
 | Order | Tag | Version | Owning crate | Contents |
 |---|---|---|---|---|
-| 1 | `CORE` | 1 | `cabemu-core` | Active driver ID, frame counter, Hold-Start service counter, 4x `Autofire` counters, low-pass filter state, and `CoreSettings` snapshot |
+| 1 | `CORE` | 2 | `cabemu-core` | Active driver ID, frame counter, Hold-Start service counter, 4x `Autofire` counters, low-pass filter state, `CoreSettings` snapshot (without the Light-Gun Crosshair display choice), and 4x light-gun aim (version 2; a version 1 state loads with every aim centred) |
 | 2 | `DRVR` | 1 | `cab-drivers` | Active arcade board driver state |
 
 ## Board driver and shared subsections (inside `DRVR`)
@@ -43,7 +43,7 @@ own versioned section):
 | `MITC`, `LWIN`, `GNG1`, `SARM`, `1943`, `CMND`, `GNSM`, `BLKT`, `1942`, `SRMB`, `VULG`, `EXED`, `HIGE`, `EGGH`, `SDUK`, `TGRD`, `LDUL`, `BION`, `SF1B`, `CPBL`, `CPEX` | 1 | `cab-drivers::capcom::precps_*` | Pre-CPS Capcom, Mitchell, and CPS-1 bootleg/extra board states plus shared sound/MCU subsections (`OPNB`, `AYSB`, `43MC`, `BTMC`, `WHZS`, `ZCTC`, `KDRV`) |
 | `SONS` | 2 | `cab-drivers::capcom::precps_8bit::sonson` | SonSon 6809s, AY-3-8910s, RAM and latches; version 2 adds the main CPU's clock-grid count |
 | `S16A`, `S16B`, `S18 `, `SS24`, `SHON`, `SORN`, `SXBD`, `SYBD`, `SYS1`, `SYSC`, `SYSE` | 1 | `cab-drivers::sega16` | Sega System 1/2, 16A/B, 18, 24, C/C2, E, and Super Scaler board states (CPUs, MCUs, VDPs, `segaic16`/`segaic24`, audio chips, protection latches) |
-| `TF2B`, `TAIB`, `TAIZ`, `ASUK`, `TE68`, `TTOL`, `TNZS`, `TTSJ`, `ARKN`, `BUBL`, `QIX!`, `RNDP`, `TSAM`, `SQIX`, `LKAG` | 1 | `cab-drivers::taito` | Taito 68000 and Classic Z80/6809 board states plus custom ASIC/MCU subsections (`TPCR`, `T100`, `T480`, `T280`, `TSYT`, `TIOC`, `TPRI`, `P080`, `P090`, `T080`, `TROD`, `T180`, `TCHP`, `TSND`, `4701`, `8421`, `PZMC`, `X101`, `A2MC`, `8742`) |
+| `TF2B`, `TAIB`, `TAIZ`, `ASUK`, `TE68` (version 3: the ADC0808 end of conversion), `TTOL`, `TNZS`, `TTSJ`, `ARKN`, `BUBL`, `QIX!`, `RNDP`, `TSAM`, `SQIX`, `LKAG` | 1 | `cab-drivers::taito` | Taito 68000 and Classic Z80/6809 board states plus custom ASIC/MCU subsections (`TPCR`, `T100`, `T480`, `T280`, `TSYT`, `TIOC`, `TPRI`, `P080`, `P090`, `T080`, `TROD`, `T180`, `TCHP`, `TSND`, `4701`, `8421`, `PZMC`, `X101`, `A2MC`, `8742`) |
 | `CAVE`, `OMGD`, `PATA`, `KN16`, `SNBR`, `EXPR`, `DJBY`, `GLPN`, `GP3B`, `HVYU`, `PIPI`, `RAIZ`, `SLPF`, `TWCB`, `WARD`, `VSYB`, `DYZ8`, `DY68`, `A68K`, `A68I`, `A68N`, `MJNS` | 1 | `cab-drivers::shmup16` | Cave 68k, Kaneko 16 / Snow Bros / EXPRO-02, Toaplan 1 / Raizing / early Toaplan, Video System, Dooyong, and Alpha68k board states plus custom chip subsections (`CAUD`, `E946`, `N112`, `S013`, `T038`, `KVW2`, `KSPR`, `KCL3`, `KTBX`, `KPND`, `KGP2`, `KRLE`, `SMCU`, `TBCU`, `TFCU`, `TSCU`, `TDSP`, `T320`, `GP90`, `GP91`, `TPTX`, `TCVD`, `TVCT`, `K936`, `VS09`, `VSAU`, `DRTM`, `DTXM`, `DAUD`, `APAL`, `DPAL`, `OKBK`) |
 | `TP1D` | 2 | `cab-drivers::shmup16::toaplan::toaplan1` | Toaplan 1 board state; version 2 keeps each held 68000 interrupt level with the cycle it was raised at |
 | `ABST` | 2 | `cab-drivers::shmup16::kaneko::siblings` | Air Buster board state; version 2 adds the watchdog's remaining cycles |

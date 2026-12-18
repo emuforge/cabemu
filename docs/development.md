@@ -67,9 +67,19 @@ cargo run --release -p cabemu-dev -- reload --frames 120 --seed 1 path/to/game.z
 Supported flags for `run`, `probe`, `verify`, `core`, and `reload`:
 `--frames N`, `--headless` / `--no-video` (not allowed with `probe` or
 `--require-audio`), `--seed N`, `--coin-start`, `--inputs-json PATH`,
-`--require-audio`, `--rotation auto|0|90|270|180|tate`, `--fast-boot`,
-`--screenshot PATH.ppm`, `--screenshot-dir DIR`, `--checkpoints F1,F2,...`,
+`--require-audio`, `--rotation auto|0|90|270|180|tate`, `--fast-boot`, `--crosshair`,
+`--png`, `--screenshot PATH.ppm|PATH.png`, `--screenshot-dir DIR`, `--checkpoints F1,F2,...`,
 `--wav PATH.wav`, `--state PATH`, `--out FILE`.
+
+The input script of `--inputs-json PATH` is a JSON array of spans, each held from frame
+`start` up to (not including) `end`: `{"start": 600, "end": 640, "player": 2, "buttons":
+["btn1", "r2"], "axes": [32767, 0, 0, 0], "pointer": [0.5, 0.25], "click": "left"}`. Only
+`start` and `end` are required; `player` counts from 1, `axes` are `[left_x, left_y,
+right_x, right_y]` with up above zero, and `pointer` is the mouse across and down the picture
+(`0.0..=1.0`). With `--coin-start`, `run` adds the script to its coin and start schedule.
+`run` prints each light gun's aim at the end (`gun1: x=0.500 y=0.500`). The light-gun sight
+is left out of the pictures and hashes of the developer commands unless `--crosshair` is
+given; `--png` writes the checkpoint pictures of `--screenshot-dir` as PNG.
 
 `probe` (default `720` frames) runs an idle boot/attract phase, then injects
 spaced pulses of `COIN` (in two waves so both fast-booting and slower-POST

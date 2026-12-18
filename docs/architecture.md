@@ -9,10 +9,10 @@ together.
 |---|---|
 | `crates/cab-rom` | ROM set manifest descriptors, split/merged/non-merged `.zip` loader over `forge-zip` and `RomSource`, CRC-32-first across `[self, parent, bios]` + filename fallback, byte-swap/interleave helpers, canonical 40-hex parent `identify`, and a set's disks (`disks`: CHDs found as `<shortname>/<disk>.chd`, then `<parent>/<disk>.chd`, checked by the SHA-1 in their header, and handed to the board as opened readers) |
 | `crates/cab-sched` | Deterministic multi-CPU cycle scheduler, tilemap/sprite/palette blitter, 0/90/180/270-degree rotation and TATE transform, multi-chip audio mixer with optional low-pass filter |
-| `crates/cab-board` | What every board shares: the `ArcadeDriver` trait, input and configuration types, the frame grid (`frame`), the Z80's power-on state (`z80`), resistor networks (`resnet`), tracing and the built-in `cabtest` board |
+| `crates/cab-board` | What every board shares: the `ArcadeDriver` trait, input and configuration types, the frame grid (`frame`), light-gun aim and sights (`gun`), the Z80's power-on state (`z80`), resistor networks (`resnet`), tracing and the built-in `cabtest` board |
 | `crates/cab-golden`, `cab-classic`, `cab-cps1`, `cab-neogeo`, `cab-capcom`, `cab-sega16`, `cab-taito`, `cab-shmup16`, `cab-namco-snk`, `cab-classic-ext`, `cab-igs`, `cab-konami`, `cab-irem-seibu`, `cab-dataeast`, `cab-mid90s` | The 15 hardware families, a crate each, so that a change to one family rebuilds only it and those that use it |
 | `crates/cab-drivers` | The static driver registry over every family (372 arcade board families + built-in `cabtest`, 1,715 parent games, 5,561 arcade ROM sets), with each family as a module (`cab_drivers::sega16` and so on) |
-| `crates/cabemu-core` | Pure stepped `Console` state machine, 15 flat settings, 4-player arcade stick + 6-button + analog/pointer input, DIP switches, NVRAM/EEPROM and high-score hooks, versioned `forge-state` savestates |
+| `crates/cabemu-core` | Pure stepped `Console` state machine, 16 flat settings, 4-player arcade stick + 6-button + analog/pointer input, light-gun aim and sights, DIP switches, NVRAM/EEPROM and high-score hooks, versioned `forge-state` savestates |
 | `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` (sibling archives read whole, disks opened in place with `CompanionFiles::open`) |
 | `apps/cabemu-libretro` | Dual-export `cdylib` (`forge-libretro` + `forge-c` v0.2 with embedded controller SVG, layout TOML, PNG icon, and `identify`) |
 | `apps/cabemu-wasm` | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
@@ -54,6 +54,14 @@ together.
 1. `cabemu-core` latches 4-player buttons, evaluates optional `forge-extra-autofire`
    macros and rapid-fire (zero work when disabled), evaluates `ServiceInputMode`,
    scales pointer/analog inputs, and constructs a deterministic `FrameInput`.
+   On a board with light guns (`ArcadeDriver::light_guns` above zero) it also aims
+   each gun with `cab_drivers::gun::GunAim`: the stick's position, mapped from the
+   round gate onto the square (elliptical grid mapping) and onto the picture, or
+   the mouse, which holds the aim until a stick is pushed. Each board gets a
+   `GunInput` per player in its own unrotated picture (`0..=AIM_ONE` across and
+   down, trigger, second button, off-screen shot) and maps it to its own ADC or
+   counter range. The aim is integer fixed point, kept in the `CORE` section
+   (version 2).
 2. The active `ArcadeDriver::step_frame` executes one video frame using integer
    cycle budgets: scanline and VBlank interrupts fire at hardware scanline
    boundaries, and main-to-sound command latches synchronize sound CPUs and audio
@@ -75,6 +83,10 @@ together.
 3. Video renders into a pre-allocated RGBA8888 framebuffer; `cab_sched::Rotator`
    applies `RotationMode` (`Auto`, `0`, `90 CW`, `90 CCW`, `180`, `TATE`) with
    zero copies when effective rotation is `0` degrees.
+   With the Light-Gun Crosshair setting on, `Console::video_output` copies the
+   rotated picture and draws each gun's sight on the copy
+   (`cab_drivers::gun::draw_sight`): the board's own picture, its hashes and
+   `Console::picture_rgb` (the lab's pictures) never carry it.
 4. Audio outputs interleaved stereo `i16` PCM at `44_100` Hz; when the optional
    arcade low-pass filter is disabled, the raw driver buffer is returned directly
    with zero extra work.

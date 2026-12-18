@@ -8,6 +8,7 @@
 pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
 
 pub mod frame;
+pub mod gun;
 pub mod m68k;
 pub mod ports;
 pub mod registry;
@@ -93,6 +94,8 @@ pub struct FrameInput {
     pub triggers: [[u8; 2]; 4],
     /// Pointer / trackball / spinner / light-gun state.
     pub pointer: PointerInput,
+    /// Each player's light gun, aimed by `cabemu-core` (centred and idle on boards without guns).
+    pub guns: [gun::GunInput; 4],
     /// Hardware DIP switch bank A (active override byte).
     pub dip_a: u8,
     /// Hardware DIP switch bank B (active override byte).
@@ -328,6 +331,12 @@ pub trait ArcadeDriver: Send {
     /// kept as bytes.
     fn system_ram_words(&self) -> Option<&[u16]> {
         None
+    }
+
+    /// How many light guns the loaded set has (`0` for none). `cabemu-core` aims them and
+    /// draws their sights only when this is above zero.
+    fn light_guns(&self) -> usize {
+        0
     }
 
     /// Optional BIOS / MCU firmware override for `--features firmware` boundary watching.

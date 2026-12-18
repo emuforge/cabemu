@@ -135,12 +135,10 @@ The `lordgun` hardware powers IGS's dual light-gun shooters (*Lord of Gun*,
 - **Video:** `448x256` (32-line top/bottom framing) four-layer scrolling
   tilemaps plus zoomed/flipped hardware sprites and RGB555 palette RAM.
 - **Audio:** OKI MSM6295 (`forge-oki6295`) ADPCM sample playback.
-- **Modern gamepad and light-gun mapping:** Both mouse/pointer coordinates
-  (`PointerInput`) and analog/digital gamepad inputs control the P1/P2 aim
-  crosshairs smoothly without manual remapping. Left Stick and Right Stick
-  axes (`+Y` = up mapped to screen top) plus D-pad move the aiming reticle,
-  while `R2` trigger, `BTN1`, and left mouse button fire, and `L2` trigger,
-  `BTN2`, and right mouse button trigger reload or secondary weapon actions.
+- **Light guns:** P1 and P2 take the shared `cab_drivers::gun` aim (stick
+  position or mouse), mapped to the gun counters through the game's own X table
+  (`lordgun_v.cpp`). The game reloads by a shot off the screen: the second button
+  (`L2` / `BTN2` / right click) or `BTN3`.
 
 ## I.Q. Block / Grand Tour (`iqblock`)
 

@@ -110,10 +110,11 @@ keyboard with zero manual remapping:
   *Bucky O'Hare*, *Mystic Warriors*, *Violent Storm*, *Metamorphic Force*,
   *G.I. Joe*, *Punk Shot*): all 4 player ports map directly from
   `FrameInput::pads[0..4]` including per-player Coin and Start switches.
-- **Light-gun cabinet** (*Lethal Enforcers*): maps mouse/pointer coordinates
-  AND Left/Right analog stick or D-pad cursor (`+Y = up` mapped toward the top
-  of the screen), with `R2` / `BTN1` / Left Click as Trigger and `L2` / `BTN2` /
-  Right Click as off-screen Reload.
+- **Light-gun cabinet** (*Lethal Enforcers*): both guns take the shared
+  `cab_drivers::gun` aim (stick position or mouse). The aim maps onto `GUNX` and
+  `GUNY` of MAME `lethal.cpp` (`16..=303`, `10..=233`), both reversed on
+  `lethalenj`; the game reloads by a shot off the screen, which the second button
+  (`L2` / `BTN2` / right click) or `BTN3` makes.
 - **Driving cabinets** (*WEC Le Mans 24*, *Hot Chase*, *Chequered Flag*,
   *Konami GT*): Left Stick X and D-pad Left/Right steer; `R2`, `BTN1`, `UP`,
   and Right Stick Y Up accelerate; `L2`, `BTN2`, `DOWN`, and Right Stick Y Down

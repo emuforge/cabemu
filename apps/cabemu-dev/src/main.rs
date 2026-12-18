@@ -93,8 +93,8 @@ fn print_usage() {
          \x20 catalog [--json]\n\
          \x20 identify <rom.zip|disk.chd>\n\
          \x20 disk [--sectors N] <hard-disk.chd>\n\
-         \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
-         \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--ram-dump PATH] [--trace PATH --trace-frames FROM-TO] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--ram-dump PATH] [--trace PATH --trace-frames FROM-TO] [--state PATH] [--firmware PATH] <game>\n\
          \x20 verify [--frames N] [--seed N] [--out FILE] <game>\n\
          \x20 core [--frames N] [--seed N] [--headless] --out FILE <game>\n\
          \x20 reload [--frames N] [--seed N] <game>\n\
@@ -122,6 +122,7 @@ struct CommonOpts {
     state: Option<String>,
     out: Option<String>,
     seed: Option<u64>,
+    png: bool,
 }
 
 fn parse_opts(args: &[String]) -> Result<CommonOpts, DevErr> {
@@ -134,7 +135,7 @@ fn parse_opts_with_default_frames(
 ) -> Result<CommonOpts, DevErr> {
     let mut opts = CommonOpts {
         frames: default_frames,
-        settings: CoreSettings { save_nvram: false, ..CoreSettings::default() },
+        settings: CoreSettings { save_nvram: false, crosshair: false, ..CoreSettings::default() },
         screenshot: None,
         screenshot_dir: None,
         checkpoints: Vec::new(),
@@ -152,6 +153,7 @@ fn parse_opts_with_default_frames(
         state: None,
         out: None,
         seed: None,
+        png: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -179,6 +181,8 @@ fn parse_opts_with_default_frames(
             "--fast-boot" => {
                 opts.settings.fast_boot = true;
             }
+            "--crosshair" => opts.settings.crosshair = true,
+            "--png" => opts.png = true,
             "--screenshot" => {
                 i += 1;
                 opts.screenshot = Some(args.get(i).ok_or("--screenshot requires a path")?.clone());
@@ -472,11 +476,17 @@ fn frame_ac_rms(samples: &[i16]) -> f64 {
     ((sq_sum / n) - mean * mean).max(0.0).sqrt()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 struct InputSpan {
     start: usize,
     end: usize,
-    p1_bits: u32,
+    /// Player `0..=3` (`"player"` in the file counts from 1).
+    player: usize,
+    bits: u32,
+    /// `[left_x, left_y, right_x, right_y]`, up above zero.
+    axes: Option<[i16; 4]>,
+    /// Mouse at `(x, y)` across the picture (`0.0..=1.0`) with its left and right buttons.
+    pointer: Option<(f32, f32, bool, bool)>,
 }
 
 fn button_name_to_bit(name: &str) -> Result<u32, DevErr> {
@@ -490,61 +500,65 @@ fn button_name_to_bit(name: &str) -> Result<u32, DevErr> {
         "btn3" | "b3" | "button3" => Ok(BIT_BTN3),
         "start" | "start1" => Ok(BIT_START),
         "coin" | "coin1" => Ok(BIT_COIN),
+        "service" => Ok(1 << 12),
+        "l2" => Ok(1 << 13),
+        "r2" => Ok(1 << 14),
         other => Err(DevErr::Fatal(format!("unknown button name in inputs json: {other}"))),
     }
 }
 
+/// Reads an input script: a JSON array of spans `{"start": F, "end": F, "buttons": [...],
+/// "player": 1..4, "axes": [lx, ly, rx, ry], "pointer": [x, y], "click": "left"|"right"}`,
+/// each held from frame `start` up to (not including) `end`. All but `start` and `end` are
+/// optional.
 fn parse_inputs_json_str(src: &str) -> Result<Vec<InputSpan>, DevErr> {
-    let mut spans = Vec::new();
-    let mut rest = src.trim();
-    if let Some(stripped) = rest.strip_prefix('[') {
-        rest = stripped;
-    } else {
-        return Err(DevErr::Fatal("inputs json must be a JSON array of span objects".into()));
-    }
-    while let Some(obj_start) = rest.find('{') {
-        let after_open = &rest[obj_start + 1..];
-        let obj_end = after_open
-            .find('}')
-            .ok_or_else(|| DevErr::Fatal("unterminated object in inputs json".into()))?;
-        let obj = &after_open[..obj_end];
-        rest = &after_open[obj_end + 1..];
-
-        let parse_num = |key: &str| -> Result<usize, DevErr> {
-            let needle = format!("\"{key}\"");
-            let pos = obj
-                .find(&needle)
-                .ok_or_else(|| DevErr::Fatal(format!("missing \"{key}\" in inputs json span")))?;
-            let after_colon = obj[pos + needle.len()..]
-                .split_once(':')
-                .ok_or_else(|| DevErr::Fatal(format!("missing ':' after \"{key}\"")))?
-                .1
-                .trim_start();
-            let digits: String = after_colon.chars().take_while(char::is_ascii_digit).collect();
-            digits
-                .parse::<usize>()
-                .map_err(|_| DevErr::Fatal(format!("invalid integer for \"{key}\"")))
+    let bad = |why: String| DevErr::Fatal(format!("inputs json: {why}"));
+    let doc: serde_json::Value = serde_json::from_str(src).map_err(|e| bad(e.to_string()))?;
+    let list = doc.as_array().ok_or_else(|| bad("must be an array of span objects".into()))?;
+    let mut spans = Vec::with_capacity(list.len());
+    for span in list {
+        let num = |key: &str| {
+            span.get(key)
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| bad(format!("missing integer \"{key}\"")))
         };
-
-        let start = parse_num("start")?;
-        let end = parse_num("end")?;
-        let mut p1_bits = 0u32;
-        if let Some(bpos) = obj.find("\"buttons\"")
-            && let Some(arr_open) = obj[bpos..].find('[')
-            && let Some(arr_close) = obj[bpos + arr_open + 1..].find(']')
-        {
-            let arr = &obj[bpos + arr_open + 1..bpos + arr_open + 1 + arr_close];
-            let mut cur = arr;
-            while let Some(q1) = cur.find('"') {
-                let tail = &cur[q1 + 1..];
-                let q2 = tail
-                    .find('"')
-                    .ok_or_else(|| DevErr::Fatal("unterminated button string".into()))?;
-                p1_bits |= button_name_to_bit(&tail[..q2])?;
-                cur = &tail[q2 + 1..];
-            }
+        let (start, end) = (num("start")? as usize, num("end")? as usize);
+        let player = span.get("player").and_then(serde_json::Value::as_u64).unwrap_or(1);
+        if !(1..=4).contains(&player) {
+            return Err(bad(format!("player {player} is not 1 to 4")));
         }
-        spans.push(InputSpan { start, end, p1_bits });
+        let mut bits = 0;
+        for name in span.get("buttons").and_then(serde_json::Value::as_array).into_iter().flatten()
+        {
+            bits |= button_name_to_bit(
+                name.as_str().ok_or_else(|| bad("a button is not text".into()))?,
+            )?;
+        }
+        let axes = match span.get("axes").and_then(serde_json::Value::as_array) {
+            Some(a) if a.len() == 4 => {
+                let mut out = [0i16; 4];
+                for (o, v) in out.iter_mut().zip(a) {
+                    let v = v.as_i64().ok_or_else(|| bad("an axis is not an integer".into()))?;
+                    *o = v.clamp(-32_767, 32_767) as i16;
+                }
+                Some(out)
+            }
+            Some(_) => return Err(bad("\"axes\" needs four values".into())),
+            None => None,
+        };
+        let click = span.get("click").and_then(serde_json::Value::as_str);
+        let pointer = match span.get("pointer").and_then(serde_json::Value::as_array) {
+            Some(p) if p.len() == 2 => {
+                let at = |i: usize| p[i].as_f64().map(|v| v as f32);
+                let (Some(x), Some(y)) = (at(0), at(1)) else {
+                    return Err(bad("\"pointer\" needs two numbers".into()));
+                };
+                Some((x, y, click == Some("left"), click == Some("right")))
+            }
+            Some(_) => return Err(bad("\"pointer\" needs two numbers".into())),
+            None => None,
+        };
+        spans.push(InputSpan { start, end, player: (player - 1) as usize, bits, axes, pointer });
     }
     Ok(spans)
 }
@@ -555,14 +569,28 @@ fn load_inputs_json(path: &str) -> Result<Vec<InputSpan>, DevErr> {
     parse_inputs_json_str(&text)
 }
 
+/// The script's input for `frame`, added to `base` (the `--coin-start` schedule, or nothing).
 fn input_for_script(spans: &[InputSpan], frame: usize) -> RawInput {
-    let mut p1 = 0u32;
-    for s in spans {
-        if frame >= s.start && frame < s.end {
-            p1 |= s.p1_bits;
+    script_over(RawInput::default(), spans, frame)
+}
+
+fn script_over(mut input: RawInput, spans: &[InputSpan], frame: usize) -> RawInput {
+    for s in spans.iter().filter(|s| (s.start..s.end).contains(&frame)) {
+        input.buttons[s.player] |= s.bits;
+        if let Some(axes) = s.axes {
+            input.axes[s.player] = axes;
         }
     }
-    RawInput { buttons: [p1, 0, 0, 0], axes: [[0; 4]; 4] }
+    input
+}
+
+/// Gives the console the script's mouse for `frame` (off the picture when no span has one).
+fn script_pointer(console: &mut Console, spans: &[InputSpan], frame: usize) {
+    let at = spans.iter().filter(|s| (s.start..s.end).contains(&frame)).find_map(|s| s.pointer);
+    match at {
+        Some((x, y, left, right)) => console.set_pointer(x, y, left, right, true),
+        None => console.set_pointer(0.0, 0.0, false, false, false),
+    }
 }
 
 fn resolve_checkpoints(opts: &CommonOpts, attract_frames: usize) -> Vec<usize> {
@@ -585,9 +613,15 @@ fn resolve_checkpoints(opts: &CommonOpts, attract_frames: usize) -> Vec<usize> {
     pts
 }
 
-fn save_checkpoint_ppm(dir: &str, frame: usize, console: &mut Console) -> Result<(), DevErr> {
+fn save_checkpoint_ppm(
+    dir: &str,
+    frame: usize,
+    console: &mut Console,
+    png: bool,
+) -> Result<(), DevErr> {
     let (w, h, fb) = console.video_output();
-    let path = format!("{dir}/frame_{frame:04}.ppm");
+    let ext = if png { "png" } else { "ppm" };
+    let path = format!("{dir}/frame_{frame:04}.{ext}");
     write_ppm(&path, w, h, fb)?;
     Ok(())
 }
@@ -777,13 +811,26 @@ fn input_for_frame(frame: usize, seed: Option<u64>) -> RawInput {
     RawInput { buttons: [p1, 0, 0, 0], axes: [[0; 4]; 4] }
 }
 
+/// Writes a picture: PNG when `path` ends in `.png`, else binary PPM.
 fn write_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    if path.ends_with(".png") {
+        return write_png(path, width, height, rgba);
+    }
     let mut out = format!("P6\n{width} {height}\n255\n").into_bytes();
     out.reserve((width as usize) * (height as usize) * 3);
     for px in rgba.as_chunks::<4>().0 {
         out.extend_from_slice(&px[0..3]);
     }
     fs::write(path, out).map_err(|e| format!("failed to write {path}: {e}"))
+}
+
+fn write_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    let file = fs::File::create(path).map_err(|e| format!("failed to write {path}: {e}"))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.write_header()
+        .and_then(|mut wr| wr.write_image_data(rgba))
+        .map_err(|e| format!("failed to write {path}: {e}"))
 }
 
 fn write_wav(path: &str, samples: &[i16], sample_rate: u32) -> Result<(), String> {
@@ -927,12 +974,19 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
 
     let t0 = Instant::now();
     for f in 0..opts.frames {
-        let input = if let Some(spans) = script.as_deref() {
-            input_for_script(spans, f)
-        } else if opts.coin_start {
+        let base = if opts.coin_start {
             coin_start_input_for_frame(f, opts.frames)
+        } else if script.is_some() {
+            RawInput::default()
         } else {
             input_for_frame(f, opts.seed)
+        };
+        let input = match script.as_deref() {
+            Some(spans) => {
+                script_pointer(&mut console, spans, f);
+                script_over(base, spans, f)
+            }
+            None => base,
         };
         console.step_frame_opts(&input, opts.render_video, opts.render_audio);
         if opts.render_audio {
@@ -946,7 +1000,7 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
             && opts.render_video
             && checkpoints.binary_search(&f).is_ok()
         {
-            save_checkpoint_ppm(dir, f, &mut console)?;
+            save_checkpoint_ppm(dir, f, &mut console, opts.png)?;
         }
     }
     let total_us = t0.elapsed().as_micros();
@@ -974,6 +1028,16 @@ fn cmd_run(args: &[String]) -> Result<(), DevErr> {
     }
     if let Some(wav_path) = &opts.wav {
         write_wav(wav_path, &wav_buf, sample_rate)?;
+    }
+    for p in 0..console.light_guns() {
+        let aim = console.gun_aim(p);
+        let one = f64::from(cabemu_core::AIM_ONE);
+        println!(
+            "gun{}: x={:.3} y={:.3}",
+            p + 1,
+            f64::from(aim.x()) / one,
+            f64::from(aim.y()) / one
+        );
     }
 
     println!(
@@ -1139,7 +1203,7 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
         if let Some(dir) = &opts.screenshot_dir
             && checkpoints.binary_search(&f).is_ok()
         {
-            save_checkpoint_ppm(dir, f, &mut console)?;
+            save_checkpoint_ppm(dir, f, &mut console, opts.png)?;
         }
     }
 
@@ -1165,6 +1229,7 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
     let mut fb_with_input = Vec::new();
     for f in attract_frames..opts.frames {
         let input = if let Some(spans) = script.as_deref() {
+            script_pointer(&mut console, spans, f);
             input_for_script(spans, f)
         } else {
             coin_start_input_for_frame(f, opts.frames)
@@ -1186,7 +1251,7 @@ fn run_probe(opts: &CommonOpts) -> Result<ProbeReport, DevErr> {
         if let Some(dir) = &opts.screenshot_dir
             && checkpoints.binary_search(&f).is_ok()
         {
-            save_checkpoint_ppm(dir, f, &mut console)?;
+            save_checkpoint_ppm(dir, f, &mut console, opts.png)?;
         }
     }
 

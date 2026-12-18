@@ -96,9 +96,22 @@ dial, and light-gun boards.
     `X` Left, `B` Right) fires.
   - **Trackballs, spinners, and dials** (Centipede, Arkanoid): Mouse/pointer,
     Left/Right Stick, or D-pad all control motion.
-  - **Light guns** (Line of Fire, Rail Chase, Space Gun, Battle Shark):
-    Mouse/pointer or Left/Right Stick aims; mouse clicks, `R2`/`L2` triggers,
-    and `A`/`B` fire and launch secondary weapons.
+  - **Light guns** (Operation Wolf, Beast Busters, Lethal Enforcers, Space Gun,
+    Terminator 2, Lord of Gun): the stick's position is the aim. Centred, you aim
+    at the middle of the screen; pushed fully into a corner, at that corner; let
+    go, back to the middle. Either stick aims (the one pushed further wins), and
+    every spot on the screen can be reached, corners included. The mouse aims
+    too: the sight goes where it points and stays there until a stick is
+    pushed. `R2`, `A` (`Z`) or the left mouse button fires; `L2`, `B` (`X`) or
+    the right mouse button is the gun's second button (grenade, bomb, or the
+    reload in games that reload by shooting off the screen); `X` (`C`) shoots
+    off the screen. A small sight in each player's colour (red, blue, green,
+    yellow) shows where each gun aims; turn it off with **Light-Gun
+    Crosshair**. Player 1's sight is hidden while the mouse aims, as the mouse
+    pointer shows the spot. Some games ask to calibrate the guns on their first
+    boot (Terminator 2): put the sight on each target and fire.
+  - **Joystick crosshair games** (Battle Shark): Left Stick or D-pad moves the
+    game's own sight.
 
 ## Settings
 
@@ -122,6 +135,7 @@ runs:
 | Arcade Low-Pass Filter | `Off`, `On` | `Off` | Live |
 | Save High Scores | `Off`, `On` | `Off` | On reset |
 | Fast Boot | `Off`, `On` | `Off` | On reset |
+| Light-Gun Crosshair | `On`, `Off` | `On` | Live |
 
 ## Data directory and savestates
 
