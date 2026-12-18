@@ -310,6 +310,86 @@ fetch, dispatch). A decoded-instruction cache would only replace the fetch part 
 that (the decode is a shift and a table jump); what would pay is running a block
 with its bookkeeping once per block, a larger change.
 
+## Wait loops (V30 family, V60/V70, 68EC020, M37710; bit-exact A/B)
+
+Most CPUs spend most of their instructions in one short loop that waits for an
+interrupt or for another CPU. `forge-v30`, `forge-v60`, `forge-m68020` and
+`forge-m37710` now count the iterations of such a loop instead of stepping them,
+with proof each time, the same way on every platform:
+
+- After a branch back of less than 64 bytes, the loop from its target is run once
+  for real on a bus that watches it. It is a wait when it read and fetched only
+  addresses the board declares pure (`read_is_pure`: ROM, and RAM that nothing else
+  writes during that CPU's run), wrote nothing (on the 68EC020: only the value
+  already there, or one `ADDQ`/`SUBQ`/`ADDI`/`SUBI` counter that nothing else
+  reads), did no I/O, took no interrupt, and came back with the CPU's whole state
+  as it was but for the cycle count. An inner loop that comes back to the same
+  start before the state repeats is part of one iteration.
+- Whole iterations are then counted as cycles up to the end of the run and short of
+  the next on-chip timer event (V25/V35, M37710), the next interrupt check (68EC020)
+  or the next board timer (System 32's V60, through `V60::pass_wait`); an idle
+  counter steps with them only while its flags stay what they were. The rest of the
+  run is stepped.
+- A board opts in per address range; the default is no range. Opting in promises
+  that the CPU's interrupt inputs change only between its runs (68EC020: at
+  `next_interrupt` or after a flagged write). A loop found not to wait is looked at
+  again after 1,024 more branches back to it.
+
+Boards opted in: Irem M92 and M107 (V35 sound), M90 (V35 main), Toaplan 2 (V25),
+System 32 (V60 and the protection V25), SSV (V60), MS32 (V70), Taito F3, Psikyo and
+`rabbit` (68EC020), Namco NB-1/NB-2 (68EC020 and C75) and NA-1 (C69). Taito F3,
+Psikyo and NB-1/NB-2 also report no timed interrupt (`next_interrupt` is
+`u64::MAX`): their levels change only between runs or on acknowledge, and a masked
+level is looked at again when `SR` changes, so a masked pending level no longer
+makes the 68EC020 poll on every instruction.
+
+`900` frames with `--coin-start --fast-boot`, standard release build, one core
+(`taskset`), two alternating runs each against the build before (cabemu `9a14527`,
+forge `1983ead`); cycles and instructions from `perf stat -e cycles:u,instructions:u`;
+`fb`, `ram` and `snd` hashes equal on every title, and on `gunbird`, `rabbit`,
+`outfxies`, `ga2`, `firebarr`, `drifto94` and `batsugun` after `3,600` frames;
+`cabemu-dev reload` passes on 13 of them. Other lanes were building, so the wall
+times are noisy (the cycle and instruction changes are steadier):
+
+| Board | Title | CPU with the wait | Before (us/f) | After (us/f) | Speedup | Cycles | Insns |
+|---|---|---|---:|---:|---:|---:|---:|
+| `m92` | `gunforce` | V35 sound | 2,835 | 1,329 | **2.13x** | -52.9% | -41.5% |
+| `m92` | `bmaster` | V35 sound | 2,705 | 1,137 | **2.38x** | -57.2% | -43.7% |
+| `m92` | `hook` | V35 sound | 1,724 | 1,185 | **1.45x** | -30.9% | -35.0% |
+| `m107` | `firebarr` | V35 sound | 2,774 | 1,726 | **1.61x** | -37.0% | -38.9% |
+| `m107` | `dsoccr94` | V35 sound | 2,647 | 1,537 | **1.72x** | -42.0% | -47.2% |
+| `m90` | `bbmanw` | V35 main | 2,065 | 1,662 | **1.24x** | -19.8% | -21.8% |
+| `m90` | `dynablst` | V35 main | 2,141 | 1,929 | **1.11x** | -9.8% | -9.8% |
+| `toaplan2` | `batsugun` | V25 sound | 1,740 | 1,318 | **1.32x** | -24.6% | -26.3% |
+| `toaplan2` | `dogyuun` | V25 sound | 1,309 | 1,013 | **1.29x** | -23.9% | -27.3% |
+| `sega_s32` | `ga2` | V60, V25 | 2,188 | 1,381 | **1.58x** | -36.3% | -41.1% |
+| `sega_s32` | `orunners` | V60 | 2,559 | 1,977 | **1.29x** | -22.2% | -22.3% |
+| `sega_s32` | `arabfgt` | V60, V25 | 3,346 | 3,087 | **1.08x** | -8.8% | -11.1% |
+| `seta_ssv` | `drifto94` | V60 | 2,167 | 1,012 | **2.14x** | -48.9% | -42.4% |
+| `seta_ssv` | `survarts` | V60 | 1,638 | 1,246 | **1.31x** | -21.4% | -30.4% |
+| `jaleco_ms32` | `p47aces` | V70 | 2,126 | 1,342 | **1.58x** | -35.8% | -39.0% |
+| `jaleco_ms32` | `kirarast` | V70 | 2,632 | 1,750 | **1.50x** | -34.0% | -33.8% |
+| `jaleco_ms32` | `gratia` | none found | 2,365 | 2,302 | 1.03x | -3.1% | +1.5% |
+| `namconb1` | `outfxies` | 68EC020, C75 | 2,431 | 1,021 | **2.38x** | -56.7% | -59.1% |
+| `namconb1` | `nebulray` | C75 | 2,012 | 1,356 | **1.48x** | -31.7% | -36.1% |
+| `namcona1` | `emeralda` | C69 | 1,347 | 779 | **1.73x** | -41.9% | -44.6% |
+| `namcona1` | `knckhead` | C69 | 1,520 | 1,014 | **1.50x** | -32.8% | -36.9% |
+| `taito_f3` | `dariusg` | 68EC020 | 1,066 | 971 | **1.10x** | -8.8% | -9.5% |
+| `rabbit` | `rabbit` | 68EC020 | 938 | 505 | **1.86x** | -43.8% | -45.5% |
+| `psikyo` | `gunbird` | 68EC020 (idle counter) | 986 | 677 | **1.46x** | -30.5% | -33.7% |
+| `psikyo` | `s1945` | 68EC020 (idle counter) | 1,108 | 795 | **1.39x** | -27.4% | -29.3% |
+| `psikyo` | `tengai` | 68EC020 (idle counter) | 1,092 | 842 | **1.30x** | -22.2% | -24.4% |
+
+Where no wait is found the cost is the check after each backward branch: `gratia`
+(whose V70 loops write a changing value outside the declared RAM) runs 1.5% more
+host instructions. `nebulray`'s 68EC020 idle loop calls a random-number routine
+that changes RAM every pass, so only its C75 is passed.
+
+Not done yet: the TMS34010 (Midway boards run it in 64-cycle slices, shorter than
+the trial of one iteration), and the 6809, HD6309 and 6502 sound and main CPUs,
+which the boards step one instruction at a time and would call `pass_wait`-style
+entry points from their own loops.
+
 ## Notes on what did not help
 
 - **Aggressive `#[inline(always)]` on `forge-v30` memory/ModR/M helpers and
