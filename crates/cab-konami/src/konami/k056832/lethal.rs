@@ -47,13 +47,6 @@ const VBLANK_SCANLINE: usize = 240;
 /// Exact Z80 T-states per native 48 kHz K054539 sample (`6,000,000 / 48,000 = 125`).
 const Z80_CYCLES_PER_K54539_SAMPLE: u64 = 125;
 
-/// Analog stick deadzone threshold (out of `32767`).
-const STICK_DEADZONE: i32 = 4096;
-/// Full-deflection analog stick cursor speed in normalized screen units per frame.
-const STICK_CURSOR_SPEED: f32 = 0.025;
-/// D-pad cursor speed in normalized screen units per frame.
-const DPAD_CURSOR_SPEED: f32 = 0.018;
-
 fn scale_cycles(base: f64, speed_pct: u32) -> f64 {
     let pct = speed_pct.clamp(25, 400);
     base * f64::from(pct) / 100.0
@@ -521,67 +514,19 @@ impl LethalDriver {
     }
 
     fn update_inputs(&mut self, input: &FrameInput) {
-        let sens = f32::from(self.config.analog_sensitivity_pct.clamp(25, 300)) / 100.0;
-        let stick_speed = STICK_CURSOR_SPEED * sens;
-        let dpad_speed = DPAD_CURSOR_SPEED * sens;
-
-        // 1. Mouse / Pointer updates P1 cursor when on-screen and active.
-        let ptr = input.pointer;
-        let ptr_moved = (ptr.x - self.board.last_ptr_x).abs() > 1e-6
-            || (ptr.y - self.board.last_ptr_y).abs() > 1e-6
-            || ptr.dx.abs() > 1e-6
-            || ptr.dy.abs() > 1e-6;
-        if ptr.on_screen && (ptr_moved || ptr.left || ptr.right) {
-            self.board.cursor_x[0] = ptr.x.clamp(0.0, 1.0);
-            self.board.cursor_y[0] = ptr.y.clamp(0.0, 1.0);
-            self.board.last_ptr_x = ptr.x;
-            self.board.last_ptr_y = ptr.y;
-        }
-
-        // 2. Analog sticks (left + right) & D-pad update persistent cursor for P1 and P2.
+        // Guns from `cabemu-core`'s shared aim. `GUNX`/`GUNY` in MAME `lethal.cpp` take the
+        // 0..=255 port to 16..=303 and 10..=233; `lethalenj` reverses both (`PORT_REVERSE`).
         for p in 0..2 {
-            let axes = input.axes[p];
-            let lx = i32::from(axes[0]);
-            let ly = i32::from(axes[1]);
-            let rx = i32::from(axes[2]);
-            let ry = i32::from(axes[3]);
-
-            let norm_axis = |v: i32| -> f32 {
-                if v.abs() <= STICK_DEADZONE { 0.0 } else { (v as f32 / 32767.0).clamp(-1.0, 1.0) }
+            let g = input.guns[p];
+            self.board.cursor_x[p] = g.norm_x();
+            self.board.cursor_y[p] = g.norm_y();
+            let (x, y) = if self.board.is_japan {
+                (g.scale_x(303, 16), g.scale_y(233, 10))
+            } else {
+                (g.scale_x(16, 303), g.scale_y(10, 233))
             };
-            let ax = (norm_axis(lx) + norm_axis(rx)).clamp(-1.0, 1.0);
-            let ay = (norm_axis(ly) + norm_axis(ry)).clamp(-1.0, 1.0);
-            // +Y on analog stick is UP (toward top of screen = decreasing cursor_y).
-            self.board.cursor_x[p] = (self.board.cursor_x[p] + ax * stick_speed).clamp(0.0, 1.0);
-            self.board.cursor_y[p] = (self.board.cursor_y[p] - ay * stick_speed).clamp(0.0, 1.0);
-
-            let pad = input.pads[p];
-            if pad.has(ArcadePad::LEFT) {
-                self.board.cursor_x[p] = (self.board.cursor_x[p] - dpad_speed).clamp(0.0, 1.0);
-            }
-            if pad.has(ArcadePad::RIGHT) {
-                self.board.cursor_x[p] = (self.board.cursor_x[p] + dpad_speed).clamp(0.0, 1.0);
-            }
-            if pad.has(ArcadePad::UP) {
-                self.board.cursor_y[p] = (self.board.cursor_y[p] - dpad_speed).clamp(0.0, 1.0);
-            }
-            if pad.has(ArcadePad::DOWN) {
-                self.board.cursor_y[p] = (self.board.cursor_y[p] + dpad_speed).clamp(0.0, 1.0);
-            }
-
-            // Convert normalized display cursor (0.0..=1.0, top-left origin) to raw MAME
-            // LIGHTx_X / LIGHTx_Y port values (0..=255), applying PORT_REVERSE on lethalenj.
-            let mut px = (self.board.cursor_x[p] * 255.0).round() as u32;
-            let mut py = (self.board.cursor_y[p] * 255.0).round() as u32;
-            if self.board.is_japan {
-                px = 255 - px;
-                py = 255 - py;
-            }
-            // Exact lethal.cpp macros:
-            // GUNX(a) = ((port_x * 287) / 0xff) + 16
-            // GUNY(a) = ((port_y * 223) / 0xff) + 10
-            self.board.gun_x[p] = ((px * 287) / 255 + 16) as u16;
-            self.board.gun_y[p] = ((py * 223) / 255 + 10) as u16;
+            self.board.gun_x[p] = x as u16;
+            self.board.gun_y[p] = y as u16;
         }
 
         // 3 & 4. Trigger & Reload / Off-screen shot + cabinet inputs (active low).
@@ -609,14 +554,10 @@ impl LethalDriver {
         }
 
         for p in 0..2 {
-            let trigger = input.triggers[p][1] > 32
-                || input.pads[p].has(ArcadePad::BTN1)
-                || (p == 0 && ptr.left);
-            let reload = input.triggers[p][0] > 32
-                || input.pads[p].has(ArcadePad::BTN2)
-                || (p == 0 && ptr.right);
-            self.board.gun_offscreen[p] = reload;
-            if trigger || reload {
+            // The game reloads by a shot off the screen: the second button or `BTN3`.
+            let g = input.guns[p];
+            self.board.gun_offscreen[p] = g.shoots_off_screen(true);
+            if g.trigger(true) {
                 port &= !(0x10 << p);
             }
         }
@@ -777,6 +718,10 @@ impl LethalDriver {
 }
 
 impl ArcadeDriver for LethalDriver {
+    fn light_guns(&self) -> usize {
+        2
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -1096,31 +1041,28 @@ mod tests {
             frame_number: 0,
         };
 
-        // Pointer center with left click asserts P1 trigger and computes center gun coords.
+        // A centred gun with its trigger held: GUNX 16 + 287 / 2 = 160, GUNY 10 + 223 / 2 = 122.
         let mut inp = FrameInput::default();
-        inp.pointer.on_screen = true;
-        inp.pointer.x = 0.5;
-        inp.pointer.y = 0.5;
-        inp.pointer.left = true;
+        inp.guns[0].fire = true;
         drv.update_inputs(&inp);
         assert_eq!(drv.board.port_inputs & 0x10, 0);
-        // px = 128, py = 128 -> GUNX = (128*287)/255 + 16 = 160, GUNY = (128*223)/255 + 10 = 121
         assert_eq!(drv.board.read_guns(0), 80);
-        assert_eq!(drv.board.read_guns(1), 232 - 121);
+        assert_eq!(drv.board.read_guns(1), 232 - 122);
 
-        // Reload (right click) asserts trigger AND reports off-screen Y = 0.
-        inp.pointer.left = false;
-        inp.pointer.right = true;
+        // The second button reloads: the trigger with the gun off the screen (Y = 0).
+        inp.guns[0].fire = false;
+        inp.guns[0].second = true;
         drv.update_inputs(&inp);
         assert_eq!(drv.board.port_inputs & 0x10, 0);
         assert_eq!(drv.board.read_guns(1), 0);
 
-        // Analog stick +Y moves cursor UP (decreasing cursor_y).
-        let mut inp2 = FrameInput::default();
-        inp2.axes[0][1] = 32767;
-        let y_before = drv.board.cursor_y[0];
-        drv.update_inputs(&inp2);
-        assert!(drv.board.cursor_y[0] < y_before);
+        // The top-left corner is GUNX 16, GUNY 10.
+        let mut corner = FrameInput::default();
+        corner.guns[1].x = 0;
+        corner.guns[1].y = 0;
+        drv.update_inputs(&corner);
+        assert_eq!(drv.board.read_guns(2), 8);
+        assert_eq!(drv.board.read_guns(3), 0);
     }
 
     #[test]
