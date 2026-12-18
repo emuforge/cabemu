@@ -3381,7 +3381,6 @@ impl ArcadeDriver for SegaS16BDriver {
                 if render_audio {
                     for &s16 in self.board.ym2413.samples() {
                         self.ym_buf.push(s16);
-                        self.ym_buf.push(s16);
                     }
                 }
                 self.board.ym2413.clear();
@@ -3401,8 +3400,8 @@ impl ArcadeDriver for SegaS16BDriver {
                 for _ in ym_prev..ym_target {
                     let (l, r) = self.board.ym2151.step_sample();
                     if render_audio {
-                        self.ym_buf.push(l);
-                        self.ym_buf.push(r);
+                        // The board's speaker is mono: the YM2151's two outputs are summed.
+                        self.ym_buf.push(((i32::from(l) + i32::from(r)) >> 1) as i16);
                     }
                 }
             }
@@ -3447,15 +3446,23 @@ impl ArcadeDriver for SegaS16BDriver {
 
         self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO);
         if render_audio {
-            let ym_gain = if self.board.is_korean_ym2413 { 400 } else { 200 };
-            self.mixer.mix_resampled_stereo(&self.ym_buf, ym_gain);
+            // A mono speaker. Lock On routes its YM2151 at 0.5 and its MSM6295 at 0.4 (MAME
+            // `segas16b.cpp`; forge's chips at a quarter of MAME's scale, the YM2151 taken as the mean
+            // of its outputs). Sega's board goes through MAME's netlist mixer instead; its gains
+            // here match MAME's output level, measured on Altered Beast and Golden Axe.
+            let ym_gain = if self.board.is_korean_ym2413 {
+                400
+            } else if self.board.oki.is_some() {
+                1024
+            } else {
+                367
+            };
+            self.mixer.mix_resampled_mono(&self.ym_buf, ym_gain);
             if !self.upd_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.upd_buf, 160);
+                self.mixer.mix_resampled_mono(&self.upd_buf, 123);
             }
             if !self.oki_buf.is_empty() {
-                // MAME routes the YM2151 at 0.5 and the MSM6295 at 0.4; forge's MSM6295 sums its
-                // voices at a quarter of full scale. This keeps MAME's balance with the YM2151.
-                self.mixer.mix_resampled_mono(&self.oki_buf, 80);
+                self.mixer.mix_resampled_mono(&self.oki_buf, 410);
             }
         }
         let _ = self.mixer.finish_frame(false);

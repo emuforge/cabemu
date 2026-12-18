@@ -3774,8 +3774,10 @@ impl ArcadeDriver for SegaOutRunBoard {
         }
         if render_audio {
             self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
-            self.mixer.mix_resampled_stereo(&self.state.ym_buf, 110);
-            self.mixer.mix_resampled_stereo(&self.state.pcm_buf, 200);
+            // MAME `segaorun.cpp` routes the YM2151 at 0.30 and the SegaPCM at 0.70. forge-ym2151
+            // sums its channels at a quarter of the operator scale and forge-segapcm at an eighth.
+            self.mixer.mix_resampled_stereo(&self.state.ym_buf, 307);
+            self.mixer.mix_resampled_stereo(&self.state.pcm_buf, 1434);
             self.mixer.finish_frame(false);
         }
     }
@@ -5251,8 +5253,10 @@ impl ArcadeDriver for SegaXBoard {
         if render_audio {
             self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
             if self.state.has_sound {
-                self.mixer.mix_resampled_stereo(&self.state.ym_buf, 110);
-                self.mixer.mix_resampled_stereo(&self.state.pcm_buf, 200);
+                // MAME `segaxbd.cpp` routes the YM2151 at 0.15 and the SegaPCM at 0.35 (forge's
+                // chips at a quarter and an eighth of MAME's scale).
+                self.mixer.mix_resampled_stereo(&self.state.ym_buf, 154);
+                self.mixer.mix_resampled_stereo(&self.state.pcm_buf, 717);
             }
             self.mixer.finish_frame(false);
         }
@@ -6501,8 +6505,10 @@ impl ArcadeDriver for SegaYBoard {
         }
         if render_audio {
             self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
-            self.mixer.mix_resampled_stereo(&self.state.ym_buf, 110);
-            self.mixer.mix_resampled_stereo(&self.state.pcm_buf, 200);
+            // MAME `segaybd.cpp` routes the YM2151 at 0.30 and the SegaPCM at 0.70 (forge's chips
+            // at a quarter and an eighth of MAME's scale).
+            self.mixer.mix_resampled_stereo(&self.state.ym_buf, 307);
+            self.mixer.mix_resampled_stereo(&self.state.pcm_buf, 1434);
             self.mixer.finish_frame(false);
         }
     }

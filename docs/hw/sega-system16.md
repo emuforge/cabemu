@@ -155,7 +155,9 @@ the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
 
 ### Sound levels
 
-System 16A and System 24 mix their chips at the levels of MAME's routes for them.
+System 16A and 16B, System 24 and the OutRun, X-Board and Y-Board mix their chips at the levels
+of MAME's routes for them; Sega's System 16B mixer, a netlist in MAME, at MAME's measured output.
+`forge-segapcm` sums its channels at an eighth of MAME's scale and `forge-oki6295` at a quarter.
 `forge-ym2151` sums its channels at a quarter of the operator scale, so a YM2151 that MAME
 routes at `r` takes a gain of `4 r`: on System 24 the YM2151 and the 8-bit DAC are both routed
 at 0.5, and the YM2151 takes 2.0. System 16A has a mono speaker: the YM2151's two outputs are
