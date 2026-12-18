@@ -21,8 +21,9 @@ use super::chips::{
     state_u16_slice, xgrb555_to_rgba,
 };
 use super::kaneko_roms::find_meta;
+use crate::drive::{Drive, Shifter};
 use crate::shmup16::cave::eeprom93c46::Eeprom93c46;
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 /// Driver family identifier for Kaneko 16-bit boards.
 pub const DRIVER_ID: &str = "kaneko16";
@@ -294,31 +295,18 @@ impl Kaneko16State {
             Kaneko16Variant::Gtmr | Kaneko16Variant::Gtmre | Kaneko16Variant::Gtmr2
         );
         if is_gtmr && p == 0 {
-            // Modern gamepad driving controls:
-            // D-pad / Left Stick X = Steer Left/Right;
-            // R2 / BTN1 / Right Stick Up = Gas (BTN1);
-            // L2 / BTN2 / Right Stick Down = Brake (BTN2).
-            let lx = self.input.axes[0][0];
-            let ry = self.input.axes[0][3];
-            let l2 = self.input.triggers[0][0];
-            let r2 = self.input.triggers[0][1];
-            if pad.has(ArcadePad::UP) {
-                bits &= !0x0100;
-            }
-            if pad.has(ArcadePad::DOWN) {
-                bits &= !0x0200;
-            }
-            if pad.has(ArcadePad::LEFT) || lx < -8000 {
-                bits &= !0x0400;
-            }
-            if pad.has(ArcadePad::RIGHT) || lx > 8000 {
-                bits &= !0x0800;
-            }
-            if pad.has(ArcadePad::BTN1) || r2 > 48 || ry > 10_000 {
-                bits &= !0x1000;
-            }
-            if pad.has(ArcadePad::BTN2) || l2 > 48 || ry < -10_000 {
-                bits &= !0x2000;
+            // The driving layout (`cab_board::drive`): the stick or the D-pad steers, R2/A is
+            // the gas (button 1) and L2/B the brake (button 2); up and down do nothing.
+            let drive = Drive::read(&self.input, 0);
+            for (held, bit) in [
+                (drive.left_on(), 0x0400),
+                (drive.right_on(), 0x0800),
+                (drive.gas_on(), 0x1000),
+                (drive.brake_on(), 0x2000),
+            ] {
+                if held {
+                    bits &= !bit;
+                }
             }
             return bits;
         }
@@ -1606,6 +1594,15 @@ impl Kaneko16Board {
 }
 
 impl ArcadeDriver for Kaneko16Board {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.st.variant {
+            Kaneko16Variant::Gtmr | Kaneko16Variant::Gtmre | Kaneko16Variant::Gtmr2 => {
+                crate::drive::hints(Shifter::None, true, &[])
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The 93C46 EEPROM (settings and scores), kept as the board keeps it.
     fn nvram(&self) -> Option<&[u8]> {
         Some(self.st.eeprom.data())

@@ -112,9 +112,10 @@ Module: `crates/cab-drivers/src/shmup16/kaneko/` (9 drivers, 47 parents, 129 ROM
   runs the MERMAID 8751 MCU, and *Snow Bros.* SemiCom variants run the AT89C52
   MCU via `forge-mcs51` synchronized per scanline.
 - **Modern Gamepad Mapping**:
-  - *Great 1000 Miles Rally* (`gtmr`) and *GTMR 2* (`gtmr2`) support both
-    digital steering (D-pad / Left Stick) and smooth analog steering/pedals
-    (Left Stick X, `R2` accelerate, `L2` brake, face buttons for gear shift).
+  - *Great 1000 Miles Rally* (`gtmr`) and *GTMR 2* (`gtmr2`) play on the driving layout
+    (`cab_board::drive`, [using](../using.md#driving-games)): the stick or the D-pad steers
+    (the wheel, or the joystick's left and right), `R2`/`A` is the gas and `L2`/`B` the
+    brake; up and down do nothing.
   - *Snow Bros.* and all 34 SemiCom/bootleg variants apply exact per-set
     active-low vs active-high input polarity.
 
