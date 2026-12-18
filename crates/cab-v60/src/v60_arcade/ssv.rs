@@ -2793,3 +2793,17 @@ fn es5506_ulaw_decode(byte: u8) -> i32 {
         i32::from((mant as i16) >> (7 - exp))
     }
 }
+
+#[cfg(test)]
+mod sample_tests {
+    use super::{es5506_sample, es5506_ulaw_decode};
+
+    #[test]
+    fn compressed_voices_read_the_high_byte_of_each_word() {
+        // Two words: 0x5A00 and 0xA500, as ROM_LOAD16_BYTE leaves 8-bit samples.
+        let rom = [0x5A, 0x00, 0xA5, 0x00];
+        assert_eq!(es5506_sample(&rom, 1, true), es5506_ulaw_decode(0xA5));
+        assert_eq!(es5506_sample(&rom, 1, false), i32::from(0xA500u16 as i16));
+        assert_ne!(es5506_ulaw_decode(0xA5), es5506_ulaw_decode(0x00));
+    }
+}
