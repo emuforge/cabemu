@@ -13,7 +13,9 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use cabemu_core::{Console, CoreSettings, EmptyRomSource, RawInput, RotationMode, identify_file};
+use cabemu_core::{
+    Console, CoreSettings, CpuMode, EmptyRomSource, RawInput, RotationMode, identify_file,
+};
 use forge_state::{StateIo, Stateful};
 
 /// Raw P1 input bit positions matching `cabemu-core` / `ArcadePad`.
@@ -96,11 +98,11 @@ fn print_usage() {
          \x20 identify <rom.zip|disk.chd>\n\
          \x20 rom-find <a.zip> <region> <b.zip> <region> [--min N]  (shared runs, offsets only)\n\
          \x20 disk [--sectors N] <hard-disk.chd>\n\
-         \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
-         \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--ram-dump PATH] [--trace PATH --trace-frames FROM-TO] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--cpu fast|interp|plain] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
+         \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--cpu fast|interp|plain] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--ram-dump PATH] [--trace PATH --trace-frames FROM-TO] [--state PATH] [--firmware PATH] <game>\n\
          \x20 verify [--frames N] [--seed N] [--out FILE] <game>\n\
          \x20 core [--frames N] [--seed N] [--headless] --out FILE <game>\n\
-         \x20 reload [--frames N] [--seed N] <game>\n\
+         \x20 reload [--frames N] [--seed N] [--cpu MODE] [--cpu-b MODE] <game>  (MODE: fast|interp|plain; b loads the state)\n\
          \x20 hints <game>  (the controls that the menu's How to play page shows)\n\
          \x20 firmware-id <dump-path>  (requires --features firmware)"
     );
@@ -127,6 +129,8 @@ struct CommonOpts {
     out: Option<String>,
     seed: Option<u64>,
     png: bool,
+    /// `reload`: the path that runs the console the state is loaded into.
+    cpu_b: Option<CpuMode>,
 }
 
 fn parse_opts(args: &[String]) -> Result<CommonOpts, DevErr> {
@@ -158,6 +162,7 @@ fn parse_opts_with_default_frames(
         out: None,
         seed: None,
         png: false,
+        cpu_b: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -184,6 +189,21 @@ fn parse_opts_with_default_frames(
             }
             "--fast-boot" => {
                 opts.settings.fast_boot = true;
+            }
+            "--cpu" | "--cpu-b" => {
+                let which = args[i].clone();
+                i += 1;
+                let mode = match args.get(i).map(String::as_str) {
+                    Some("fast") => CpuMode::Fast,
+                    Some("interp") => CpuMode::Interpreter,
+                    Some("plain") => CpuMode::Plain,
+                    _ => return Err(format!("{which} must be fast|interp|plain").into()),
+                };
+                if which == "--cpu" {
+                    opts.settings.cpu = mode;
+                } else {
+                    opts.cpu_b = Some(mode);
+                }
             }
             "--crosshair" => opts.settings.crosshair = true,
             "--png" => opts.png = true,
@@ -1554,7 +1574,11 @@ fn cmd_reload(args: &[String]) -> Result<(), DevErr> {
     }
     let saved = a.save_state();
 
-    let mut b = load_console(&opts)?;
+    let mut opts_b = parse_opts(args)?;
+    if let Some(cpu) = opts.cpu_b {
+        opts_b.settings.cpu = cpu;
+    }
+    let mut b = load_console(&opts_b)?;
     b.load_state(&saved).map_err(DevErr::Fatal)?;
 
     for f in half..opts.frames {

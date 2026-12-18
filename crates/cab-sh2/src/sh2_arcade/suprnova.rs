@@ -13,10 +13,10 @@
 //! - Coprocessors: HIT 3D bounding-box collision / deterministic RNG ASIC,
 //!   deterministic MSM6242 BCD RTC, 8 KiB battery-backed NVRAM
 
-use cab_board::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame, frame};
+use cab_board::{ArcadeDriver, ArcadePad, CpuMode, DriverConfig, FrameInput, VideoFrame, frame};
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
-use forge_sh2::{Bus as Sh2Bus, Sh2};
+use forge_sh2::{Bus as Sh2Bus, Plain, Sh2};
 use forge_state::{StateIo, Stateful};
 use forge_ymz280b::{CLOCKS_PER_SAMPLE as YMZ_CLOCKS_PER_SAMPLE, Ymz280b};
 
@@ -1495,6 +1495,19 @@ impl SknsHardware {
 }
 
 impl Sh2Bus for SknsHardware {
+    /// Main RAM, and the game and boot ROMs, which nothing writes.
+    #[inline]
+    fn plain(&self, addr: u32) -> Plain {
+        let a = (addr & 0x1FFF_FFFF) as usize;
+        if (0x0600_0000..=0x060F_FFFF).contains(&a) {
+            Plain::ReadWrite
+        } else if (0x0400_0000..=0x041F_FFFF).contains(&a) || a < self.bios_rom.len() {
+            Plain::Read
+        } else {
+            Plain::No
+        }
+    }
+
     #[inline(always)]
     fn fetch_u16(&mut self, addr: u32, at: u64) -> u16 {
         let a = (addr & 0x1FFF_FFFF) as usize;
@@ -1990,6 +2003,7 @@ impl ArcadeDriver for SuprnovaDriver {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
+        self.cpu.set_idle_skip(self.hw.config.cpu != CpuMode::Plain);
         self.hw.input = *input;
         self.hw.update_paddles();
 

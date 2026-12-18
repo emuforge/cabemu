@@ -263,6 +263,41 @@ The Psikyo SH-2 games run 8% fewer instructions but about the same number of cyc
 (`s1945ii` 1 to 2% more, `perf stat`); a tighter inner loop in `run_body` cut the
 interpreter's own instructions further but cost CPS-3 cycles, and was left out.
 
+## SH-2 idle loops (bit-exact A/B)
+
+`forge-sh2` skips whole periods of a loop that only waits for an interrupt, with the same
+registers, memory and cycles at the end of every run as running it (`forge-sh2` README). The
+boards name their plain RAM and ROM (`Bus::plain`). `--cpu plain` runs every instruction, for
+comparisons.
+
+`cabemu-dev run --frames 900 --coin-start --fast-boot`, standard `--release` profile, one
+core (`taskset`), the mean of two alternating rounds; `Gcyc`/`Ginsn` are `perf stat`
+`cycles:u`/`instructions:u` of the whole run (ROM load included). Before: the build without
+the skip. `fb`/`ram`/`snd` hashes are equal in all three columns for every game.
+
+| Game | Board | Before us/f | `plain` us/f | Skip us/f | Before Ginsn | Skip Ginsn | Skip Gcyc / before |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `sfiii3n` | CPS-3 | 2,127 | 2,138 | 756 | 35.49 | 14.22 | 0.43 |
+| `jojoba` | CPS-3 | 2,046 | 2,096 | 792 | 34.02 | 15.20 | 0.44 |
+| `redearth` | CPS-3 | 1,846 | 1,878 | 1,917 | 31.83 | 32.39 | 1.04 |
+| `s1945ii` | Psikyo SH-2 | 2,144 | 2,014 | 829 | 41.04 | 14.23 | 0.41 |
+| `gunbird2` | Psikyo SH-2 | 2,134 | 2,016 | 720 | 41.10 | 13.01 | 0.38 |
+| `dragnblz` | Psikyo SH-2 | 2,188 | 2,077 | 778 | 41.57 | 13.37 | 0.38 |
+| `loderndf` | Psikyo PS4 | 1,979 | 1,964 | 375 | 34.59 | 6.58 | 0.22 |
+| `cyvern` | Kaneko SuperNova | 2,367 | 2,458 | 715 | 42.85 | 14.03 | 0.32 |
+| `puzzloop` | Kaneko SuperNova | 2,395 | 2,470 | 741 | 42.98 | 14.39 | 0.32 |
+
+The loops: Psikyo's increments an idle counter in RAM and polls a flag that the vertical-blank
+interrupt sets; SuperNova's polls a word; 3rd Strike's and JoJo's look at each of 8 tasks with
+interrupts masked, then unmasked, and count a frame counter that a later test compares with
+0. Red Earth's task loop has 24 tasks and a flag that changes every period, longer than a proof
+follows, so it runs as before; the proofs it tries cost it about 1% more instructions than
+`plain`.
+
+`plain` costs 0.4 to 1.5% more instructions than before (the check of each backward branch).
+3rd Strike's board needed its instruction fetch kept inline (`#[inline(always)]`): with the
+skip's own calls to it, the compiler had stopped inlining it into the run loop.
+
 ## Busy loops (Killer Instinct pass, bit-exact A/B)
 
 The DCS sound board's ADSP-2105 spends most of its time in busy loops: a

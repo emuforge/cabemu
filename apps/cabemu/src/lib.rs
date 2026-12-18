@@ -6,8 +6,8 @@
 #![deny(unsafe_code)]
 
 use cabemu_core::{
-    CPU_SPEED_CHOICES, Console as ArcadeConsole, CoreSettings, Difficulty, DiskSource, RawInput,
-    Region, RomSource, RotationMode, ServiceInputMode, TurboRate, cpu_speed_from_index,
+    CPU_SPEED_CHOICES, Console as ArcadeConsole, CoreSettings, CpuMode, Difficulty, DiskSource,
+    RawInput, Region, RomSource, RotationMode, ServiceInputMode, TurboRate, cpu_speed_from_index,
 };
 use forge_app::screen::Screen;
 use forge_app::standalone::{
@@ -177,6 +177,7 @@ fn settings_from_start(start: &Start) -> CoreSettings {
         steer_dead_zone_pct: at(SETTING_STEER_DEAD_ZONE, 3).clamp(0, 20) as u8,
         steer_range_pct: at(SETTING_STEER_RANGE, 100).clamp(50, 100) as u8,
         pedal_dead_zone_pct: at(SETTING_PEDAL_DEAD_ZONE, 4).clamp(0, 20) as u8,
+        cpu: CpuMode::Fast,
     }
 }
 
