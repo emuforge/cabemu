@@ -553,23 +553,6 @@ pub fn build(cart: CartConfig) -> Vec<u8> {
     a.finish()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn vectors_and_entry() {
-        let rom = build(CartConfig { region: 1, fecb: 0, fecc: 0, erased: !0 });
-        let w = |a: usize| u32::from_be_bytes([rom[a], rom[a + 1], rom[a + 2], rom[a + 3]]);
-        assert_eq!(w(0), BOOT_PC);
-        assert_eq!(w(4), BOOT_SP);
-        assert_eq!(w(4 * 64), STOP_PC);
-        assert_eq!(&rom[0x500..0x512], BIOS_ID);
-        assert_eq!(w(PALETTE_PTR_AT as usize), PALETTES_AT);
-        assert_eq!(w(FONT_PTR_AT as usize), FONT_AT);
-    }
-}
-
 /// Bytes a SIMM file of the CD fills, per chip pair of SIMMs 3 to 6.
 const PAIR_BYTES: usize = 0x40_0000;
 
@@ -647,4 +630,21 @@ pub fn install_from_cd(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vectors_and_entry() {
+        let rom = build(CartConfig { region: 1, fecb: 0, fecc: 0, erased: !0 });
+        let w = |a: usize| u32::from_be_bytes([rom[a], rom[a + 1], rom[a + 2], rom[a + 3]]);
+        assert_eq!(w(0), BOOT_PC);
+        assert_eq!(w(4), BOOT_SP);
+        assert_eq!(w(4 * 64), STOP_PC);
+        assert_eq!(&rom[0x500..0x512], BIOS_ID);
+        assert_eq!(w(PALETTE_PTR_AT as usize), PALETTES_AT);
+        assert_eq!(w(FONT_PTR_AT as usize), FONT_AT);
+    }
 }

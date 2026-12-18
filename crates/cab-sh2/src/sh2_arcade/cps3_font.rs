@@ -91,25 +91,6 @@ pub fn tiles(pen: u8) -> Vec<u8> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_glyph_is_five_by_seven() {
-        assert_eq!(CHARS.len(), GLYPHS.len());
-        for rows in GLYPHS {
-            assert!(rows.iter().all(|r| r.len() == 5 && r.bytes().all(|b| b == b'#' || b == b'.')));
-        }
-        assert_eq!(tile_of('A'), 1);
-        assert_eq!(tile_of(' '), 0);
-        // 'I' top row: pixels 1..=5 of row 1 in pen 1.
-        let t = tiles(1);
-        let i = (tile_of('I') as usize - 1) * 32 + 4;
-        assert_eq!(&t[i..i + 4], &[0x10, 0x11, 0x11, 0x00]);
-    }
-}
-
 /// The font as 256 one-bit 8x8 glyphs by character code, 8 bytes each (row by row, the
 /// left pixel in bit 7): lower case drawn as upper case, codes not in [`CHARS`] empty.
 /// This is the layout JoJo's games expand into the SS layer from the pointer at
@@ -131,4 +112,23 @@ pub fn font_1bpp() -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_glyph_is_five_by_seven() {
+        assert_eq!(CHARS.len(), GLYPHS.len());
+        for rows in GLYPHS {
+            assert!(rows.iter().all(|r| r.len() == 5 && r.bytes().all(|b| b == b'#' || b == b'.')));
+        }
+        assert_eq!(tile_of('A'), 1);
+        assert_eq!(tile_of(' '), 0);
+        // 'I' top row: pixels 1..=5 of row 1 in pen 1.
+        let t = tiles(1);
+        let i = (tile_of('I') as usize - 1) * 32 + 4;
+        assert_eq!(&t[i..i + 4], &[0x10, 0x11, 0x11, 0x00]);
+    }
 }
