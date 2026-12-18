@@ -202,7 +202,9 @@ sampled at 25 kHz. Sets MAME builds without it (`no7751`) have none.
   about 12..307 across and 41..209 down).
 - System 16B's sound board sums the YM2151 and the uPD7759 in an op-amp whose feedback
   (47 kOhm || 1000 pF) is a low-pass at 3.39 kHz, then couples to the amplifier through 2.2 uF
-  capacitors (a high-pass near 1.5 Hz), as MAME's netlist `nl_segas16b.cpp` models it.
+  capacitors (a high-pass near 1.5 Hz), as MAME's netlist `nl_segas16b.cpp` models it. Philko's
+  Lock On board has no such stage. A savestate keeps the stage's filters and the frame count
+  that shares the chips' samples among frames.
 - The two DIP switch banks of System 16A, 16B and 18 default to MAME's settings for each set
   (`dips.tsv`: `DSW1`/`DSW2`, on System 18 `COINAGE`/`DSW`).
 - Complete board state (all CPUs, FD1094 state, mappers, I/O chips, math ASICs,

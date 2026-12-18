@@ -2957,6 +2957,14 @@ impl S16bOutputStage {
     }
 }
 
+impl Stateful for S16bOutputStage {
+    fn state(&mut self, io: &mut StateIo) {
+        self.lp.state(io);
+        self.hp_in.state(io);
+        self.hp_out.state(io);
+    }
+}
+
 struct SegaS16BDriver {
     desc: &'static RomSetDesc,
     config: DriverConfig,
@@ -3466,7 +3474,8 @@ impl ArcadeDriver for SegaS16BDriver {
             }
         }
         let _ = self.mixer.finish_frame(false);
-        if self.board.is_korean_ym2413 {
+        // Lock On's board has no such stage (MAME `segas16b.cpp`, `lockonph`).
+        if self.board.is_korean_ym2413 || self.board.oki.is_some() {
             self.out.clear();
             self.out.extend_from_slice(self.mixer.samples());
         } else {
@@ -3487,7 +3496,7 @@ impl ArcadeDriver for SegaS16BDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"S16B", 1, |io, _| {
+        io.section(*b"S16B", 2, |io, _| {
             self.maincpu.state(io);
             self.soundcpu.state(io);
             self.mcu.state(io);
@@ -3525,7 +3534,9 @@ impl ArcadeDriver for SegaS16BDriver {
                 oki.chip.state(io);
                 oki.clocks.state(io);
             }
+            self.board.frames.state(io);
             self.mixer.state(io);
+            self.out_stage.state(io);
         });
     }
 
