@@ -48,8 +48,8 @@ visible resolution of 384x224 pixels and dynamic widescreen switching to
   otherwise the SIMMs start erased. No set lists the cart's boot flash file
   (`*.29f400.u2`); a zip that holds one is identified by name and the file is
   never read. The WD33C93A (`forge-wd33c93`) is on the bus with forge-scsi's CD-ROM drive
-  at ID 1, holding the set's CD when it is found; installing a game from the CD is
-  not wired yet.
+  at ID 1, holding the set's CD when it is found; our boot program installs a CD
+  set's game from it into erased SIMMs ([cps3-bios.md](cps3-bios.md)).
 - **Minimal Fujitsu 29F016A FSM:** Tracks Read Array (`0xF0`), Autoselect
   (`0x90`, returning Fujitsu `0x04` / 29F016A `0xAD`), Byte Program (`0xA0`),
   and Sector/Chip Erase (`0x80`/`0x30`/`0x10`) directly over the linearized

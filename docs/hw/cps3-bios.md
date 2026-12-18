@@ -9,26 +9,70 @@ file is never opened.
 
 ## What it does
 
+At power on:
+
+1. On a CD cart (bit 0 of `0x0001_FECC` clear) it resets the WD33C93A (own ID 7)
+   and asks the CD-ROM drive at SCSI ID 1 TEST UNIT READY, with REQUEST SENSE after
+   each CHECK CONDITION, at most four times. A drive's first answer after power on is
+   UNIT ATTENTION; Red Earth's own START STOP UNIT takes that for a missing drive, so
+   the boot program has to have spoken to the drive first.
+2. If program SIMM 1 is erased and the drive is ready, it installs the game from the
+   CD (below), with its own screen up.
+3. If SIMM 1 still holds no game, it shows its "no game" screen and waits.
+4. Otherwise it sets `VBR` to `0x0600_0000`, loads `R15` from `0x0600_0004` and jumps
+   to the address at `0x0600_0000`, as a power-on reset of the game would.
+
 | Address | What is there |
 |---|---|
 | `0x0000_0000` | SH-2 vector table: power-on and manual reset PC `0x0000_0600`, SP `0x0208_0000` (top of main RAM); every other vector `0x0000_0400` |
 | `0x0000_0400` | Stop: a branch to itself. An exception nobody handles ends here |
 | `0x0000_0500` | `EMUFORGE CPS3 BOOT` |
-| `0x0000_0600` | Boot: read the game's vector table at `0x0600_0000`; if its first word is `0xFFFF_FFFF` (erased flash) go to "no game"; otherwise set `VBR` to `0x0600_0000`, load `R15` from `0x0600_0004` and jump to the address at `0x0600_0000` |
-| `0x0000_0800` | No game, when program SIMM 1 is erased: colour 1 white, our font into the SS layer's tiles, "EMUFORGE CPS-3 BOOT" and "NO GAME IN THE PROGRAM SIMMS" into its tilemap, then a branch to itself |
-| `0x0000_1000` | Our 8x8 font as SS-layer tiles (4 bpp, 32 bytes each), from `cps3_font.rs` |
-| `0x0000_2000` | The "no game" screen's SS tilemap |
-| `0x0000_3000` | Our 1-bit font, 256 glyphs of 8 bytes by character code (`cps3_font::font_1bpp`) |
-| `0x0000_3800` | Our 8 text colours (BGR555 words) |
-| `0x0001_FEB0` | Pointer to the colours (`0x0000_3800`) |
-| `0x0001_FEB4` | Pointer to the font (`0x0000_3000`) |
+| `0x0000_0600` | The code (`cps3_bios.rs`: `emit_boot`, `emit_screen`, `emit_sbic`, `emit_install`) |
+| `0x0000_8000` | Our 8x8 font as SS-layer tiles (4 bpp, 32 bytes each), from `cps3_font.rs` |
+| `0x0000_9000`, `0x0000_A000` | The SS tilemaps of the "no game" and install screens |
+| `0x0000_B000` | Our SCSI command blocks: TEST UNIT READY, REQUEST SENSE |
+| `0x0000_C000` | Our 1-bit font, 256 glyphs of 8 bytes by character code (`cps3_font::font_1bpp`) |
+| `0x0000_C800` | Our 8 text colours (BGR555 words) |
+| `0x0001_FEB0` | Pointer to the colours (`0x0000_C800`) |
+| `0x0001_FEB4` | Pointer to the font (`0x0000_C000`) |
 | `0x0001_FECB` | Region code (below) |
 | `0x0001_FECC` | Bit 0 set on a cart that needs no CD |
 | `0x0001_FEDB` | Region code; 8 on Red Earth's NO CD carts |
 
+While it runs, ours uses main RAM `0x0204_0000..=0x0206_1FFF` (CD data, a directory
+sector, a command block) and the stack below `0x0208_0000`; the game clears and sets
+up its own RAM after the hand-off.
+
 The driver stores the image encrypted with the set's keys, as the flash would
 hold it. The CPU reads it through the cart's decryption, and the SH-2 DMA path,
 which bypasses decryption (MAME's `SH2_DMA_KLUDGE_CB`), sees the stored bytes.
+
+### The install
+
+A CD holds the SIMMs' contents as ISO 9660 files in its root directory, named for
+the SIMM (`cabemu-dev cps3 cd DISC.chd` lists them):
+
+| File | SIMM | Layout |
+|---|---|---|
+| `10`, `20` | program SIMMs 1 and 2 (8 MiB each) | the four chips byte by byte, as the CPU's 32-bit word sees them |
+| `30`, `40`, `50`, `60` | SIMMs 3 to 6, chips 0-1 then 2-3 | each pair byte by byte, 4 MiB a pair |
+| `31`, `41`, `61` | SIMMs 3, 4, 6, chips 4-5 then 6-7 | the same |
+
+Files `90` to `93` are not SIMM contents, and ours leaves them. Ours reads the
+primary volume descriptor (sector 16) for the root directory, then each SIMM file
+128 KiB at a time with READ(10) through Select-And-Transfer and the polled Data
+register, and programs the flash with the MBM29F016A's commands: program SIMMs as
+32-bit words at `0x0600_0000`/`0x0680_0000`, SIMMs 3 to 6 as 16-bit halfwords
+through the `0x0420_0000` window, its bank (`(SIMM - 3) * 8 + half * 4 + offset / 2 MiB`)
+set at `0x040C_0088`. The layout was found by comparing the CD files with the SIMM
+dumps in `jojo.zip` and `redearth.zip`; `cabemu-dev cps3 install SET.zip` erases a
+set's SIMMs, lets ours install from the CD, and compares the result with the dumps.
+On jojo (cap-jjk-3), jojor1 (cap-jjk-2), jojor2 (cap-jjk000), redearth (cap-wzd-5)
+and redearthr1 (cap-wzd-3) every byte of the program and graphics SIMMs matches;
+the install takes about 1,500 to 1,700 frames (25 to 29 seconds of the board's time).
+
+The SIMMs are not kept between power-ons: a CD set whose zip holds no SIMM dumps is
+installed again at each start.
 
 ## What it rests on
 
@@ -102,8 +146,9 @@ is how the values below were tried.
 
 ## What is open
 
-- The CD install: on a CD set whose zip holds no SIMM dumps, the program SIMMs
-  start erased and ours shows "no game". Installing the game from the CD
-  through the WD33C93 is the next part of this program.
-- Our screens: "no game" is drawn with our own font (`cps3_font.rs`, capitals,
-  digits and marks); the install screen comes with the CD install.
+- The SIMMs are installed again at each power-on of a CD set without SIMM dumps
+  (25 to 29 seconds of the board's time): keeping 80 MiB of flash between runs is
+  not done.
+- The bootleg `cps3boot` CDs hold a menu of several games; their layout has not been
+  looked at, and ours installs only files named for a SIMM.
+- Our screens use our own font (`cps3_font.rs`: capitals, digits and marks).

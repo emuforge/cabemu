@@ -2470,6 +2470,25 @@ pub struct Cps3Driver {
 }
 
 impl Cps3Driver {
+    /// Erases every SIMM (as blank SIMMs would be) and returns what they held, for
+    /// `cabemu-dev cps3 install`: `(program SIMMs, graphics and sound SIMMs)`.
+    pub(crate) fn erase_simms(&mut self) -> (Vec<u8>, Vec<u8>) {
+        let main = std::mem::replace(&mut self.hw.user4_raw, vec![0xFF; USER4_SIZE]);
+        let gfx = std::mem::replace(&mut self.hw.user5, vec![0xFF; USER5_SIZE]);
+        self.hw.rebuild_decrypted_caches();
+        (main, gfx)
+    }
+
+    /// The CPU's program counter.
+    pub(crate) const fn pc(&self) -> u32 {
+        self.cpu.pc
+    }
+
+    /// The SIMMs as they are now: `(program SIMMs, graphics and sound SIMMs)`.
+    pub(crate) fn simms(&self) -> (&[u8], &[u8]) {
+        (&self.hw.user4_raw, &self.hw.user5)
+    }
+
     /// Changes bytes of the boot flash (CPU view), for `cabemu-dev cps3 watch --poke`.
     pub(crate) fn poke_boot_flash(&mut self, pokes: &[(u32, u8)]) {
         for &(a, v) in pokes {

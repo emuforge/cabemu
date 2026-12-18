@@ -1502,7 +1502,12 @@ pub fn cart_for(desc: &RomSetDesc, region: cab_board::Region) -> super::cps3_bio
     if red_earth && !meta.is_cd_set {
         code = 8;
     }
-    super::cps3_bios::CartConfig { region: code, fecb, fecc: u8::from(!meta.is_cd_set) }
+    let erased = if meta.alt_encryption == 0 {
+        !super::cps3::cps3_mask(0x0600_0000, meta.key1, meta.key2, 0)
+    } else {
+        !0
+    };
+    super::cps3_bios::CartConfig { region: code, fecb, fecc: u8::from(!meta.is_cd_set), erased }
 }
 
 #[cfg(test)]
