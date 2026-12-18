@@ -102,7 +102,7 @@ Shared by `midyunit` and `midtunit`:
 
 ### 6. Art & Magic (`artmagic`)
 
-- **Dual CPUs**: MC68000 @ 12.5 MHz + TMS34010 @ 40 MHz communicating via the TMS34010 16-bit host interface (`HSTADRL`, `HSTADRH`, `HSTDATA`, `HSTCTLL`, `HSTCTLH`) and `INTIN`/`INTOUT` interrupts.
+- **Dual CPUs**: MC68000 @ 12.5 MHz + TMS34010 @ 40 MHz communicating via the TMS34010 16-bit host interface (`HSTADRL`, `HSTADRH`, `HSTDATA`, `HSTCTLL`, `HSTCTLH`) and `INTIN`/`INTOUT` interrupts. A host `HSTDATA` access whose address is in the GSP's on-chip I/O window (`0xC000_0000..=0xC000_01FF`) goes to those registers with the GSP-side rules, so the host can set `INTOUT` in `HSTCTLL` (Stone Ball's boot handshake).
 - **Video**: 320x256 @ 60 Hz, TLC34076 256-color RGB888 RAMDAC, encrypted XOR blitter (`ultennis`, `cheesech`, `stonebal` XOR key tables).
 - **Audio & NVRAM**: Banked OKI MSM6295 ADPCM (`oki_bank`), 2 KiB 28C16 EEPROM, per-game protection state machine (`ultennis` / `cheesech` / `stonebal`).
 
