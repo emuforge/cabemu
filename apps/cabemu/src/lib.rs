@@ -139,7 +139,8 @@ pub static EMULATOR: Emulator = Emulator {
     settings: &SETTINGS,
     help: "\
 Gamepad: D-pad or left/right sticks, Buttons 1-4 (face), Buttons 5-6 (L1/R1)
-Racing/Analog: Left Stick or D-pad (steer), R2 / A / Up (gas), L2 / B / Down (brake), X / L1 / R1 (gear), Y (turbo)
+Driving: Left Stick or D-pad (steer), R2 / A (gas), L2 / B (brake), R1 / L1 (gear up / down), X then Y (the cabinet's other buttons)
+The menu's How to play page shows each game's controls
 Light guns: mouse, either stick or D-pad aim; R2 / A / left click fire, L2 / B / right click second button, X shoots off screen
 Cabinet: Start, Select (Coin), R3 (Service)
 Arcade macros (when enabled): L2 (3P), R2 (3K), L3 (A+B)",
@@ -229,6 +230,11 @@ impl Console for Game {
 
     fn about(&self) -> (&'static str, String) {
         ("Board", self.console.hardware_summary())
+    }
+
+    fn hints(&self) -> Vec<(String, String)> {
+        let hints = self.console.control_hints().into_iter();
+        hints.map(|(control, does)| (control.to_owned(), does.to_owned())).collect()
     }
 
     fn uses_mouse(&self) -> bool {

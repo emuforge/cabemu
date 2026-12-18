@@ -62,7 +62,10 @@ cargo run --release -p cabemu-dev -- probe path/to/game.zip
 cargo run --release -p cabemu-dev -- verify --frames 180 --seed 1 path/to/game.zip
 cargo run --release -p cabemu-dev -- core --frames 120 --out /tmp/core.bin path/to/game.zip
 cargo run --release -p cabemu-dev -- reload --frames 120 --seed 1 path/to/game.zip
+cargo run --release -p cabemu-dev -- hints path/to/game.zip
 ```
+
+`hints` prints the controls that the menu's How to play page shows for the game.
 
 Supported flags for `run`, `probe`, `verify`, `core`, and `reload`:
 `--frames N`, `--headless` / `--no-video` (not allowed with `probe` or

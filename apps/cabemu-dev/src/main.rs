@@ -66,6 +66,7 @@ fn main() {
         "verify" => cmd_verify(&args[1..]),
         "core" => cmd_core(&args[1..]),
         "reload" => cmd_reload(&args[1..]),
+        "hints" => cmd_hints(&args[1..]),
         "cps3" => cps3::cmd(&args[1..]),
         "reference" => reference::cmd(&args[1..]).map_err(DevErr::Fatal),
         #[cfg(feature = "firmware")]
@@ -100,6 +101,7 @@ fn print_usage() {
          \x20 verify [--frames N] [--seed N] [--out FILE] <game>\n\
          \x20 core [--frames N] [--seed N] [--headless] --out FILE <game>\n\
          \x20 reload [--frames N] [--seed N] <game>\n\
+         \x20 hints <game>  (the controls that the menu's How to play page shows)\n\
          \x20 firmware-id <dump-path>  (requires --features firmware)"
     );
 }
@@ -1566,6 +1568,16 @@ fn cmd_reload(args: &[String]) -> Result<(), DevErr> {
         return Err(DevErr::Fatal("reload check failed: savestate roundtrip diverged".into()));
     }
     println!("reload: OK ({} frames, saved at frame {half}, fb={fb_a:016x})", opts.frames);
+    Ok(())
+}
+
+/// Prints how the game is played on a gamepad: the hints that the menu shows.
+fn cmd_hints(args: &[String]) -> Result<(), DevErr> {
+    let opts = parse_opts(args)?;
+    let console = load_console(&opts)?;
+    for (control, does) in console.control_hints() {
+        println!("{control:<18} {does}");
+    }
     Ok(())
 }
 
