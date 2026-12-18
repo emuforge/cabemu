@@ -584,6 +584,8 @@ impl S24Board {
         self.upd[1].reset();
         self.adc[0].reset();
         self.adc[1].reset();
+        // The second MSM6253 has no inputs wired (`segas24.cpp`), so it reads 0xFF.
+        self.adc[1].channels = [0xFF; 4];
         self.paddle_pos = 0;
     }
 
