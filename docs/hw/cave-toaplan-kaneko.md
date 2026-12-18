@@ -152,7 +152,8 @@ Module: `crates/cab-drivers/src/shmup16/toaplan/` (12 drivers, 25 parents, 106 R
     (`forge-oki6295`) @ 1.0..2.0 MHz on *Battle Garegga*, *Mahou Daisakusen*,
     *Shippu Mahou Daisakusen*, *Snow Bros. 2*, and *Truxton II*; Yamaha YMZ280B
     (`forge-ymz280b`) @ 16.9344 MHz on *Armed Police Batrider* and *Battle
-    Bakraid*.
+    Bakraid*. *Battle Bakraid*'s board is mono: the YMZ280B's two outputs are
+    summed, so sounds the game pans hard to one side still play (MAME `bbakraid`).
 - **Early Toaplan (`early/`)**:
   - *Slap Fight* / *Alcon* / *Tiger-Heli*: Dual Z80 + dual AY-3-8910 / YM2149
     (`forge-ym2149`) + clean-room MCU HLE for the undumped 68705 protection
