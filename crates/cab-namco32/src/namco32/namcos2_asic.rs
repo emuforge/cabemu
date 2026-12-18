@@ -145,6 +145,10 @@ pub struct NamcoS2Sprites {
     /// Persistent sprite render buffer (`S2_WIDTH * S2_HEIGHT`, `0xFFFF` = transparent).
     /// High nibble holds `spr_pri` (`0..=15`); low 12 bits hold `(color << 8) | pen`.
     render_buf: Vec<u16>,
+    /// Sprite priority keeps all four bits (`0..=15`), as on the Final Lap boards, whose
+    /// screen interleaves road and tilemap levels 0..15; the other boards use three bits
+    /// (MAME 0.289 `namcos2_v.cpp`, `metlhawk_state::sprite_pri_callback_ns2`).
+    pub full_priority: bool,
 }
 
 impl NamcoS2Sprites {
@@ -166,6 +170,7 @@ impl NamcoS2Sprites {
             tile_count,
             _zoom_lut_present: false,
             render_buf: vec![0xFFFFu16; S2_WIDTH * S2_HEIGHT],
+            full_priority: kind == S2SpriteKind::FinalLap,
         }
     }
 
@@ -322,7 +327,7 @@ impl NamcoS2Sprites {
                 continue;
             }
 
-            let spr_pri = if is_finallap { word3 & 0x0F } else { word3 & 0x07 };
+            let spr_pri = if self.full_priority { word3 & 0x0F } else { word3 & 0x07 };
             let color = (word3 >> 4) & 0x000F;
             let entry_base = (spr_pri << 12) | (color << 8);
 
@@ -453,7 +458,8 @@ impl NamcoS2Sprites {
         for i in 0..128 {
             let base = i * 4;
             let word3 = entries[base + 3];
-            let spr_pri = if is_finallap { (word3 & 0x0F) as u8 } else { (word3 & 0x07) as u8 };
+            let spr_pri =
+                if self.full_priority { (word3 & 0x0F) as u8 } else { (word3 & 0x07) as u8 };
             if spr_pri != pri {
                 continue;
             }

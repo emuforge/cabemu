@@ -1211,11 +1211,19 @@ impl NamcoS2Driver {
                 rom.region("sprite").unwrap_or(&[]),
                 0x2000,
             )),
-            S2BoardKind::FinalLap => Some(NamcoS2Sprites::new(
-                if gcfg.finallap_sprites { S2SpriteKind::FinalLap } else { S2SpriteKind::Standard },
-                rom.region("sprite").unwrap_or(&[]),
-                0x8000,
-            )),
+            S2BoardKind::FinalLap => {
+                let mut spr = NamcoS2Sprites::new(
+                    if gcfg.finallap_sprites {
+                        S2SpriteKind::FinalLap
+                    } else {
+                        S2SpriteKind::Standard
+                    },
+                    rom.region("sprite").unwrap_or(&[]),
+                    0x8000,
+                );
+                spr.full_priority = true;
+                Some(spr)
+            }
             S2BoardKind::MetalHawk => Some(NamcoS2Sprites::new(
                 S2SpriteKind::MetalHawk,
                 rom.region("sprite").unwrap_or(&[]),
@@ -1380,18 +1388,27 @@ impl NamcoS2Driver {
         let roz_color = ((self.shared.gfx_ctrl >> 8) & 0x000F) as u8;
         let roz_pri = ((self.shared.gfx_ctrl >> 12) & 0x0007) as u8;
 
-        for pri in 0..8u8 {
-            self.shared.c123.draw_priority(
-                &self.shared.tmap_rom,
-                &self.shared.tmap_mask,
-                S2_WIDTH,
-                clip,
-                pri,
-                pri,
-                &mut self.pen_buf,
-                &mut self.pri_buf,
-                tile_cb,
-            );
+        // Road boards mix 16 levels: tilemap priority `n` at level `2n`, road (and Lucky &
+        // Wild's ROZ) at every level (MAME 0.289 `namcos2_v.cpp`, `screen_update_finallap`
+        // and `screen_update_luckywld`); the others mix tilemaps and ROZ at 8.
+        let levels: u8 = match self.shared.cfg.board {
+            S2BoardKind::FinalLap | S2BoardKind::Suzuka8h | S2BoardKind::LuckyWild => 16,
+            S2BoardKind::Standard | S2BoardKind::MetalHawk | S2BoardKind::SteelGunner => 8,
+        };
+        for pri in 0..levels {
+            if levels == 8 || pri & 1 == 0 {
+                self.shared.c123.draw_priority(
+                    &self.shared.tmap_rom,
+                    &self.shared.tmap_mask,
+                    S2_WIDTH,
+                    clip,
+                    if levels == 8 { pri } else { pri / 2 },
+                    pri,
+                    &mut self.pen_buf,
+                    &mut self.pri_buf,
+                    tile_cb,
+                );
+            }
 
             match self.shared.cfg.board {
                 S2BoardKind::Standard => {
@@ -1629,7 +1646,8 @@ impl ArcadeDriver for NamcoS2Driver {
             c355.prepare_frame(
                 &self.shared.c355_rom,
                 full,
-                |pal| Some(((pal >> 4) & 0x07) as u8),
+                // Four priority bits (MAME 0.289 `namco_c355spr.h`, `default_priority`).
+                |pal| Some(((pal >> 4) & 0x0F) as u8),
                 usize::from,
             );
         }

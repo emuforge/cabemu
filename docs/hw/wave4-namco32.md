@@ -121,6 +121,17 @@ and the master tests that count soon after. With one turn a line the order of
 the two flipped from frame to frame and its attract never saw the count it
 waits for.
 
+### Road boards: sixteen priority levels
+
+The Final Lap, Four Trax, Suzuka 8 Hours and Lucky & Wild boards mix sixteen
+levels (MAME 0.289 `namcos2_v.cpp`, `screen_update_finallap` and
+`screen_update_luckywld`): tilemap priority `n` at level `2n`, the C45 road
+(and Lucky & Wild's C169 ROZ) at every level. Sprites keep all four priority
+bits there: System 2 sprites on the Final Lap boards
+(`metlhawk_state::sprite_pri_callback_ns2`) and C355 sprites everywhere
+(`namco_c355spr.h`, `default_priority`). The other boards mix eight levels and
+three sprite priority bits.
+
 ### First boot
 
 A blank NVRAM fails the games' own settings check: the screen shows an error
