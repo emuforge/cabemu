@@ -77,7 +77,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
   [galaxian-galaga.md](hw/galaxian-galaga.md), [cps1.md](hw/cps1.md),
   [cps2.md](hw/cps2.md), [taito-68k.md](hw/taito-68k.md), and
   [golden-age-expanded.md](hw/golden-age-expanded.md). The C-Chip programs of
-  *Operation Wolf*, *Rainbow Islands* and *Volfied* are replaced by our own code that reads the
+  *Operation Wolf*, *Rainbow Islands*, *Volfied* and *Bonze Adventure* are replaced by our own code that reads the
   game's data from the C-Chip EPROM in the game's own set; the other C-Chip games
   run on the input bridge alone, as no uPD78C11 core runs their EPROMs.
 - Several MCU-gated sub-variants (`sega_s16a` i8751 timing and `taitosj`

@@ -102,6 +102,16 @@ one less. The game sends (`0xAA`, `0x55`), answered `0x7C`; without the answer n
 appears in round 1. Other values of `2/004` are cleared and leave `2/005` as it is. Without
 the palette answer the game waits for `0/3FE` at the start of every round.
 
+*Bonze Adventure* (`b41-05`), round 0 to 10 in `0/010`:
+
+| When | The chip does |
+|---|---|
+| the 68000 starts it | `0/00D` = `0xFF` |
+| `0/00F` set | the round's start data to `0/011..=02A`: 8 bytes from `0x339 + 8 * round`, 16 from `0x289 + 16 * round`, 2 from `0x391 + 2 * round`; `0/00F` = 0 |
+| `0/00E` set (`0x55`) | a restart point for the position in `0/011..=018` (16-bit scroll x, scroll y, player x, player y): the round's table (16-bit pointers from `0x271`) is a 16-bit count and 16-byte records `x0, y0, x1, y1, sx, sy, px, py`; the first record with `x0 <= scroll x + player x < x1` and `y0 <= scroll y + player y < y1` gives the four new words; `0/00E` = 0, or `0xFF` when none does (the game then shows START POSITION ERROR); the position's y and x to `0/02D` and `0/02F` |
+
+Ours answers these the moment the 68000 writes `0/00E` or `0/00F`, as well as at each frame.
+
 ## Taito F2 System architecture
 
 ### Clocks and interrupts

@@ -19,6 +19,7 @@ use forge_ym2151::Ym2151;
 use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use super::cchip_prog;
 use crate::taito::chips::{
     CChipGame, CChipHle, PaletteFormat, Pc090Oj, Tc0100Scn, Tc0110Pcr, Tc0140Syt, Tc0220Ioc,
     blit_indexed_to_fb, decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_msb,
@@ -146,6 +147,8 @@ struct AsukaState {
     syt: Tc0140Syt,
     ioc: Tc0220Ioc,
     cchip: CChipHle,
+    /// The C-Chip EPROM of the set (`cchip:cchip_eprom`), read by our replacement of its program.
+    cchip_eprom: Vec<u8>,
 
     // Cadash HD64180/Z180 sub-CPU shared memory & ROM.
     sub_rom: Vec<u8>,
@@ -216,6 +219,7 @@ impl AsukaState {
             syt: Tc0140Syt::new(),
             ioc: Tc0220Ioc::new(),
             cchip: CChipHle::new(CChipGame::Bonzeadv),
+            cchip_eprom: rom_set.region("cchip:cchip_eprom").unwrap_or(&[]).to_vec(),
             sub_rom,
             sub_shared: vec![0u8; 0x800],
             z180_io: [0u8; 64],
@@ -353,11 +357,13 @@ impl AsukaState {
             ad &= !0x40;
         }
         self.cchip.asic_ram[1] = 0x01;
-        self.cchip.sram[0x000] = 0x01;
         self.cchip.sram[0x003] = pa;
         self.cchip.sram[0x004] = pb;
         self.cchip.sram[0x005] = pc;
         self.cchip.sram[0x006] = ad;
+        if self.cchip.started() {
+            cchip_prog::bonzeadv::frame(&mut self.cchip.sram, &self.cchip_eprom);
+        }
     }
 
     fn player_byte(&self, player: usize) -> u8 {
@@ -588,10 +594,21 @@ impl AsukaState {
                 0x3A_0000 => self.oj.sprite_ctrl = data,
                 0x3E_0000..=0x3E_0002 => self.write_syt(a - 0x3E_0000, data, mask),
                 0x80_0000..=0x80_07FE if (mask & 0x00FF) != 0 => {
-                    self.cchip.mem68_w(((a - 0x80_0000) >> 1) as usize, data as u8);
+                    let off = ((a - 0x80_0000) >> 1) as usize;
+                    self.cchip.mem68_w(off, data as u8);
+                    // The game reads the answer right after it asks.
+                    if self.cchip.bank == 0 && matches!(off, 0x00E | 0x00F) && self.cchip.started()
+                    {
+                        cchip_prog::bonzeadv::frame(&mut self.cchip.sram, &self.cchip_eprom);
+                    }
                 }
                 0x80_0800..=0x80_0FFE if (mask & 0x00FF) != 0 => {
-                    self.cchip.asic68_w(((a - 0x80_0800) >> 1) as usize, data as u8);
+                    let off = ((a - 0x80_0800) >> 1) as usize;
+                    if off == 1 && data & 2 != 0 && !self.cchip.started() {
+                        self.cchip.start();
+                        cchip_prog::bonzeadv::boot(&mut self.cchip.sram);
+                    }
+                    self.cchip.asic68_w(off, data as u8);
                 }
                 0xC0_0000..=0xC0_FFFE => {
                     self.scn.ram_w(((a - 0xC0_0000) >> 1) as usize, data, mask)

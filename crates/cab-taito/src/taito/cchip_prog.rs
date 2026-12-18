@@ -159,6 +159,77 @@ pub mod volfied {
     }
 }
 
+/// *Bonze Adventure* (`b41-05`), rounds 0 to 10 (the round in `0/010`):
+///
+/// - At its start, `0/00D` = `0xFF`.
+/// - `0/00F` set: the round's start data to `0/011..=02A`: 8 bytes (one record a round at
+///   `0x339`), 16 bytes (`0x289`) and 2 bytes (`0x391`); `0/00F` = 0.
+/// - `0/00E` set (the game writes `0x55`): a restart point for the position in
+///   `0/011..=018` (scroll x, scroll y, player x, player y; 16-bit words). The round's table
+///   (a pointer a round at `0x271`) is a 16-bit count and then 16-byte records `x0, y0, x1, y1, sx,
+///   sy, px, py`; the first with `x0 <= scroll x + player x < x1` and `y0 <= y < y1` gives the
+///   new four words. `0/00E` = 0, or `0xFF` with none (the game then shows START POSITION
+///   ERROR). `0/02D` and `0/02F` get the position's y and x either way.
+pub mod bonzeadv {
+    use super::{EPROM_BASE, at, copy, le16};
+
+    const ROUNDS: usize = 11;
+    const START_A: usize = 0x339;
+    const START_B: usize = 0x289;
+    const START_C: usize = 0x391;
+    const RESTART_TABLES: usize = 0x271;
+
+    /// The chip's start.
+    pub fn boot(ram: &mut [u8]) {
+        ram[at(0, 0x00D)] = 0xFF;
+    }
+
+    /// One frame of the chip's work.
+    pub fn frame(ram: &mut [u8], eprom: &[u8]) {
+        let round = usize::from(ram[at(0, 0x010)]);
+        if ram[at(0, 0x00F)] != 0 {
+            if round < ROUNDS {
+                copy(ram, at(0, 0x011), eprom, START_A + 8 * round, 8);
+                copy(ram, at(0, 0x019), eprom, START_B + 16 * round, 16);
+                copy(ram, at(0, 0x029), eprom, START_C + 2 * round, 2);
+            }
+            ram[at(0, 0x00F)] = 0;
+        }
+        if !matches!(ram[at(0, 0x00E)], 0 | 0xFF) {
+            ram[at(0, 0x00E)] = restart(ram, eprom, round);
+        }
+    }
+
+    fn word(ram: &[u8], off: usize) -> u16 {
+        u16::from_le_bytes([ram[at(0, off)], ram[at(0, off + 1)]])
+    }
+
+    fn restart(ram: &mut [u8], eprom: &[u8], round: usize) -> u8 {
+        let x = word(ram, 0x011).wrapping_add(word(ram, 0x015));
+        let y = word(ram, 0x013).wrapping_add(word(ram, 0x017));
+        ram[at(0, 0x02D)..at(0, 0x02F)].copy_from_slice(&y.to_le_bytes());
+        ram[at(0, 0x02F)..at(0, 0x031)].copy_from_slice(&x.to_le_bytes());
+        let Some(table) = le16(eprom, RESTART_TABLES + 2 * round)
+            .filter(|&p| round < ROUNDS && p >= EPROM_BASE)
+            .map(|p| p - EPROM_BASE)
+        else {
+            return 0xFF;
+        };
+        let count = le16(eprom, table).unwrap_or(0);
+        for rec in (0..count).map(|i| table + 2 + 16 * i) {
+            let w = |i: usize| le16(eprom, rec + 2 * i).map(|v| v as u16);
+            let (Some(x0), Some(y0), Some(x1), Some(y1)) = (w(0), w(1), w(2), w(3)) else {
+                break;
+            };
+            if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                copy(ram, at(0, 0x011), eprom, rec + 8, 8);
+                return 0;
+            }
+        }
+        0xFF
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::at;
@@ -213,5 +284,37 @@ mod tests {
         super::volfied::frame(&mut ram, &eprom);
         assert_eq!((ram[at(0, 0x023)], ram[at(0, 0x3FE)]), (0x01, 0));
         assert_eq!((ram[at(2, 0x005)], ram[at(2, 0x004)]), (0x7C, 0));
+    }
+
+    #[test]
+    fn bonzeadv_answers_start_data_and_restart_points() {
+        let mut eprom = vec![0u8; 0x2000];
+        eprom[0x339 + 8] = 0x44;
+        eprom[0x289 + 16] = 0x28;
+        eprom[0x391 + 2..0x391 + 4].copy_from_slice(&[0x00, 0x30]);
+        // Round 1's restart table at EPROM 0x400: one record, x 0x200..0x380, y 0..0x100.
+        eprom[0x271 + 2..0x271 + 4].copy_from_slice(&0x2400u16.to_le_bytes());
+        eprom[0x400] = 1;
+        let rec = [0x00, 0x02, 0, 0, 0x80, 0x03, 0, 0x01, 0xE0, 0x01, 0x18, 0, 0x70, 0, 0x98, 0];
+        eprom[0x402..0x412].copy_from_slice(&rec);
+        let mut ram = vec![0u8; 0x2000];
+        super::bonzeadv::boot(&mut ram);
+        assert_eq!(ram[0x00D], 0xFF);
+        ram[0x010] = 1;
+        ram[0x00F] = 0x55;
+        super::bonzeadv::frame(&mut ram, &eprom);
+        assert_eq!([ram[0x00F], ram[0x011], ram[0x019], ram[0x02A]], [0, 0x44, 0x28, 0x30]);
+
+        ram[0x011..0x019].copy_from_slice(&[0x00, 0x02, 0, 0, 0x50, 0, 0x50, 0]);
+        ram[0x00E] = 0x55;
+        super::bonzeadv::frame(&mut ram, &eprom);
+        assert_eq!(ram[0x00E], 0);
+        assert_eq!(&ram[0x011..0x019], &rec[8..]);
+        assert_eq!(&ram[0x02D..0x031], &[0x50, 0, 0x50, 0x02]);
+
+        ram[0x011..0x019].copy_from_slice(&[0, 0, 0, 0, 0x10, 0, 0x10, 0]);
+        ram[0x00E] = 0x55;
+        super::bonzeadv::frame(&mut ram, &eprom);
+        assert_eq!(ram[0x00E], 0xFF);
     }
 }
