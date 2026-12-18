@@ -165,9 +165,17 @@ runs:
 | Light-Gun Crosshair | `On`, `Off` | `On` | Live |
 | Light-Gun Stick Dead Zone | `0%` to `20%` (step `1%`) | `6%` | Live |
 | Light-Gun Stick Edge | `0%` to `15%` (step `1%`) | `4%` | Live |
+| Steering Dead Zone | `0%` to `20%` (step `1%`) | `3%` | Live |
+| Steering Range | `50%` to `100%` (step `5%`) | `100%` | Live |
+| Pedal Dead Zone | `0%` to `20%` (step `1%`) | `4%` | Live |
 
-The three light-gun settings are shown only for games with light guns, in the menu, as
-libretro core options and through the control messages; they are kept for the others.
+The three light-gun settings are shown only for games with light guns, and the three driving
+settings only for games on the driving layout, in the menu, as libretro core options and
+through the control messages; they are kept for the others. **Steering Dead Zone** is the
+stick travel read as straight ahead, **Steering Range** the travel that reaches full lock
+(lower it to steer harder with less movement), and **Pedal Dead Zone** the trigger travel read
+as released; a pedal that the cabinet reads as a switch is down from a quarter of the rest.
+All three are kept in savestates, as they change what the game reads.
 
 ## Data directory and savestates
 

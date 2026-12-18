@@ -2556,7 +2556,7 @@ impl ArcadeDriver for McrDriver {
             }
             McrGameProfile::MaxRpm => hints(Shifter::UpDown, false, &[]),
             McrGameProfile::DemoDerb | McrGameProfile::DemoDerbMono => {
-                vec![("Left stick", "steer"), ("R2 or A", "forward"), ("L2 or B", "reverse")]
+                vec![crate::drive::STEER_HINT, ("R2 or A", "forward"), ("L2 or B", "reverse")]
             }
             _ => Vec::new(),
         }

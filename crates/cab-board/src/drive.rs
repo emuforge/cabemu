@@ -4,18 +4,69 @@
 //! the brake, both as far as they are pulled; A and B are the same pedals pressed fully. R1
 //! and L1 shift up and down, like paddles. A two-position (Low/High) shifter changes on each
 //! press of R1, and L1 puts it in Low. The cabinet's other buttons (turbo, view, horn and so
-//! on) are X, then Y, and in a game without a brake B and then L2 as well. The D-pad's up and down do nothing, so that a thumb on the D-pad never
+//! on) are X, then Y, and in a game without a brake B and then L2 as well. The D-pad's up and
+//! down do nothing, so that a thumb on the D-pad never
 //! shifts or brakes. Bikes and other vehicles with a handlebar, a throttle and a brake follow
 //! it too. Each driving board reads [`Drive`] once per frame and maps it to its own ports.
 
 use crate::{ArcadePad, ControlHint, FrameInput};
 use forge_state::{StateIo, Stateful};
 
-/// Stick travel inside which the stick reads as centred.
-const STEER_DEAD: i16 = 1024;
-
 /// Pedal pressure (`0..=255`) at which a pedal that the board reads as a switch is down.
 pub const PEDAL_DOWN: u8 = 64;
+
+/// How stick and trigger readings become steering and pedals: the core settings Steering Dead
+/// Zone, Steering Range and Pedal Dead Zone. `cabemu-core` hands it to every board in each
+/// [`FrameInput`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DriveTuning {
+    /// Stick travel read as straight ahead, in percent of full travel (`0..=20`).
+    pub steer_dead_zone_pct: u8,
+    /// Stick travel that reaches full lock, in percent of full travel (`50..=100`).
+    pub steer_range_pct: u8,
+    /// Trigger travel read as released, in percent (`0..=20`). A pedal that a board reads as a
+    /// switch is down from [`PEDAL_DOWN`] of what is left above it.
+    pub pedal_dead_zone_pct: u8,
+}
+
+impl Default for DriveTuning {
+    fn default() -> Self {
+        Self { steer_dead_zone_pct: 3, steer_range_pct: 100, pedal_dead_zone_pct: 4 }
+    }
+}
+
+impl DriveTuning {
+    /// The stick's X as steering, `-32767..=32767`: zero inside the dead zone, full lock from
+    /// the range on, and in between in proportion.
+    #[must_use]
+    pub fn steer(self, stick: i16) -> i16 {
+        let dead = 32767 * i32::from(self.steer_dead_zone_pct.min(20)) / 100;
+        let full = (32767 * i32::from(self.steer_range_pct.clamp(50, 100)) / 100).max(dead + 1);
+        let travel = i32::from(stick.unsigned_abs().min(32767));
+        if travel <= dead {
+            return 0;
+        }
+        let lock = ((travel - dead) * 32767 / (full - dead)).min(32767);
+        (if stick < 0 { -lock } else { lock }) as i16
+    }
+
+    /// A trigger's pressure as a pedal, `0..=255`: zero inside the dead zone, and the rest of
+    /// its travel spread over the whole pedal.
+    #[must_use]
+    pub fn pedal(self, trigger: u8) -> u8 {
+        let dead = 255 * u32::from(self.pedal_dead_zone_pct.min(20)) / 100;
+        let level = u32::from(trigger);
+        if level <= dead { 0 } else { ((level - dead) * 255 / (255 - dead)) as u8 }
+    }
+}
+
+impl Stateful for DriveTuning {
+    fn state(&mut self, io: &mut StateIo) {
+        self.steer_dead_zone_pct.state(io);
+        self.steer_range_pct.state(io);
+        self.pedal_dead_zone_pct.state(io);
+    }
+}
 
 /// One player's driving controls for a frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,12 +92,12 @@ impl Drive {
     pub fn read(input: &FrameInput, player: usize) -> Self {
         let pad = input.pads[player];
         let [l2, r2] = input.triggers[player];
-        let stick = input.axes[player][0];
+        let tuning = input.drive;
+        let (l2, r2) = (tuning.pedal(l2), tuning.pedal(r2));
         let steer = match (pad.has(ArcadePad::LEFT), pad.has(ArcadePad::RIGHT)) {
             (true, false) => -32767,
             (false, true) => 32767,
-            _ if stick.unsigned_abs() > STEER_DEAD.unsigned_abs() => stick.max(-32767),
-            _ => 0,
+            _ => tuning.steer(input.axes[player][0]),
         };
         let full = |button: u16, trigger: u8| if pad.has(button) { 255 } else { trigger };
         Self {
@@ -167,11 +218,14 @@ pub enum Shifter {
     LowHigh,
 }
 
+/// The first hint of every driving game, which tells a driving board from others.
+pub const STEER_HINT: ControlHint = ("Left stick", "steer");
+
 /// The menu's hints for a driving game: steering, the pedals (`brake` when it has one), the
 /// shifter and the cabinet's other buttons, which are X, Y, and without a brake B and L2.
 #[must_use]
 pub fn hints(shifter: Shifter, brake: bool, extras: &[&'static str]) -> Vec<ControlHint> {
-    let mut out = vec![("Left stick", "steer"), ("R2 or A", "gas")];
+    let mut out = vec![STEER_HINT, ("R2 or A", "gas")];
     if brake {
         out.push(("L2 or B", "brake"));
     }
@@ -189,8 +243,11 @@ pub fn hints(shifter: Shifter, brake: bool, extras: &[&'static str]) -> Vec<Cont
 mod tests {
     use super::*;
 
+    /// A frame's input with no dead zones, so that stick and triggers read as they are.
     fn input(bits: u16, stick: i16, triggers: [u8; 2]) -> FrameInput {
-        let mut input = FrameInput::default();
+        let drive =
+            DriveTuning { steer_dead_zone_pct: 0, steer_range_pct: 100, pedal_dead_zone_pct: 0 };
+        let mut input = FrameInput { drive, ..FrameInput::default() };
         input.pads[0] = ArcadePad(bits);
         input.axes[0][0] = stick;
         input.triggers[0] = triggers;
@@ -200,12 +257,33 @@ mod tests {
     #[test]
     fn the_stick_steers_and_the_d_pad_is_full_lock() {
         assert_eq!(Drive::read(&input(0, 20_000, [0, 0]), 0).steer, 20_000);
-        assert_eq!(Drive::read(&input(0, 900, [0, 0]), 0).steer, 0);
         assert_eq!(Drive::read(&input(0, i16::MIN, [0, 0]), 0).steer, -32767);
         assert_eq!(Drive::read(&input(ArcadePad::LEFT, 20_000, [0, 0]), 0).steer, -32767);
         let right = Drive::read(&input(ArcadePad::RIGHT, 0, [0, 0]), 0);
         assert_eq!((right.steer_in(0x20, 0xE0), right.steer_in(0xE0, 0x20)), (0xE0, 0x20));
         assert_eq!(Drive::default().steer_in(0x20, 0xE0), 0x80);
+    }
+
+    #[test]
+    fn the_dead_zones_read_as_rest_and_the_range_reaches_full_lock_sooner() {
+        let tuning = DriveTuning::default();
+        assert_eq!((tuning.steer(900), tuning.steer(-900)), (0, 0));
+        assert_eq!(tuning.steer(32767), 32767);
+        assert!(tuning.steer(16384) > 15000 && tuning.steer(16384) < 16384);
+        let short = DriveTuning { steer_range_pct: 50, ..tuning };
+        assert_eq!((short.steer(16384), short.steer(-30000)), (32767, -32767));
+        assert_eq!((tuning.pedal(10), tuning.pedal(11), tuning.pedal(255)), (0, 1, 255));
+        let mut frame = input(0, 900, [9, 255]);
+        frame.drive = tuning;
+        let d = Drive::read(&frame, 0);
+        assert_eq!((d.steer, d.gas, d.brake, d.gas_on()), (0, 255, 0, true));
+    }
+
+    #[test]
+    fn the_saved_layout_of_the_tuning_is_three_bytes() {
+        let mut probe = StateIo::probe();
+        DriveTuning::default().state(&mut probe);
+        assert_eq!(probe.shape(), "1,1,1,");
     }
 
     #[test]

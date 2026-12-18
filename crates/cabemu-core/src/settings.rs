@@ -1,5 +1,6 @@
 //! Core settings data types shared between `cabemu-core`, `apps/cabemu`, and `apps/cabemu-dev`.
 
+use cab_drivers::drive::DriveTuning;
 use cab_drivers::{Difficulty, DriverConfig, Region};
 use cab_sched::RotationMode;
 use forge_extra_autofire::TurboRate;
@@ -117,6 +118,14 @@ pub struct CoreSettings {
     pub gun_dead_zone_pct: u8,
     /// Light-gun stick edge band, percent of outer travel read as the edge (`0..=15`, default `4`).
     pub gun_edge_pct: u8,
+    /// Steering dead zone, percent of stick travel read as straight ahead (`0..=20`, default
+    /// `3`). Kept in savestates (`CORE` version 4), as it changes what the game reads.
+    pub steer_dead_zone_pct: u8,
+    /// Steering range, percent of stick travel that reaches full lock (`50..=100`, default
+    /// `100`).
+    pub steer_range_pct: u8,
+    /// Pedal dead zone, percent of trigger travel read as released (`0..=20`, default `4`).
+    pub pedal_dead_zone_pct: u8,
 }
 
 impl Default for CoreSettings {
@@ -140,11 +149,24 @@ impl Default for CoreSettings {
             crosshair: true,
             gun_dead_zone_pct: 6,
             gun_edge_pct: 4,
+            steer_dead_zone_pct: 3,
+            steer_range_pct: 100,
+            pedal_dead_zone_pct: 4,
         }
     }
 }
 
 impl CoreSettings {
+    /// How sticks and triggers become steering and pedals, for the driving boards.
+    #[must_use]
+    pub const fn drive_tuning(&self) -> DriveTuning {
+        DriveTuning {
+            steer_dead_zone_pct: self.steer_dead_zone_pct,
+            steer_range_pct: self.steer_range_pct,
+            pedal_dead_zone_pct: self.pedal_dead_zone_pct,
+        }
+    }
+
     /// Converts core settings into the [`DriverConfig`] consumed by board drivers.
     #[must_use]
     pub const fn driver_config(&self) -> DriverConfig {

@@ -3012,7 +3012,7 @@ impl TurboBoard {
             -6
         } else if p1.has(ArcadePad::RIGHT) {
             6
-        } else if drive.steer.abs() > 4000 {
+        } else if drive.steer != 0 {
             i32::from(drive.steer) / 2400
         } else {
             0

@@ -65,7 +65,9 @@ together.
    another job (Lucky & Wild steers with it) aims that player's gun with the right stick
    only (`ArcadeDriver::gun_right_stick_only`). Driving boards read one layout through
    `cab_board::drive::Drive` (wheel, pedals, shifts and the cabinet's other buttons from a
-   `FrameInput`), and a two-position gear lever is a `drive::LowHigh` in the board's state.
+   `FrameInput`), and a two-position gear lever is a `drive::LowHigh` in the board's state. The
+   stick and trigger readings pass through `FrameInput::drive` (`drive::DriveTuning`, from the
+   core settings and kept in the `CORE` section, version 4).
    Each board can say how its game is played (`ArcadeDriver::control_hints`); the core adds
    the gun or standard layout's hints and coin and start (`Console::control_hints`), and the
    app hands them to the menu (`forge_app` `Console::hints`). The aim is integer fixed point, kept in the `CORE` section

@@ -74,6 +74,9 @@ const SETTING_FAST_BOOT: usize = 14;
 const SETTING_CROSSHAIR: usize = 15;
 const SETTING_GUN_DEAD_ZONE: usize = 16;
 const SETTING_GUN_EDGE: usize = 17;
+const SETTING_STEER_DEAD_ZONE: usize = 18;
+const SETTING_STEER_RANGE: usize = 19;
+const SETTING_PEDAL_DEAD_ZONE: usize = 20;
 
 const fn setting(
     name: &'static str,
@@ -86,7 +89,7 @@ const fn setting(
     Setting { name, label, values, default, at_reset, on_controls: false, excludes: "", per_game }
 }
 
-static SETTINGS: [Setting; 18] = [
+static SETTINGS: [Setting; 21] = [
     setting("rotation", "Screen rotation", Values::Choice(&RotationMode::CHOICES), 0, false, true),
     setting(
         "service_input",
@@ -126,6 +129,9 @@ static SETTINGS: [Setting; 18] = [
         false,
     ),
     setting("gun_edge", "Light-gun stick edge", Values::Range(0, 15, 1, "%"), 4, false, false),
+    setting("steer_dead_zone", "Steering dead zone", Values::Range(0, 20, 1, "%"), 3, false, false),
+    setting("steer_range", "Steering range", Values::Range(50, 100, 5, "%"), 100, false, false),
+    setting("pedal_dead_zone", "Pedal dead zone", Values::Range(0, 20, 1, "%"), 4, false, false),
 ];
 
 /// What `forge-app` runs.
@@ -168,6 +174,9 @@ fn settings_from_start(start: &Start) -> CoreSettings {
         crosshair: at(SETTING_CROSSHAIR, 1) != 0,
         gun_dead_zone_pct: at(SETTING_GUN_DEAD_ZONE, 6).clamp(0, 20) as u8,
         gun_edge_pct: at(SETTING_GUN_EDGE, 4).clamp(0, 15) as u8,
+        steer_dead_zone_pct: at(SETTING_STEER_DEAD_ZONE, 3).clamp(0, 20) as u8,
+        steer_range_pct: at(SETTING_STEER_RANGE, 100).clamp(50, 100) as u8,
+        pedal_dead_zone_pct: at(SETTING_PEDAL_DEAD_ZONE, 4).clamp(0, 20) as u8,
     }
 }
 
@@ -233,9 +242,17 @@ impl Console for Game {
     }
 
     fn shows_setting(&self, setting: usize) -> bool {
-        // The light-gun settings apply only to a board with guns.
-        !matches!(setting, SETTING_CROSSHAIR | SETTING_GUN_DEAD_ZONE | SETTING_GUN_EDGE)
-            || self.console.light_guns() > 0
+        // The light-gun settings apply only to a board with guns, the driving ones only to a
+        // board with driving controls.
+        match setting {
+            SETTING_CROSSHAIR | SETTING_GUN_DEAD_ZONE | SETTING_GUN_EDGE => {
+                self.console.light_guns() > 0
+            }
+            SETTING_STEER_DEAD_ZONE | SETTING_STEER_RANGE | SETTING_PEDAL_DEAD_ZONE => {
+                self.console.has_driving_controls()
+            }
+            _ => true,
+        }
     }
 
     fn hints(&self) -> Vec<(String, String)> {
@@ -335,6 +352,9 @@ impl Console for Game {
             SETTING_CROSSHAIR => s.crosshair = value != 0,
             SETTING_GUN_DEAD_ZONE => s.gun_dead_zone_pct = value.clamp(0, 20) as u8,
             SETTING_GUN_EDGE => s.gun_edge_pct = value.clamp(0, 15) as u8,
+            SETTING_STEER_DEAD_ZONE => s.steer_dead_zone_pct = value.clamp(0, 20) as u8,
+            SETTING_STEER_RANGE => s.steer_range_pct = value.clamp(50, 100) as u8,
+            SETTING_PEDAL_DEAD_ZONE => s.pedal_dead_zone_pct = value.clamp(0, 20) as u8,
             _ => return,
         }
         self.console.set_settings(s);
@@ -445,11 +465,19 @@ mod tests {
     }
 
     #[test]
-    fn a_board_without_guns_hides_the_light_gun_settings() {
+    fn a_board_without_guns_or_driving_controls_hides_their_settings() {
         let defaults = default_settings();
         let start = Start::for_tests(&defaults).with_game_name("cabtest.zip");
         let game = Game::load(&test_zip(), &start).unwrap();
-        for setting in [SETTING_CROSSHAIR, SETTING_GUN_DEAD_ZONE, SETTING_GUN_EDGE] {
+        let hidden = [
+            SETTING_CROSSHAIR,
+            SETTING_GUN_DEAD_ZONE,
+            SETTING_GUN_EDGE,
+            SETTING_STEER_DEAD_ZONE,
+            SETTING_STEER_RANGE,
+            SETTING_PEDAL_DEAD_ZONE,
+        ];
+        for setting in hidden {
             assert!(!game.shows_setting(setting), "{setting}");
         }
         assert!(game.shows_setting(SETTING_ROTATION) && game.shows_setting(SETTING_FAST_BOOT));

@@ -1639,10 +1639,10 @@ impl WeclemanDriver {
     fn update_inputs(&mut self, input: &FrameInput) {
         let pad0 = input.pads[0];
         let pad1 = input.pads[1];
-        let stick_x = input.axes[0][0];
+        let stick_x = input.drive.steer(input.axes[0][0]);
 
         // Steering: Left Stick X (analog) OR D-pad Left/Right (smooth auto-centering), centered at 0x80.
-        let steer_norm = if stick_x.abs() > 2048 {
+        let steer_norm = if stick_x != 0 {
             let norm = (f32::from(stick_x) / 32767.0).clamp(-1.0, 1.0);
             self.steer_digital = norm;
             norm

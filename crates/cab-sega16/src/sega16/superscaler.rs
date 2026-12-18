@@ -6782,6 +6782,7 @@ mod tests {
         let mut inp = FrameInput::default();
         inp.axes[0][0] = -32767;
         inp.triggers[0] = [128, 200];
+        inp.drive.pedal_dead_zone_pct = 0;
         board.state.input = inp;
         board.state.adc_select = 0;
         assert_eq!(board.state.read_analog(), 0x20, "full left steering");

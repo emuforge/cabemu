@@ -858,10 +858,10 @@ impl NemesisState {
         // stick is pushed; the Gear Shift is a Low/High lever.
         let drive = Drive::read(input, 0);
         self.gear.step(drive);
-        let axis_x = input.axes[0][0];
+        let axis_x = input.drive.steer(input.axes[0][0]);
         match self.profile.input {
             InputKind::KonamiGt | InputKind::Rf2 => {
-                if axis_x.abs() > 2048 {
+                if axis_x != 0 {
                     let delta = (i32::from(axis_x) * 5) / 32767;
                     self.wheel_pos = (i32::from(self.wheel_pos) + delta) as u8;
                 } else if p1.has(ArcadePad::LEFT) {
@@ -873,7 +873,7 @@ impl NemesisState {
                     | (if drive.gas_on() { 0x40 } else { 0 });
             }
             InputKind::CityBomb => {
-                if axis_x.abs() > 2048 {
+                if axis_x != 0 {
                     let mapped = ((i32::from(axis_x) + 32768) >> 8).clamp(0, 255) as u8;
                     self.wheel_pos = mapped;
                 } else if p1.has(ArcadePad::LEFT) {
@@ -888,7 +888,7 @@ impl NemesisState {
                 self.accel_val = if p1.has(ArcadePad::BTN1) { 0xFF } else { 0x00 };
             }
             InputKind::HCrash => {
-                if axis_x.abs() > 2048 {
+                if axis_x != 0 {
                     let mapped = ((i32::from(axis_x) + 32768) >> 8).clamp(0, 255) as u8;
                     self.wheel_pos = mapped;
                 } else if p1.has(ArcadePad::LEFT) {

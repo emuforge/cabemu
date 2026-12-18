@@ -476,8 +476,8 @@ impl ChqflagDriver {
         self.main.gas_value = drive.gas_in(0x38, 0xA0);
 
         // Steering wheel (0x60..=0xA0, center 0x80): analog left stick X or D-pad Left/Right
-        let axis_x = i32::from(input.axes[0][0]);
-        if axis_x.abs() > 4096 {
+        let axis_x = i32::from(input.drive.steer(input.axes[0][0]));
+        if axis_x != 0 {
             self.wheel_pos = (0x80 + (axis_x * 0x20) / 32767).clamp(0x60, 0xA0);
         } else if pad.has(ArcadePad::LEFT) {
             self.wheel_pos = (self.wheel_pos - 3).max(0x60);

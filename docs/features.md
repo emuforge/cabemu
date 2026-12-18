@@ -39,6 +39,7 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Analog, trackball, spinner, and light-gun sensitivity via `Console::set_pointer` and `Console::axes` | done |
 | Light guns aimed by stick position (circle-to-square, whole screen) or mouse, shared by every gun board (`cab-board` `gun`), with a per-player sight drawn over the output picture (Light-Gun Crosshair, `On` by default) | done |
 | One gamepad layout for every driving game: wheel on Left Stick X, gas and brake on `R2`/`L2` (analog) and `A`/`B`, gears on `R1`/`L1`, a Low/High lever kept in savestates, extras on `X` then `Y` (`cab-board` `drive`) | done |
+| Steering Dead Zone, Steering Range and Pedal Dead Zone settings for the driving layout, shown only for driving games and kept in savestates | done |
 | Arcade low-pass filter (`Off`, `On`, zero-cost when off) | done |
 | Fast Boot / skip power-on self-test (`Off`, `On`, zero-cost when off) | done |
 | Golden Age classics (Space Invaders, Pac-Man, Ms. Pac-Man, Galaxian, Galaga, Frogger, Scramble, Donkey Kong, Centipede, Williams 1st-Gen) | done |
