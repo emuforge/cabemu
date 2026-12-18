@@ -237,6 +237,36 @@ before (900 frames, `--coin-start --fast-boot`, `fb`/`ram`/`snd` hashes equal):
 loop (`0x0600_0856..0x0600_08CC`), which polls memory with interrupts masked and
 unmasked and is not a plain spin.
 
+## Busy loops (Killer Instinct pass, bit-exact A/B)
+
+The DCS sound board's ADSP-2105 spends most of its time in busy loops: a
+one-instruction `NOP` `DO ... UNTIL CE` delay loop, and a polling loop that copies
+an autobuffer index register into `AR`, compares it and jumps back. `forge-adsp21xx`
+now runs both ahead to the next timer or SPORT event (or the end of the run): the
+delay loop by counting `CNTR` down, the polling loop once an iteration leaves the
+registers exactly as the one before it (a fixed point, proven without reading what
+the instructions mean). `forge-mips3` does the same for loops that poll COP0
+`Cause` and count, and its run loop compares one limit per instruction.
+
+`900` frames, `--coin-start --fast-boot`, release, A/B in one sitting on a shared
+host (load average about 8, so the times are higher than on a quiet machine; the
+instruction counts are not). The baseline is the same build with the two ADSP
+loop skips switched off; `fb`, `ram` and `snd` hashes match on every title:
+
+| Driver | Title | Baseline (us/f) | New (us/f) | Speedup | Insn Delta |
+|---|---|---:|---:|---:|---:|
+| `midtunit` | `mk2` | 2,877.2 | 1,419.7 | **2.03x** | -49.65% |
+| `midwunit` | `mk3` | 2,920.2 | 1,418.9 | **2.06x** | -49.25% |
+| `midwunit` | `umk3` | 3,045.6 | 1,514.5 | **2.01x** | -47.53% |
+| `midxunit` | `revxp5` | 3,159.3 | 1,597.9 | **1.98x** | -40.82% |
+| `kinst` | `kinst` | 5,145.9 | 3,743.7 | **1.37x** | -24.01% |
+| `kinst` | `kinst2` | 5,750.7 | 4,634.5 | **1.24x** | -21.99% |
+
+Killer Instinct stays above the 2,000 us/f gate: the R4600 runs at 100 MHz, and
+about half of its cycles in a fight are real work (the other half, a
+vertical-blank poll with a counter, is skipped). What is left is the interpreter
+itself.
+
 ## Notes on what did not help
 
 - **Aggressive `#[inline(always)]` on `forge-v30` memory/ModR/M helpers and

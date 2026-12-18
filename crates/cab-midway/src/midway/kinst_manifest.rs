@@ -4,10 +4,15 @@
 //! MAME lists each boot ROM revision as a BIOS choice of `kinst`, `kinst2` and `kinst2uk`;
 //! here each revision is a clone set of its own whose zip holds only its `u98` boot ROM, the
 //! sound ROMs and the hard disk coming from the parent.
+//!
+//! The hard disk is MAME's `DISK_REGION("ata:0:hdd")` of each parent; clones use their parent's.
 
 #![forbid(unsafe_code)]
 
-use cab_rom::{Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec};
+use cab_rom::{
+    DiskDesc, DiskFlags, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
+    SetDisks,
+};
 
 /// Board driver identifier.
 pub const DRIVER_ID: &str = "kinst";
@@ -176,4 +181,29 @@ pub static ROM_SETS: &[&RomSetDesc] = &[
     &KINST210,
     &KINST214AI,
     &KINST2UK,
+];
+
+/// The board's IDE drive, as the set's disk region names it.
+pub const HDD_REGION: &str = "ata:0:hdd";
+
+/// The hard disk of each parent set (`DISK_IMAGE`); clones use their parent's.
+pub static DISK_SETS: &[SetDisks] = &[
+    SetDisks {
+        shortname: "kinst",
+        disks: &[DiskDesc {
+            region: HDD_REGION,
+            name: "kinst",
+            sha1: "81d833236e994528d1482979261401b198d1ca53",
+            flags: DiskFlags::NONE,
+        }],
+    },
+    SetDisks {
+        shortname: "kinst2",
+        disks: &[DiskDesc {
+            region: HDD_REGION,
+            name: "kinst2",
+            sha1: "e7c9291b4648eae0012ea0cc230731ed4987d1d5",
+            flags: DiskFlags::NONE,
+        }],
+    },
 ];

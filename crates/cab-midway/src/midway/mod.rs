@@ -12,7 +12,7 @@
 
 #![forbid(unsafe_code)]
 
-use cab_rom::RomSetDesc;
+use cab_rom::{RomSetDesc, SetDisks};
 
 use crate::registry::DriverFactory;
 
@@ -75,6 +75,12 @@ static DRIVERS: &[DriverFactory] = &[
 #[must_use]
 pub fn drivers() -> &'static [DriverFactory] {
     DRIVERS
+}
+
+/// The disks (CHDs) of this family's sets.
+#[must_use]
+pub fn disk_sets() -> Vec<&'static SetDisks> {
+    kinst_manifest::DISK_SETS.iter().collect()
 }
 
 /// Returns all static ROM set descriptors in this family.
