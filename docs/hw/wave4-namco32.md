@@ -221,6 +221,7 @@ tile, ROZ, and sprite ROM bank swizzles.
 | Audio | Namco 3-voice WSG (`forge-namco-wsg`, `Variant::Wsg3`) + 8-bit DAC | `96,000 Hz` WSG + per-line DAC | Classic Pac-Man/Galaga 3-voice wavetable sound plus digitized speech/SFX DAC |
 | Video | FPGA Pac-Man / Galaga hybrid | `288x224 @ 60.6061 Hz` (`Rotate90` TATE) | 36x28 8x8 tilemap with Galaga/Ms. Pac-Man RAM bank switching, 64 16x16 sprites, LFSR scrolling starfield, 256-color palette |
 | EEPROM | Serial 93LC46A (128 bytes, 7-bit address) | Inline clean-room FSM | High scores and reunion cabinet configuration (omitted on `25pacman` rev 3.00 which uses flash storage) |
+| Flash (`25pacman`) | AMD AM29LV200T (256 KiB, byte mode) | Command decoder | Holds the program; the boot test reads its autoselect codes (maker `0x01`, device `0x3B`, MAME 0.289 `intelfsh.cpp`) after `AA`/`55`/`90` to `0xAAA`/`0x555`/`0xAAA`, and `F0` returns to array reads. Program and erase leave the array as it is |
 
 Covers both parent boards and all audited revisions: `20pacgal` (V1.08, plus
 clones `20pacgalr4`, `20pacgalr3`, `20pacgalr2`, `20pacgalr1`, `20pacgalr0`)
@@ -236,7 +237,7 @@ serialization (including fractional audio resampler phase accumulators):
 | `NS20` | `NamcoS2Driver` top-level board state (CPUs, RAM, NVRAM, DPRAM, YM2151, C140, audio phases); version 2 adds the master and slave turn overshoot |
 | `NNA1` | `NamcoNa1Driver` top-level board state (68000, M37710, work/video/gfx/shape RAM, mailbox, C219, mixer) |
 | `NNB1` | `NamcoNb1Driver` top-level board state (68EC020, M37702, RAM, banks, gun coords, C352, mixer) |
-| `20PG` | `Namco20PacGalDriver` top-level board state (Z180, VRAM, sprites, starfield, WSG, 93LC46A EEPROM, mixer) |
+| `20PG` | `Namco20PacGalDriver` top-level board state (Z180, VRAM, sprites, starfield, WSG, 93LC46A EEPROM, mixer); version 2 adds the flash command state |
 | `C116` | Shared `NamcoC116` palette RAM and raster registers |
 | `C123` | Shared `NamcoC123` tilemap VRAM and control registers |
 | `C148` | Shared `NamcoC148` interrupt/bus controller |
