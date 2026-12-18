@@ -119,11 +119,31 @@ polygon arcade boards are out of scope.
    Multi 32, Seta SSV, Jaleco MegaSystem 32, Battle Stars, Pipe Dream, Tail to
    Nose, and Mechanized Attack.
 
-## Wave 5: Long tail, specialized 32-bit, and Atari classics
+## Wave 5: Classics, bullet hell and Japanese 2D (planned, not started)
 
-- Cave CV1K (SH-3 + YMZ770), Seibu SPI (i386), Data East ARM2/3 (DECO32/156/MLC),
-  Gaelco, Metro H8, Hyperstone E1, Atari Vector/6502/68000 classics, and
-  remaining 2D long-tail board families prioritized by library coverage.
+Games people play with a gamepad, one playable set of each game rather than every variant:
+
+1. Classic joystick games on existing CPUs: Gottlieb, Mr. Do!, Lady Bug, Do! Run Run,
+   Punch-Out!!, Berzerk, Route 16, Bagman, Ninja-Kid II, Free Kick, Kyugo, SNK 6502.
+2. Atari with a shared vector renderer: Asteroids, Tempest, Battlezone, Major Havoc,
+   Black Widow, Gauntlet, Food Fight, Klax, Toobin', Xybots, Vindicators, Atari Tetris,
+   Blasteroids, Rampart (joystick version).
+3. Cave CV1K (SH-3 + YMZ770), Seibu SPI (i386), Data East ARM2/3 (DECO32/156/MLC).
+4. Metro (H8), Gaelco and ESD 16-bit.
+5. Playable classics from the remaining small drivers.
+
+Not planned: trackball-only games, rhythm games, CD quiz machines, medal, pachinko and
+gambling games, mahjong-panel cabinets, 3D boards, the Hyperstone E1 boards and Atari
+CoJag (parked).
+
+## Later: size, speed and sound
+
+- **Shared CPU cores beyond the 68000 and Z80:** the 6502, 6809, HD6309, 68020 and others
+  built once over a page table, where measurements show it costs nothing (about 7 MB more).
+- **Smaller Linux downloads:** `.tar.xz` or `.tar.zst` instead of `.tar.gz`, once the site,
+  the hub and the release checks read them.
+- **Sound chips and circuits not emulated yet:** TMS5110 and Digitalker speech, the Vic Dual,
+  Head On, Nostromo and Radar Scope discrete circuits, and the VLM5030's output level.
 
 It is complete when it keeps all of
 [the commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md).
