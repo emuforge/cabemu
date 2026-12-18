@@ -467,7 +467,7 @@ struct Itech32Board {
     tb_frac: [f32; 4],
     /// Lightgun normalized coordinates `(x, y)` in `0..=255` for `shoottv`.
     gun_xy: [u8; 2],
-    /// `shoottv` lightgun scanline latch.
+    /// `shoottv` gun interrupt lines: bit 0 = IRQ 5, bit 1 = IRQ 6 (`itech32_v.cpp` `gun_interrupt`).
     gun_latch: u16,
     /// Output RGBA framebuffer (`vis_w * vis_h * 4`).
     fb: Vec<u8>,
@@ -613,6 +613,7 @@ impl Itech32Board {
         self.grom_bank = 0;
         self.int1_pending = false;
         self.video_int_state = 0;
+        self.gun_latch = 0;
         self.current_scanline = 0;
         self.sound_latch = [0; 2];
         self.sound_latch_pending = [false; 2];
@@ -633,6 +634,12 @@ impl Itech32Board {
     /// Computes effective 68000 / 68EC020 IPL level from VINT (1), blitter XINT (2), and scanline QINT (3).
     #[inline]
     fn effective_ipl(&self) -> u8 {
+        if self.gun_latch & 2 != 0 {
+            return 6;
+        }
+        if self.gun_latch & 1 != 0 {
+            return 5;
+        }
         let irq_base: u8 = if self.profile.map == BoardMap::Drivedge { 2 } else { 0 };
         let enabled = self.video_int_state & self.video_regs[VIDEO_INTENABLE];
         let qint = (enabled & VIDEOINT_SCANLINE) != 0;
@@ -1477,9 +1484,8 @@ impl Itech32Board {
         match self.profile.map {
             BoardMap::Timekill => self.timekill_read_u8(a),
             BoardMap::Bloodstm => self.bloodstm_read_u8(a),
-            BoardMap::Itech020 | BoardMap::Shoottv | BoardMap::Pubball | BoardMap::Drivedge => {
-                self.itech020_read_u8(a)
-            }
+            BoardMap::Shoottv => self.shoottv_read_u8(a),
+            BoardMap::Itech020 | BoardMap::Pubball | BoardMap::Drivedge => self.itech020_read_u8(a),
         }
     }
 
@@ -1705,6 +1711,78 @@ impl Itech32Board {
         }
     }
 
+    /// `shoottv_map` (MAME `itech32.cpp`): 16-bit ports in the upper half of each long, the two
+    /// guns' X (9 bits, low then high byte) and Y, and the reads that clear the gun interrupts.
+    fn shoottv_read_u8(&mut self, a: usize) -> u8 {
+        let port = |w: u16| {
+            if a & 3 == 0 {
+                (w >> 8) as u8
+            } else if a & 3 == 1 {
+                w as u8
+            } else {
+                0
+            }
+        };
+        match a {
+            0x080000..=0x080003 => port(self.shoottv_buttons(0)),
+            0x100000..=0x100003 => port(self.shoottv_buttons(1)),
+            0x180000..=0x180003 => port(self.shoottv_buttons(2)),
+            0x183000..=0x183003 => {
+                self.gun_latch &= !2;
+                0
+            }
+            0x183800..=0x188003 => {
+                self.gun_latch &= !1;
+                0
+            }
+            0x190000..=0x193803 if a & 0x7FC == 0 => {
+                let gun = (a >> 13) & 1;
+                let (x, y) = self.shoottv_gun(gun);
+                port(match (a >> 11) & 3 {
+                    0 => x & 0xFF,
+                    1 => x >> 8,
+                    2 => y,
+                    _ => 0,
+                })
+            }
+            0x200000..=0x200003 => 0xFF,
+            0x680000..=0x680003 => {
+                if a & 3 == 2 {
+                    0x20
+                } else {
+                    0
+                }
+            }
+            _ => self.itech020_read_u8(a),
+        }
+    }
+
+    /// `shoottv` ports P1..P3 (active low): coin and start per player, then each gun's trigger.
+    fn shoottv_buttons(&self, port: usize) -> u16 {
+        let mut v = 0xFFFFu16;
+        let pads = &self.input.pads;
+        let bits: [bool; 2] = match port {
+            0 => [pads[0].has(ArcadePad::COIN), pads[0].has(ArcadePad::START)],
+            1 => [pads[1].has(ArcadePad::COIN), pads[1].has(ArcadePad::START)],
+            _ => [pads[0].has(ArcadePad::BTN1), pads[1].has(ArcadePad::BTN1)],
+        };
+        for (i, on) in bits.into_iter().enumerate() {
+            if on {
+                v &= !(1 << i);
+            }
+        }
+        v
+    }
+
+    /// Gun `n` as the board reads it: X in `0x1C..=0x19B` and Y in `0..=0xFF` (MAME `GUNX`/`GUNY`).
+    fn shoottv_gun(&self, n: usize) -> (u16, u16) {
+        if n != 0 {
+            return (0xC0, 0x80);
+        }
+        let x = 0x1C + u16::from(self.gun_xy[0]) * (0x19B - 0x1C) / 255;
+        (x, u16::from(self.gun_xy[1]))
+    }
+
     // --- Rev 2: itech020_map / shoottv / pubball / drivedge (68EC020, MAME itech32.cpp:1003) ---
 
     fn itech020_read_u8(&mut self, a: usize) -> u8 {
@@ -1836,13 +1914,17 @@ impl Itech32Board {
             }
             0x300000..=0x300003 => {
                 if (a & 3) == 3 || (self.profile.map == BoardMap::Pubball && (a & 1) == 1) {
-                    let layer = usize::from(!self.profile.install_color_w);
+                    let layer = usize::from(
+                        !self.profile.install_color_w && self.profile.map != BoardMap::Shoottv,
+                    );
                     self.color_latch[layer] = u16::from(val & 0x7F) << 8;
                 }
             }
             0x380000..=0x380003 => {
                 if (a & 3) == 3 || (self.profile.map == BoardMap::Pubball && (a & 1) == 1) {
-                    let layer = usize::from(self.profile.install_color_w);
+                    let layer = usize::from(
+                        self.profile.install_color_w || self.profile.map == BoardMap::Shoottv,
+                    );
                     self.color_latch[layer] = u16::from(val & 0x7F) << 8;
                 }
             }
@@ -2512,6 +2594,13 @@ impl ArcadeDriver for Itech32Driver {
             }
             if line == self.board.vis_h {
                 self.board.int1_pending = true;
+            }
+            if self.board.profile.map == BoardMap::Shoottv {
+                match line & 0x1F {
+                    0 => self.board.gun_latch |= 1,
+                    16 => self.board.gun_latch |= 2,
+                    _ => {}
+                }
             }
 
             let line_end = frame_start + (frame_span * ((line + 1) as u64)) / (vtotal as u64);
