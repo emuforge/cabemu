@@ -225,7 +225,10 @@ Single MC68000 paired with `PC090OJ` sprites, `PC080SN` or `TC0100SCN` tilemaps,
   *Syvalion*), Z80 + `YM2151`.
 - **Rainbow Islands / Operation Wolf / Volfied** (`taito_rbisland`, `taito_opwolf`,
   `taito_volfied`): MC68000, `PC080SN` / bitmap RAM + `PC090OJ`, clean-room
-  `CChipHle`, Z80 + `YM2151`. *Operation Wolf*'s gun reads the shared aim as the
+  `CChipHle`, Z80 + `YM2151`. On *Operation Wolf* a PAL (IC19) fixes the order: `PC080SN`
+  layer 0, then all sprites, then layer 1, which holds the right-hand panel (score, ammo,
+  enemies, hostages, damage), so sprites pass under the panel's opaque pixels (MAME
+  `opwolf.cpp` `colpri_cb`, `pri_mask = 0xfc`). *Operation Wolf*'s gun reads the shared aim as the
   beam position of `gun_x_r`/`gun_y_r` in MAME `opwolf.cpp`: picture column + `0x15`
   and 8-bit row - `0x24`, plus the offsets the program keeps at `0x3FFB1`/`0x3FFAF`
   (`opwolfb`: -2, 17). Our replacement for its C-Chip (the board's protection CPU) does what

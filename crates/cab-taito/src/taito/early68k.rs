@@ -3739,6 +3739,9 @@ impl Early68kBoard {
                 }
                 if let Some(ref oj) = self.state.pc090 {
                     let colbank = (oj.sprite_ctrl & 0xE0) >> 1;
+                    // Sprites sit under the opaque pixels of layer 1, which holds the
+                    // sidebar: priority is hardwired by the PAL at IC19 (MAME `opwolf.cpp`
+                    // `colpri_cb`, `pri_mask = 0xfc`).
                     oj.draw_sprites(
                         &mut self.indexed,
                         &mut self.pri_buf,
@@ -3747,7 +3750,7 @@ impl Early68kBoard {
                         0,
                         vis_y,
                         colbank,
-                        0,
+                        0x02,
                     );
                 }
                 let dst = self.fb.rgba_mut();
