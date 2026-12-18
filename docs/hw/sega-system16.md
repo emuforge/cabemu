@@ -51,6 +51,10 @@ FD1089A, FD1089B, or FD1094 security module containing an 8 KiB key table (`main
   to the mapper's own odd-byte control registers (`$00..$1F`), which also provide the
   68000-to-Z80 sound latch (`reg $03`), 68000 reset/IRQ control (`regs $02/$04`), and
   i8751 MCU bus-mastering word reads/writes (`reg $05`).
+  MAME synchronizes the CPUs on each sound latch write, so the Z80 takes every byte at the
+  time it was written: the OutRun board queues the main CPU's writes with their cycles and
+  runs the Z80 to each before latching it. Super Hang-On sends eight bytes a frame, some
+  closer together than one scanline.
 - **315-5296** (`Io315_5296`): 8-port bidirectional I/O controller (Ports A through H),
   control outputs `CNT0..CNT2` (`$0E`), direction mask (`$0F`), and fixed `'SEGA'`
   identification bytes at offsets `$08..$0B`. Used on System 18, System 24, and

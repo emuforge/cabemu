@@ -2604,6 +2604,9 @@ struct OutRunState {
     sound_reset_edge: bool,
     sound_mute: bool,
     z80_nmi_edge: bool,
+    /// The main CPU's sound latch writes of the running slice, `(main cycle, byte)`, latched as
+    /// the Z80 reaches each one; empty between slices.
+    sound_writes: Vec<(u64, u8)>,
     bankmotor_pos: i32,
     bankmotor_delta: i32,
     /// The two-position Gear Shift lever (`PORT_TOGGLE`).
@@ -2654,6 +2657,7 @@ impl OutRunState {
         self.sound_reset_edge = false;
         self.sound_mute = false;
         self.z80_nmi_edge = false;
+        self.sound_writes.clear();
         self.bankmotor_pos = 0x8000;
         self.bankmotor_delta = 0;
         self.gear.reset();
@@ -2951,6 +2955,26 @@ impl OutRunState {
         }
     }
 
+    /// A main CPU write to the 315-5195. The sound latch (`$03`) is queued with the write's cycle
+    /// and latched when the Z80 reaches that time, as MAME's `synchronize` delivers it, so a
+    /// command written in the same slice as the one before is not lost.
+    fn write_mapper(&mut self, reg: u32, val: u8, at: u64) {
+        if reg & 0x1F == 0x03 {
+            self.sound_writes.push((at, val));
+        } else {
+            let _ = self.mapper.write_reg(reg, val);
+        }
+    }
+
+    /// Latches a queued sound command: the Z80's NMI is edge-triggered on the 315-5195's PBF.
+    fn latch_sound(&mut self, val: u8) {
+        let prev_pending = self.mapper.to_sound_pending;
+        let _ = self.mapper.write_reg(0x03, val);
+        if !prev_pending && self.mapper.to_sound_pending {
+            self.z80_nmi_edge = true;
+        }
+    }
+
     fn catch_up_sound(&mut self, z80_at: u64) {
         if self.render_audio_now {
             while self.ym_cycle + 64 <= z80_at {
@@ -3099,11 +3123,7 @@ impl M68kBus for OutRunMainBus<'_> {
             }
             OutRunTarget::MapperReg(reg) => {
                 if (addr & 1) == 1 {
-                    let prev_pending = self.0.mapper.to_sound_pending;
-                    let _ = self.0.mapper.write_reg(reg, val);
-                    if !prev_pending && self.0.mapper.to_sound_pending {
-                        self.0.z80_nmi_edge = true;
-                    }
+                    self.0.write_mapper(reg, val, at);
                 }
             }
         }
@@ -3131,13 +3151,7 @@ impl M68kBus for OutRunMainBus<'_> {
             OutRunTarget::Cpu1Ram(off) => write_be_u16(&mut self.0.cpu1ram, off as usize, val),
             OutRunTarget::RoadRam(off) => self.0.road.write_ram((off >> 1) as usize, val, 0xFFFF),
             OutRunTarget::RoadCtrl => self.0.road.write_control(val as u8),
-            OutRunTarget::MapperReg(reg) => {
-                let prev_pending = self.0.mapper.to_sound_pending;
-                let _ = self.0.mapper.write_reg(reg, val as u8);
-                if !prev_pending && self.0.mapper.to_sound_pending {
-                    self.0.z80_nmi_edge = true;
-                }
-            }
+            OutRunTarget::MapperReg(reg) => self.0.write_mapper(reg, val as u8, at),
         }
     }
 
@@ -3440,6 +3454,7 @@ impl SegaOutRunBoard {
             sound_reset_edge: false,
             sound_mute: false,
             z80_nmi_edge: false,
+            sound_writes: Vec::with_capacity(16),
             bankmotor_pos: 0x8000,
             bankmotor_delta: 0,
             gear: LowHigh::default(),
@@ -3730,9 +3745,23 @@ impl ArcadeDriver for SegaOutRunBoard {
                 self.state.ym_cycle = self.soundcpu.cycles();
                 self.state.pcm_cycle = self.soundcpu.cycles();
             }
+            // The Z80 runs to each sound latch write's time before taking it.
+            let mut writes = std::mem::take(&mut self.state.sound_writes);
+            for &(at, val) in &writes {
+                if !self.state.sound_reset_held {
+                    let off = (at as i64 - main_start).max(0) as u64;
+                    let z80_at = crate::frame::at(z80_start, off * z80_len / main_len.max(1));
+                    let mut zbus = OutRunZ80Bus(&mut self.state);
+                    let until = z80_at.min(z80_tgt);
+                    crate::trace::run_z80_as("soundcpu", &mut self.soundcpu, &mut zbus, until);
+                }
+                self.state.latch_sound(val);
+            }
+            writes.clear();
+            self.state.sound_writes = writes;
             if !self.state.sound_reset_held {
                 let mut zbus = OutRunZ80Bus(&mut self.state);
-                self.soundcpu.run(&mut zbus, z80_tgt);
+                crate::trace::run_z80_as("soundcpu", &mut self.soundcpu, &mut zbus, z80_tgt);
                 self.state.catch_up_sound(self.soundcpu.cycles());
             } else {
                 self.state.catch_up_sound(z80_tgt);
@@ -5207,7 +5236,7 @@ impl ArcadeDriver for SegaXBoard {
                 }
                 if !self.state.sound_reset_held {
                     let mut zbus = XBoardZ80Bus(&mut self.state);
-                    self.soundcpu.run(&mut zbus, z80_tgt);
+                    crate::trace::run_z80_as("soundcpu", &mut self.soundcpu, &mut zbus, z80_tgt);
                     self.state.catch_up_sound(self.soundcpu.cycles());
                 } else {
                     self.state.catch_up_sound(z80_tgt);
@@ -6460,7 +6489,7 @@ impl ArcadeDriver for SegaYBoard {
             }
             if !self.state.sound_reset_held {
                 let mut zbus = YBoardZ80Bus(&mut self.state);
-                self.soundcpu.run(&mut zbus, z80_tgt);
+                crate::trace::run_z80_as("soundcpu", &mut self.soundcpu, &mut zbus, z80_tgt);
                 self.state.catch_up_sound(self.soundcpu.cycles());
             } else {
                 self.state.catch_up_sound(z80_tgt);
