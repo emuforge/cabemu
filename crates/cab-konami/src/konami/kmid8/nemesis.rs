@@ -1604,7 +1604,8 @@ impl NemesisState {
                 0x0F0000..=0x0F0001 => Self::read_port_u8(self.dsw1, a),
                 0x0F0002..=0x0F0003 => {
                     self.poll_adc(at);
-                    let v = self.in2 | if self.adc_intr { 0x80 } else { 0x00 };
+                    // ADC0804 INTR is low once a result is ready (`adc0804.h` intr_r).
+                    let v = self.in2 | if self.adc_intr { 0x00 } else { 0x80 };
                     Self::read_port_u8(v, a)
                 }
                 0x0F0004..=0x0F0005 => Self::read_port_u8(self.in1, a),
@@ -1673,7 +1674,8 @@ impl NemesisState {
                 }
                 0x0C4000..=0x0C4001 => {
                     self.poll_adc(at);
-                    let v = self.in1 | if self.adc_intr { 0x40 } else { 0x00 };
+                    // ADC0804 INTR is low once a result is ready (`adc0804.h` intr_r).
+                    let v = self.in1 | if self.adc_intr { 0x00 } else { 0x40 };
                     Self::read_port_u8(v, a)
                 }
                 0x0C4003 => self.adc_read(at),
