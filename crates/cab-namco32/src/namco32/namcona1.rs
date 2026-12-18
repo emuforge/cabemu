@@ -834,8 +834,8 @@ impl M377Bus for Na1McuBus<'_> {
     }
 
     /// The program ROM, the MCU RAM, the work RAM shared with the 68000 and the mailbox (the
-    /// 68000 runs only between this MCU's runs; MAME `namcona1.cpp` `mcu_map`). Interrupts are
-    /// raised only between runs.
+    /// 68000 runs only between this MCU's runs; MAME `namcona1.cpp` `namcona1_mcu_map`).
+    /// Interrupts are raised only between runs.
     fn read_is_pure(&self, addr: u32) -> bool {
         matches!(
             addr & 0x00FF_FFFF,

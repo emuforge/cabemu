@@ -711,8 +711,8 @@ impl M68020Bus for Nb1MainBus<'_> {
 
     /// The program ROM, the RAM at `1C0000h`, the RAM shared with the MCU (which runs only
     /// between this CPU's runs) and the main RAM, and the interrupt control window, which reads
-    /// as `FFh` (MAME `namconb1.cpp` `namconb1_am`, `namconb2_am`). Interrupts are raised only
-    /// between runs or by writes to that window.
+    /// as `FFh` here (MAME `namconb1.cpp` `maincpu_am` of NB-1 and NB-2). Interrupts are
+    /// raised only between runs or by writes to that window.
     fn read_is_pure(&self, addr: u32) -> bool {
         let a = addr & 0x00FF_FFFF;
         let cpureg = if self.0.is_nb2 { 0xF00000 } else { 0x400000 };
