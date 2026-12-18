@@ -1451,9 +1451,13 @@ impl NamcoS2Driver {
                             pri,
                             &mut self.pen_buf,
                             &mut self.pri_buf,
+                            // Tile bits 9-12 come from code bits 12, 9, 10, 11; the mask takes the code
+                            // as it is (MAME `namcos2_v.cpp` `RozCB_metlhawk`).
                             |code, _| {
-                                let tile = usize::from(code & 0x1FFF);
-                                (tile, tile)
+                                let tile = (code & 0x01FF)
+                                    | (((code >> 12) & 1) << 9)
+                                    | (((code >> 9) & 7) << 10);
+                                (usize::from(tile), usize::from(code))
                             },
                         );
                     }
