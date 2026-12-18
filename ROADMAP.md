@@ -136,10 +136,8 @@ Not planned: trackball-only games, rhythm games, CD quiz machines, medal, pachin
 gambling games, mahjong-panel cabinets, 3D boards, the Hyperstone E1 boards and Atari
 CoJag (parked).
 
-## Later: size, speed and sound
+## Later: size and sound
 
-- **Shared CPU cores beyond the 68000 and Z80:** the 6502, 6809, HD6309, 68020 and others
-  built once over a page table, where measurements show it costs nothing (about 7 MB more).
 - **Smaller Linux downloads:** `.tar.xz` or `.tar.zst` instead of `.tar.gz`, once the site,
   the hub and the release checks read them.
 - **Sound chips and circuits not emulated yet:** TMS5110 and Digitalker speech, the Vic Dual,
