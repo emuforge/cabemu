@@ -372,6 +372,13 @@ impl DcsBoard {
         self.latch_control
     }
 
+    /// Returns `true` if the host-to-DCS input latch currently holds an unread command word.
+    #[inline]
+    #[must_use]
+    pub const fn is_input_full(&self) -> bool {
+        (self.latch_control & LCTRL_INPUT_EMPTY) == 0
+    }
+
     /// Returns `true` if the DCS-to-host output latch currently holds unread data.
     #[inline]
     #[must_use]
@@ -397,6 +404,9 @@ impl DcsBoard {
     /// Writes a command word from the host to the DCS input latch and asserts ADSP `IRQ2`.
     #[inline]
     pub fn data_w(&mut self, data: u16) {
+        if self.halted_in_reset {
+            return;
+        }
         self.input_data = data;
         self.latch_control &= !LCTRL_INPUT_EMPTY;
         self.cpu.set_irq2(true);
@@ -408,70 +418,94 @@ impl DcsBoard {
         self.sample_buf.clear();
     }
 
+    /// Executes a single bounded sub-chunk of `chunk` cycles, updating `IRQ2`, `SPORT1`, and
+    /// `SYSCTRL` boot reload immediately after the chunk.
+    #[inline]
+    fn step_chunk(&mut self, chunk: u32, collect_audio: bool) {
+        let mut input_acked = false;
+        let mut output_written = false;
+
+        {
+            let mut bus = DcsBus {
+                variant: self.variant,
+                rom: &self.rom,
+                rom_banks: self.rom_banks,
+                internal_pm: &mut self.internal_pm,
+                external_pm: &mut self.external_pm,
+                dm_low: &mut self.dm_low,
+                internal_dm: &mut self.internal_dm,
+                sounddata_bank: &mut self.sounddata_bank,
+                latch_control: &mut self.latch_control,
+                input_data: self.input_data,
+                output_data: &mut self.output_data,
+                input_acked: &mut input_acked,
+                output_written: &mut output_written,
+                sample_buf: &mut self.sample_buf,
+                collect_audio,
+            };
+            self.cpu.run(&mut bus, chunk);
+
+            // External 31.25 kHz SPORT1 clock when SPORT1 is enabled with ISCLK = 0.
+            let sysctrl = self.cpu.ctrl_reg(mmio::SYSCTRL);
+            let s1_ctrl = self.cpu.ctrl_reg(mmio::SPORT1_CTRL);
+            let s1_auto = self.cpu.ctrl_reg(mmio::SPORT1_AUTOBUF);
+            if (sysctrl & SYSCTRL_SPORT1_EN) != 0
+                && (s1_ctrl & SPORT1_ISCLK) == 0
+                && (s1_auto & SPORT1_TX_AUTOBUF) != 0
+            {
+                self.ext_sport_accum += u64::from(chunk) * DCS_EXT_SAMPLE_HZ;
+                while self.ext_sport_accum >= DCS_CLOCK_HZ {
+                    self.ext_sport_accum -= DCS_CLOCK_HZ;
+                    self.cpu.clock_sport1_word(&mut bus);
+                }
+            }
+        }
+
+        if input_acked {
+            self.cpu.set_irq2(false);
+            self.cpu.irq_latch &= !imask::IRQ2;
+        }
+        if output_written {
+            self.output_full_irq = true;
+        }
+
+        // Detect ADSP software-triggered boot reload via SYSCTRL bit 9 (0x0200).
+        if (self.cpu.ctrl_reg(mmio::SYSCTRL) & SYSCTRL_BOOT_FORCE) != 0 {
+            self.cpu.reset();
+            self.dcs_boot();
+        }
+    }
+
+    /// Runs up to `max_cycles` single-cycle steps until the ADSP-2105 acknowledges the pending
+    /// input latch (clearing `IRQ2`). Returns the exact number of cycles executed.
+    pub fn run_until_input_acked(&mut self, max_cycles: u32, collect_audio: bool) -> u32 {
+        if self.halted_in_reset || !self.is_input_full() || max_cycles == 0 {
+            return 0;
+        }
+        let mut ran = 0u32;
+        while ran < max_cycles && self.is_input_full() {
+            self.step_chunk(1, collect_audio);
+            ran += 1;
+        }
+        if let Some(&last) = self.sample_buf.last() {
+            self.last_sample = last;
+        }
+        ran
+    }
+
     /// Advances the ADSP-2105 DSP by `cycles` cycles at 10 MHz, capturing `SPORT1` audio output.
     pub fn run_cycles(&mut self, cycles: u32, collect_audio: bool) {
         if self.halted_in_reset || cycles == 0 {
             return;
         }
 
-        // Run in bounded sub-chunks so SYSCTRL software reboot and external SPORT1 clocks fire
-        // promptly without excessive overhead.
+        // While IRQ2 is asserted (input latch full), step 1 cycle at a time so reading the input
+        // latch deasserts level-sensitive IRQ2 immediately before RTI can re-enter the ISR and
+        // duplicate the command byte. Once acknowledged, run fast 256-cycle chunks.
         let mut remaining = cycles;
         while remaining > 0 {
-            let chunk = remaining.min(256);
-            let mut input_acked = false;
-            let mut output_written = false;
-
-            {
-                let mut bus = DcsBus {
-                    variant: self.variant,
-                    rom: &self.rom,
-                    rom_banks: self.rom_banks,
-                    internal_pm: &mut self.internal_pm,
-                    external_pm: &mut self.external_pm,
-                    dm_low: &mut self.dm_low,
-                    internal_dm: &mut self.internal_dm,
-                    sounddata_bank: &mut self.sounddata_bank,
-                    latch_control: &mut self.latch_control,
-                    input_data: self.input_data,
-                    output_data: &mut self.output_data,
-                    input_acked: &mut input_acked,
-                    output_written: &mut output_written,
-                    sample_buf: &mut self.sample_buf,
-                    collect_audio,
-                };
-                self.cpu.run(&mut bus, chunk);
-
-                // External 31.25 kHz SPORT1 clock when SPORT1 is enabled with ISCLK = 0.
-                let sysctrl = self.cpu.ctrl_reg(mmio::SYSCTRL);
-                let s1_ctrl = self.cpu.ctrl_reg(mmio::SPORT1_CTRL);
-                let s1_auto = self.cpu.ctrl_reg(mmio::SPORT1_AUTOBUF);
-                if (sysctrl & SYSCTRL_SPORT1_EN) != 0
-                    && (s1_ctrl & SPORT1_ISCLK) == 0
-                    && (s1_auto & SPORT1_TX_AUTOBUF) != 0
-                {
-                    self.ext_sport_accum += u64::from(chunk) * DCS_EXT_SAMPLE_HZ;
-                    while self.ext_sport_accum >= DCS_CLOCK_HZ {
-                        self.ext_sport_accum -= DCS_CLOCK_HZ;
-                        self.cpu.clock_sport1_word(&mut bus);
-                    }
-                }
-            }
-
-            if input_acked {
-                self.cpu.set_irq2(false);
-                self.cpu.irq_latch &= !imask::IRQ2;
-            }
-            if output_written {
-                self.output_full_irq = true;
-            }
-
-            // Detect ADSP software-triggered boot reload via SYSCTRL bit 9 (0x0200).
-            if (self.cpu.ctrl_reg(mmio::SYSCTRL) & SYSCTRL_BOOT_FORCE) != 0 {
-                self.cpu.reset();
-                self.dcs_boot();
-            }
-
+            let chunk = if self.is_input_full() { 1 } else { remaining.min(256) };
+            self.step_chunk(chunk, collect_audio);
             remaining -= chunk;
         }
 

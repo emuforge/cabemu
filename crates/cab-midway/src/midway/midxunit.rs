@@ -417,6 +417,8 @@ struct XUnitHw {
     gun_pos: [[f32; 2]; 3],
     dcs_irq_dirty: bool,
     dma_irq_dirty: bool,
+    dcs_line_rem: u32,
+    dcs_collect_audio: bool,
 }
 
 impl XUnitHw {
@@ -462,6 +464,13 @@ impl XUnitHw {
                 if self.uart[1] == 0x66 {
                     self.uart[3] = data;
                 } else {
+                    if self.dcs.is_input_full() && self.dcs_line_rem > 0 {
+                        let used = self.dcs.run_until_input_acked(
+                            self.dcs_line_rem.min(128),
+                            self.dcs_collect_audio,
+                        );
+                        self.dcs_line_rem -= used;
+                    }
                     self.dcs.data_w(u16::from(data));
                 }
             }
@@ -857,6 +866,8 @@ pub fn create_driver(
         gun_pos: [[0.5, 0.5]; 3],
         dcs_irq_dirty: false,
         dma_irq_dirty: false,
+        dcs_line_rem: 0,
+        dcs_collect_audio: false,
     };
 
     let mut drv = MidXUnitDriver {
@@ -923,26 +934,44 @@ impl ArcadeDriver for MidXUnitDriver {
             tms_end_scanline(&mut self.cpu, vcount);
 
             // Execute TMS34020 for one scanline, checking DMA/ADC/DCS interrupts.
+            self.hw.dcs_line_rem = DCS_CYCLES_PER_LINE;
+            self.hw.dcs_collect_audio = render_audio;
+            let tms_total = tms_per_line.max(1);
+            let mut tms_done = 0u32;
             let mut rem = tms_per_line as i32;
             while rem > 0 {
-                let chunk = rem.min(256) as u32;
+                let chunk = rem.min(if self.hw.dcs.is_input_full() { 8 } else { 64 }) as u32;
                 let used = self.cpu.run(&mut self.hw, chunk);
                 rem -= used as i32;
+                tms_done = tms_done.saturating_add(used);
 
                 if self.hw.video.step_cycles(used) || self.hw.dma_irq_dirty {
                     self.hw.dma_irq_dirty = false;
                     self.cpu.set_irq1(self.hw.video.dma_irq());
                 }
                 self.hw.adc.step_cycles(used, &self.hw.adc_ch);
-                if self.hw.dcs_irq_dirty {
+
+                let target_done = ((u64::from(tms_done.min(tms_total))
+                    * u64::from(DCS_CYCLES_PER_LINE))
+                    / u64::from(tms_total)) as u32;
+                let already_done = DCS_CYCLES_PER_LINE - self.hw.dcs_line_rem;
+                let delta = target_done.saturating_sub(already_done).min(self.hw.dcs_line_rem);
+                if delta > 0 {
+                    self.hw.dcs.run_cycles(delta, render_audio);
+                    self.hw.dcs_line_rem -= delta;
+                }
+                if self.hw.dcs_irq_dirty || self.hw.dcs.output_full_irq() {
                     self.hw.dcs_irq_dirty = false;
                     self.cpu.set_irq2(self.hw.dcs_irq_asserted());
                 }
             }
 
-            // Step PIC16C57 and DCS audio DSP.
+            // Step PIC16C57 and finish remaining DCS audio DSP cycles.
             self.hw.pic.step_cycles(PIC_CYCLES_PER_LINE);
-            self.hw.dcs.run_cycles(DCS_CYCLES_PER_LINE, render_audio);
+            if self.hw.dcs_line_rem > 0 {
+                self.hw.dcs.run_cycles(self.hw.dcs_line_rem, render_audio);
+                self.hw.dcs_line_rem = 0;
+            }
             self.cpu.set_irq2(self.hw.dcs_irq_asserted());
         }
 

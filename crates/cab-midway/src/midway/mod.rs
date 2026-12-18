@@ -298,6 +298,68 @@ mod tests {
     }
 
     #[test]
+    fn dcs_irq2_delivers_each_host_byte_once() {
+        let mut rom = vec![0u8; 0x4000];
+        // Boot header pagelen = (7 + 1) * 8 = 64 words.
+        rom[3 * 2] = 7;
+        let mut put_op = |idx: usize, op: u32| {
+            let base = idx * 4 * 2;
+            rom[base] = ((op >> 16) & 0xFF) as u8;
+            rom[base + 2] = ((op >> 8) & 0xFF) as u8;
+            rom[base + 4] = (op & 0xFF) as u8;
+        };
+
+        // 0x0000: JUMP 0x0020 (TRUE)
+        put_op(0x00, 0x18_020F);
+        // 0x0004 (IRQ2 vector):
+        //   AX0 = DM(0x3400)  -> read input latch & auto-ack IRQ2
+        //   AR = AY0 + 1      -> count ISR invocations
+        //   AY0 = AR
+        //   DM(0x3400) = AY0  -> publish count to output latch
+        //   RTI
+        put_op(0x04, 0x83_4000);
+        put_op(0x05, 0x22_200F);
+        put_op(0x06, 0x0D_004A);
+        put_op(0x07, 0x93_4004);
+        put_op(0x08, 0x0A_001F);
+
+        // 0x0020 (main):
+        //   AY0 = 0
+        //   IMASK = IRQ2
+        //   IDLE; JUMP 0x0022
+        let irq2_mask = u32::from(forge_adsp21xx::imask::IRQ2);
+        put_op(0x20, 0x40_0004);
+        put_op(0x21, 0x3C_0003 | (irq2_mask << 4));
+        put_op(0x22, 0x02_8000);
+        put_op(0x23, 0x18_022F);
+
+        let mut dcs = DcsBoard::new(DcsVariant::Dcs2k, rom);
+        // Host writes while held in reset must be ignored.
+        dcs.reset_w(false);
+        dcs.data_w(0x00FF);
+        assert!(!dcs.is_input_full());
+
+        // Release reset and let main reach IDLE with IRQ2 enabled.
+        dcs.reset_w(true);
+        dcs.run_cycles(64, false);
+        assert!(!dcs.is_output_full());
+
+        // Send byte 1 and run a large 512-cycle burst: level-sensitive IRQ2 must fire ONCE.
+        dcs.data_w(0x00AA);
+        assert!(dcs.is_input_full());
+        dcs.run_cycles(512, false);
+        assert!(!dcs.is_input_full());
+        assert!(dcs.is_output_full());
+        assert_eq!(dcs.data_r(), 1);
+
+        // Send byte 2: count must advance to exactly 2.
+        dcs.data_w(0x00BB);
+        dcs.run_cycles(512, false);
+        assert!(!dcs.is_input_full());
+        assert_eq!(dcs.data_r(), 2);
+    }
+
+    #[test]
     fn dma2_blitter_color_and_copy_and_palette() {
         let mut dma = MidwayDma2::new(Dma2Variant::WUnit, true, 50_000_000);
         dma.reset();

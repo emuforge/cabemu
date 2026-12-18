@@ -118,6 +118,10 @@ struct WunitHw {
     /// Accumulated cycle penalty from UMK3 palette circular-buffer throttle.
     penalty_cycles: u32,
     dma_irq_dirty: bool,
+    /// Remaining DCS cycles available in the current scanline for inline host-write catchup.
+    dcs_line_rem: u32,
+    /// Whether the current frame is collecting audio samples.
+    dcs_collect_audio: bool,
 }
 
 impl WunitHw {
@@ -160,6 +164,8 @@ impl WunitHw {
             ports: [0xFFFF, 0xFFFF, variant.default_dsw(), 0xFFFF],
             penalty_cycles: 0,
             dma_irq_dirty: false,
+            dcs_line_rem: 0,
+            dcs_collect_audio: false,
         }
     }
 
@@ -314,6 +320,13 @@ impl TmsBus for WunitHw {
             }
             0x0168_0000..=0x0168_0010 => {
                 if a == 0x0168_0000 {
+                    if self.dcs.is_input_full() && self.dcs_line_rem > 0 {
+                        let used = self.dcs.run_until_input_acked(
+                            self.dcs_line_rem.min(128),
+                            self.dcs_collect_audio,
+                        );
+                        self.dcs_line_rem -= used;
+                    }
                     self.dcs.data_w(val & 0x00FF);
                 }
             }
@@ -591,15 +604,30 @@ impl ArcadeDriver for MidWUnitDriver {
             let budget = tms_per_line.saturating_sub(tms_carry);
             tms_carry = tms_carry.saturating_sub(tms_per_line);
 
+            self.hw.dcs_line_rem = DCS_CYCLES_PER_LINE;
+            self.hw.dcs_collect_audio = render_audio;
+            let tms_total = budget.max(1);
+            let mut tms_done = 0u32;
             let mut rem = budget as i32;
             while rem > 0 {
-                let chunk = rem.min(256) as u32;
+                let chunk = rem.min(if self.hw.dcs.is_input_full() { 8 } else { 64 }) as u32;
                 let used = self.cpu.run(&mut self.hw, chunk);
                 rem -= used as i32;
+                tms_done = tms_done.saturating_add(used);
 
                 if self.hw.video.step_cycles(used) || self.hw.dma_irq_dirty {
                     self.hw.dma_irq_dirty = false;
                     self.cpu.set_irq1(self.hw.video.dma_irq());
+                }
+
+                let target_done = ((u64::from(tms_done.min(tms_total))
+                    * u64::from(DCS_CYCLES_PER_LINE))
+                    / u64::from(tms_total)) as u32;
+                let already_done = DCS_CYCLES_PER_LINE - self.hw.dcs_line_rem;
+                let delta = target_done.saturating_sub(already_done).min(self.hw.dcs_line_rem);
+                if delta > 0 {
+                    self.hw.dcs.run_cycles(delta, render_audio);
+                    self.hw.dcs_line_rem -= delta;
                 }
             }
             if self.hw.penalty_cycles > 0 {
@@ -608,7 +636,10 @@ impl ArcadeDriver for MidWUnitDriver {
             }
 
             self.hw.pic.step_cycles(PIC_CYCLES_PER_LINE);
-            self.hw.dcs.run_cycles(DCS_CYCLES_PER_LINE, render_audio);
+            if self.hw.dcs_line_rem > 0 {
+                self.hw.dcs.run_cycles(self.hw.dcs_line_rem, render_audio);
+                self.hw.dcs_line_rem = 0;
+            }
         }
 
         if render_audio {
