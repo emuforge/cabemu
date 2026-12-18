@@ -11,7 +11,7 @@
 //! frame and hands each board a [`GunInput`] in the board's own (unrotated) picture, which the
 //! board maps to its own ADC or counter range.
 
-use crate::ArcadePad;
+use crate::{ArcadePad, ControlHint};
 use cab_sched::RotationAngle;
 use forge_state::{StateIo, Stateful};
 
@@ -293,6 +293,19 @@ pub fn draw_sight(rgba: &mut [u8], width: u32, height: u32, cx: i32, cy: i32, pl
     });
     marks(&mut |x, y| put(x, y, colour));
     put(cx, cy, [255, 255, 255]);
+}
+
+/// The menu's hints for a gun game: the stick's position is the aim (the right stick's where
+/// `right_stick`), and `second` when the gun has a second button.
+#[must_use]
+pub fn hints(right_stick: bool, second: bool) -> Vec<ControlHint> {
+    let stick = if right_stick { "Right stick" } else { "Left stick" };
+    let mut out = vec![(stick, "aim (where it points)"), ("R2 or A", "fire")];
+    if second {
+        out.push(("L2 or B", "button 2"));
+    }
+    out.push(("X", "shoot off screen"));
+    out
 }
 
 #[cfg(test)]

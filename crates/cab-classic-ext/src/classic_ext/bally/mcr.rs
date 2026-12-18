@@ -19,7 +19,8 @@ use super::sound::{
     M68K_SOUND_CPU_HZ, M68kDacBoard, SNT_CPU_HZ, SSIO_CPU_HZ, SquawkAndTalk, SsioBoard, TCS_CPU_HZ,
     TurboChipSqueak,
 };
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::drive::{Drive, LowHigh, Shifter};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Bally Midway MCR 1/2/3/Mono/Scrolling systems.
 pub const DRIVER_ID: &str = "bally_mcr";
@@ -276,8 +277,8 @@ pub struct McrDriver {
     maxrpm_adc_ctrl: u8,
     maxrpm_shift: [u8; 2],
     maxrpm_prev_shift_btn: [u8; 2],
-    gear_high: bool,
-    prev_shift_toggle: bool,
+    /// Spy Hunter's and Turbo Tag's Gear Shift lever.
+    gear: LowHigh,
     spyhunt_scrollx: u16,
     spyhunt_scrolly: u16,
     spyhunt_scroll_offset: i32,
@@ -422,8 +423,7 @@ pub fn create_driver(
         maxrpm_adc_ctrl: 0,
         maxrpm_shift: [0; 2],
         maxrpm_prev_shift_btn: [0; 2],
-        gear_high: false,
-        prev_shift_toggle: false,
+        gear: LowHigh::default(),
         spyhunt_scrollx: 0,
         spyhunt_scrolly: 0,
         spyhunt_scroll_offset,
@@ -520,28 +520,19 @@ impl McrDriver {
                 }
             }
             McrGameProfile::SpyHunt | McrGameProfile::TurboTag => {
-                let p0 = input.pads[0];
-                let shift_now =
-                    p0.has(ArcadePad::BTN3) || p0.has(ArcadePad::BTN5) || p0.has(ArcadePad::BTN6);
-                if shift_now && !self.prev_shift_toggle {
-                    self.gear_high = !self.gear_high;
-                }
-                self.prev_shift_toggle = shift_now;
+                // The Gear Shift lever (`PORT_TOGGLE`) and the gas pedal; neither has a brake.
+                self.gear.step(Drive::read(input, 0));
                 self.steer_pos[0] = racing_steer(input, 0);
-                let gas = racing_gas(input, 0);
-                let brake = racing_brake(input, 0);
-                self.gas_pos[0] = (gas - brake).clamp(0.0, 1.0);
+                self.gas_pos[0] = racing_gas(input, 0);
             }
             McrGameProfile::MaxRpm => {
                 for p in 0..2 {
                     let pad = input.pads[p];
+                    let drive = Drive::read(input, p);
                     self.steer_pos[p] = racing_steer(input, p);
-                    let gas = racing_gas(input, p);
-                    let brake = racing_brake(input, p);
-                    self.gas_pos[p] = (gas - brake).clamp(0.0, 1.0);
-                    let up = pad.has(ArcadePad::BTN6) || pad.has(ArcadePad::BTN3);
-                    let dn = pad.has(ArcadePad::BTN5) || pad.has(ArcadePad::BTN2);
-                    let cur_mask = u8::from(up) | (u8::from(dn) << 1);
+                    self.gas_pos[p] = racing_gas(input, p);
+                    // Shift up and down through neutral and four gears (`mcr3.cpp` "SHIFT").
+                    let cur_mask = u8::from(drive.gear_up) | (u8::from(drive.gear_down) << 1);
                     if (cur_mask & 1) != 0 && (self.maxrpm_prev_shift_btn[p] & 1) == 0 {
                         self.maxrpm_shift[p] = (self.maxrpm_shift[p] + 1).min(4);
                     }
@@ -1509,7 +1500,7 @@ impl McrDriver {
                 if coin2 {
                     ip[0] &= !0x02;
                 }
-                if self.gear_high {
+                if self.gear.high() {
                     ip[0] &= !0x10;
                 }
                 if svc1 {
@@ -1518,39 +1509,33 @@ impl McrDriver {
                 if service {
                     ip[0] &= !0x80;
                 }
-                // IP1: weapons + start + CSD status bits 5..6
+                // IP1: the cabinet's buttons on the driving layout's extras, and CSD status
+                // bits 5..6 (`mcr3.cpp`).
+                let drive = Drive::read(input, 0);
                 let mut ip1 = 0x9Fu8;
                 if self.profile == McrGameProfile::SpyHunt {
-                    if p1.has(ArcadePad::BTN4) {
-                        ip1 &= !0x01;
-                    } // Oil Slick
-                    if p1.has(ArcadePad::BTN3) {
-                        ip1 &= !0x02;
-                    } // Missiles
-                    if start1 {
-                        ip1 &= !0x04;
-                    } // Weapons Van / Start
-                    if p1.has(ArcadePad::BTN5) {
-                        ip1 &= !0x08;
-                    } // Smoke Screen
-                    if p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::BTN2) {
-                        ip1 &= !0x10;
-                    } // Machine Guns
+                    // X machine guns, Y missiles, B oil slick, L2 smoke screen, Start the van.
+                    let [guns, missiles, oil, smoke] = drive.extra;
+                    for (held, bit) in
+                        [(oil, 0x01), (missiles, 0x02), (start1, 0x04), (smoke, 0x08), (guns, 0x10)]
+                    {
+                        if held {
+                            ip1 &= !bit;
+                        }
+                    }
                 } else {
-                    if start1 {
-                        ip1 &= !0x01;
-                    }
-                    if p1.has(ArcadePad::BTN2) {
-                        ip1 &= !0x02;
-                    }
-                    if p1.has(ArcadePad::BTN4) {
-                        ip1 &= !0x04;
-                    }
-                    if start2 {
-                        ip1 &= !0x08;
-                    }
-                    if p1.has(ArcadePad::BTN1) {
-                        ip1 &= !0x10;
+                    // X right trigger, Y left trigger, B center button.
+                    let [right, left, center, _] = drive.extra;
+                    for (held, bit) in [
+                        (start1, 0x01),
+                        (left, 0x02),
+                        (center, 0x04),
+                        (start2, 0x08),
+                        (right, 0x10),
+                    ] {
+                        if held {
+                            ip1 &= !bit;
+                        }
                     }
                 }
                 ip1 |= (self.secondary_sound.status() & 0x03) << 5;
@@ -2558,6 +2543,25 @@ impl Z80Bus for McrMainBus<'_> {
 }
 
 impl ArcadeDriver for McrDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        use crate::drive::hints;
+        match self.profile {
+            McrGameProfile::SpyHunt => hints(
+                Shifter::LowHigh,
+                false,
+                &["machine guns", "missiles", "oil slick", "smoke screen"],
+            ),
+            McrGameProfile::TurboTag => {
+                hints(Shifter::LowHigh, false, &["right trigger", "left trigger", "center button"])
+            }
+            McrGameProfile::MaxRpm => hints(Shifter::UpDown, false, &[]),
+            McrGameProfile::DemoDerb | McrGameProfile::DemoDerbMono => {
+                vec![("Left stick", "steer"), ("R2 or A", "forward"), ("L2 or B", "reverse")]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -2672,8 +2676,7 @@ impl ArcadeDriver for McrDriver {
         self.maxrpm_adc_ctrl = 0;
         self.maxrpm_shift = [0; 2];
         self.maxrpm_prev_shift_btn = [0; 2];
-        self.gear_high = false;
-        self.prev_shift_toggle = false;
+        self.gear.reset();
         self.spyhunt_scrollx = 0;
         self.spyhunt_scrolly = 0;
         self.dial_pos = [0.0; 4];
@@ -2727,8 +2730,7 @@ impl ArcadeDriver for McrDriver {
             self.maxrpm_adc_ctrl.state(io);
             self.maxrpm_shift.state(io);
             self.maxrpm_prev_shift_btn.state(io);
-            self.gear_high.state(io);
-            self.prev_shift_toggle.state(io);
+            self.gear.state(io);
             self.spyhunt_scrollx.state(io);
             self.spyhunt_scrolly.state(io);
             for d in &mut self.dial_pos {
@@ -2835,8 +2837,7 @@ mod tests {
             maxrpm_adc_ctrl: 0,
             maxrpm_shift: [0; 2],
             maxrpm_prev_shift_btn: [0; 2],
-            gear_high: false,
-            prev_shift_toggle: false,
+            gear: LowHigh::default(),
             spyhunt_scrollx: 0,
             spyhunt_scrolly: 0,
             spyhunt_scroll_offset: 0,

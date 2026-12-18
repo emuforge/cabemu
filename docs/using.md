@@ -69,6 +69,10 @@ dial, and light-gun boards.
   `F4` loads a state, `F6` / `F7` cycles savestate slots, `F11` toggles
   fullscreen, `F12` saves a screenshot, and fast-forward / rewind use the
   standard `forge-app` bindings.
+- **How to play:** the menu's **How to play** page lists the game's controls on a gamepad and
+  what each does in it: the driving layout's, the light-gun layout's, or buttons 1 to 6 on `A`,
+  `B`, `X`, `Y`, `L1` and `R1` for as many buttons as the game has; then coin and start.
+  `cabemu-dev hints GAME` prints the same.
 - **Standard arcade controls (per player):**
   - **Movement:** D-pad / Left Stick (keyboard: Arrow keys, `W`/`A`/`S`/`D` on
     analog boards).
@@ -81,12 +85,8 @@ dial, and light-gun boards.
     flight, and light-gun boards. When **Button Macros** is `On`, `L2` maps to
     `3P` (Buttons 1+2+3), `R2` to `3K` (Buttons 4+5+6), and `L3` (`F`) to `A+B`.
 - **Specialized cabinet adaptations (work out of the box with no remapping):**
-  - **Driving and racing** (OutRun, Hang-On, Super Hang-On, Turbo OutRun, Power
-    Drift, Super Monaco GP, Chase H.Q., Hot Rod): Left Stick or D-pad Left/Right
-    steers; `R2` trigger (analog), `A` (`Z`), `Up`, or Right Stick Up (`I`)
-    accelerates; `L2` trigger (analog), `B` (`X`), `Down`, or Right Stick Down
-    (`K`) brakes; `X` (`C`), `L1` (`1`), or `R1` (`2`) shifts Low/High gear;
-    `Y` (`V`) activates Turbo/Boost where present.
+  - **Driving and racing** (wheel, handlebar, pedals and shifter): one layout for
+    every driving game, in [Driving games](#driving-games) below.
   - **Flight yokes and rail shooters** (After Burner, Space Harrier, Thunder
     Blade, Galaxy Force II, G-LOC): Left Stick or D-pad controls pitch and roll;
     face buttons and triggers fire/lock on; Right Stick Y or `L2`/`R2` adjusts
@@ -103,7 +103,8 @@ dial, and light-gun boards.
     every spot on the screen can be reached, corners included. A small dead zone keeps
     a resting stick on the centre, and the outer edge of the stick's travel counts as the
     screen's edge; **Light-Gun Stick Dead Zone** and **Light-Gun Stick Edge** set both. In Lucky & Wild the
-    left stick steers, so player 1 aims with the right stick. The mouse aims
+    left stick steers, so player 1 aims with the right stick and fires with `R1` (`R2` and `A`
+    are the gas there). The mouse aims
     too: the sight goes where it points and stays there until a stick is
     pushed. `R2`, `A` (`Z`) or the left mouse button fires; `L2`, `B` (`X`) or
     the right mouse button is the gun's second button (grenade, bomb, or the
@@ -116,6 +117,28 @@ dial, and light-gun boards.
     boot (Terminator 2): put the sight on each target and fire.
   - **Joystick crosshair games** (Battle Shark): Left Stick or D-pad moves the
     game's own sight.
+
+### Driving games
+
+Every driving game has the same layout on a gamepad: cars, bikes, trucks and karts, with a
+wheel or a handlebar on the cabinet, and the joystick racers too. The menu's **How to play**
+page shows each game's controls, its extra buttons named.
+
+| Control | Gamepad (keyboard) | Notes |
+|---|---|---|
+| Steer | Left Stick X; D-pad Left/Right (arrow keys) | The D-pad is full lock. An endless wheel (Turbo, Hot Rod, Konami GT) turns as far as the stick is pushed. |
+| Gas | `R2` (`E`), as far as it is pulled; `A` (`Z`) | `A` is the pedal pressed fully. |
+| Brake | `L2` (`Q`), as far as it is pulled; `B` (`X`) | `B` is the pedal pressed fully. In Demolition Derby it is reverse. |
+| Gear up / gear down | `R1` (`2`) / `L1` (`1`) | Like paddles, on a game with up and down shifts. |
+| Low/High gear lever | `R1` (`2`) changes gear; `L1` (`1`) is Low | The game shows the gear it is in. |
+| The cabinet's other buttons | `X` (`C`), then `Y` (`V`) | Turbo, nitro, horn, lights, weapons and so on. A game without a brake adds `B` (`X`) and then `L2` (`Q`). |
+| D-pad Up/Down | nothing | So that a thumb on the D-pad never shifts or brakes. |
+
+| Game | Shifter | Other buttons |
+|---|---|---|
+| Out Run, Turbo Out Run, Power Drift, Chase H.Q., Continental Circus, Racing Beat, Special Criminal Investigation, Double Axle, Final Lap, Four Trax, Rad Rally, Slip Stream, Big Run, Cisco Heat, Grand Prix Star, F-1 Grand Prix Star II, WEC Le Mans 24, Hot Chase, Chequered Flag, Konami GT, Hyper Crash, Road Fighter, Spy Hunter, Turbo Tag, Turbo | Low/High | Turbo Out Run and Chase H.Q.: `X` turbo. Special Criminal Investigation: `X` gun, `Y` turbo. Double Axle: `X` nitro, `Y` reverse. Racing Beat: `X` pit in. Big Run and Cisco Heat: `X` horn. Spy Hunter: `X` machine guns, `Y` missiles, `B` oil slick, `L2` smoke screen, `Start` the weapons van. Turbo Tag: `X`, `Y` and `B` the right trigger, left trigger and center button |
+| F1 Exhaust Note, F1 Super Lap, Super Monaco GP, GP Rider, Dirt Fox, Max RPM, Spy Hunter II, Outrunners | up/down | F1 Super Lap: `X` overtake. Outrunners: `X` music, `Y` next song. Spy Hunter II: `X`, `Y`, `B` and `L2` the right trigger, left trigger, left button and right button |
+| Hang-On, Super Hang-On, Hang-On Jr., Enduro Racer, Suzuka 8 Hours, Stadium Cross, Racing Hero, A.B. Cop, Hot Rod, Demolition Derby, Lucky & Wild, Driving Force, 1000 Miglia, F-1 Grand Prix, Lethal Crash Race, Drift Out '94, Tail to Nose | none | Super Hang-On: `X` supercharger. Enduro Racer: Left Stick down for a wheelie. Stadium Cross: `X` attack, `Y` wheelie. Racing Hero: `X` move to center, `Y` suicide. A.B. Cop: `X` jump. Rad Mobile (no shifter): `X` lights, `Y` wiper. F-1 Grand Prix Part II: `X` turbo. Lethal Crash Race and Drift Out '94: `X` button 3. Lucky & Wild: player 1 aims with the right stick and fires with `R1` |
 
 ## Settings
 

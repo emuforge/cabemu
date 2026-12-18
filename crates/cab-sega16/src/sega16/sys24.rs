@@ -26,11 +26,14 @@ use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 
+use crate::drive::{Drive, Shifter};
 use crate::sega16::crypt315::Io315_5296;
 use crate::sega16::fd1094::Fd1094;
 use crate::sega16::manifests_scaler::{find_game_meta, find_rom_layout};
 use crate::sega16::rom_layout::unpack_set_roms;
-use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
+use crate::{
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, VideoFrame,
+};
 
 /// Native horizontal resolution in pixels.
 const SCREEN_W: usize = 496;
@@ -1310,25 +1313,10 @@ impl S24Board {
             self.upd[1].add_xy(d2, d3);
         }
 
-        // Update MSM6253 analog pedals for Hot Rod.
+        // Hot Rod's gas pedals on the MSM6253 (0x01 released to 0xFF), on the driving layout.
         if self.profile.has_adc {
-            for p in 0..4 {
-                let pad = input.pads[p];
-                let axis_ly = input.axes[p][1];
-                let axis_ry = input.axes[p][3];
-                let trig_r2 = input.triggers[p][1];
-                let pedal = if pad.has(ArcadePad::BTN1) || pad.has(ArcadePad::UP) {
-                    0xFF
-                } else if trig_r2 > 0 {
-                    trig_r2.max(1)
-                } else if axis_ry > 2048 {
-                    ((i32::from(axis_ry) * 254 / 32767).clamp(1, 255)) as u8
-                } else if axis_ly > 2048 {
-                    ((i32::from(axis_ly) * 254 / 32767).clamp(1, 255)) as u8
-                } else {
-                    0x01
-                };
-                self.adc[0].channels[p] = pedal;
+            for (p, pedal) in self.adc[0].channels.iter_mut().enumerate() {
+                *pedal = Drive::read(input, p).gas.max(1);
             }
         }
 
@@ -2877,6 +2865,14 @@ impl SegaS24Driver {
 }
 
 impl ArcadeDriver for SegaS24Driver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.board.profile.io_variant == IoVariant::Hotrod {
+            crate::drive::hints(Shifter::None, false, &[])
+        } else {
+            Vec::new()
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

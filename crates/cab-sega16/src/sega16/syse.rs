@@ -22,10 +22,11 @@ use forge_sn76489::{Kind as PsgKind, Psg};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80};
 
+use crate::drive::{Drive, Shifter};
 use crate::sega16::crypt315::{decode_sega_z80, mc8123_decode_rom};
 use crate::sega16::manifests_s1c2::{find_game_meta, find_rom_layout};
 use crate::sega16::rom_layout::unpack_set_roms;
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 const SCREEN_W: usize = 256;
 const SCREEN_H: usize = 192;
@@ -549,37 +550,10 @@ impl SysEBoard {
         val
     }
 
+    /// Hang-On Jr.'s handlebar (0x20 left to 0xE0 right) and throttle, on the driving layout.
     fn sample_hangonjr_analog(&self, channel: u8) -> u8 {
-        if (channel & 1) == 0 {
-            // Steering paddle: 0x20 (left) .. 0x80 (center) .. 0xE0 (right)
-            let axis = self.input.axes[0][0];
-            if axis != 0 {
-                let scaled = 0x80i32 + ((i32::from(axis) * 0x60) / 32767);
-                scaled.clamp(0x20, 0xE0) as u8
-            } else if self.input.pads[0].has(ArcadePad::LEFT) {
-                0x20
-            } else if self.input.pads[0].has(ArcadePad::RIGHT) {
-                0xE0
-            } else {
-                0x80
-            }
-        } else {
-            // Accelerator pedal: 0x00 .. 0xFF (R2 trigger, BTN1, UP, Right Stick Y+, or Left Stick Y+)
-            let trig_r2 = self.input.triggers[0][1];
-            let axis_ry = self.input.axes[0][3];
-            let axis_ly = self.input.axes[0][1];
-            if self.input.pads[0].has(ArcadePad::BTN1) || self.input.pads[0].has(ArcadePad::UP) {
-                0xFF
-            } else if trig_r2 > 0 {
-                trig_r2
-            } else if axis_ry > 512 {
-                ((i32::from(axis_ry) * 0xFF) / 32767).clamp(0, 0xFF) as u8
-            } else if axis_ly > 512 {
-                ((i32::from(axis_ly) * 0xFF) / 32767).clamp(0, 0xFF) as u8
-            } else {
-                0x00
-            }
-        }
+        let d = Drive::read(&self.input, 0);
+        if (channel & 1) == 0 { d.steer_in(0x20, 0xE0) } else { d.gas }
     }
 
     fn read_ppi(&mut self, offset: u8) -> u8 {
@@ -894,6 +868,14 @@ impl SysEDriver {
 }
 
 impl ArcadeDriver for SysEDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.board.io_kind == SysEIoKind::HangOnJr {
+            crate::drive::hints(Shifter::None, false, &[])
+        } else {
+            Vec::new()
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_desc
     }

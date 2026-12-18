@@ -32,7 +32,8 @@ use forge_v60::{Bus as V60Bus, Model as V60Model, V60};
 use forge_ym2612::{CLOCKS_PER_SAMPLE as YM_CLOCKS_PER_SAMPLE, Ym2612};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame, z80};
+use crate::drive::{Drive, LowHigh, Shifter};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame, z80};
 
 use super::segas32_roms::{
     MainRomMirror, S32ControlScheme, S32GameConfig, S32Link, S32Protection, SoundRomMirror,
@@ -649,8 +650,8 @@ struct S32Board {
     io_in: [[u8; 8]; 2],
     extra_in: [u8; 3],
     analog_in: [u8; 8],
-    gear_toggle: bool,
-    prev_gear_btn: bool,
+    /// The Low/High gear lever of `radr` and `slipstrm`.
+    gear: LowHigh,
     gun_x: [f32; 2],
     gun_y: [f32; 2],
 }
@@ -749,8 +750,7 @@ impl S32Board {
             io_in: [[0xFF; 8]; 2],
             extra_in: [0xFF; 3],
             analog_in: [0x80, 0x00, 0x00, 0x80, 0x80, 0x00, 0x00, 0x00],
-            gear_toggle: false,
-            prev_gear_btn: false,
+            gear: LowHigh::default(),
             gun_x: [0.5, 0.5],
             gun_y: [0.5, 0.5],
         };
@@ -797,8 +797,7 @@ impl S32Board {
         self.seed_v25_dpram();
         self.arescue_dsp_io = [0; 4];
         self.rng_state = 0x5E6A_3201;
-        self.gear_toggle = false;
-        self.prev_gear_btn = false;
+        self.gear.reset();
         self.gun_x = [0.5, 0.5];
         self.gun_y = [0.5, 0.5];
     }
@@ -1304,100 +1303,57 @@ impl S32Board {
                 self.io_in[1][4] = sb;
             }
             S32ControlScheme::DrivingS32 { radm_buttons, toggle_gear } => {
-                // Modern gamepad driving: Left Stick X / D-Pad = steer, R2/BTN1 = gas, L2/BTN2 = brake.
-                let steer = Self::drive_steer(p1, input.axes[0][0], false);
-                let gas = Self::drive_pedal(p1, input.triggers[0][1], ArcadePad::BTN1);
-                let brake = Self::drive_pedal(p1, input.triggers[0][0], ArcadePad::BTN2);
-                self.analog_in[0] = steer;
-                self.analog_in[1] = gas;
-                self.analog_in[2] = brake;
-
+                // The driving layout (`cab_board::drive`): wheel, gas, brake on ADC 0..2.
+                let d = Drive::read(input, 0);
+                self.analog_in[0] = d.steer_in(1, 255);
+                self.analog_in[1] = d.gas;
+                self.analog_in[2] = d.brake;
                 let mut pa = 0xFFu8;
                 if radm_buttons {
-                    if p1.has(ArcadePad::BTN3) {
-                        pa &= !0x02; // Light
-                    }
-                    if p1.has(ArcadePad::BTN4) {
-                        pa &= !0x04; // Wiper
-                    }
+                    // Light and Wiper (`segas32.cpp` radm).
+                    pa &= !(u8::from(d.extra[0]) << 1 | u8::from(d.extra[1]) << 2);
                 } else if toggle_gear {
-                    let pressed = p1.has(ArcadePad::BTN3) || p1.has(ArcadePad::UP);
-                    if pressed && !self.prev_gear_btn {
-                        self.gear_toggle = !self.gear_toggle;
-                    }
-                    self.prev_gear_btn = pressed;
-                    if self.gear_toggle {
-                        pa &= !0x01;
-                    }
+                    // A two-position Gear Change lever (`PORT_TOGGLE`).
+                    self.gear.step(d);
+                    pa &= !u8::from(self.gear.high());
                 } else {
-                    if p1.has(ArcadePad::BTN3) || p1.has(ArcadePad::UP) {
-                        pa &= !0x01; // Gear Up
-                    }
-                    if p1.has(ArcadePad::BTN4) || p1.has(ArcadePad::DOWN) {
-                        pa &= !0x02; // Gear Down
-                    }
-                    if p1.has(ArcadePad::BTN5) {
-                        pa &= !0x04; // Overtake (f1lap)
-                    }
+                    // Gear Up, Gear Down and (f1lap) Overtake.
+                    pa &= !(u8::from(d.gear_up)
+                        | u8::from(d.gear_down) << 1
+                        | u8::from(d.extra[0]) << 2);
                 }
                 self.io_in[0][0] = pa;
             }
             S32ControlScheme::DrivingOutRunners => {
                 // P1 on analog 0..2, P2 on analog 3 (steer) and banked 6..7 (gas/brake).
-                self.analog_in[0] = Self::drive_steer(p1, input.axes[0][0], false);
-                self.analog_in[1] = Self::drive_pedal(p1, input.triggers[0][1], ArcadePad::BTN1);
-                self.analog_in[2] = Self::drive_pedal(p1, input.triggers[0][0], ArcadePad::BTN2);
-                self.analog_in[3] = Self::drive_steer(p2, input.axes[1][0], false);
-                self.analog_in[6] = Self::drive_pedal(p2, input.triggers[1][1], ArcadePad::BTN1);
-                self.analog_in[7] = Self::drive_pedal(p2, input.triggers[1][0], ArcadePad::BTN2);
-
-                let pack_or_shift = |pad: ArcadePad| -> u8 {
-                    let mut v = 0xFFu8;
-                    if pad.has(ArcadePad::BTN3) || pad.has(ArcadePad::UP) {
-                        v &= !0x01;
-                    }
-                    if pad.has(ArcadePad::BTN4) || pad.has(ArcadePad::DOWN) {
-                        v &= !0x02;
-                    }
-                    v
-                };
-                let pack_or_dj = |pad: ArcadePad| -> u8 {
-                    let mut v = 0xFFu8;
-                    if pad.has(ArcadePad::BTN5) {
-                        v &= !0x01;
-                    }
-                    if pad.has(ArcadePad::BTN6) {
-                        v &= !0x02;
-                    }
-                    v
-                };
-                self.io_in[0][0] = pack_or_shift(p1);
-                self.io_in[0][1] = pack_or_dj(p1);
-                self.io_in[1][0] = pack_or_shift(p2);
-                self.io_in[1][1] = pack_or_dj(p2);
+                let [d1, d2] = [Drive::read(input, 0), Drive::read(input, 1)];
+                for (d, [steer, gas, brake]) in [(d1, [0, 1, 2]), (d2, [3, 6, 7])] {
+                    self.analog_in[steer] = d.steer_in(1, 255);
+                    self.analog_in[gas] = d.gas;
+                    self.analog_in[brake] = d.brake;
+                }
+                // Shift up, shift down; DJ/music and ">>" (the "<<" button is not mapped).
+                let shift = |d: Drive| !(u8::from(d.gear_up) | u8::from(d.gear_down) << 1);
+                let music = |d: Drive| !(u8::from(d.extra[0]) | u8::from(d.extra[1]) << 2);
+                self.io_in[0][0] = shift(d1);
+                self.io_in[0][1] = music(d1);
+                self.io_in[1][0] = shift(d2);
+                self.io_in[1][1] = music(d2);
             }
             S32ControlScheme::DrivingStadiumCross => {
-                // Reversed steering on Stadium Cross (`PORT_REVERSE`).
-                self.analog_in[0] = Self::drive_steer(p1, input.axes[0][0], true);
-                self.analog_in[1] = Self::drive_pedal(p1, input.triggers[0][1], ArcadePad::BTN1);
-                self.analog_in[2] = Self::drive_steer(p2, input.axes[1][0], true);
-                self.analog_in[3] = Self::drive_pedal(p2, input.triggers[1][1], ArcadePad::BTN1);
-
-                let pack_sc = |pad: ArcadePad, l2: u8| -> u8 {
-                    let mut v = 0xFDu8; // bit 1 (Wheelie) is IP_ACTIVE_HIGH -> 0 when released
-                    if pad.has(ArcadePad::BTN3) {
-                        v &= !0x01; // Attack (active low)
-                    }
-                    if pad.has(ArcadePad::BTN4) || pad.has(ArcadePad::DOWN) {
-                        v |= 0x02; // Wheelie (active high)
-                    }
-                    if pad.has(ArcadePad::BTN2) || l2 > 64 {
-                        v &= !0x04; // Brake (active low)
-                    }
-                    v
+                // Reversed handlebar (`PORT_REVERSE`) and throttle; Brake is a switch.
+                let [d1, d2] = [Drive::read(input, 0), Drive::read(input, 1)];
+                self.analog_in[0] = d1.steer_in(255, 1);
+                self.analog_in[1] = d1.gas;
+                self.analog_in[2] = d2.steer_in(255, 1);
+                self.analog_in[3] = d2.gas;
+                // Attack (active low), Wheelie (active high), Brake (active low).
+                let pack = |d: Drive| {
+                    0xFD & !(u8::from(d.extra[0]) | u8::from(d.brake_on()) << 2)
+                        | u8::from(d.extra[1]) << 1
                 };
-                self.io_in[0][0] = pack_sc(p1, input.triggers[0][0]);
-                self.io_in[1][0] = pack_sc(p2, input.triggers[1][0]);
+                self.io_in[0][0] = pack(d1);
+                self.io_in[1][0] = pack(d2);
             }
             S32ControlScheme::LightGun2p { is_alien3 } => {
                 // Both guns from the shared aim: X 0..=255, Y 1..=255 down the picture.
@@ -1596,17 +1552,6 @@ impl S32Board {
             0.0
         };
         ((norm * 127.0) + 128.0).round().clamp(0.0, 255.0) as u8
-    }
-
-    #[inline]
-    fn drive_pedal(pad: ArcadePad, trigger: u8, fallback_btn: u16) -> u8 {
-        if trigger > 4 {
-            trigger
-        } else if pad.has(fallback_btn) {
-            0xFF
-        } else {
-            0x00
-        }
     }
 
     // ========================================================================
@@ -2171,8 +2116,7 @@ impl Stateful for S32Board {
         self.dpram.state(io);
         self.arescue_dsp_io.state(io);
         self.rng_state.state(io);
-        self.gear_toggle.state(io);
-        self.prev_gear_btn.state(io);
+        self.gear.state(io);
     }
 }
 
@@ -2527,6 +2471,28 @@ impl SegaS32Driver {
 impl ArcadeDriver for SegaS32Driver {
     fn light_guns(&self) -> usize {
         if matches!(self.board.cfg.controls, S32ControlScheme::LightGun2p { .. }) { 2 } else { 0 }
+    }
+
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.board.cfg.controls {
+            S32ControlScheme::DrivingS32 { radm_buttons: true, .. } => {
+                crate::drive::hints(Shifter::None, true, &["lights", "wiper"])
+            }
+            S32ControlScheme::DrivingS32 { toggle_gear: true, .. } => {
+                crate::drive::hints(Shifter::LowHigh, true, &[])
+            }
+            S32ControlScheme::DrivingS32 { .. } if self.desc.canonical_parent() == "f1lap" => {
+                crate::drive::hints(Shifter::UpDown, true, &["overtake"])
+            }
+            S32ControlScheme::DrivingS32 { .. } => crate::drive::hints(Shifter::UpDown, true, &[]),
+            S32ControlScheme::DrivingOutRunners => {
+                crate::drive::hints(Shifter::UpDown, true, &["music (DJ)", "next song"])
+            }
+            S32ControlScheme::DrivingStadiumCross => {
+                crate::drive::hints(Shifter::None, true, &["attack", "wheelie"])
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn rom_set(&self) -> &'static RomSetDesc {

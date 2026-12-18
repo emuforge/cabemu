@@ -21,8 +21,11 @@ use forge_ym2151::Ym2151;
 use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use crate::drive::{Drive, Shifter};
 use crate::registry::DriverFactory;
-use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, Region, VideoFrame};
+use crate::{
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, Region, VideoFrame,
+};
 
 use self::vsystem_roms::{VSYSTEM_ROM_SETS, VSystemMachine, machine_for};
 use self::vsystem_video::{
@@ -1253,53 +1256,23 @@ impl VsHardware {
         v
     }
 
+    /// The driving layout (`cab_board::drive`) on a joystick racer's switches: the stick or
+    /// the D-pad steers, R2/A and L2/B are the gas and brake buttons, X is f1gp2's turbo or
+    /// crshrace's button 3; up and down do nothing.
     #[inline]
     fn racing_pad_active_low(&self, player: usize, is_f1gp: bool) -> u8 {
-        let pad = self.input.pads[player];
-        let ax = self.input.axes[player];
-        let trig = self.input.triggers[player];
+        let drive = Drive::read(&self.input, player);
+        let (gas, brake) = if is_f1gp { (0x20, 0x10) } else { (0x10, 0x20) };
         let mut v = 0xFFu8;
-        let up = pad.has(ArcadePad::UP) || ax[1] > 12_000;
-        let down = pad.has(ArcadePad::DOWN) || ax[1] < -12_000;
-        let left = pad.has(ArcadePad::LEFT) || ax[0] < -8_000;
-        let right = pad.has(ArcadePad::RIGHT) || ax[0] > 8_000;
-        let gas = trig[1] > 32 || pad.has(ArcadePad::BTN1) || up || ax[3] > 12_000;
-        let brake = trig[0] > 32 || pad.has(ArcadePad::BTN2) || down || ax[3] < -12_000;
-        let turbo = pad.has(ArcadePad::BTN3) || pad.has(ArcadePad::BTN4);
-
-        if up {
-            v &= !0x01;
-        }
-        if down {
-            v &= !0x02;
-        }
-        if left {
-            v &= !0x04;
-        }
-        if right {
-            v &= !0x08;
-        }
-        if is_f1gp {
-            // f1gp/f1gp2: bit 4 = Brake, bit 5 = Accelerator, bit 6 = Turbo (f1gp2)
-            if brake {
-                v &= !0x10;
-            }
-            if gas {
-                v &= !0x20;
-            }
-            if turbo {
-                v &= !0x40;
-            }
-        } else {
-            // crshrace: bit 4 = Accel, bit 5 = Brake, bit 6 = BTN3
-            if gas {
-                v &= !0x10;
-            }
-            if brake {
-                v &= !0x20;
-            }
-            if pad.has(ArcadePad::BTN3) {
-                v &= !0x40;
+        for (held, bit) in [
+            (drive.left_on(), 0x04),
+            (drive.right_on(), 0x08),
+            (drive.gas_on(), gas),
+            (drive.brake_on(), brake),
+            (drive.extra[0], 0x40),
+        ] {
+            if held {
+                v &= !bit;
             }
         }
         v
@@ -1970,14 +1943,8 @@ impl VsHardware {
                     (u16::from(hi) << 8) | u16::from(lo)
                 }
                 0xFFF002 => {
-                    // Analog wheel (0x80 center; Left Stick X / D-pad)
-                    let mut val = 128i32 + (i32::from(self.input.axes[0][0]) >> 8);
-                    if self.input.pads[0].has(ArcadePad::LEFT) {
-                        val = 32;
-                    } else if self.input.pads[0].has(ArcadePad::RIGHT) {
-                        val = 224;
-                    }
-                    0xFF00 | (val.clamp(0, 255) as u16)
+                    // Analog wheel (0x80 centre) on the driving layout.
+                    0xFF00 | u16::from(Drive::read(&self.input, 0).steer_in(0x00, 0xFF))
                 }
                 0xFFF004 => {
                     let mut w = 0xFFFFu16;
@@ -5402,6 +5369,17 @@ impl VSystemBoard {
 }
 
 impl ArcadeDriver for VSystemBoard {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.hw.machine {
+            VSystemMachine::F1Gp | VSystemMachine::F1GpBl => {
+                crate::drive::hints(Shifter::None, true, &[])
+            }
+            VSystemMachine::F1Gp2 => crate::drive::hints(Shifter::None, true, &["turbo"]),
+            VSystemMachine::Crshrace => crate::drive::hints(Shifter::None, true, &["button 3"]),
+            _ => Vec::new(),
+        }
+    }
+
     fn system_ram_words(&self) -> Option<&[u16]> {
         Some(&self.hw.work_ram)
     }

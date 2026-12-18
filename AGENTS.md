@@ -134,12 +134,18 @@ Host input conventions delivered in `FrameInput`:
   `255` on digital-only hosts or keyboard `Q`/`E`).
 
 Mandatory adaptation rules for non-standard arcade cabinets:
-- **Driving and racing cabinets** (wheel + gas + brake + shifter): Left Stick X
-  and D-pad `LEFT`/`RIGHT` = Steering; Right Trigger (`R2`), `BTN1` (South/A),
-  `UP`, and Right Stick Y Up = Gas; Left Trigger (`L2`), `BTN2` (East/B), `DOWN`,
-  and Right Stick Y Down = Brake; `BTN3` (West/X), `BTN5` (L1), or `BTN6` (R1) =
-  Gear Shift (Low/High toggle or shift down/up); `BTN4` (North/Y) = Turbo/Boost
-  where present.
+- **Driving and racing cabinets** (wheel or handlebar + gas + brake + shifter, bikes
+  included; one layout for every one, read through `cab_board::drive::Drive`): Left
+  Stick X steers (D-pad `LEFT`/`RIGHT` = full lock, smoothed where the driver ramps it);
+  `R2` = Gas and `L2` = Brake, analog, with `BTN1` (South/A) and `BTN2` (East/B) the
+  same pedals pressed fully; `BTN6` (R1) / `BTN5` (L1) = Gear Up / Gear Down, and on a
+  two-position Low/High lever R1 changes gear and L1 puts it in Low
+  (`drive::LowHigh`, kept in savestates); the cabinet's other buttons (turbo,
+  nitro, horn, lights, view, weapons) are `BTN3` (West/X), then `BTN4` (North/Y), and
+  in a game without a brake `BTN2` (B) and then `L2`. D-pad `UP`/`DOWN` do nothing.
+  Joystick racers' switches follow it too (`Drive::left_on`, `gas_on`, ...). Every
+  driving driver reports its layout with `ArcadeDriver::control_hints`
+  (`drive::hints`), which the menu's "How to play" page shows.
 - **Flight yokes and rail shooters** (After Burner, Space Harrier, Galaxy Force,
   G-LOC, Thunder Blade): Left Stick X/Y and D-pad = Yoke pitch and roll (matching
   `+Y = up` on both stick and D-pad); face buttons and triggers (`BTN1`/`BTN2`,
@@ -158,12 +164,18 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   width and height so every pixel, corners included, is reachable; a centre dead zone and an
   outer edge band (core settings Light-Gun Stick Dead Zone, 6%, and Edge, 4%) shape it; Mouse/Pointer
   sets the aim directly and holds it until a stick is pushed. Where the left stick has
-  another job (Lucky & Wild steers with it), that gun aims with the right stick. Triggers and face
+  another job (Lucky & Wild steers with it on the driving layout), that gun aims with the right
+  stick and fires with `BTN6` (R1), as `R2`/`BTN1` are the gas. Triggers and face
   buttons: `R2`/`BTN1` fire, `L2`/`BTN2` the second button (grenade, bomb, or
   reload where the game reloads off screen), `BTN3` shoots off screen. Every gun
   board uses `cab_drivers::gun` (never its own aim code) and reports
   `ArcadeDriver::light_guns`; the core draws a per-player sight over the output
   picture (Light-Gun Crosshair setting, on by default).
+- **How to play:** every game reports its controls to the menu (`ArcadeDriver::control_hints`,
+  then `cabemu_core::Console::control_hints`): a driving game its `drive::hints`, a gun board
+  `gun::hints`, any other `standard_hints` for its button count, each followed by coin and
+  start. A driver that maps a game's buttons in its own way gives hints of its own. Hints are
+  short and true for the game: a control, and what it does there.
 
 ## Tests
 

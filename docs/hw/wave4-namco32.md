@@ -98,10 +98,12 @@ clean-room so zero `namcoc65.zip` or `namcoc68.zip` BIOS files are required:
   A coin counts when its switch opens again: the count and its bit in `0x05`
   appear on the tick after release, as on the board in MAME.
 - Modern gamepad + pointer mapping profiles (`S2InputProfile`):
-  - **Driving (`FinalLap`, `FourTrax`, `Suzuka8h`, `DirtFox`)**: Left stick X
-    or D-pad Left/Right -> steering pot (`AN5` / `AN6`), Right trigger / BTN1
-    -> accelerator (`AN7`), Left trigger / BTN2 -> brake (`AN6` / `AN4`), BTN3
-    -> high/low gear toggle.
+  - **Driving (`FinalLap`, `FourTrax`, `Suzuka`, `DirtFox`)**: the driving layout
+    (`cab_board::drive`, [using](../using.md#driving-games)): Left Stick X -> wheel `AN5`
+    (`0x01..=0xFF`; the D-pad turns it a step a frame and it comes back when let go),
+    `R2`/`A` -> accelerator `AN7` (`0x00..=0x80`), `L2`/`B` -> brake `AN6` (`0x00..=0x40`);
+    `R1` changes the Low/High Shift Gear lever of Final Lap and Four Trax (`L1` is Low), and
+    on Dirt Fox `R1`/`L1` are Gear Shift Up and Down (the cabinet's joystick down and up).
   - **Twin-Stick (`Assault`)**: Left stick / D-pad -> left tread, Right stick
     or face buttons -> right tread, BTN1/BTN2 -> fire and roll.
   - **Flight Stick (`MetalHawk`)**: Left stick / D-pad -> X/Y pitch-roll,
@@ -110,9 +112,9 @@ clean-room so zero `namcoc65.zip` or `namcoc68.zip` BIOS files are required:
     both guns take the shared `cab_drivers::gun` aim as `0x00..=0xFF`: *Steel Gunner*
     on `AN4`/`AN5` (X) and `AN6`/`AN7` (Y) with trigger and missile, *Golly! Ghost!*
     (reversed, `PORT_REVERSE`) and *Bubble Trouble* on `AN0..AN3`, *Lucky & Wild* P1 on
-    `AN4`/`AN2` and P2 on `AN3`/`AN1`. Lucky & Wild steers with P1's left stick and
-    triggers, so P1's gun aims with the right stick or the mouse
-    (`ArcadeDriver::gun_right_stick_only`). Golly! Ghost! and Bubble Trouble draw a reticle
+    `AN4`/`AN2` and P2 on `AN3`/`AN1`. Lucky & Wild's P1 drives on the driving layout (wheel
+    `AN5`, brake `AN6`, gas `AN7`, as above), so P1's gun aims with the right stick or the mouse
+    (`ArcadeDriver::gun_right_stick_only`) and fires with `R1` or the left mouse button. Golly! Ghost! and Bubble Trouble draw a reticle
     for each gun all through play, so the core draws none; the reticles of Steel Gunner,
     Golly! Ghost!, Bubble Trouble and Lucky & Wild appear under the aimed spot. Open:
     Bubble Trouble lacks the map background with "GRAND MANSION" in one attract scene that

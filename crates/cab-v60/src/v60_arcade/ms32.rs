@@ -22,8 +22,10 @@ use forge_v60::{Bus as V60Bus, Model as V60Model, V60};
 use forge_ymf271::Ymf271;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use crate::drive::{Drive, LowHigh, Shifter};
 use crate::{
-    ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame, frame, z80,
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, VideoFrame, frame,
+    z80,
 };
 
 use super::ms32_roms::{Ms32Crypt, Ms32InputKind, Ms32Variant, variant_for};
@@ -766,8 +768,8 @@ struct Ms32State {
     bgmode: u32,
     mahjong_select: u32,
     coin_counters: u8,
-    f1_shift_high: bool,
-    f1_shift_prev: bool,
+    /// f1superb's Low/High Shift lever (`PORT_TOGGLE`).
+    f1_shift: LowHigh,
 
     // Sound subsystem
     z80_ram: Vec<u8>, // 16 KiB (0x4000..=0x7FFF)
@@ -848,8 +850,7 @@ impl Ms32State {
             bgmode: 0,
             mahjong_select: 0,
             coin_counters: 0,
-            f1_shift_high: false,
-            f1_shift_prev: false,
+            f1_shift: LowHigh::default(),
             z80_ram: vec![0; 0x4000],
             z80_banks: [0, 1],
             sound_latch: 0,
@@ -897,8 +898,7 @@ impl Ms32State {
         self.bgmode = 0;
         self.mahjong_select = 0;
         self.coin_counters = 0;
-        self.f1_shift_high = false;
-        self.f1_shift_prev = false;
+        self.f1_shift.reset();
         self.z80_ram.fill(0);
         self.z80_banks = [0, 1];
         self.sound_latch = 0;
@@ -950,15 +950,11 @@ impl Ms32State {
                 v = (v & !0xFF) | u32::from(bitswap6_mahjong(mj));
             }
             Ms32InputKind::Driving => {
-                // f1superb: bit 0 = Shift toggle, bit 1 = Brake.
-                if self.f1_shift_high {
+                // f1superb: bit 0 = the Low/High Shift lever, bit 1 = Brake.
+                if self.f1_shift.high() {
                     v &= !0x0001;
                 }
-                let brake = p0.has(ArcadePad::BTN2)
-                    || p0.has(ArcadePad::DOWN)
-                    || self.input.triggers[0][0] > 32
-                    || self.input.axes[0][3] < -8192;
-                if brake {
+                if Drive::read(&self.input, 0).brake_on() {
                     v &= !0x0002;
                 }
             }
@@ -1062,27 +1058,11 @@ impl Ms32State {
         dsw ^ (u32::from(self.input.dip_a) | (u32::from(self.input.dip_b) << 8))
     }
 
+    /// f1superb's gas pedal and wheel on the driving layout.
     fn read_f1_analog(&self) -> u32 {
-        let p0 = self.input.pads[0];
-        let ax = self.input.axes[0];
-        let trig = self.input.triggers[0];
-        let gas: u8 = if trig[1] > 0 {
-            trig[1]
-        } else if p0.has(ArcadePad::BTN1) || p0.has(ArcadePad::UP) || ax[3] > 8192 {
-            0xFF
-        } else {
-            0x00
-        };
-        let steer: u8 = if ax[0].abs() > 2048 {
-            (((i32::from(ax[0]) + 32768) >> 8).clamp(0, 255)) as u8
-        } else if p0.has(ArcadePad::LEFT) {
-            0x10
-        } else if p0.has(ArcadePad::RIGHT) {
-            0xF0
-        } else {
-            0x80
-        };
-        let d = gas.wrapping_sub(0xB0);
+        let drive = Drive::read(&self.input, 0);
+        let steer = drive.steer_in(0x00, 0xFF);
+        let d = drive.gas.wrapping_sub(0xB0);
         0xFFFF_0000 | (u32::from(steer) << 8) | u32::from(d)
     }
 
@@ -1652,6 +1632,14 @@ pub fn create_ms32(
 }
 
 impl ArcadeDriver for Ms32Driver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.state.variant.input_kind == Ms32InputKind::Driving {
+            crate::drive::hints(Shifter::LowHigh, true, &[])
+        } else {
+            Vec::new()
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.state.rom_set
     }
@@ -1663,13 +1651,7 @@ impl ArcadeDriver for Ms32Driver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.state.input = *input;
         if self.state.variant.input_kind == Ms32InputKind::Driving {
-            let shift_now = input.pads[0].has(ArcadePad::BTN3)
-                || input.pads[0].has(ArcadePad::BTN5)
-                || input.pads[0].has(ArcadePad::BTN6);
-            if shift_now && !self.state.f1_shift_prev {
-                self.state.f1_shift_high = !self.state.f1_shift_high;
-            }
-            self.state.f1_shift_prev = shift_now;
+            self.state.f1_shift.step(Drive::read(input, 0));
         }
         self.state.render_audio = render_audio;
         self.state.ymf_stereo_buf.clear();
@@ -1801,8 +1783,7 @@ impl ArcadeDriver for Ms32Driver {
             self.state.bgmode.state(io);
             self.state.mahjong_select.state(io);
             self.state.coin_counters.state(io);
-            self.state.f1_shift_high.state(io);
-            self.state.f1_shift_prev.state(io);
+            self.state.f1_shift.state(io);
             self.state.z80_ram.state(io);
             self.state.z80_banks.state(io);
             self.state.sound_latch.state(io);

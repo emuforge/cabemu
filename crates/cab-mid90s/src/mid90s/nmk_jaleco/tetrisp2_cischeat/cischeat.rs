@@ -9,10 +9,9 @@
 //! - `f1gpstr2` (5x 68000 with I/O CPU, zoomable dual roads)
 //! - `wildplt` (5x 68000 with I/O CPU, sprite DMA, dual analog/pointer targeting)
 //!
-//! Racing titles support full modern gamepad controls: R2 (`triggers[0][1]`) gas,
-//! L2 (`triggers[0][0]`) brake (with `BTN1`/`BTN2` digital fallback), Left Stick
-//! (`axes[0][0]`) and D-pad (`LEFT`/`RIGHT`) steering, and `BTN3`/`BTN5`/`BTN6`/
-//! `UP`/`DOWN` (plus `BTN4` on F1 GP Star) gear shifting.
+//! The racing titles play on the driving layout (`cab_board::drive`): the wheel on the left
+//! stick, gas and brake on R2/A and L2/B, the Low/High Gear Shift lever on R1/L1, and the horn
+//! on X.
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
@@ -22,6 +21,7 @@ use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 
+use crate::drive::{Drive, LowHigh, Shifter};
 use crate::mid90s::nmk_jaleco::tetrisp2_cischeat::cischeat_roms::{
     CisCheatVariant, cischeat_variant_for,
 };
@@ -30,7 +30,9 @@ use crate::mid90s::nmk_jaleco::tetrisp2_cischeat::cischeat_video::{
     untangle_sprites_16x16x4,
 };
 use crate::mid90s::nmk_jaleco::tetrisp2_cischeat::tetrisp2::state_u16_slice;
-use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, Region, VideoFrame};
+use crate::{
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, Region, VideoFrame,
+};
 
 const SCANLINES_PER_FRAME: u32 = 256;
 const VBLANK_SCANLINE: u32 = 240;
@@ -107,8 +109,8 @@ struct CisCheatState {
     input: FrameInput,
     config: DriverConfig,
     steer_pos: i32,
-    gear_high: bool,
-    prev_shift_toggle: bool,
+    /// The two-position Gear Shift lever (`PORT_TOGGLE`).
+    gear: LowHigh,
 }
 
 impl CisCheatState {
@@ -163,8 +165,7 @@ impl CisCheatState {
         self.io_value = 0;
         self.wildplt_mux = 0;
         self.steer_pos = 0x80;
-        self.gear_high = false;
-        self.prev_shift_toggle = false;
+        self.gear.reset();
     }
 
     #[inline]
@@ -197,33 +198,25 @@ impl CisCheatState {
             self.steer_pos = (self.steer_pos - 14).max(0x80);
         }
 
-        // Gear shift: BTN3 (and BTN4 on F1 GP Star) toggle; UP/BTN5 = High; DOWN/BTN6 = Low.
-        let toggle_held = p1.has(ArcadePad::BTN3)
-            || (matches!(self.variant, CisCheatVariant::F1GpStar | CisCheatVariant::F1GpStr2)
-                && p1.has(ArcadePad::BTN4));
-        if toggle_held && !self.prev_shift_toggle {
-            self.gear_high = !self.gear_high;
-        }
-        self.prev_shift_toggle = toggle_held;
-
-        if p1.has(ArcadePad::UP) || p1.has(ArcadePad::BTN5) {
-            self.gear_high = true;
-        } else if p1.has(ArcadePad::DOWN) || p1.has(ArcadePad::BTN6) {
-            self.gear_high = false;
-        }
+        self.gear.step(Drive::read(&self.input, 0));
     }
 
+    /// The gas pedal (`0..=255`) on the driving layout.
     #[inline]
     fn gas_amount(&self) -> u8 {
-        let p1 = self.input.pads[0];
-        let trig_r2 = self.input.triggers[0][1];
-        if p1.has(ArcadePad::BTN1) { 0xFF } else { trig_r2 }
+        Drive::read(&self.input, 0).gas
     }
 
+    /// The brake switch on the driving layout.
     #[inline]
     fn brake_held(&self) -> bool {
-        let p1 = self.input.pads[0];
-        self.input.triggers[0][0] > 32 || p1.has(ArcadePad::BTN2)
+        Drive::read(&self.input, 0).brake_on()
+    }
+
+    /// The horn on the driving layout.
+    #[inline]
+    fn horn_held(&self) -> bool {
+        Drive::read(&self.input, 0).extra[0]
     }
 
     #[inline]
@@ -333,33 +326,31 @@ impl CisCheatState {
     }
 
     fn read_bigrun_in2(&self) -> u16 {
-        let p1 = self.input.pads[0];
         let mut v = 0xFFFFu16;
         if self.brake_held() {
             v &= !0x0001;
         }
-        if self.gear_high {
+        if self.gear.high() {
             v &= !0x0002;
         }
-        if p1.has(ArcadePad::BTN4) {
+        if self.horn_held() {
             v &= !0x0080;
         }
         v
     }
 
     fn read_cischeat_in2(&self) -> u16 {
-        let p1 = self.input.pads[0];
         let mut v = 0xFFFFu16;
         if self.brake_held() {
             v &= !0x0001;
         }
-        if self.gear_high {
+        if self.gear.high() {
             v &= !0x0002;
         }
         if self.gas_amount() > 32 {
             v &= !0x0010;
         }
-        if p1.has(ArcadePad::BTN4) {
+        if self.horn_held() {
             v &= !0x0080;
         }
         v
@@ -384,7 +375,7 @@ impl CisCheatState {
         if p1.has(ArcadePad::START) {
             v &= !0x0010;
         }
-        if self.gear_high {
+        if self.gear.high() {
             v &= !0x0020;
         }
         if self.brake_held() {
@@ -1497,8 +1488,7 @@ impl CisCheatDriver {
             input: FrameInput::default(),
             config: *config,
             steer_pos: 0x80,
-            gear_high: false,
-            prev_shift_toggle: false,
+            gear: LowHigh::default(),
         };
 
         let has_io = matches!(variant, CisCheatVariant::F1GpStr2 | CisCheatVariant::WildPlt);
@@ -1920,6 +1910,18 @@ impl CisCheatDriver {
 }
 
 impl ArcadeDriver for CisCheatDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.st.variant {
+            CisCheatVariant::BigRun | CisCheatVariant::CisCheat => {
+                crate::drive::hints(Shifter::LowHigh, true, &["horn"])
+            }
+            CisCheatVariant::F1GpStar | CisCheatVariant::F1GpStr2 => {
+                crate::drive::hints(Shifter::LowHigh, true, &[])
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -2160,8 +2162,7 @@ impl ArcadeDriver for CisCheatDriver {
         self.st.io_value.state(io);
         self.st.wildplt_mux.state(io);
         self.st.steer_pos.state(io);
-        self.st.gear_high.state(io);
-        self.st.prev_shift_toggle.state(io);
+        self.st.gear.state(io);
         self.frame_number.state(io);
         self.ym_phase.state(io);
         self.out_audio_phase.state(io);

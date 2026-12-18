@@ -115,10 +115,12 @@ keyboard with zero manual remapping:
   `GUNY` of MAME `lethal.cpp` (`16..=303`, `10..=233`), both reversed on
   `lethalenj`; the game reloads by a shot off the screen, which the second button
   (`L2` / `BTN2` / right click) or `BTN3` makes.
-- **Driving cabinets** (*WEC Le Mans 24*, *Hot Chase*, *Chequered Flag*,
-  *Konami GT*): Left Stick X and D-pad Left/Right steer; `R2`, `BTN1`, `UP`,
-  and Right Stick Y Up accelerate; `L2`, `BTN2`, `DOWN`, and Right Stick Y Down
-  brake; `BTN3` / `L1` / `R1` shift gears.
+- **Driving cabinets** (*WEC Le Mans 24*, *Hot Chase*, *Chequered Flag*, *Konami GT*,
+  *Hyper Crash*, *Road Fighter*) play on the driving layout (`cab_board::drive`,
+  [using](../using.md#driving-games)): Left Stick X or the D-pad steers (Konami GT's endless
+  wheel turns as far as the stick is pushed), `R2`/`A` accelerates, `L2`/`B` brakes, and
+  `R1` changes the Low/High gear lever (`L1` is Low). Road Fighter's two accelerator buttons
+  are the gas in Low and in High gear.
 - **Sports / Track & Field cabinets** (*Track & Field*, *Hyper Sports*,
   *'88 Games*): map Run Left / Run Right / Action comfortably to `BTN1` / `BTN2`
   / `BTN3` as well as D-pad `LEFT` / `RIGHT` / `UP`.

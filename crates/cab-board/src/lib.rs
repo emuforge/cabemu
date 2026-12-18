@@ -7,6 +7,7 @@
 /// Built with the development switch `dyn-bus`: never published or measured.
 pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
 
+pub mod drive;
 pub mod frame;
 pub mod gun;
 pub mod m68k;
@@ -259,6 +260,35 @@ impl Default for DriverConfig {
     }
 }
 
+/// A control on the gamepad and what it does in the game, such as `("R2 or A", "gas")`.
+pub type ControlHint = (&'static str, &'static str);
+
+/// The controls coin and start, which every game has.
+pub const COIN_START_HINTS: [ControlHint; 2] = [("Select", "coin"), ("Start", "start")];
+
+/// The standard layout's hints for a game with `buttons` buttons (`0..=6`): the stick or the
+/// D-pad moves, and A, B, X, Y, L1 and R1 are buttons 1 to 6.
+#[must_use]
+pub fn standard_hints(buttons: u8) -> Vec<ControlHint> {
+    const PADS: [&str; 7] =
+        ["", "A", "A, B", "A, B, X", "A, B, X, Y", "A, B, X, Y, L1", "A, B, X, Y, L1, R1"];
+    const DOES: [&str; 7] = [
+        "",
+        "button 1",
+        "buttons 1, 2",
+        "buttons 1 to 3",
+        "buttons 1 to 4",
+        "buttons 1 to 5",
+        "buttons 1 to 6",
+    ];
+    let n = usize::from(buttons.min(6));
+    let mut out = vec![("Left stick, D-pad", "move")];
+    if n > 0 {
+        out.push((PADS[n], DOES[n]));
+    }
+    out
+}
+
 /// Borrowed native unrotated RGBA8888 frame produced by an [`ArcadeDriver`].
 #[derive(Clone, Copy, Debug)]
 pub struct VideoFrame<'a> {
@@ -348,6 +378,13 @@ pub trait ArcadeDriver: Send {
     /// job on the board, such as steering).
     fn gun_right_stick_only(&self, _player: usize) -> bool {
         false
+    }
+
+    /// How the loaded game is played on a gamepad, for the menu: each control and what it does
+    /// in this game. Empty (the default) leaves it to `cabemu-core`: the gun layout on a board
+    /// with guns, or else [`standard_hints`]. Driving boards give [`drive::hints`].
+    fn control_hints(&self) -> Vec<ControlHint> {
+        Vec::new()
     }
 
     /// Optional BIOS / MCU firmware override for `--features firmware` boundary watching.

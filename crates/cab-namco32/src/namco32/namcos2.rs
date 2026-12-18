@@ -24,8 +24,9 @@
 //! Hardware facts audited from MAME `mame0289` (`BSD-3-Clause`):
 //! - `src/mame/namco/namcos2.h` / `namcos2.cpp` / `namcos2_m.cpp` / `namcos2_v.cpp`
 
+use cab_board::drive::{self, Shifter};
 use cab_board::m68k::reset as reset_m68k;
-use cab_board::{ArcadeDriver, DriverConfig, FrameInput, VideoFrame};
+use cab_board::{ArcadeDriver, ControlHint, DriverConfig, FrameInput, VideoFrame};
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
@@ -1575,6 +1576,22 @@ impl NamcoS2Driver {
 }
 
 impl ArcadeDriver for NamcoS2Driver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        match self.shared.cfg.input {
+            S2InputProfile::FinalLap | S2InputProfile::FourTrax => {
+                drive::hints(Shifter::LowHigh, true, &[])
+            }
+            S2InputProfile::DirtFox => drive::hints(Shifter::UpDown, true, &[]),
+            S2InputProfile::Suzuka => drive::hints(Shifter::None, true, &[]),
+            S2InputProfile::LuckyWild => {
+                let mut hints = drive::hints(Shifter::None, true, &[]);
+                hints.extend([("Right stick", "aim (where it points)"), ("R1", "fire")]);
+                hints
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn light_guns(&self) -> usize {
         match self.shared.cfg.input {
             S2InputProfile::SteelGunner

@@ -63,7 +63,12 @@ together.
    counter range. A board whose game draws its own sights says so
    (`ArcadeDriver::game_draws_sights`) and the core draws none. A board whose left stick has
    another job (Lucky & Wild steers with it) aims that player's gun with the right stick
-   only (`ArcadeDriver::gun_right_stick_only`). The aim is integer fixed point, kept in the `CORE` section
+   only (`ArcadeDriver::gun_right_stick_only`). Driving boards read one layout through
+   `cab_board::drive::Drive` (wheel, pedals, shifts and the cabinet's other buttons from a
+   `FrameInput`), and a two-position gear lever is a `drive::LowHigh` in the board's state.
+   Each board can say how its game is played (`ArcadeDriver::control_hints`); the core adds
+   the gun or standard layout's hints and coin and start (`Console::control_hints`), and the
+   app hands them to the menu (`forge_app` `Console::hints`). The aim is integer fixed point, kept in the `CORE` section
    (version 2; version 3 adds the stick dead zone and edge settings, `gun::StickTuning`).
 2. The active `ArcadeDriver::step_frame` executes one video frame using integer
    cycle budgets: scanline and VBlank interrupts fire at hardware scanline

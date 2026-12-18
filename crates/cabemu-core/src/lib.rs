@@ -10,8 +10,8 @@ mod settings;
 
 pub use cab_drivers::gun::{AIM_ONE, GunAim, GunInput, StickTuning};
 pub use cab_drivers::{
-    ArcadeDriver, ArcadePad, DYN_BUS, Difficulty, DriverConfig, FrameInput, PointerInput, Region,
-    VideoFrame,
+    ArcadeDriver, ArcadePad, COIN_START_HINTS, ControlHint, DYN_BUS, Difficulty, DriverConfig,
+    FrameInput, PointerInput, Region, VideoFrame, standard_hints,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use cab_rom::{DirRomSource, identify_path};
@@ -479,6 +479,24 @@ impl Console {
             draw_sight(&mut self.sight_buf, w, h, at.pixel_x(w), at.pixel_y(h), p);
         }
         (w, h, &self.sight_buf)
+    }
+
+    /// How the loaded game is played on a gamepad, for the menu: the board's own hints (driving
+    /// games), or else the gun layout on a board with guns, or else the standard layout; then
+    /// coin and start.
+    #[must_use]
+    pub fn control_hints(&self) -> Vec<ControlHint> {
+        let mut hints = self.driver.control_hints();
+        if hints.is_empty() {
+            let buttons = self.rom_set().buttons;
+            hints = if self.guns > 0 {
+                cab_drivers::gun::hints(self.right_stick_only[0], buttons >= 2)
+            } else {
+                standard_hints(buttons)
+            };
+        }
+        hints.extend(COIN_START_HINTS);
+        hints
     }
 
     /// How many light guns the loaded set has (`0` for none).

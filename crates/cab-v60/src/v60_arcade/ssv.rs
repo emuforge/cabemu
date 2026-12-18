@@ -18,7 +18,8 @@ use forge_state::{StateIo, Stateful};
 use forge_upd7725::Upd7725;
 use forge_v60::{Bus as V60Bus, Model as V60Model, V60};
 
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::drive::{Drive, Shifter};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 use super::ssv_roms::SSV_REFRESH_HZ;
 
@@ -1658,9 +1659,8 @@ impl SsvDriver {
                 }
             }
             ControlScheme::Driving => {
-                // Modern gamepad driving: R2 = Gas (Btn1), L2 = Brake (Btn2), Left Stick X = Steer.
-                self.board.p1 = pack_ssv_joy(p1_pad, p1_ax, p1_tr, true);
-                self.board.p2 = pack_ssv_joy(p2_pad, p2_ax, p2_tr, true);
+                self.board.p1 = pack_ssv_drive(p1_pad, Drive::read(input, 0));
+                self.board.p2 = pack_ssv_drive(p2_pad, Drive::read(input, 1));
             }
             ControlScheme::Trackball => {
                 self.board.p1 = pack_ssv_joy(p1_pad, p1_ax, p1_tr, false);
@@ -2225,6 +2225,14 @@ fn draw_gdfs_tilemap(board: &SsvBoard, fb_idx: &mut [u16], width: usize, height:
 }
 
 impl ArcadeDriver for SsvDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        if self.board.controls == ControlScheme::Driving {
+            crate::drive::hints(Shifter::None, true, &["button 3"])
+        } else {
+            Vec::new()
+        }
+    }
+
     fn light_guns(&self) -> usize {
         if self.board.controls == ControlScheme::LightGun { 2 } else { 0 }
     }
@@ -2570,6 +2578,26 @@ const fn reverse_6bits(v: u16) -> u16 {
         | ((v & 0x08) >> 1)
         | ((v & 0x10) >> 3)
         | ((v & 0x20) >> 5)
+}
+
+/// A joystick racer's port on the driving layout (`cab_board::drive`): the stick or the
+/// D-pad steers, R2/A is button 1 (gas), L2/B button 2 (brake), X button 3; up and down do
+/// nothing.
+fn pack_ssv_drive(pad: ArcadePad, drive: Drive) -> u8 {
+    let mut v = 0xFFu8;
+    for (held, bit) in [
+        (pad.has(ArcadePad::START), 0x01),
+        (drive.extra[0], 0x02),
+        (drive.brake_on(), 0x04),
+        (drive.gas_on(), 0x08),
+        (drive.right_on(), 0x10),
+        (drive.left_on(), 0x20),
+    ] {
+        if held {
+            v &= !bit;
+        }
+    }
+    v
 }
 
 #[inline]

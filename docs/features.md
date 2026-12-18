@@ -13,6 +13,7 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Standalone app, `--core`, `forge-c` v0.2 C API, libretro, and WebAssembly | done |
 | A game from its `.zip` ROM set on the command line, and the base's options | done |
 | The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | done |
+| A "How to play" page in the menu: each game's controls on a gamepad and what they do | done |
 | Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | done |
 | Sound and volume | done |
 | Gamepads on up to 4 ports, plugged in at any time, and the keyboard | done |
@@ -37,6 +38,7 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Save NVRAM / EEPROM (`On`, `Off`) and Save High Scores (`Off`, `On`) | done |
 | Analog, trackball, spinner, and light-gun sensitivity via `Console::set_pointer` and `Console::axes` | done |
 | Light guns aimed by stick position (circle-to-square, whole screen) or mouse, shared by every gun board (`cab-board` `gun`), with a per-player sight drawn over the output picture (Light-Gun Crosshair, `On` by default) | done |
+| One gamepad layout for every driving game: wheel on Left Stick X, gas and brake on `R2`/`L2` (analog) and `A`/`B`, gears on `R1`/`L1`, a Low/High lever kept in savestates, extras on `X` then `Y` (`cab-board` `drive`) | done |
 | Arcade low-pass filter (`Off`, `On`, zero-cost when off) | done |
 | Fast Boot / skip power-on self-test (`Off`, `On`, zero-cost when off) | done |
 | Golden Age classics (Space Invaders, Pac-Man, Ms. Pac-Man, Galaxian, Galaga, Frogger, Scramble, Donkey Kong, Centipede, Williams 1st-Gen) | done |

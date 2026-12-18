@@ -40,7 +40,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - Per-game ROM protection handlers and pre-decrypted ROM / lookup tables for `ga2`, `spidman`, `arabfgt`, `sonic`, `brival`, `darkedge`, `dbzvrvs`, `f1en`, `f1lap`, `holo`, `jpark`, `radm`, `radr`, `slipstrm`, `svf`, `harddunk`, `orunners`, `scross`, and `titlef`.
 - **Modern controls**:
   - Standard 2P/3P/4P arcade pads (`ga2`, `spidman`, `arabfgt`, `harddunk`, `darkedge`, `dbzvrvs`, `brival`, `svf`, `titlef`, `holo`).
-  - Driving (`orunners`, `radm`, `radr`, `f1en`, `f1lap`, `scross`, `slipstrm`): Left Stick X / D-pad = steering, `R2` / `BTN1` / Right Stick Y+ = accelerator, `L2` / `BTN2` / Right Stick Y- = brake, `BTN3` / `BTN4` = gear shift / view.
+  - Driving (`orunners`, `radm`, `radr`, `f1en`, `f1lap`, `scross`, `slipstrm`) on the driving layout (`cab_board::drive`, [using](../using.md#driving-games)): Left Stick X / D-pad = wheel, `R2`/`A` = gas, `L2`/`B` = brake (Stadium Cross: a switch), `R1`/`L1` = Gear Up / Gear Down (`f1en`, `f1lap`, `orunners`) or the Low/High Gear Change lever (`radr`, `slipstrm`, kept in savestates), `X`/`Y` = Light and Wiper (`radm`), Overtake (`f1lap`), DJ/music and the ">>" song button (`orunners`; "<<" is not mapped), Attack and Wheelie (`scross`).
   - Flight stick (`airrescue`): Left Stick / D-pad = pitch/roll, `R2`/`L2` = throttle, `BTN1`/`BTN2` = fire/missile.
   - Light gun (`alien3`, `jpark`): both guns from the shared `cab_drivers::gun` aim on analog channels 0-3 (X `0..=255`, Y `1..=255` down the picture); trigger and, on Alien 3, the second button (secondary weapon).
   - Trackball (`sonic`): Mouse/Pointer delta + Left/Right Stick / D-pad movement, `BTN1` = jump.
@@ -58,7 +58,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - Seta ST-0006 multi-sprite and 64-pixel-strip floating row-scroll tilemap processor, 32,768-color `xRGB_888` ST-0004 palette with 2-bit / 4-bit palette-index shadows, CRTC clip window (`twineag2`, `ultrax`), pre-decoded 8bpp `16 x 8` sprites, dynamic 4 MiB GFX RAM (`eaglshot`), and auxiliary ST-0020 zooming sprites + blitter + 16x16 tilemap (`gdfs`).
   - Native per-game screen sizes (`320x224` to `352x240`, vertical `Rotate270` on shmups `twineag2`, `ultrax`, `stmblade`, `cairblad`, `vasara`, `vasara2`).
 - **Modern controls**:
-  - Standard 2P joystick/buttons, 6-button fighter (`survarts`), driving (`drifto94`: Left Stick X / D-pad = steering, `R2`/`BTN1` = gas, `L2`/`BTN2` = brake), uPD4701A trackball (`eaglshot`: pointer delta + Right Stick), ADC0809 dual light-gun + 93C46 16-bit EEPROM (`gdfs`: both guns from the shared `cab_drivers::gun` aim on channels 0-3, X inverted as `PORT_INVERT`; fire and secondary from the trigger and second button. The EEPROM (gun centres in words 3-6 after a `JUN` mark, settings, scores) is kept between runs as the board's NVRAM. The game draws its own reticle from its calibration, which with a blank EEPROM sits off the aim (centre aim shows it near (219, 90) of 338x240), so the core draws no sight for it), 4-button quiz (`keithlcy`, `ryorioh`), mahjong matrix (`srmp4`, `srmp7`, `hypreact`, `hypreac2`, `janjans1`, `janjans2`, `koikois2`, `jsk`), and uPD7001 serial dial (`sxyreact`, `sxyreac2`).
+  - Standard 2P joystick/buttons, 6-button fighter (`survarts`), driving on the driving layout (`drifto94`: the stick or the D-pad steers, `R2`/`A` = button 1 gas, `L2`/`B` = button 2 brake, `X` = button 3; up and down do nothing), uPD4701A trackball (`eaglshot`: pointer delta + Right Stick), ADC0809 dual light-gun + 93C46 16-bit EEPROM (`gdfs`: both guns from the shared `cab_drivers::gun` aim on channels 0-3, X inverted as `PORT_INVERT`; fire and secondary from the trigger and second button. The EEPROM (gun centres in words 3-6 after a `JUN` mark, settings, scores) is kept between runs as the board's NVRAM. The game draws its own reticle from its calibration, which with a blank EEPROM sits off the aim (centre aim shows it near (219, 90) of 338x240), so the core draws no sight for it), 4-button quiz (`keithlcy`, `ryorioh`), mahjong matrix (`srmp4`, `srmp7`, `hypreact`, `hypreac2`, `janjans1`, `janjans2`, `koikois2`, `jsk`), and uPD7001 serial dial (`sxyreact`, `sxyreac2`).
 - **Savestate**: Tag `b"SSV0"`, version `1`.
 
 ### 3. Jaleco MegaSystem 32 (`jaleco_ms32`) & Vs. Janshi Brandnew Stars (`jaleco_bnstars`)
@@ -73,7 +73,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - `320 x 224` @ `59.406 Hz` (`6 MHz / (384 * 263)`), 32,768-entry 24-bit RGB palette with per-plane RGB brightness multipliers, 8x8 8bpp ASCII text layer, 16x16 8bpp BG layer (standard 64x64 and alternate 256x16 modes), 16x16 8bpp ROZ layer (simple affine with 1:1 fast path and per-line super mode), 256x256 zoomed/priority sprites (VBlank double-buffered), and 8 KiB priority mixer RAM.
   - Pre-decrypted TX and BG ROM caches at init for Jaleco security chips `SS91022-10` (`akiss`, `gratia`, `hayaosi3`, `suchie2`, `tp2m32`), `SS92046-01` (`f1superb`, `gametngk`, `p47aces`), `SS92047-01` (`47pie2`, `bbbxing`, `desertwr`, `tetrisp`), and `SS92048-01` (`wpksoc`).
 - **Modern controls**:
-  - Standard 2P joystick/buttons, driving (`f1superb`: Left Stick X / D-pad steering, `R2`/`BTN1` gas, `L2`/`BTN2` brake, `BTN3`/`BTN5`/`BTN6` gear toggle), quiz/mahjong panels (`hayaosi3`, `suchie2`, `akiss`, `bnstars1`).
+  - Standard 2P joystick/buttons, driving on the driving layout (`f1superb`: Left Stick X / D-pad wheel, `R2`/`A` gas, `L2`/`B` brake, `R1`/`L1` the Low/High Shift lever), quiz/mahjong panels (`hayaosi3`, `suchie2`, `akiss`, `bnstars1`).
 - **DIP switches**: each family starts with the factory settings MAME's input ports give (`ms32_default_dsw`); where there is a language switch (SW3:1) it is English.
 - **Savestates**: `jaleco_ms32` tag `b"MS32"`, version `1`; `jaleco_bnstars` tag `b"BNST"`, version `1`.
 
@@ -101,7 +101,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
 - **Video**:
   - `320 x 240` @ `60 Hz` (`Rotate90`, `visarea 0..320, 8..248`), Konami K051316 PSAC RAM-tile ROZ background (`128 KiB` 4bpp tile RAM), 16x32 4bpp sprites, 64x32 8x8 4bpp text overlay, and 2048-entry `xRGB_555` palette.
 - **Modern controls**:
-  - Left Stick X / D-pad = steering, `R2` / `BTN1` / Up / Right Stick Y+ = accelerator (proportional 3-bit pedal ladder), `L2` / `BTN2` / Down / Right Stick Y- = brake.
+  - The driving layout (`cab_board::drive`): the stick or the D-pad steers, `R2`/`A` accelerates and `L2`/`B` brakes (proportional 3-bit pedal ladders on the original board, switches on the standard one).
 - **Savestate**: Tag `b"T2NS"`, version `1`.
 
 ### 6. SNK Mechanized Attack (`snk_mechatt`)

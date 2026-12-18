@@ -18,8 +18,8 @@
 //!     hardware zooming sprites, color-blending protection ASIC, word blitter
 //!   - *Hot Chase*: Dual Konami K051316 PSAC affine ROZ layers (`bg` + `fg`), scaled 4bpp road
 //!     layer, hardware zooming sprites with shadow pen `0x0A`, word blitter
-//! - Controls: Modern gamepad analog/digital racing mapping (Left Stick X + D-pad steering via
-//!   ADC0804, R2 / BTN1 / UP accelerator, L2 / BTN2 / DOWN brake, BTN3/4/5 gear shift toggle).
+//! - Controls: the driving layout (`cab_board::drive`): Left Stick X or the D-pad steers via the
+//!   ADC0804, R2/A accelerates, L2/B brakes, R1/L1 work the Low/High Shift lever.
 //!
 //! Derived from audited MAME `mame0289` `src/mame/konami/wecleman.cpp`,
 //! `src/mame/konami/wecleman.h`, `src/mame/konami/wecleman_v.cpp`,
@@ -33,6 +33,7 @@ use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use crate::drive::{Drive, LowHigh, Shifter};
 use crate::konami::chips::{
     GfxBank, K007452, K051316, KonamiPalFormat, KonamiPalette, KonamiSurface, pal5bit,
     state_i32_slice, state_u16_slice,
@@ -40,7 +41,9 @@ use crate::konami::chips::{
 use crate::konami::kmid8::common::{
     K007232Runner, Ym2151Runner, frame_audio_samples, pal4bit, scale_cycles,
 };
-use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
+use crate::{
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, VideoFrame,
+};
 
 /// Static driver family identifier for *WEC Le Mans 24* and *Hot Chase* boards.
 pub const DRIVER_ID: &str = "wecleman";
@@ -1418,8 +1421,8 @@ struct WeclemanDriver {
     sub_cycle_accum: f64,
     audio_cycle_accum: f64,
     steer_digital: f32,
-    gear_high: bool,
-    prev_shift_btn: bool,
+    /// The two-position Shift lever (`PORT_TOGGLE`).
+    gear: LowHigh,
 }
 
 impl WeclemanDriver {
@@ -1587,8 +1590,7 @@ impl WeclemanDriver {
             sub_cycle_accum: 0.0,
             audio_cycle_accum: 0.0,
             steer_digital: 0.0,
-            gear_high: false,
-            prev_shift_btn: false,
+            gear: LowHigh::default(),
         };
         driver.update_dips();
         driver.reset();
@@ -1638,8 +1640,6 @@ impl WeclemanDriver {
         let pad0 = input.pads[0];
         let pad1 = input.pads[1];
         let stick_x = input.axes[0][0];
-        let l2 = input.triggers[0][0];
-        let r2 = input.triggers[0][1];
 
         // Steering: Left Stick X (analog) OR D-pad Left/Right (smooth auto-centering), centered at 0x80.
         let steer_norm = if stick_x.abs() > 2048 {
@@ -1663,22 +1663,11 @@ impl WeclemanDriver {
         let steer_u8 = (128.0 + steer_norm * 127.0).round().clamp(0.0, 255.0) as u8;
         self.shared.steer_val = steer_u8;
 
-        // Accelerator (0x00..=0x80): analog R2 trigger OR digital BTN1 / UP.
-        let r2_accel = ((u16::from(r2) * 0x80) / 255) as u8;
-        let digital_accel =
-            if pad0.has(ArcadePad::BTN1) || pad0.has(ArcadePad::UP) { 0x80 } else { 0x00 };
-        self.shared.accel_val = r2_accel.max(digital_accel);
-
-        // Brake: L2 trigger OR digital BTN2 / DOWN.
-        let brake_active = l2 > 32 || pad0.has(ArcadePad::BTN2) || pad0.has(ArcadePad::DOWN);
-
-        // Gear Shift toggle on rising edge of BTN3 / BTN4 / BTN5 (L1/R1/Shift).
-        let shift_btn =
-            pad0.has(ArcadePad::BTN3) || pad0.has(ArcadePad::BTN4) || pad0.has(ArcadePad::BTN5);
-        if shift_btn && !self.prev_shift_btn {
-            self.gear_high = !self.gear_high;
-        }
-        self.prev_shift_btn = shift_btn;
+        // Accelerator (0x00..=0x80) and brake switch on the driving layout.
+        let drive = Drive::read(input, 0);
+        self.shared.accel_val = drive.gas_in(0x00, 0x80);
+        let brake_active = drive.brake_on();
+        self.gear.step(drive);
 
         // Assemble active-high bitmask for IN0 ($140011), then invert for Hot Chase (active-low).
         let mut active = 0u8;
@@ -1697,7 +1686,7 @@ impl WeclemanDriver {
         if pad0.has(ArcadePad::START) {
             active |= 0x10;
         }
-        if self.gear_high {
+        if self.gear.high() {
             active |= 0x20;
         }
         if brake_active {
@@ -2374,6 +2363,10 @@ impl WeclemanDriver {
 }
 
 impl ArcadeDriver for WeclemanDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        crate::drive::hints(Shifter::LowHigh, true, &[])
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }
@@ -2635,8 +2628,7 @@ impl ArcadeDriver for WeclemanDriver {
         self.sub_cycle_accum = 0.0;
         self.audio_cycle_accum = 0.0;
         self.steer_digital = 0.0;
-        self.gear_high = false;
-        self.prev_shift_btn = false;
+        self.gear.reset();
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
@@ -2730,8 +2722,7 @@ impl ArcadeDriver for WeclemanDriver {
             self.sub_cycle_accum.state(io);
             self.audio_cycle_accum.state(io);
             self.steer_digital.state(io);
-            self.gear_high.state(io);
-            self.prev_shift_btn.state(io);
+            self.gear.state(io);
 
             if io.loading() {
                 self.shared.rebuild_palette();
