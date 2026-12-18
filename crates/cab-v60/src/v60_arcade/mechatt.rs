@@ -786,45 +786,11 @@ impl MechattState {
         }
     }
 
+    /// Both guns from the shared aim, as MAME's 0..=255 `LIGHTGUN_X`/`LIGHTGUN_Y` (`mechatt.cpp`).
     fn update_guns(&mut self) {
-        let sens = f32::from(self.config.analog_sensitivity_pct.clamp(25, 300)) / 100.0;
-        let speed = 3.5 * sens;
-        // Player 1: mouse/pointer overrides when on-screen; otherwise stick/D-pad moves cursor.
-        if self.input.pointer.on_screen {
-            self.gun_x[0] = (self.input.pointer.x.clamp(0.0, 1.0)) * 255.0;
-            self.gun_y[0] = (self.input.pointer.y.clamp(0.0, 1.0)) * 239.0;
-        }
-        for p in 0..2 {
-            if p == 0 && self.input.pointer.on_screen {
-                continue;
-            }
-            let pad = self.input.pads[p];
-            let ax = self.input.axes[p];
-            // Combine Left Stick and Right Stick (+Y = up -> decreases screen Y).
-            let mut dx = 0.0f32;
-            let mut dy = 0.0f32;
-            if ax[0].abs() > 4096 {
-                dx += f32::from(ax[0]) / 32767.0;
-            } else if ax[2].abs() > 4096 {
-                dx += f32::from(ax[2]) / 32767.0;
-            }
-            if ax[1].abs() > 4096 {
-                dy -= f32::from(ax[1]) / 32767.0;
-            } else if ax[3].abs() > 4096 {
-                dy -= f32::from(ax[3]) / 32767.0;
-            }
-            if pad.has(ArcadePad::LEFT) {
-                dx = -1.0;
-            } else if pad.has(ArcadePad::RIGHT) {
-                dx = 1.0;
-            }
-            if pad.has(ArcadePad::UP) {
-                dy = -1.0;
-            } else if pad.has(ArcadePad::DOWN) {
-                dy = 1.0;
-            }
-            self.gun_x[p] = (self.gun_x[p] + dx * speed).clamp(0.0, 255.0);
-            self.gun_y[p] = (self.gun_y[p] + dy * speed).clamp(0.0, 239.0);
+        for (p, g) in self.input.guns[..2].iter().enumerate() {
+            self.gun_x[p] = g.scale_x(0, 255) as f32;
+            self.gun_y[p] = g.scale_y(0, 255) as f32;
         }
     }
 
@@ -853,20 +819,20 @@ impl MechattState {
         if p0.has(ArcadePad::START) {
             v &= !0x0100;
         }
-        if p0.has(ArcadePad::BTN1) || self.input.triggers[0][1] > 32 || self.input.pointer.left {
+        if self.input.guns[0].fire {
             v &= !0x0200;
         }
-        if p0.has(ArcadePad::BTN2) || self.input.triggers[0][0] > 32 || self.input.pointer.right {
+        if self.input.guns[0].second {
             v &= !0x0400;
         }
         if !self.is_single_player {
             if p1.has(ArcadePad::START) {
                 v &= !0x1000;
             }
-            if p1.has(ArcadePad::BTN1) || self.input.triggers[1][1] > 32 {
+            if self.input.guns[1].fire {
                 v &= !0x2000;
             }
-            if p1.has(ArcadePad::BTN2) || self.input.triggers[1][0] > 32 {
+            if self.input.guns[1].second {
                 v &= !0x4000;
             }
         }
@@ -1401,6 +1367,10 @@ pub fn create(
 }
 
 impl ArcadeDriver for MechattDriver {
+    fn light_guns(&self) -> usize {
+        if self.state.is_single_player { 1 } else { 2 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.state.rom_set
     }

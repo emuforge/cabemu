@@ -1656,35 +1656,25 @@ impl SsvDriver {
                 self.board.upd4701.y_counter = self.board.upd4701.y_counter.wrapping_add(dy);
             }
             ControlScheme::LightGun => {
-                // Update P1/P2 aim via pointer or analog stick.
-                if input.pointer.on_screen {
-                    self.gun_x[0] = input.pointer.x.clamp(0.0, 1.0);
-                    self.gun_y[0] = input.pointer.y.clamp(0.0, 1.0);
-                } else {
-                    self.gun_x[0] =
-                        (self.gun_x[0] + f32::from(p1_ax[0]) / 32768.0 * 0.025).clamp(0.0, 1.0);
-                    self.gun_y[0] =
-                        (self.gun_y[0] - f32::from(p1_ax[1]) / 32768.0 * 0.025).clamp(0.0, 1.0);
+                // Both guns from the shared aim; X is `PORT_INVERT` in MAME `ssv.cpp`.
+                let guns = [input.guns[0], input.guns[1]];
+                for (p, g) in guns.iter().enumerate() {
+                    self.gun_x[p] = g.norm_x();
+                    self.gun_y[p] = g.norm_y();
+                    self.board.adc_values[p * 2] = g.scale_x(255, 0) as u8;
+                    self.board.adc_values[p * 2 + 1] = g.scale_y(0, 255) as u8;
                 }
-                self.gun_x[1] =
-                    (self.gun_x[1] + f32::from(p2_ax[0]) / 32768.0 * 0.025).clamp(0.0, 1.0);
-                self.gun_y[1] =
-                    (self.gun_y[1] - f32::from(p2_ax[1]) / 32768.0 * 0.025).clamp(0.0, 1.0);
-                // X axis is PORT_INVERT in ssv.cpp.
-                self.board.adc_values[0] = ((1.0 - self.gun_x[0]) * 255.0) as u8;
-                self.board.adc_values[1] = (self.gun_y[0] * 255.0) as u8;
-                self.board.adc_values[2] = ((1.0 - self.gun_x[1]) * 255.0) as u8;
-                self.board.adc_values[3] = (self.gun_y[1] * 255.0) as u8;
-
-                let mut p1 = pack_ssv_joy(p1_pad, [0; 4], p1_tr, false);
-                if input.pointer.left || p1_tr[1] > 64 {
-                    p1 &= !0x08;
-                }
-                if input.pointer.right || p1_tr[0] > 64 {
-                    p1 &= !0x04;
-                }
-                self.board.p1 = p1;
-                self.board.p2 = pack_ssv_joy(p2_pad, [0; 4], p2_tr, false);
+                let gun_bits = |mut v: u8, g: crate::gun::GunInput| {
+                    if g.fire {
+                        v &= !0x08;
+                    }
+                    if g.second {
+                        v &= !0x04;
+                    }
+                    v
+                };
+                self.board.p1 = gun_bits(pack_ssv_joy(p1_pad, [0; 4], p1_tr, false), guns[0]);
+                self.board.p2 = gun_bits(pack_ssv_joy(p2_pad, [0; 4], p2_tr, false), guns[1]);
             }
             ControlScheme::Quiz => {
                 let pack_quiz = |pad: ArcadePad| -> u8 {
@@ -2211,6 +2201,15 @@ fn draw_gdfs_tilemap(board: &SsvBoard, fb_idx: &mut [u16], width: usize, height:
 }
 
 impl ArcadeDriver for SsvDriver {
+    fn light_guns(&self) -> usize {
+        if self.board.controls == ControlScheme::LightGun { 2 } else { 0 }
+    }
+
+    /// Gundam Final Shooting draws a reticle for each gun from its own calibration.
+    fn game_draws_sights(&self) -> bool {
+        self.board.controls == ControlScheme::LightGun
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
