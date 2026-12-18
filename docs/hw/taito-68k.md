@@ -235,7 +235,14 @@ Single MC68000 paired with `PC090OJ` sprites, `PC080SN` or `TC0100SCN` tilemaps,
   for levels 1-7 match them but for one byte each) and sets `0x7A`; it clears the level's state
   bytes while `0x34` is 0 or 1, sets `0x32` when no enemies are left, answers `0x0E`, and
   writes four play parameters for the difficulty switch, without which no enemy appears. Not
-  done: what the bootleg's sub CPU does on level 6 and when `0x7F` reads `0x0A`. *Operation Bear* (`opwolfb`) replaces the C-Chip with a Z80 at 4 MHz: it reads
+  done: what the bootleg's sub CPU does on level 6 and when `0x7F` reads `0x0A`. *Operation
+  Wolf*'s voices and effects are two MSM5205s at 8 kHz (384 kHz / 48) playing the `adpcm`
+  region, high nibble first: the sound Z80 writes start and end (16-byte units) to registers
+  0-3 of `0xB000` or `0xC000`, the volume to 5, and starts the voice with 4; `0xD000` and
+  `0xE000` set the master left and right volume. Two TC0060DCA volume chips mix them (MAME
+  `opwolf.cpp`, `tc0060dca.cpp`: gain `1 / (1 + e^(-10 (v / 256 - 0.6)))`); the YM2151 goes
+  in at 0.35 and a voice at full scale is half of full scale. The sound Z80 of Rastan, Rainbow
+  Islands and Operation Wolf banks its ROM only through the YM2151's CT pins. *Operation Bear* (`opwolfb`) replaces the C-Chip with a Z80 at 4 MHz: it reads
   `IN1` (trigger, grenade, service, start, active low) at `0x8800` and `IN0` (coins active high)
   at `0x9800`, shares RAM with the 68000 at `0xC000-0xC7FF` (`0x0F0000` on the 68000, low bytes),
   and takes an interrupt at each vertical blank, held until it is acknowledged (`irq0_line_hold`

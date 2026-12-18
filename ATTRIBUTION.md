@@ -163,7 +163,7 @@ problems here, and not to them.
   `othunder_v.cpp`, `rbisland.cpp`, `volfied.cpp`, `warriorb.cpp`,
   `tc0100scn.cpp`, `tc0100scn.h`, `tc0480scp.cpp`, `tc0480scp.h`,
   `tc0280grd.cpp`, `tc0280grd.h`, `tc0110pcr.cpp`, `tc0110pcr.h`,
-  `tc0360pri.cpp`, `tc0080vco.cpp`, `tc0150rod.cpp`, `tc0180vcu.cpp`,
+  `tc0360pri.cpp`, `tc0080vco.cpp`, `tc0150rod.cpp`, `tc0180vcu.cpp`, `tc0060dca.cpp`,
   `tc0180vcu.h`, `pc080sn.cpp`, `pc090oj.cpp`, `taitoio.cpp`, `taitocchip.cpp`,
   `taitoipt.h`, `taito_l.cpp`, `tnzs.cpp`, `tnzs_video.h`, `tnzs_video.cpp`,
   `taitosj.h`, `taitosj.cpp`, `taitosj_m.cpp`, `taitosj_v.cpp`, `taitosjsec.h`,
