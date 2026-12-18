@@ -259,7 +259,10 @@ is at cycle 34) and keeps its interrupt lines in `cab_drivers::m68k::Irqs`, rais
 which MAME's 68000 sees only from the instruction whose latch comes after the
 line was raised. `cabemu-dev probe ... --trace PATH --trace-frames A-B` writes
 cabemu's trace alone, and `--ram-dump PATH` the board's work RAM after every
-frame.
+frame. An MC68020 board that runs its CPU through
+`m68020_arcade::shared::run_m68020_traced` (`taito_f3`) writes
+`PC SR [three opcode words] D0-D7 A0-A7 cycles` for `probe --trace`; it is not in MAME's
+layout, so `reference trace` does not compare it.
 
 Neo Geo is left out of cabemu's lab and parity sweeps. Its core is ngemu's,
 which is measured and published there; cabemu adds only the encrypted

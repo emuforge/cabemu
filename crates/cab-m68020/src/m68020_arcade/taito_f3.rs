@@ -202,6 +202,8 @@ struct F3Bus {
     /// 12-bit dial counters for P1 and P2 (`arkretrn*`, `puchicar*`).
     dial: [u16; 2],
     dial_frac: [f32; 2],
+    /// Ports `0x4A0000..=0x4A0017` from this frame's inputs ([`F3Bus::input_word`]); not saved.
+    in_words: [u32; 6],
 }
 
 impl F3Bus {
@@ -263,6 +265,12 @@ impl F3Bus {
         };
 
         let mut eeprom = Eeprom93c46::new(true);
+        // Programming times of MAME eeprom.cpp (BSD-3-Clause) at the 16 MHz main clock.
+        eeprom.set_timing(
+            MAIN_CLOCK_HZ * 1750 / 1_000_000,
+            MAIN_CLOCK_HZ / 1000,
+            MAIN_CLOCK_HZ * 8 / 1000,
+        );
         if let Some(nv) = roms.region("eeprom")
             && !nv.is_empty()
         {
@@ -286,6 +294,7 @@ impl F3Bus {
             config,
             dial: [0; 2],
             dial_frac: [0.0; 2],
+            in_words: [0xFFFF_FFFF; 6],
         }
     }
 
@@ -342,12 +351,13 @@ impl F3Bus {
     // Control / I/O ports (`0x4A0000..=0x4A001F`)
     // -----------------------------------------------------------------------
 
+    /// The `eeprom_in` byte with `DO` high; [`Self::read_control_u32`] clears it when `DO` is low.
     fn read_eeprom_in(&self) -> u8 {
         let p1 = self.input.pads[0];
         let p2 = self.input.pads[1];
         let p3 = self.input.pads[2];
         let p4 = self.input.pads[3];
-        let mut v = 0xFEu8 | u8::from(self.eeprom.output());
+        let mut v = 0xFFu8;
         if p1.has(ArcadePad::TEST) || self.input.service_active {
             v &= !0x02;
         }
@@ -366,7 +376,27 @@ impl F3Bus {
         v
     }
 
-    fn read_control_u32(&self, reg: usize) -> u32 {
+    /// Recomputes [`F3Bus::in_words`] after the frame's inputs and dials are set.
+    fn latch_inputs(&mut self) {
+        for reg in 0..6 {
+            self.in_words[reg] = self.input_word(reg);
+        }
+    }
+
+    /// Port `reg` at time `at`: the latched inputs, the coin words and the EEPROM `DO` bit.
+    #[inline]
+    fn read_control_u32(&self, reg: usize, at: u64) -> u32 {
+        match reg {
+            0 if !self.eeprom.output_at(at) => self.in_words[0] & !0x0101_0000,
+            1 => (u32::from(self.coin_word[0]) << 16) | (self.in_words[1] & 0xFFFF),
+            5 => (u32::from(self.coin_word[1]) << 16) | (self.in_words[5] & 0xFFFF),
+            0..=4 => self.in_words[reg],
+            _ => 0xFFFF_FFFF,
+        }
+    }
+
+    /// Port `reg` as the frame's inputs set it, with `DO` high and the coin words 0.
+    fn input_word(&self, reg: usize) -> u32 {
         let p1 = self.input.pads[0];
         let p2 = self.input.pads[1];
         let p3 = self.input.pads[2];
@@ -445,7 +475,7 @@ impl F3Bus {
                 if p2.has(ArcadePad::RIGHT) {
                     lo &= !0x0080;
                 }
-                (u32::from(self.coin_word[0]) << 16) | lo
+                lo
             }
             // IN.2 / IN.3: Analog dials 0 & 1
             2 | 3 => {
@@ -533,13 +563,14 @@ impl F3Bus {
                         lo &= !0x0080;
                     }
                 }
-                (u32::from(self.coin_word[1]) << 16) | lo
+                lo
             }
             _ => 0xFFFF_FFFF,
         }
     }
 
-    fn write_control_u32(&mut self, reg: usize, data: u32, byte_mask: u32) {
+    #[inline(never)]
+    fn write_control_u32(&mut self, reg: usize, data: u32, byte_mask: u32, at: u64) {
         match reg {
             0 => {
                 // Hardware watchdog reset (taito_f3.cpp f3_control_w reg 0).
@@ -556,7 +587,7 @@ impl F3Bus {
                     let cs = (data & 0x10) != 0;
                     let clk = (data & 0x08) != 0;
                     let di = (data & 0x04) != 0;
-                    self.eeprom.wire(cs, clk, di);
+                    self.eeprom.wire_at(cs, clk, di, at);
                 }
             }
             5 if (byte_mask & 0xFF00_0000) != 0 => {
@@ -585,7 +616,7 @@ impl F3Bus {
 
 impl M68020Bus for F3Bus {
     #[inline]
-    fn read_u8(&mut self, addr: u32, _at: u64) -> u8 {
+    fn read_u8(&mut self, addr: u32, at: u64) -> u8 {
         let a = (addr & 0x00FF_FFFF) as usize;
         match a {
             0x000000..=0x1FFFFF => self.main_rom.get(a).copied().unwrap_or(0xFF),
@@ -599,7 +630,7 @@ impl M68020Bus for F3Bus {
                     return oki.read_status();
                 }
                 let reg = (a - 0x4A0000) >> 2;
-                let w = self.read_control_u32(reg);
+                let w = self.read_control_u32(reg, at);
                 (w >> ((3 - (a & 3)) * 8)) as u8
             }
             0x600000..=0x60FFFF => TaitoF3Video::read_ram_u8(&self.video.spriteram, a - 0x600000),
@@ -659,7 +690,7 @@ impl M68020Bus for F3Bus {
                 0x400000..=0x43FFFC => return read_be32(&self.main_ram, a & 0x1FFFC),
                 0x440000..=0x447FFC => return self.video.read_palette_u32(a - 0x440000),
                 0x4A0000..=0x4A001C if !(self.profile.is_bootleg_oki && a == 0x4A001C) => {
-                    return self.read_control_u32((a - 0x4A0000) >> 2);
+                    return self.read_control_u32((a - 0x4A0000) >> 2, at);
                 }
                 _ => {}
             }
@@ -690,7 +721,7 @@ impl M68020Bus for F3Bus {
     }
 
     #[inline]
-    fn write_u8(&mut self, addr: u32, val: u8, _at: u64) {
+    fn write_u8(&mut self, addr: u32, val: u8, at: u64) {
         let a = (addr & 0x00FF_FFFF) as usize;
         match a {
             0x300000..=0x30007F => self.write_sound_bankswitch(a - 0x300000, (a & 2) != 0),
@@ -716,7 +747,7 @@ impl M68020Bus for F3Bus {
                 }
                 let reg = (a - 0x4A0000) >> 2;
                 let shift = (3 - (a & 3)) * 8;
-                self.write_control_u32(reg, u32::from(val) << shift, 0xFFu32 << shift);
+                self.write_control_u32(reg, u32::from(val) << shift, 0xFFu32 << shift, at);
             }
             0x4C0000..=0x4C0003 => {
                 if (a & 2) == 0 {
@@ -840,7 +871,7 @@ impl M68020Bus for F3Bus {
                     return;
                 }
                 0x4A0000..=0x4A001C if !(self.profile.is_bootleg_oki && a == 0x4A001C) => {
-                    self.write_control_u32((a - 0x4A0000) >> 2, val, 0xFFFF_FFFF);
+                    self.write_control_u32((a - 0x4A0000) >> 2, val, 0xFFFF_FFFF, at);
                     return;
                 }
                 _ => {}
@@ -1012,6 +1043,7 @@ impl ArcadeDriver for TaitoF3Driver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.bus.input = *input;
         self.bus.update_dials();
+        self.bus.latch_inputs();
 
         let speed_pct = self.bus.config.cpu_speed_percent.clamp(25, 400);
         let eff_hz = (MAIN_CLOCK_HZ * u64::from(speed_pct)) / 100;
@@ -1036,7 +1068,12 @@ impl ArcadeDriver for TaitoF3Driver {
             let slice_end = if s == slices { end } else { start_cyc + (span * s) / slices };
             if !irq3_fired && slice_end >= irq3_at {
                 let sub_start = self.main_cpu.cycles();
-                self.main_cpu.run(&mut self.bus, irq3_at);
+                super::shared::run_m68020_traced(
+                    cab_board::trace::MAIN,
+                    &mut self.main_cpu,
+                    &mut self.bus,
+                    irq3_at,
+                );
                 let ran1 = self.main_cpu.cycles().saturating_sub(sub_start);
                 self.step_sound_cpu(ran1, eff_hz);
                 self.bus.irq3_pending = true;
@@ -1044,7 +1081,12 @@ impl ArcadeDriver for TaitoF3Driver {
                 irq3_fired = true;
             }
             let sub_start = self.main_cpu.cycles();
-            self.main_cpu.run(&mut self.bus, slice_end);
+            super::shared::run_m68020_traced(
+                cab_board::trace::MAIN,
+                &mut self.main_cpu,
+                &mut self.bus,
+                slice_end,
+            );
             let ran_sub = self.main_cpu.cycles().saturating_sub(sub_start);
             self.step_sound_cpu(ran_sub, eff_hz);
         }

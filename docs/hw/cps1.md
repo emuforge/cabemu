@@ -260,7 +260,7 @@ under section tag `CPS1` (version 1), containing:
 - `Cps1Video` (`CPSV` v1: 192 KiB GFX RAM, 2 KiB buffered OBJ RAM, CPS-A/B registers,
   and decoded 3,072-entry palette RAM),
 - 64 KiB main RAM, 2 KiB Z80 RAM, dual 4 KiB QSound shared RAM banks, bootleg extra
-  RAM, `Eeprom93c46` (`E93C` v1), `M48t35` (`M48T` v1), sound latches, banking, IRQ
+  RAM, `Eeprom93c46` (`E93C` v2), `M48t35` (`M48T` v1), sound latches, banking, IRQ
   lines, raster counters, dial positions, and per-game protection latches.
 
 ## Known gaps and approximations

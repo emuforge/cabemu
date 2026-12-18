@@ -790,3 +790,42 @@ impl Stateful for M48t02 {
         });
     }
 }
+
+/// Runs an MC68020 until `until`, as [`forge_m68020::Cpu::run`] does, writing a line before each
+/// instruction while `cabemu-dev --trace` is active for the CPU that MAME tags `tag`:
+/// `PC SR D0-D7 A0-A7 cycles` (hexadecimal but the cycles; A7 is the active stack pointer).
+pub fn run_m68020_traced<B: forge_m68020::Bus>(
+    tag: &str,
+    cpu: &mut forge_m68020::Cpu,
+    bus: &mut B,
+    until: u64,
+) {
+    if !cab_board::trace::active_for(tag) {
+        cpu.run(bus, until);
+        return;
+    }
+    let mut lines = String::new();
+    while cpu.cycles() < until {
+        use std::fmt::Write as _;
+        if !cpu.stopped {
+            let _ = write!(lines, "{:08X} {:04X}", cpu.pc, cpu.sr);
+            let at = cpu.cycles();
+            let pc = cpu.pc & cpu.addr_mask();
+            let (w0, w1, w2) = (
+                bus.fetch_u16(pc, at),
+                bus.fetch_u16(pc.wrapping_add(2), at),
+                bus.fetch_u16(pc.wrapping_add(4), at),
+            );
+            let _ = write!(lines, " [{w0:04X} {w1:04X} {w2:04X}]");
+            for r in cpu.d {
+                let _ = write!(lines, " {r:08X}");
+            }
+            for r in 0..8 {
+                let _ = write!(lines, " {:08X}", cpu.a(r));
+            }
+            let _ = writeln!(lines, " {}", cpu.cycles());
+        }
+        cpu.step(bus);
+    }
+    cab_board::trace::write_lines(&lines);
+}
