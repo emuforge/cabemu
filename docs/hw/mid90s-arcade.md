@@ -102,10 +102,10 @@ Submodules: `megasys1/`, `tetrisp2_cischeat/`, and `jaleco_classic/` (16 drivers
   architecture with Jaleco road generator (`JalecoRoad`), zooming sprite
   controller (`JalecoZoomSpr`), 3 scrolling tilemaps, and OKI M6295 + YM2151 /
   ES5505-class audio.
-  - **Modern gamepad controls**: Left Stick X and smooth D-pad steering,
-    analog `R2` (plus `BTN1` / `UP`) gas pedal, analog `L2` (plus `BTN2` /
-    `DOWN`) brake pedal, `BTN3`/`BTN4`/`L1`/`R1` gear shifting, and pointer +
-    analog stick aiming on *Wild Pilot* (`wildplt`).
+  - **Modern gamepad controls**: the racers play on the driving layout
+    (`cab_board::drive`, [using](../using.md#driving-games)): Left Stick X and smooth D-pad
+    steering, `R2`/`A` gas, `L2`/`B` brake, `R1`/`L1` the Low/High Gear Shift lever, `X` the
+    horn (Big Run, Cisco Heat); pointer and analog stick aiming on *Wild Pilot* (`wildplt`).
 - **Classic Jaleco (`jaleco_classic/`)**: Twelve Z80 and MC6809 boards covering
   early parallax hardware (*Exerion*, *Field Combat*), dual-CPU road/scroll
   boards (*City Connection*, *Argus*, *Valtric*, *Butasan*, *Psychic 5*), and
