@@ -1,6 +1,7 @@
 //! Fast standalone `cabemu` input smoke test (no MAME required).
 //!
-//! Boots a ROM set past POST (`fast_boot: true`), snapshots the settled title
+//! Boots a ROM set past POST (`fast_boot: true`, with the NVRAM a first boot wrote), waits
+//! while coin + start is still ignored during the board's power-on tests, snapshots the settled title
 //! screen, verifies that `coin` + `start` transitions the game away from idle
 //! attract mode, and then branches from the in-play snapshot to verify each
 //! direction (`up`, `down`, `left`, `right`) and fire/action button (`btn1`
@@ -28,6 +29,12 @@ const BIT_COIN: u32 = 1 << 11;
 
 /// Idle frames after `fast_boot` before snapping the title/attract baseline.
 const TITLE_SETTLE_FRAMES: usize = 120;
+/// Frames added, with one Start press, before coin + start is tried again on a board that has
+/// not reacted: one still in its power-on tests ignores the coin, so the probe follows its boot
+/// rather than reading that as dead inputs.
+const BOOT_STEP_FRAMES: usize = 300;
+/// Most idle frames waited for the boot after [`TITLE_SETTLE_FRAMES`] (40 s at 60 Hz).
+const BOOT_WAIT_LIMIT: usize = 2400;
 /// First post-start probe window (6s): catches fast-starting games before an
 /// idle player can die to early hazards.
 const COIN_START_WINDOW1: usize = 360;
@@ -95,12 +102,14 @@ fn step_branch(
     digest_console(console, peak)
 }
 
-/// Standard coin + start + select-confirm sequence over [`COIN_START_WINDOW1`].
+/// Coin + start + select-confirm over [`COIN_START_WINDOW1`], 30 frames apart as in the
+/// comparison runs' schedule (`schedule::build`): boards that poll the coin slowly (Exidy 440)
+/// miss a second coin or a start that comes 16 frames after the first.
 fn coin_start_bits(frame: usize) -> u32 {
     match frame {
-        0..8 | 24..32 => BIT_COIN,
-        48..56 | 220..228 => BIT_START,
-        100..108 | 160..168 | 260..268 => BIT_BTN1,
+        0..8 | 30..38 => BIT_COIN,
+        60..68 | 150..158 => BIT_START,
+        90..98 | 190..198 | 230..238 => BIT_BTN1,
         _ => 0,
     }
 }
@@ -186,79 +195,136 @@ fn probe_controls(console: &mut Console, play_state: &[u8]) -> ControlProbe {
     out
 }
 
+/// What one coin + start attempt and its control probes found.
+struct Attempt {
+    savestate_ok: bool,
+    coin_start_reacted: bool,
+    best: ControlProbe,
+    probe_window: usize,
+}
+
+/// From the console's state: an idle branch against a coin + start branch (window 1), then
+/// the control probes at window 1, and at windows 2 and 3 when directions or `btn1` have not
+/// woken up yet (stage-ready or VS intros); keeps the window with the richest response.
+fn attempt_play(console: &mut Console, non_black: &mut usize, audio_peak: &mut u16) -> Attempt {
+    let mut out = Attempt {
+        savestate_ok: true,
+        coin_start_reacted: false,
+        best: ControlProbe::default(),
+        probe_window: 1,
+    };
+    let start_state = console.save_state();
+    let idle = step_branch(console, COIN_START_WINDOW1, |_| 0);
+    if console.load_state(&start_state).is_err() {
+        out.savestate_ok = false;
+        return out;
+    }
+    let play1 = step_branch(console, COIN_START_WINDOW1, coin_start_bits);
+    // The picture, not RAM: a board still in its power-on tests counts a coin in RAM without
+    // showing it or starting a game.
+    out.coin_start_reacted = play1.fb_hash != idle.fb_hash;
+    *non_black = (*non_black).max(idle.non_black).max(play1.non_black);
+    *audio_peak = (*audio_peak).max(idle.audio_peak).max(play1.audio_peak);
+    if !out.coin_start_reacted {
+        return out;
+    }
+
+    let play_state1 = console.save_state();
+    out.best = probe_controls(console, &play_state1);
+    out.savestate_ok = out.best.savestate_ok;
+    if out.savestate_ok
+        && (out.best.dirs.is_empty() || !out.best.btn1_reacted)
+        && console.load_state(&play_state1).is_ok()
+    {
+        let play2 = step_branch(console, COIN_START_WINDOW2_DELTA, |f| match f {
+            0..8 => BIT_START,
+            48..56 => BIT_BTN1,
+            _ => 0,
+        });
+        *non_black = (*non_black).max(play2.non_black);
+        *audio_peak = (*audio_peak).max(play2.audio_peak);
+        let play_state2 = console.save_state();
+        let probe2 = probe_controls(console, &play_state2);
+        if probe2.savestate_ok && probe2.score() > out.best.score() {
+            out.best = probe2;
+            out.probe_window = 2;
+        }
+        // Third fallback window (~19s total) only for games still in long climb/VS/map
+        // intros (e.g. Donkey Kong, Street Fighter II).
+        if !out.best.any() && console.load_state(&play_state2).is_ok() {
+            let play3 = step_branch(console, COIN_START_WINDOW2_DELTA, |f| match f {
+                0..8 => BIT_BTN1,
+                _ => 0,
+            });
+            *non_black = (*non_black).max(play3.non_black);
+            *audio_peak = (*audio_peak).max(play3.audio_peak);
+            let play_state3 = console.save_state();
+            let probe3 = probe_controls(console, &play_state3);
+            if probe3.savestate_ok && probe3.score() > out.best.score() {
+                out.best = probe3;
+                out.probe_window = 3;
+            }
+        }
+    }
+    out
+}
+
 /// Runs the standalone input smoke test on `zip` and returns a JSON summary.
 pub fn run(zip: &Path) -> Result<Value, String> {
+    // The board starts with the NVRAM its first boot wrote, as in the comparison runs: a first
+    // boot that sets up NVRAM waits for Start on a setup screen (Exidy 440).
+    let nvram = super::cab::warm_nvram(zip);
     let settings = CoreSettings {
-        save_nvram: false,
+        save_nvram: nvram.is_some(),
         fast_boot: true,
         rotation: RotationMode::Rot0,
         ..CoreSettings::default()
     };
     let mut console = Console::load_file(zip, settings)?;
+    if let Some(bytes) = &nvram {
+        console.load_battery(bytes);
+    }
     let driver = console.rom_set().driver_id;
 
     // 1. Settle post-boot title / attract screen.
     let title = step_branch(&mut console, TITLE_SETTLE_FRAMES, |_| 0);
-    let title_state = console.save_state();
-
-    // 2. Idle attract branch vs coin+start branch (window 1).
-    let idle = step_branch(&mut console, COIN_START_WINDOW1, |_| 0);
-
-    let mut savestate_ok = true;
-    if console.load_state(&title_state).is_err() {
-        savestate_ok = false;
-        console = Console::load_file(zip, settings)?;
-        let _ = step_branch(&mut console, TITLE_SETTLE_FRAMES, |_| 0);
-    }
-
-    let play1 = step_branch(&mut console, COIN_START_WINDOW1, coin_start_bits);
-    let coin_start_reacted = play1.differs_from(idle);
-    let mut non_black = title.non_black.max(idle.non_black).max(play1.non_black);
-    let mut audio_peak = title.audio_peak.max(idle.audio_peak).max(play1.audio_peak);
-
-    // 3. Probe controls at window 1; if either directions or btn1 have not woken
-    // up yet (e.g. stage-ready or VS intro still playing), advance to window 2
-    // and pick whichever window saw richer control response.
+    let mut non_black = title.non_black;
+    let mut audio_peak = title.audio_peak;
+    let mut savestate_ok;
+    let mut boot_wait = 0usize;
+    let mut coin_start_reacted = false;
     let mut best = ControlProbe::default();
     let mut probe_window = 1usize;
-    if savestate_ok {
-        let play_state1 = console.save_state();
-        best = probe_controls(&mut console, &play_state1);
-        savestate_ok = best.savestate_ok;
-        if savestate_ok
-            && (best.dirs.is_empty() || !best.btn1_reacted)
-            && console.load_state(&play_state1).is_ok()
+
+    // 2 and 3, from later starting points while the board is still within its boot and
+    // coin, start or the controls have not reacted yet.
+    loop {
+        let title_state = console.save_state();
+        let attempt = attempt_play(&mut console, &mut non_black, &mut audio_peak);
+        savestate_ok = attempt.savestate_ok;
+        if attempt.coin_start_reacted
+            && (!coin_start_reacted || attempt.best.score() > best.score())
         {
-            let play2 = step_branch(&mut console, COIN_START_WINDOW2_DELTA, |f| match f {
-                0..8 => BIT_START,
-                48..56 => BIT_BTN1,
-                _ => 0,
-            });
-            non_black = non_black.max(play2.non_black);
-            audio_peak = audio_peak.max(play2.audio_peak);
-            let play_state2 = console.save_state();
-            let probe2 = probe_controls(&mut console, &play_state2);
-            if probe2.savestate_ok && probe2.score() > best.score() {
-                best = probe2;
-                probe_window = 2;
-            }
-            // Third fallback window (~19s total) only for games still in long
-            // climb/VS/map intros (e.g. Donkey Kong, Street Fighter II).
-            if savestate_ok && !best.any() && console.load_state(&play_state2).is_ok() {
-                let play3 = step_branch(&mut console, COIN_START_WINDOW2_DELTA, |f| match f {
-                    0..8 => BIT_BTN1,
-                    _ => 0,
-                });
-                non_black = non_black.max(play3.non_black);
-                audio_peak = audio_peak.max(play3.audio_peak);
-                let play_state3 = console.save_state();
-                let probe3 = probe_controls(&mut console, &play_state3);
-                if probe3.savestate_ok && probe3.score() > best.score() {
-                    best = probe3;
-                    probe_window = 3;
-                }
-            }
+            coin_start_reacted = true;
+            best = attempt.best;
+            probe_window = attempt.probe_window;
         }
+        if (coin_start_reacted && best.any())
+            || !savestate_ok
+            || boot_wait >= BOOT_WAIT_LIMIT
+            || console.load_state(&title_state).is_err()
+        {
+            break;
+        }
+        // One Start press on the way: a setup screen after power on (Exidy 440: "E2 PROM
+        // INITIALIZED, PRESS START BUTTON TO CONTINUE") waits for it; without credits it
+        // starts nothing elsewhere.
+        let later = step_branch(&mut console, BOOT_STEP_FRAMES, |f| {
+            if (150..158).contains(&f) { BIT_START } else { 0 }
+        });
+        non_black = non_black.max(later.non_black);
+        audio_peak = audio_peak.max(later.audio_peak);
+        boot_wait += BOOT_STEP_FRAMES;
     }
 
     let verdict = if non_black == 0 {
@@ -290,6 +356,7 @@ pub fn run(zip: &Path) -> Result<Value, String> {
         "verdict": verdict,
         "summary": summary,
         "probe_window": probe_window,
+        "boot_wait_frames": boot_wait,
         "non_black": non_black,
         "audio_peak": audio_peak,
         "savestate_ok": savestate_ok,
@@ -390,11 +457,11 @@ mod tests {
     #[test]
     fn coin_start_sequence_pulses_coin_start_and_confirm_cleanly() {
         assert_eq!(coin_start_bits(0), BIT_COIN);
-        assert_eq!(coin_start_bits(24), BIT_COIN);
-        assert_eq!(coin_start_bits(48), BIT_START);
-        assert_eq!(coin_start_bits(100), BIT_BTN1);
-        assert_eq!(coin_start_bits(220), BIT_START);
-        assert_eq!(coin_start_bits(260), BIT_BTN1);
+        assert_eq!(coin_start_bits(30), BIT_COIN);
+        assert_eq!(coin_start_bits(60), BIT_START);
+        assert_eq!(coin_start_bits(90), BIT_BTN1);
+        assert_eq!(coin_start_bits(150), BIT_START);
+        assert_eq!(coin_start_bits(230), BIT_BTN1);
         assert_eq!(coin_start_bits(300), 0);
     }
 }

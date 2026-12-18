@@ -195,6 +195,12 @@ Each game's folder has `report.json`; the results folder has `reference.json`,
 `garbled` (pictures `DIFFERENT`), `partly-garbled` (`PARTLY`), `rotated`,
 `colours`, `silent` or `sound` (pitch, tempo, level and the like), joined by
 `+`; `ok` when nothing, `unknown` when MAME gave nothing to compare with.
+`no-input` comes from cabemu's own input check (`reference smoke` runs it alone): from the NVRAM
+a first boot wrote, it compares an idle branch with coin and start (30 frames apart, as in the
+comparison) by the picture, then probes directions and buttons; while nothing reacts it waits
+300 frames more, with one Start press for setup screens, up to 2,400 frames, so a board still in
+its power-on tests is not reported as having dead inputs. `boot_wait_frames` in its report says
+how long it waited.
 `families.tsv` ranks the families by that first (`visible_score`: blank 5, hang
 4, garbled 3, partly garbled and silent 2, sound and colours 1 a game), then by
 the older `score`, which counts games not in step with MAME's RAM too.
