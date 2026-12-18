@@ -35,7 +35,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - `320 x 224` (or `416 x 224` wide mode) @ `60 Hz`, 512 KiB palette/character/tilemap VRAM, 128 KiB sprite RAM, 4 scrolling 4bpp/8bpp tilemap layers (supporting per-scanline rowscroll and rowselect, plus 2-layer ROZ/bitmap affine mode), 4bpp text overlay, zoomed/rotated/shadow/alpha-blended sprites with 5 clip regions, and full priority mixer with RGB color offsets and color-blending/shadow/highlight tables.
   - Multi 32 boards render both independent mixer channels and present Screen 0 as the primary display output.
 - **I/O & protection**:
-  - Sega 315-5296 I/O chip, 93C46 16-bit serial EEPROM (`load_nvram` / `hiscore_snapshot`; its DO line is read live on port F bit 7 of the chip that drives it, chip 0 on System 32 and chip 1 on Multi 32, since programs clock it bit by bit within a frame), Sega ADC analog channels, and dual-PCB communication RAM (`airrescue`, `f1en`).
+  - Sega 315-5296 I/O chip, 93C46 16-bit serial EEPROM (`load_nvram` / `hiscore_snapshot`; its DO line is read live on port F bit 7 of the chip that drives it, chip 0 on System 32 and chip 1 on Multi 32, since programs clock it bit by bit within a frame), Sega ADC analog channels, and dual-PCB communication RAM at `0x810000` (`0x818000` reads 0 on the first PCB, 1 on the second). Air Rescue (`arescue`) runs its second PCB (V60, Z80 and YM3438 timers, no picture or sound output) because the first waits for it to answer; F1 Exhaust Note (`f1en`) sees an empty link (all `0xFFFF`) and runs alone.
   - Per-game ROM protection handlers and pre-decrypted ROM / lookup tables for `ga2`, `spidman`, `arabfgt`, `sonic`, `brival`, `darkedge`, `dbzvrvs`, `f1en`, `f1lap`, `holo`, `jpark`, `radm`, `radr`, `slipstrm`, `svf`, `harddunk`, `orunners`, `scross`, and `titlef`.
 - **Modern controls**:
   - Standard 2P/3P/4P arcade pads (`ga2`, `spidman`, `arabfgt`, `harddunk`, `darkedge`, `dbzvrvs`, `brival`, `svf`, `titlef`, `holo`).
@@ -43,7 +43,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - Flight stick (`airrescue`): Left Stick / D-pad = pitch/roll, `R2`/`L2` = throttle, `BTN1`/`BTN2` = fire/missile.
   - Light gun (`alien3`, `jpark`): Mouse/Pointer + Left/Right Stick cursor, `pointer.left`/`BTN1`/`R2` = trigger, `pointer.right`/`BTN2`/`L2` = secondary weapon.
   - Trackball (`sonic`): Mouse/Pointer delta + Left/Right Stick / D-pad movement, `BTN1` = jump.
-- **Savestate**: Tag `b"SS32"`, version `1`.
+- **Savestate**: Tag `b"S320"`, version `3` (version 3 adds the second PCB after the first when the board has one).
 
 ### 2. Seta / Sammy / Visco SSV (`seta_ssv`)
 

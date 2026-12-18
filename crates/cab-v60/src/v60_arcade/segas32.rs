@@ -41,7 +41,7 @@ use super::segas32_roms::{
 use super::segas32_video::{S32Video, SCREEN_HEIGHT};
 
 const STATE_TAG: [u8; 4] = *b"S320";
-const STATE_VERSION: u32 = 2;
+const STATE_VERSION: u32 = 3;
 
 const S32_MAIN_CLOCK_HZ: u64 = 16_107_950; // 32.2159 MHz / 2
 const S32_Z80_CLOCK_HZ: u64 = 8_053_975; // 32.2159 MHz / 4
@@ -617,7 +617,10 @@ struct S32Board {
     s32comm_ram: [u8; 0x1000],
     s32comm_cn: u8,
     s32comm_fg: u8,
-    dual_pcb_comms: [u16; 0x800],
+    // Shared RAM of a twin cabinet's two PCBs; the PCB that runs holds the box.
+    dual_pcb_comms: Box<[u16; 0x800]>,
+    // This board is the second PCB of a twin cabinet (reads 1 at `0x818000`).
+    sub_pcb: bool,
 
     // Per-game protection state
     mcu_rom: Vec<u8>,
@@ -718,7 +721,8 @@ impl S32Board {
             s32comm_ram: [0; 0x1000],
             s32comm_cn: 0,
             s32comm_fg: 0,
-            dual_pcb_comms: [0xFFFF; 0x800],
+            dual_pcb_comms: Box::new([0xFFFF; 0x800]),
+            sub_pcb: false,
             mcu_rom,
             mcu_op_rom,
             protram: [0; 0x800],
@@ -841,6 +845,20 @@ impl S32Board {
         for i in 0..3 {
             if self.sound_irq_control[i] == which {
                 self.sound_irq_input &= !(1 << i);
+            }
+        }
+    }
+
+    /// Routes a change of YM3438 #1's timer flag to the sound CPU's interrupt controller.
+    #[inline]
+    fn update_ym_irq(&mut self) {
+        let irq_now = self.ym1.timer_flag();
+        if irq_now != self.ym_prev_irq {
+            self.ym_prev_irq = irq_now;
+            if irq_now {
+                self.signal_sound_irq(SOUND_IRQ_YM3438);
+            } else {
+                self.clear_sound_irq(SOUND_IRQ_YM3438);
             }
         }
     }
@@ -1631,7 +1649,7 @@ impl S32Board {
                 return self.dual_pcb_comms[((a - 0x81_0000) >> 1) as usize];
             }
             if (0x81_8000..=0x81_8002).contains(&a) {
-                return 0; // Main PCB
+                return u16::from(self.sub_pcb);
             }
         }
         if a <= 0x80_0FFE {
@@ -1648,7 +1666,7 @@ impl S32Board {
 
     fn read_prot_word(&mut self, a: u32) -> u16 {
         match self.cfg.protection {
-            S32Protection::AirRescue if a <= 0xA0_0006 => {
+            S32Protection::AirRescue if a <= 0xA0_0006 && !self.sub_pcb => {
                 let off = ((a - 0xA0_0000) >> 1) as usize;
                 if off == 2 {
                     match self.arescue_dsp_io[0] {
@@ -1827,7 +1845,7 @@ impl S32Board {
 
     fn write_prot_word(&mut self, a: u32, val: u16, mask: u16) {
         match self.cfg.protection {
-            S32Protection::AirRescue if a <= 0xA0_0006 => {
+            S32Protection::AirRescue if a <= 0xA0_0006 && !self.sub_pcb => {
                 let off = ((a - 0xA0_0000) >> 1) as usize;
                 self.arescue_dsp_io[off] = (self.arescue_dsp_io[off] & !mask) | (val & mask);
             }
@@ -2121,7 +2139,7 @@ impl Stateful for S32Board {
         self.s32comm_ram.state(io);
         self.s32comm_cn.state(io);
         self.s32comm_fg.state(io);
-        self.dual_pcb_comms.state(io);
+        (*self.dual_pcb_comms).state(io);
         self.protram.state(io);
         self.dpram.state(io);
         self.arescue_dsp_io.state(io);
@@ -2288,6 +2306,63 @@ impl V30Bus for V25BusView<'_> {
     }
 }
 
+/// Second PCB of a twin cabinet: the same board and program, which answers the first through
+/// the shared RAM at `0x810000`. Its picture and sound belong to the other cabinet and are
+/// not output; its sound CPU and YM3438 timers run because its program waits on them.
+struct SubPcb {
+    cpu: V60,
+    z80: Z80Cpu,
+    board: S32Board,
+    ym_frac: f64,
+}
+
+impl SubPcb {
+    /// Runs one scanline: the main CPU up to `main_target` cycles of the frame (from
+    /// `main_done`), the sound CPU up to `z80_target`, and `samples` output samples of YM3438
+    /// timers. Returns the main CPU cycles done in the frame.
+    fn run_line(
+        &mut self,
+        line: u32,
+        main_target: u64,
+        mut main_done: u64,
+        z80_target: u64,
+        samples: usize,
+    ) -> u64 {
+        if line == 0 {
+            self.board.signal_v60_irq(MAIN_IRQ_VBSTOP);
+            self.board.video.update_sprites();
+        } else if line == VBLANK_START_LINE {
+            self.board.signal_v60_irq(MAIN_IRQ_VBSTART);
+        }
+        let mut budget = main_target.saturating_sub(main_done) as i64;
+        while budget > 0 {
+            let cyc = i64::from(self.cpu.step(&mut self.board).max(1));
+            budget -= cyc;
+            main_done += cyc as u64;
+            self.board.advance_v60_timers(cyc);
+        }
+        if self.board.sound_reset {
+            self.z80 = z80::power_on();
+            self.z80.set_cycles(z80_target);
+        } else {
+            self.z80.run(&mut Z80BusView(&mut self.board), z80_target);
+        }
+        let ym_step = (S32_Z80_CLOCK_HZ as f64)
+            / f64::from(YM_CLOCKS_PER_SAMPLE)
+            / f64::from(DEFAULT_SAMPLE_RATE);
+        for _ in 0..samples {
+            self.ym_frac += ym_step;
+            while self.ym_frac >= 1.0 {
+                self.ym_frac -= 1.0;
+                self.board.ym1.step_timers_only(1);
+                self.board.ym2.step_timers_only(1);
+                self.board.update_ym_irq();
+            }
+        }
+        main_done
+    }
+}
+
 /// Sega System 32 and System Multi 32 arcade board driver (`sega_s32`).
 pub struct SegaS32Driver {
     desc: &'static RomSetDesc,
@@ -2296,6 +2371,7 @@ pub struct SegaS32Driver {
     sound_cpu: Z80Cpu,
     mcu_cpu: Option<V30>,
     board: S32Board,
+    sub: Option<Box<SubPcb>>,
     audio_mixer: AudioMixer,
     audio_scratch: Vec<i16>,
     ym_sample_frac: f64,
@@ -2321,6 +2397,18 @@ impl SegaS32Driver {
         let cfg = game_config(rom_set.desc.shortname);
         let model = if cfg.board.is_multi32() { V60Model::V70 } else { V60Model::V60 };
         let board = S32Board::new(rom_set, cfg);
+        // Air Rescue runs a second PCB that answers the first through shared RAM (`segas32.cpp`
+        // `init_arescue`); F1 Exhaust Note's sees an empty link and runs alone.
+        let sub = (cfg.board == super::segas32_roms::S32BoardKind::System32DualDsp).then(|| {
+            let mut board = S32Board::new(rom_set, cfg);
+            board.sub_pcb = true;
+            Box::new(SubPcb {
+                cpu: V60::with_model(model),
+                z80: z80::power_on(),
+                board,
+                ym_frac: 0.0,
+            })
+        });
         let mut main_cpu = V60::with_model(model);
         main_cpu.reset();
         let sound_cpu = z80::power_on();
@@ -2339,6 +2427,7 @@ impl SegaS32Driver {
             sound_cpu,
             mcu_cpu,
             board,
+            sub,
             audio_mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_scratch: Vec::with_capacity(SAMPLES_PER_FRAME * 2),
             ym_sample_frac: 0.0,
@@ -2383,15 +2472,7 @@ impl SegaS32Driver {
                         self.board.ym2.step_timers_only(1);
                     }
                 }
-                let irq_now = self.board.ym1.timer_flag();
-                if irq_now != self.board.ym_prev_irq {
-                    self.board.ym_prev_irq = irq_now;
-                    if irq_now {
-                        self.board.signal_sound_irq(SOUND_IRQ_YM3438);
-                    } else {
-                        self.board.clear_sound_irq(SOUND_IRQ_YM3438);
-                    }
-                }
+                self.board.update_ym_irq();
             }
 
             if render_audio {
@@ -2431,6 +2512,9 @@ impl ArcadeDriver for SegaS32Driver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.audio_scratch.clear();
         self.board.latch_inputs(input, &self.config);
+        if let Some(sub) = &mut self.sub {
+            sub.board.latch_inputs(&FrameInput::default(), &self.config);
+        }
 
         let is_multi = self.board.cfg.board.is_multi32();
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
@@ -2444,6 +2528,8 @@ impl ArcadeDriver for SegaS32Driver {
         let mut v25_done = 0u64;
         let z80_base = self.sound_cpu.cycles();
         let mut audio_done = 0usize;
+        let sub_z80_base = self.sub.as_ref().map_or(0, |s| s.z80.cycles());
+        let mut sub_done = 0u64;
 
         for line in 0..TOTAL_LINES {
             if line == 0 {
@@ -2496,6 +2582,13 @@ impl ArcadeDriver for SegaS32Driver {
 
             let target_audio = (SAMPLES_PER_FRAME * (line as usize + 1)) / (TOTAL_LINES as usize);
             let audio_step = target_audio.saturating_sub(audio_done);
+            if let Some(sub) = &mut self.sub {
+                std::mem::swap(&mut self.board.dual_pcb_comms, &mut sub.board.dual_pcb_comms);
+                let z80_target = sub_z80_base
+                    + (z80_frame_cycles * u64::from(line + 1)) / u64::from(TOTAL_LINES);
+                sub_done = sub.run_line(line, target_main, sub_done, z80_target, audio_step);
+                std::mem::swap(&mut self.board.dual_pcb_comms, &mut sub.board.dual_pcb_comms);
+            }
             if audio_step > 0 {
                 self.step_audio_samples(audio_step, render_audio);
                 audio_done += audio_step;
@@ -2520,6 +2613,12 @@ impl ArcadeDriver for SegaS32Driver {
     fn reset(&mut self) {
         self.board.reset();
         self.main_cpu.reset();
+        if let Some(sub) = &mut self.sub {
+            sub.board.reset();
+            sub.cpu.reset();
+            sub.z80 = z80::power_on();
+            sub.ym_frac = 0.0;
+        }
         self.sound_cpu = z80::power_on();
         if let Some(mcu) = &mut self.mcu_cpu {
             mcu.reset();
@@ -2548,7 +2647,7 @@ impl ArcadeDriver for SegaS32Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(STATE_TAG, STATE_VERSION, |io, _v| {
+        io.section(STATE_TAG, STATE_VERSION, |io, v| {
             self.main_cpu.state(io);
             self.sound_cpu.state(io);
             if let Some(mcu) = &mut self.mcu_cpu {
@@ -2562,6 +2661,14 @@ impl ArcadeDriver for SegaS32Driver {
             self.pcm_last.0.state(io);
             self.pcm_last.1.state(io);
             self.frame_count.state(io);
+            if v >= 3
+                && let Some(sub) = &mut self.sub
+            {
+                sub.cpu.state(io);
+                sub.z80.state(io);
+                sub.board.state(io);
+                sub.ym_frac.state(io);
+            }
             if io.loading() {
                 self.board.video.render_frame();
             }
