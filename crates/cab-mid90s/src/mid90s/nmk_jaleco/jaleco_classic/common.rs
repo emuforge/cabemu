@@ -527,8 +527,10 @@ impl AyRunner {
         self.clock_accum %= denom;
 
         let step_rate = self.clock_hz / self.step_clocks;
+        // `Ym2149::clock` is one input clock; a step is `step_clocks` of them.
+        let step_clocks = self.step_clocks as u32;
         for _ in 0..steps {
-            self.chip.clock();
+            self.chip.clock_many(step_clocks);
             if render_audio {
                 self.box_sum += self.chip.output();
                 self.box_count += 1;
@@ -717,5 +719,23 @@ impl Stateful for OplRunner {
     fn state(&mut self, io: &mut StateIo) {
         self.chip.state(io);
         self.clock_accum.state(io);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AyRunner;
+
+    #[test]
+    fn ay_runner_tone_has_the_data_sheet_pitch() {
+        // Tone period 256 at 1.25 MHz: 1_250_000 / (16 * 256) = 305 Hz.
+        let mut ay = AyRunner::ay38910(1_250_000);
+        for (reg, val) in [(0u8, 0x00u8), (1, 0x01), (7, 0x3E), (8, 0x0F)] {
+            ay.write_addr(reg);
+            ay.write_data(val);
+        }
+        ay.step_cpu_cycles(1_250_000, 1_250_000, 44_100, true);
+        let rising = ay.buf.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
+        assert!((300..=310).contains(&rising), "{rising} rising edges in one second");
     }
 }

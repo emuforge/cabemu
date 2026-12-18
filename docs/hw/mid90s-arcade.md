@@ -110,6 +110,8 @@ Submodules: `megasys1/`, `tetrisp2_cischeat/`, and `jaleco_classic/` (16 drivers
   early parallax hardware (*Exerion*, *Field Combat*), dual-CPU road/scroll
   boards (*City Connection*, *Argus*, *Valtric*, *Butasan*, *Psychic 5*), and
   classic AY-3-8910 / YM2203 / YM2149 / DAC audio boards.
+  Their PSGs step every 8 input clocks (16 on a YM2149), each step advancing the chip by
+  that many clocks, so a tone of period `P` sounds at `clock / (16 * P)`.
 
 ## 3. Seta 1, Seta 2, and Kiwame (`mid90s/seta/`)
 
