@@ -339,6 +339,17 @@ pub trait ArcadeDriver: Send {
         0
     }
 
+    /// Whether the game draws each gun's sight itself while it plays: `cabemu-core` then draws none.
+    fn game_draws_sights(&self) -> bool {
+        false
+    }
+
+    /// Whether player `player`'s gun aims with the right stick only (the left one has another
+    /// job on the board, such as steering).
+    fn gun_right_stick_only(&self, _player: usize) -> bool {
+        false
+    }
+
     /// Optional BIOS / MCU firmware override for `--features firmware` boundary watching.
     fn set_firmware_override(&mut self, _bytes: Vec<u8>) {}
 }

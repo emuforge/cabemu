@@ -124,6 +124,10 @@ pub struct Console {
     aimed: [bool; 4],
     /// Whether the mouse moved player 1's aim last (its own cursor shows it then).
     mouse_aims: bool,
+    /// Whether the game draws the sights itself.
+    own_sights: bool,
+    /// Players whose gun aims with the right stick only.
+    right_stick_only: [bool; 4],
     /// The picture with the sights drawn on it.
     sight_buf: Vec<u8>,
 }
@@ -166,9 +170,13 @@ impl Console {
             aims: [GunAim::CENTRE; 4],
             aimed: [true, false, false, false],
             mouse_aims: false,
+            own_sights: false,
+            right_stick_only: [false; 4],
             sight_buf: Vec::new(),
         };
         console.guns = console.driver.light_guns().min(4);
+        console.own_sights = console.driver.game_draws_sights();
+        console.right_stick_only = std::array::from_fn(|p| console.driver.gun_right_stick_only(p));
         if console.settings.fast_boot {
             console.run_fast_boot();
         }
@@ -396,7 +404,11 @@ impl Console {
             if mouse_moved {
                 aim.point_at(ptr.x, ptr.y);
                 self.mouse_aims = true;
-            } else if aim.follow_stick(axes[p]) {
+            } else if aim.follow_stick(if self.right_stick_only[p] {
+                [0, 0, axes[p][2], axes[p][3]]
+            } else {
+                axes[p]
+            }) {
                 self.aimed[p] = true;
                 if p == 0 {
                     self.mouse_aims = false;
@@ -450,7 +462,7 @@ impl Console {
         let angle = self.output_angle();
         let frame = self.driver.video_frame();
         let (w, h, rgba) = self.rotator.transform(frame.rgba, frame.width, frame.height, angle);
-        if self.guns == 0 || !self.settings.crosshair {
+        if self.guns == 0 || self.own_sights || !self.settings.crosshair {
             return (w, h, rgba);
         }
         self.sight_buf.clear();
@@ -856,5 +868,22 @@ mod tests {
         b.guns = 1;
         b.load_state(&saved).unwrap();
         assert_eq!(b.gun_aim(0), aim);
+    }
+
+    #[test]
+    fn a_gun_kept_to_the_right_stick_ignores_the_left_one() {
+        let zip = synthetic_test_zip();
+        let mut c =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+        c.guns = 1;
+        c.right_stick_only[0] = true;
+        let left = RawInput { buttons: [0; 4], axes: [[32_767, 0, 0, 0], [0; 4], [0; 4], [0; 4]] };
+        c.step_frame(&left);
+        assert_eq!(c.gun_aim(0), GunAim::CENTRE);
+        let right =
+            RawInput { buttons: [0; 4], axes: [[32_767, 0, -32_767, 0], [0; 4], [0; 4], [0; 4]] };
+        c.step_frame(&right);
+        assert_eq!((c.gun_aim(0).x(), c.gun_aim(0).y()), (0, AIM_ONE / 2));
     }
 }

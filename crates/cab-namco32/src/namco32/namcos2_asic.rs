@@ -1197,9 +1197,7 @@ impl NamcoC65C68Hle {
         let p1_pad = input.pads[0];
         let p2_pad = input.pads[1];
         let p1_axes = input.axes[0]; // [left_x, left_y, right_x, right_y], right > 0, up > 0
-        let p2_axes = input.axes[1];
         let p1_trig = input.triggers[0]; // [L2, R2]
-        let ptr = input.pointer;
 
         let mut p1_bits = 0u8;
         let mut p2_bits = 0u8;
@@ -1211,25 +1209,14 @@ impl NamcoC65C68Hle {
             scaled.clamp(1, 255) as u8
         };
 
-        // Map normalized pointer (0.0..=1.0), analog stick, or digital buttons to 0x00..=0xFF.
-        let aim_axis = |cur: u8,
-                        use_ptr: bool,
-                        ptr_norm: f32,
-                        stick_axis: i16,
-                        dec_btn: bool,
-                        inc_btn: bool,
-                        reverse: bool|
-         -> u8 {
-            let raw = if use_ptr {
-                (ptr_norm.clamp(0.0, 1.0) * 255.0).round() as u8
-            } else if stick_axis.abs() > 2048 {
-                let delta = i32::from(stick_axis) / 4096;
-                (i32::from(cur) + delta).clamp(0, 255) as u8
-            } else {
-                let delta = i32::from(inc_btn) * 6 - i32::from(dec_btn) * 6;
-                (i32::from(cur) + delta).clamp(0, 255) as u8
-            };
-            if reverse { 255 - raw } else { raw }
+        // Each gun from the shared aim as 0x00..=0xFF across (`gx`) and down (`gy`), with
+        // `rev` for the `PORT_REVERSE` channels of MAME `namcos2.cpp`.
+        let [g1, g2] = [input.guns[0], input.guns[1]];
+        let gx = |g: crate::gun::GunInput, rev: bool| {
+            (if rev { g.scale_x(255, 0) } else { g.scale_x(0, 255) }) as u8
+        };
+        let gy = |g: crate::gun::GunInput, rev: bool| {
+            (if rev { g.scale_y(255, 0) } else { g.scale_y(0, 255) }) as u8
         };
 
         match self.profile {
@@ -1422,123 +1409,58 @@ impl NamcoC65C68Hle {
                 if p1_pad.has(ArcadePad::START) {
                     p1_bits |= 0x80;
                 }
-                if p1_pad.has(ArcadePad::BTN1) || ptr.left || p1_trig[1] > 64 {
+                if g1.fire {
                     p1_bits |= 0x10;
                 }
-                if p1_pad.has(ArcadePad::BTN2) || ptr.right || p1_trig[0] > 64 {
+                if g1.second {
                     p1_bits |= 0x20;
                 }
                 if p2_pad.has(ArcadePad::START) {
                     p2_bits |= 0x80;
                 }
-                if p2_pad.has(ArcadePad::BTN1) {
+                if g2.fire {
                     p2_bits |= 0x10;
                 }
-                if p2_pad.has(ArcadePad::BTN2) {
+                if g2.second {
                     p2_bits |= 0x20;
                 }
-
                 // AN4 = P1 X, AN5 = P2 X, AN6 = P1 Y, AN7 = P2 Y
-                self.analog[4] = aim_axis(
-                    self.analog[4],
-                    ptr.on_screen,
-                    ptr.x,
-                    p1_axes[0],
-                    p1_pad.has(ArcadePad::LEFT),
-                    p1_pad.has(ArcadePad::RIGHT),
-                    false,
-                );
-                self.analog[6] = aim_axis(
-                    self.analog[6],
-                    ptr.on_screen,
-                    ptr.y,
-                    p1_axes[1].saturating_neg(),
-                    p1_pad.has(ArcadePad::UP),
-                    p1_pad.has(ArcadePad::DOWN),
-                    false,
-                );
-                self.analog[5] = aim_axis(
-                    self.analog[5],
-                    false,
-                    0.5,
-                    p2_axes[0],
-                    p2_pad.has(ArcadePad::LEFT),
-                    p2_pad.has(ArcadePad::RIGHT),
-                    false,
-                );
-                self.analog[7] = aim_axis(
-                    self.analog[7],
-                    false,
-                    0.5,
-                    p2_axes[1].saturating_neg(),
-                    p2_pad.has(ArcadePad::UP),
-                    p2_pad.has(ArcadePad::DOWN),
-                    false,
-                );
+                self.analog[4] = gx(g1, false);
+                self.analog[5] = gx(g2, false);
+                self.analog[6] = gy(g1, false);
+                self.analog[7] = gy(g2, false);
             }
             S2InputProfile::GollyGhost | S2InputProfile::BubbleTrouble => {
                 let reverse = self.profile == S2InputProfile::GollyGhost;
                 if p1_pad.has(ArcadePad::START) {
                     p1_bits |= 0x80;
                 }
-                if p1_pad.has(ArcadePad::BTN1) || ptr.left || p1_trig[1] > 64 {
+                if g1.fire {
                     p1_bits |= 0x08;
                 }
                 if p2_pad.has(ArcadePad::START) {
                     p2_bits |= 0x80;
                 }
-                if p2_pad.has(ArcadePad::BTN1) {
+                if g2.fire {
                     p2_bits |= 0x08;
                 }
-
-                self.analog[0] = aim_axis(
-                    self.analog[0],
-                    ptr.on_screen,
-                    ptr.x,
-                    p1_axes[0],
-                    p1_pad.has(ArcadePad::LEFT),
-                    p1_pad.has(ArcadePad::RIGHT),
-                    reverse,
-                );
-                self.analog[1] = aim_axis(
-                    self.analog[1],
-                    ptr.on_screen,
-                    ptr.y,
-                    p1_axes[1].saturating_neg(),
-                    p1_pad.has(ArcadePad::UP),
-                    p1_pad.has(ArcadePad::DOWN),
-                    reverse,
-                );
-                self.analog[2] = aim_axis(
-                    self.analog[2],
-                    false,
-                    0.5,
-                    p2_axes[0],
-                    p2_pad.has(ArcadePad::LEFT),
-                    p2_pad.has(ArcadePad::RIGHT),
-                    reverse,
-                );
-                self.analog[3] = aim_axis(
-                    self.analog[3],
-                    false,
-                    0.5,
-                    p2_axes[1].saturating_neg(),
-                    p2_pad.has(ArcadePad::UP),
-                    p2_pad.has(ArcadePad::DOWN),
-                    reverse,
-                );
+                // AN0/AN1 = P1 X/Y, AN2/AN3 = P2 X/Y.
+                self.analog[0] = gx(g1, reverse);
+                self.analog[1] = gy(g1, reverse);
+                self.analog[2] = gx(g2, reverse);
+                self.analog[3] = gy(g2, reverse);
             }
             S2InputProfile::LuckyWild => {
                 if p1_pad.has(ArcadePad::START) {
                     p1_bits |= 0x80;
                 }
-                if p1_pad.has(ArcadePad::BTN1) || ptr.left {
+                if g1.fire {
                     p1_bits |= 0x10;
                 }
                 if p2_pad.has(ArcadePad::START) {
                     p2_bits |= 0x80;
                 }
-                if p2_pad.has(ArcadePad::BTN1) {
+                if g2.fire {
                     p2_bits |= 0x10;
                 }
 
@@ -1571,36 +1493,12 @@ impl NamcoC65C68Hle {
                     0x00
                 };
 
-                // P1 gun aim on pointer or right stick (AN4 X, AN2 Y); P2 gun on P2 stick (AN3 X, AN1 Y).
-                self.analog[4] =
-                    aim_axis(self.analog[4], ptr.on_screen, ptr.x, p1_axes[2], false, false, false);
-                self.analog[2] = aim_axis(
-                    self.analog[2],
-                    ptr.on_screen,
-                    ptr.y,
-                    p1_axes[3].saturating_neg(),
-                    false,
-                    false,
-                    false,
-                );
-                self.analog[3] = aim_axis(
-                    self.analog[3],
-                    false,
-                    0.5,
-                    p2_axes[0],
-                    p2_pad.has(ArcadePad::LEFT),
-                    p2_pad.has(ArcadePad::RIGHT),
-                    false,
-                );
-                self.analog[1] = aim_axis(
-                    self.analog[1],
-                    false,
-                    0.5,
-                    p2_axes[1].saturating_neg(),
-                    p2_pad.has(ArcadePad::UP),
-                    p2_pad.has(ArcadePad::DOWN),
-                    false,
-                );
+                // P1 gun (AN4 X, AN2 Y) aims with the mouse or the right stick (the left one steers),
+                // P2 gun (AN3 X, AN1 Y) with P2's sticks.
+                self.analog[4] = gx(g1, false);
+                self.analog[2] = gy(g1, false);
+                self.analog[3] = gx(g2, false);
+                self.analog[1] = gy(g2, false);
             }
         }
 

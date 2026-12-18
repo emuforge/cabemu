@@ -232,7 +232,9 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   `joust2`, `tshoot`), featuring Williams Speech Sound Board with `forge-hc55516`
   CVSD speech, S11 OBG (`forge-ym2151` + `forge-hc55516`) on `joust2`, SC1/SC2
   clipped blitters, and full 7x7 49-way Sinistar/Blaster optical stick encoding
-  mapped to Left Stick analog + D-pad.
+  mapped to Left Stick analog + D-pad. *Turkey Shoot*'s positional gun stick takes the
+  shared `cab_drivers::gun` aim as `GUNX` (rows) and `GUNY` (columns), `0..=0x3F` in gray code;
+  the game draws its own sight, so the core draws none.
 
 ## Provenance and Savestates
 

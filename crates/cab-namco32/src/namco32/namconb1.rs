@@ -270,12 +270,14 @@ impl Nb1State {
         x
     }
 
+    /// The gun counters of `gun_r` in MAME `namconb1.cpp`. X stops at `0xFF`: past it the 8-bit
+    /// counter would wrap and the rightmost 20 columns would read as the left edge.
     fn gun_read_u32(&self, offset: usize) -> u32 {
         let res: u8 = match offset {
             0 | 1 => (0x0F + (u32::from(self.gun_y[1]) * 224 / 255)) as u8,
-            2 | 3 => (0x26 + (u32::from(self.gun_x[1]) * 288 / 314)) as u8,
+            2 | 3 => (0x26 + (u32::from(self.gun_x[1]) * 288 / 314)).min(0xFF) as u8,
             4 | 5 => (0x0F + (u32::from(self.gun_y[0]) * 224 / 255)) as u8,
-            6 | 7 => (0x26 + (u32::from(self.gun_x[0]) * 288 / 314)) as u8,
+            6 | 7 => (0x26 + (u32::from(self.gun_x[0]) * 288 / 314)).min(0xFF) as u8,
             _ => 0,
         };
         u32::from(res) << 24
@@ -930,82 +932,20 @@ impl NamcoNb1Driver {
 
     fn update_inputs(&mut self, input: &FrameInput) {
         if self.state.game == Nb1GameType::Gunbulet {
-            // Light gun: Pointer/Mouse AND Left/Right Analog Stick AND D-pad aiming (+Y = up -> screen top).
-            if input.pointer.on_screen {
-                self.state.gun_x[0] = (input.pointer.x.clamp(0.0, 1.0) * 255.0) as u8;
-                self.state.gun_y[0] = (input.pointer.y.clamp(0.0, 1.0) * 255.0) as u8;
-            } else {
-                let ax = if input.axes[0][2].abs() > input.axes[0][0].abs() {
-                    input.axes[0][2]
-                } else {
-                    input.axes[0][0]
-                };
-                let ay = if input.axes[0][3].abs() > input.axes[0][1].abs() {
-                    input.axes[0][3]
-                } else {
-                    input.axes[0][1]
-                };
-                if ax.abs() > 2500 || ay.abs() > 2500 {
-                    self.state.gun_x[0] =
-                        ((i32::from(ax) + 32768) * 255 / 65535).clamp(0, 255) as u8;
-                    self.state.gun_y[0] =
-                        ((32767 - i32::from(ay)) * 255 / 65535).clamp(0, 255) as u8;
-                } else {
-                    let step = 4i32;
-                    if input.pads[0].has(ArcadePad::LEFT) {
-                        self.state.gun_x[0] = self.state.gun_x[0].saturating_sub(step as u8);
-                    }
-                    if input.pads[0].has(ArcadePad::RIGHT) {
-                        self.state.gun_x[0] = self.state.gun_x[0].saturating_add(step as u8);
-                    }
-                    if input.pads[0].has(ArcadePad::UP) {
-                        self.state.gun_y[0] = self.state.gun_y[0].saturating_sub(step as u8);
-                    }
-                    if input.pads[0].has(ArcadePad::DOWN) {
-                        self.state.gun_y[0] = self.state.gun_y[0].saturating_add(step as u8);
-                    }
-                }
+            // Both guns from `cabemu-core`'s shared aim, as MAME's 0..=255 `LIGHTn_X`/`LIGHTn_Y`.
+            for (p, g) in input.guns[..2].iter().enumerate() {
+                self.state.gun_x[p] = g.scale_x(0, 255) as u8;
+                self.state.gun_y[p] = g.scale_y(0, 255) as u8;
             }
-            // P2 light gun via P2 stick/D-pad
-            let ax2 = if input.axes[1][2].abs() > input.axes[1][0].abs() {
-                input.axes[1][2]
-            } else {
-                input.axes[1][0]
-            };
-            let ay2 = if input.axes[1][3].abs() > input.axes[1][1].abs() {
-                input.axes[1][3]
-            } else {
-                input.axes[1][1]
-            };
-            if ax2.abs() > 2500 || ay2.abs() > 2500 {
-                self.state.gun_x[1] = ((i32::from(ax2) + 32768) * 255 / 65535).clamp(0, 255) as u8;
-                self.state.gun_y[1] = ((32767 - i32::from(ay2)) * 255 / 65535).clamp(0, 255) as u8;
-            } else {
-                let step = 4u8;
-                if input.pads[1].has(ArcadePad::LEFT) {
-                    self.state.gun_x[1] = self.state.gun_x[1].saturating_sub(step);
-                }
-                if input.pads[1].has(ArcadePad::RIGHT) {
-                    self.state.gun_x[1] = self.state.gun_x[1].saturating_add(step);
-                }
-                if input.pads[1].has(ArcadePad::UP) {
-                    self.state.gun_y[1] = self.state.gun_y[1].saturating_sub(step);
-                }
-                if input.pads[1].has(ArcadePad::DOWN) {
-                    self.state.gun_y[1] = self.state.gun_y[1].saturating_add(step);
-                }
-            }
-
             let mut p1 = 0xFFu8;
-            if input.pointer.left || input.pads[0].has(ArcadePad::BTN1) || input.triggers[0][1] > 64
-            {
+            if input.guns[0].fire {
                 p1 &= !0x10;
             }
             if input.pads[0].has(ArcadePad::START) {
                 p1 &= !0x80;
             }
             let mut p2 = 0xFFu8;
-            if input.pads[1].has(ArcadePad::BTN1) || input.triggers[1][1] > 64 {
+            if input.guns[1].fire {
                 p2 &= !0x10;
             }
             if input.pads[1].has(ArcadePad::START) {
@@ -1159,6 +1099,10 @@ impl NamcoNb1Driver {
 }
 
 impl ArcadeDriver for NamcoNb1Driver {
+    fn light_guns(&self) -> usize {
+        if self.state.game == Nb1GameType::Gunbulet { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

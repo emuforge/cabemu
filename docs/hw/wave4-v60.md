@@ -57,7 +57,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - Seta ST-0006 multi-sprite and 64-pixel-strip floating row-scroll tilemap processor, 32,768-color `xRGB_888` ST-0004 palette with 2-bit / 4-bit palette-index shadows, CRTC clip window (`twineag2`, `ultrax`), pre-decoded 8bpp `16 x 8` sprites, dynamic 4 MiB GFX RAM (`eaglshot`), and auxiliary ST-0020 zooming sprites + blitter + 16x16 tilemap (`gdfs`).
   - Native per-game screen sizes (`320x224` to `352x240`, vertical `Rotate270` on shmups `twineag2`, `ultrax`, `stmblade`, `cairblad`, `vasara`, `vasara2`).
 - **Modern controls**:
-  - Standard 2P joystick/buttons, 6-button fighter (`survarts`), driving (`drifto94`: Left Stick X / D-pad = steering, `R2`/`BTN1` = gas, `L2`/`BTN2` = brake), uPD4701A trackball (`eaglshot`: pointer delta + Right Stick), ADC0809 dual light-gun + 93C46 16-bit EEPROM (`gdfs`: pointer + Left Stick, `pointer.left`/`R2`/`BTN1` = fire, `pointer.right`/`L2`/`BTN2` = secondary), 4-button quiz (`keithlcy`, `ryorioh`), mahjong matrix (`srmp4`, `srmp7`, `hypreact`, `hypreac2`, `janjans1`, `janjans2`, `koikois2`, `jsk`), and uPD7001 serial dial (`sxyreact`, `sxyreac2`).
+  - Standard 2P joystick/buttons, 6-button fighter (`survarts`), driving (`drifto94`: Left Stick X / D-pad = steering, `R2`/`BTN1` = gas, `L2`/`BTN2` = brake), uPD4701A trackball (`eaglshot`: pointer delta + Right Stick), ADC0809 dual light-gun + 93C46 16-bit EEPROM (`gdfs`: both guns from the shared `cab_drivers::gun` aim on channels 0-3, X inverted as `PORT_INVERT`; fire and secondary from the trigger and second button. The game draws its own reticle from its calibration, which with a blank EEPROM sits off the aim (centre aim shows it near (219, 90) of 338x240), so the core draws no sight for it), 4-button quiz (`keithlcy`, `ryorioh`), mahjong matrix (`srmp4`, `srmp7`, `hypreact`, `hypreac2`, `janjans1`, `janjans2`, `koikois2`, `jsk`), and uPD7001 serial dial (`sxyreact`, `sxyreac2`).
 - **Savestate**: Tag `b"SSV0"`, version `1`.
 
 ### 3. Jaleco MegaSystem 32 (`jaleco_ms32`) & Vs. Janshi Brandnew Stars (`jaleco_bnstars`)
@@ -114,7 +114,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
 - **Video**:
   - `256 x 224` @ `60 Hz` (`visarea 0..256, 16..240`), 1024-entry `RGBx_444` palette, 8x8 text overlay, two 256x32 column-major 16x16 playfields, and VBlank double-buffered SNK scaling sprites driven by the external 64 KiB scale-table ROM.
 - **Modern controls**:
-  - Light-gun adaptation: Mouse/Pointer + Left/Right Stick + D-pad cursor, `pointer.left` / `R2` / `BTN1` = fire, `pointer.right` / `L2` / `BTN2` = grenade.
+  - Light guns: both from the shared `cab_drivers::gun` aim as `0..=255` across and down; `gun_r` adds `0x18` to X and holds X at `0xFF` and Y at `0xEF` (MAME `mechatt.cpp`); fire and grenade from the trigger and second button.
 - **Savestate**: Tag `b"MATT"`, version `1`.
 
 ---

@@ -100,14 +100,16 @@ dial, and light-gun boards.
     Terminator 2, Lord of Gun): the stick's position is the aim. Centred, you aim
     at the middle of the screen; pushed fully into a corner, at that corner; let
     go, back to the middle. Either stick aims (the one pushed further wins), and
-    every spot on the screen can be reached, corners included. The mouse aims
+    every spot on the screen can be reached, corners included. In Lucky & Wild the
+    left stick steers, so player 1 aims with the right stick. The mouse aims
     too: the sight goes where it points and stays there until a stick is
     pushed. `R2`, `A` (`Z`) or the left mouse button fires; `L2`, `B` (`X`) or
     the right mouse button is the gun's second button (grenade, bomb, or the
     reload in games that reload by shooting off the screen); `X` (`C`) shoots
     off the screen. A small sight in each player's colour (red, blue, green,
     yellow) shows where each gun aims; turn it off with **Light-Gun
-    Crosshair**. Player 1's sight is hidden while the mouse aims, as the mouse
+    Crosshair**. Games that draw a sight of their own (Rail Chase, Golly! Ghost!,
+    Bubble Trouble, Gundam Final Shooting, Turkey Shoot) get none from cabemu. Player 1's sight is hidden while the mouse aims, as the mouse
     pointer shows the spot. Some games ask to calibrate the guns on their first
     boot (Terminator 2): put the sight on each target and fire.
   - **Joystick crosshair games** (Battle Shark): Left Stick or D-pad moves the

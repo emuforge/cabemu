@@ -64,6 +64,14 @@ enum ExidyGame {
     Yukon,
 }
 
+impl ExidyGame {
+    /// Whether the game is played with a light gun (Top Secret has a dial, Showdown and
+    /// Yukon buttons).
+    const fn has_gun(self) -> bool {
+        !matches!(self, Self::TopSecret | Self::Showdown | Self::Yukon)
+    }
+}
+
 state_enum!(ExidyGame {
     Crossbow,
     Cheyenne,
@@ -661,8 +669,6 @@ pub struct Exidy440Driver {
 impl Exidy440Driver {
     fn update_inputs(&mut self, input: &FrameInput) {
         let sens = (f32::from(self.config.analog_sensitivity_pct).clamp(25.0, 300.0)) / 100.0;
-        let speed = 0.025 * sens;
-
         let pad0 = input.pads[0];
         let ax0 = input.axes[0];
 
@@ -690,48 +696,19 @@ impl Exidy440Driver {
                 pad0.has(ArcadePad::BTN1) || input.triggers[0][1] >= 64 || input.pointer.left;
             self.hw.an1 = if fire { 0x00 } else { 0xFF };
         } else {
-            if input.pointer.on_screen {
-                self.gun_pos[0] = input.pointer.x.clamp(0.0, 1.0);
-                self.gun_pos[1] = input.pointer.y.clamp(0.0, 1.0);
-            } else {
-                let mut dx = 0.0f32;
-                let mut dy = 0.0f32;
-                let lx = f32::from(ax0[0]) / 32767.0;
-                let ly = f32::from(ax0[1]) / 32767.0;
-                let rx = f32::from(ax0[2]) / 32767.0;
-                let ry = f32::from(ax0[3]) / 32767.0;
-                if lx.abs() > 0.15 {
-                    dx += lx;
-                }
-                if ly.abs() > 0.15 {
-                    dy -= ly;
-                }
-                if rx.abs() > 0.15 {
-                    dx += rx;
-                }
-                if ry.abs() > 0.15 {
-                    dy -= ry;
-                }
-                if pad0.has(ArcadePad::LEFT) {
-                    dx -= 1.0;
-                }
-                if pad0.has(ArcadePad::RIGHT) {
-                    dx += 1.0;
-                }
-                if pad0.has(ArcadePad::UP) {
-                    dy -= 1.0;
-                }
-                if pad0.has(ArcadePad::DOWN) {
-                    dy += 1.0;
-                }
-                self.gun_pos[0] = (self.gun_pos[0] + dx.clamp(-1.0, 1.0) * speed).clamp(0.0, 1.0);
-                self.gun_pos[1] = (self.gun_pos[1] + dy.clamp(-1.0, 1.0) * speed).clamp(0.0, 1.0);
-            }
-            self.hw.an0 = (self.gun_pos[0] * 255.0).round().clamp(0.0, 255.0) as u8;
-            self.hw.an1 = (self.gun_pos[1] * 255.0).round().clamp(0.0, 255.0) as u8;
+            // The gun from the shared aim; the beam position is `an * 320 / 256` across and
+            // `an * height / 256` down.
+            let g = input.guns[0];
+            self.gun_pos = [g.norm_x(), g.norm_y()];
+            self.hw.an0 = g.scale_x(0, 255) as u8;
+            self.hw.an1 = g.scale_y(0, 255) as u8;
         }
 
-        let trigger = pad0.has(ArcadePad::BTN1) || input.triggers[0][1] >= 64 || input.pointer.left;
+        let trigger = if self.hw.game.has_gun() {
+            input.guns[0].fire
+        } else {
+            pad0.has(ArcadePad::BTN1) || input.triggers[0][1] >= 64 || input.pointer.left
+        };
         let start = pad0.has(ArcadePad::START);
 
         // IN0 base (bits 5..0; bits 7..6 injected dynamically by read_in0).
@@ -1073,6 +1050,10 @@ pub fn create_driver(
 }
 
 impl ArcadeDriver for Exidy440Driver {
+    fn light_guns(&self) -> usize {
+        usize::from(self.hw.game.has_gun())
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

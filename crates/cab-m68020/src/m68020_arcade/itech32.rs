@@ -19,8 +19,7 @@
 //!
 //! Trackball titles (`gt*`, `shufshot*`, `wcbowl*`, `pubball`) accept both
 //! host pointer motion (`input.pointer.dx`/`dy`) and gamepad stick/d-pad input.
-//! Light-gun title `shoottv` accepts normalized pointer coordinates (`x`/`y`)
-//! plus gamepad cursor steering.
+//! Light-gun title `shoottv` reads two guns from the shared aim (`FrameInput::guns`).
 
 use cab_board::frame;
 use cab_rom::{LoadedRomSet, RomSetDesc};
@@ -689,16 +688,9 @@ impl Itech32Board {
             self.tb_pos[i] = self.tb_pos[i].wrapping_add(step);
         }
 
-        // Lightgun update for `shoottv`
-        if self.input.pointer.on_screen {
-            self.gun_xy[0] = (self.input.pointer.x.clamp(0.0, 1.0) * 255.0) as u8;
-            self.gun_xy[1] = (self.input.pointer.y.clamp(0.0, 1.0) * 255.0) as u8;
-        } else {
-            let gx = i32::from(self.gun_xy[0]) + (p1_dx * 0.5) as i32;
-            let gy = i32::from(self.gun_xy[1]) + (p1_dy * 0.5) as i32;
-            self.gun_xy[0] = gx.clamp(0, 255) as u8;
-            self.gun_xy[1] = gy.clamp(0, 255) as u8;
-        }
+        // `shoottv` gun 1 from the shared aim (kept as 8-bit X and Y).
+        let g = self.input.guns[0];
+        self.gun_xy = [g.scale_x(0, 255) as u8, g.scale_y(0, 255) as u8];
     }
 
     // -----------------------------------------------------------------------
@@ -1764,7 +1756,7 @@ impl Itech32Board {
         let bits: [bool; 2] = match port {
             0 => [pads[0].has(ArcadePad::COIN), pads[0].has(ArcadePad::START)],
             1 => [pads[1].has(ArcadePad::COIN), pads[1].has(ArcadePad::START)],
-            _ => [pads[0].has(ArcadePad::BTN1), pads[1].has(ArcadePad::BTN1)],
+            _ => [self.input.guns[0].fire, self.input.guns[1].fire],
         };
         for (i, on) in bits.into_iter().enumerate() {
             if on {
@@ -1776,11 +1768,8 @@ impl Itech32Board {
 
     /// Gun `n` as the board reads it: X in `0x1C..=0x19B` and Y in `0..=0xFF` (MAME `GUNX`/`GUNY`).
     fn shoottv_gun(&self, n: usize) -> (u16, u16) {
-        if n != 0 {
-            return (0xC0, 0x80);
-        }
-        let x = 0x1C + u16::from(self.gun_xy[0]) * (0x19B - 0x1C) / 255;
-        (x, u16::from(self.gun_xy[1]))
+        let g = self.input.guns[n & 1];
+        (g.scale_x(0x1C, 0x19B) as u16, g.scale_y(0, 0xFF) as u16)
     }
 
     // --- Rev 2: itech020_map / shoottv / pubball / drivedge (68EC020, MAME itech32.cpp:1003) ---
@@ -2504,6 +2493,10 @@ impl Itech32Driver {
 }
 
 impl ArcadeDriver for Itech32Driver {
+    fn light_guns(&self) -> usize {
+        if self.board.profile.trackball == TrackballMode::Lightgun { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

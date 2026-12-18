@@ -815,32 +815,10 @@ impl WilliamsExtBoard {
                 self.trackball_pos[3] = self.trackball_pos[3].wrapping_add(p2_dx) & 0xFF;
             }
             WilliamsExtVariant::Tshoot => {
-                if self.input.pointer.on_screen {
-                    // GUNX is Y-axis and GUNY is X-axis in williams.cpp tshoot port defs.
-                    self.gun_pos[0] =
-                        (self.input.pointer.y.clamp(0.0, 1.0) * 63.0).clamp(0.0, 63.0);
-                    self.gun_pos[1] =
-                        (self.input.pointer.x.clamp(0.0, 1.0) * 63.0).clamp(0.0, 63.0);
-                } else {
-                    let lx = f32::from(self.input.axes[0][0]) / 32767.0;
-                    let ly = f32::from(self.input.axes[0][1]) / 32767.0;
-                    let mut dx = if lx.abs() > 0.15 { lx * 2.0 * sens } else { 0.0 };
-                    let mut dy = if ly.abs() > 0.15 { -ly * 2.0 * sens } else { 0.0 };
-                    if p1.has(ArcadePad::LEFT) {
-                        dx -= 1.5;
-                    }
-                    if p1.has(ArcadePad::RIGHT) {
-                        dx += 1.5;
-                    }
-                    if p1.has(ArcadePad::UP) {
-                        dy -= 1.5;
-                    }
-                    if p1.has(ArcadePad::DOWN) {
-                        dy += 1.5;
-                    }
-                    self.gun_pos[0] = (self.gun_pos[0] + dy).clamp(0.0, 63.0);
-                    self.gun_pos[1] = (self.gun_pos[1] + dx).clamp(0.0, 63.0);
-                }
+                // A positional stick from the shared aim; GUNX is the Y axis and GUNY the X axis
+                // (`williams.cpp`), each 0..=0x3F.
+                let g = self.input.guns[0];
+                self.gun_pos = [g.scale_y(0, 63) as f32, g.scale_x(0, 63) as f32];
             }
             WilliamsExtVariant::Lottofun => {
                 if self.ticket_motor {
@@ -1173,7 +1151,7 @@ impl WilliamsExtBoard {
                 let raw = (self.gun_pos[idx].round() as u8) & 0x3F;
                 let gray = raw ^ (raw >> 1);
                 if idx == 0 {
-                    let fire = p1.has(ArcadePad::BTN1) || t1[1] > 64 || self.input.pointer.left;
+                    let fire = self.input.guns[0].fire;
                     v = gray | 0x40 | if fire { 0x00 } else { 0x80 };
                 } else {
                     v = gray | 0xC0;
@@ -1321,7 +1299,7 @@ impl WilliamsExtBoard {
                 }
             }
             WilliamsExtVariant::Tshoot => {
-                if p1.has(ArcadePad::BTN2) || t1[0] > 64 || self.input.pointer.right {
+                if self.input.guns[0].second {
                     v |= 0x01;
                 }
                 if p1.has(ArcadePad::BTN3) {
@@ -2203,6 +2181,15 @@ impl Bus6809 for WilliamsExtBus<'_> {
 }
 
 impl ArcadeDriver for WilliamsExtBoard {
+    fn light_guns(&self) -> usize {
+        usize::from(self.variant == WilliamsExtVariant::Tshoot)
+    }
+
+    /// Turkey Shoot draws its own sight.
+    fn game_draws_sights(&self) -> bool {
+        self.variant == WilliamsExtVariant::Tshoot
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

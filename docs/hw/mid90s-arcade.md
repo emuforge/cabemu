@@ -155,8 +155,11 @@ Module: 8 drivers, 92 parents, 64 clones (156 ROM sets).
     rotary encoders.
   - **Trackballs & light guns**: Dual uPD4701A trackballs (*Krazy Bowl*,
     *U.S. Classic*, *Championship Bowling*) map mouse/pointer, Left/Right
-    sticks, and D-pad; ADC0834 / light-gun games (*Zombie Raid*, *Samurai
-    Shodown*) map pointer and analog stick crosshairs with `R2`/`L2` triggers.
+    sticks, and D-pad. The light-gun games take the shared `cab_drivers::gun` aim:
+    *Zombie Raid* on ADC0834 channels 0-3 (P1 X, P1 Y, P2 X, P2 Y; X falling to the
+    right, `PORT_REVERSE` in MAME `seta.cpp`; the second button is its reload), and the
+    Sammy guns of Seta 2 (*Deer Hunting* and its kin) as `y << 8 | x`, each `0..=255`,
+    with fire, pump and buttons from the trigger and second button.
   - **EEPROM**: 93C46x16 serial EEPROM (`forge-eeprom`) on Seta 2 (*Gundam EX
     Revue*, etc.) and battery-backed NVRAM on *Kiwame*.
 

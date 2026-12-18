@@ -731,12 +731,10 @@ impl Sys1State {
                 0x10 | 0x11 => return self.gun_output,
                 0x12 | 0x13 => return if self.gun_trigger { !0x40 } else { 0xFF },
                 0x18..=0x1B => return self.sw_b,
-                0x1C | 0x1E => {
-                    return (self.input.pointer.x.clamp(0.0, 1.0) * 255.0).round() as u8;
-                }
-                0x1D | 0x1F => {
-                    return (self.input.pointer.y.clamp(0.0, 1.0) * 255.0).round() as u8;
-                }
+                // The gun from the shared aim: X 0x00..=0xFE, Y 0xF0 at the top to 0x10 at the
+                // bottom (`PORT_MINMAX`, `PORT_REVERSE` in MAME `system1.cpp`).
+                0x1C | 0x1E => return self.input.guns[0].scale_x(0, 0xFE) as u8,
+                0x1D | 0x1F => return self.input.guns[0].scale_y(0xF0, 0x10) as u8,
                 _ => {}
             },
             SpecialIo::BlockGal => match p {
@@ -807,7 +805,7 @@ impl Sys1State {
             self.dial_p2 = self.dial_p2.wrapping_add(d2 as u8);
         } else if self.profile.special_io == SpecialIo::ShootingMaster
             && (self.gun_output & 0x01) != 0
-            && (self.input.pointer.left || self.input.pads[0].has(ArcadePad::BTN1))
+            && self.input.guns[0].fire
         {
             self.gun_trigger = true;
         }
@@ -1372,6 +1370,10 @@ impl Sys1Driver {
 }
 
 impl ArcadeDriver for Sys1Driver {
+    fn light_guns(&self) -> usize {
+        usize::from(self.state.profile.special_io == SpecialIo::ShootingMaster)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_desc
     }

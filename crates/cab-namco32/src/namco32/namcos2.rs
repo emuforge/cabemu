@@ -1575,6 +1575,26 @@ impl NamcoS2Driver {
 }
 
 impl ArcadeDriver for NamcoS2Driver {
+    fn light_guns(&self) -> usize {
+        match self.shared.cfg.input {
+            S2InputProfile::SteelGunner
+            | S2InputProfile::GollyGhost
+            | S2InputProfile::BubbleTrouble
+            | S2InputProfile::LuckyWild => 2,
+            _ => 0,
+        }
+    }
+
+    /// Golly! Ghost! and Bubble Trouble draw a reticle for each gun all through play.
+    fn game_draws_sights(&self) -> bool {
+        matches!(self.shared.cfg.input, S2InputProfile::GollyGhost | S2InputProfile::BubbleTrouble)
+    }
+
+    /// Lucky & Wild steers with player 1's left stick, so that gun aims with the right one.
+    fn gun_right_stick_only(&self, player: usize) -> bool {
+        player == 0 && self.shared.cfg.input == S2InputProfile::LuckyWild
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

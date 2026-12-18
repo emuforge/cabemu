@@ -2777,29 +2777,22 @@ impl Seta1Driver {
         }
 
         // Zombie Raid: ADC0834 4-channel analog lightguns (P1 X/Y, P2 X/Y)
+        // from the shared aim, X falling to the right (`PORT_REVERSE` in MAME `seta.cpp`).
         if spec.is_zombraid {
-            let gx1 = if input.pointer.on_screen {
-                ((1.0 - input.pointer.x.clamp(0.0, 1.0)) * 255.0) as u8
-            } else {
-                let ax = f32::from(input.axes[0][0]) / 32767.0;
-                ((0.5 - ax * 0.5).clamp(0.0, 1.0) * 255.0) as u8
-            };
-            let gy1 = if input.pointer.on_screen {
-                (input.pointer.y.clamp(0.0, 1.0) * 255.0) as u8
-            } else {
-                let ay = -f32::from(input.axes[0][1]) / 32767.0;
-                ((0.5 + ay * 0.5).clamp(0.0, 1.0) * 255.0) as u8
-            };
-            let gx2 = ((0.5 - (f32::from(input.axes[1][0]) / 32767.0) * 0.5).clamp(0.0, 1.0)
-                * 255.0) as u8;
-            let gy2 = ((0.5 - (f32::from(input.axes[1][1]) / 32767.0) * 0.5).clamp(0.0, 1.0)
-                * 255.0) as u8;
-            self.hw.adc.channels = [gx1, gy1, gx2, gy2];
-            if input.pointer.left {
-                p1 &= !0x10;
-            }
-            if input.pointer.right {
-                p1 &= !0x20;
+            let [g1, g2] = [input.guns[0], input.guns[1]];
+            self.hw.adc.channels = [
+                g1.scale_x(255, 0) as u8,
+                g1.scale_y(0, 255) as u8,
+                g2.scale_x(255, 0) as u8,
+                g2.scale_y(0, 255) as u8,
+            ];
+            for (port, g) in [(&mut p1, g1), (&mut p2, g2)] {
+                if g.fire {
+                    *port &= !0x10;
+                }
+                if g.second {
+                    *port &= !0x20;
+                }
             }
         }
 
@@ -3100,6 +3093,10 @@ impl Seta1Driver {
 }
 
 impl ArcadeDriver for Seta1Driver {
+    fn light_guns(&self) -> usize {
+        if self.hw.spec.is_zombraid { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

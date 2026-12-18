@@ -156,7 +156,8 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   `+Y = up` at the screen top; centred = screen centre, released = back to the
   centre), mapped from the round gate onto the square and then onto the screen's
   width and height so every pixel, corners included, is reachable; Mouse/Pointer
-  sets the aim directly and holds it until a stick is pushed. Triggers and face
+  sets the aim directly and holds it until a stick is pushed. Where the left stick has
+  another job (Lucky & Wild steers with it), that gun aims with the right stick. Triggers and face
   buttons: `R2`/`BTN1` fire, `L2`/`BTN2` the second button (grenade, bomb, or
   reload where the game reloads off screen), `BTN3` shoots off screen. Every gun
   board uses `cab_drivers::gun` (never its own aim code) and reports
