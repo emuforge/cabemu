@@ -73,6 +73,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - Pre-decrypted TX and BG ROM caches at init for Jaleco security chips `SS91022-10` (`akiss`, `gratia`, `hayaosi3`, `suchie2`, `tp2m32`), `SS92046-01` (`f1superb`, `gametngk`, `p47aces`), `SS92047-01` (`47pie2`, `bbbxing`, `desertwr`, `tetrisp`), and `SS92048-01` (`wpksoc`).
 - **Modern controls**:
   - Standard 2P joystick/buttons, driving (`f1superb`: Left Stick X / D-pad steering, `R2`/`BTN1` gas, `L2`/`BTN2` brake, `BTN3`/`BTN5`/`BTN6` gear toggle), quiz/mahjong panels (`hayaosi3`, `suchie2`, `akiss`, `bnstars1`).
+- **DIP switches**: each family starts with the factory settings MAME's input ports give (`ms32_default_dsw`); where there is a language switch (SW3:1) it is English.
 - **Savestates**: `jaleco_ms32` tag `b"MS32"`, version `1`; `jaleco_bnstars` tag `b"BNST"`, version `1`.
 
 ### 4. Video System Pipe Dream / Hatris (`vsystem_pipedrm`)

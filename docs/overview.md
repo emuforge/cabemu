@@ -2,8 +2,8 @@
 
 cabemu plays 2D arcade games from `.zip` ROM sets (split, merged, and
 non-merged sets, including clones resolved alongside their parent archive).
-Waves 1, 2, and 3 cover 372 arcade board families spanning 1,715 parent games
-and 5,561 ROM sets: Golden Age classics and extended 1980s boards (Space
+Waves 1 to 4 cover 401 arcade board families spanning 1,977 parent games
+and 6,311 ROM sets: Golden Age classics and extended 1980s boards (Space
 Invaders, Pac-Man, Ms. Pac-Man, Pengo, Galaxian, Galaga, Dig Dug, Xevious,
 Frogger, Scramble, Donkey Kong / DK Jr. / DK3 / Mario Bros. / Popeye,
 Centipede / Millipede / Warlords, Williams 1st-Gen / Sinistar, Bally Midway
@@ -18,7 +18,11 @@ IGS011 / Lord of Gun / IQ-Block, Konami 8/16-bit, Bubble System, K052109, and
 K056832 4-player systems, Irem M72/M90/M92/M107 and classic Z80/M6803 boards,
 Seibu Kaihatsu Raiden / Raiden II / COP and classic 68000/Z80 boards, Data East
 DECO16, DEC0/DEC8, Karnov, and DECO Cassette, and mid-90s / classic families
-from NMK, Jaleco, Seta, Technos Japan, Tecmo, and Nichibutsu.
+from NMK, Jaleco, Seta, Technos Japan, Tecmo, and Nichibutsu. Wave 4 adds the
+late-1990s 32-bit boards: Capcom CPS-3, Kaneko Super Nova, Psikyo SH-2 and
+68020, Taito F3, Incredible Technologies 32-bit, Midway Y-, T-, Wolf- and
+X-Unit, Exidy 440, Art & Magic, Namco System 2, NA-1 and NB-1, Sega System 32,
+Seta SSV and Jaleco MegaSystem 32.
 [Status](status.md) says which hardware families and features are ready today.
 
 ## Where it comes from

@@ -90,7 +90,7 @@ pub fn trace(zip: &Path, path: &Path, cpu: &str, from: i64, to: i64) -> Result<(
 
 /// The NVRAM that `super::WARM` frames untouched from power on leave, as MAME's runs start with
 /// the NVRAM its first boot wrote; `None` for a board without any. Kept for the process's game.
-fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
+pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     static WARMED: Mutex<Option<(std::path::PathBuf, Option<Vec<u8>>)>> = Mutex::new(None);
     let mut warmed = WARMED.lock().ok()?;
     if let Some((path, nvram)) = warmed.as_ref()

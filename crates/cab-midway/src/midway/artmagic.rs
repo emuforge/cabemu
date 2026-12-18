@@ -1070,6 +1070,11 @@ impl ArtMagicHw {
         self.oki.write(val, slice);
     }
 
+    /// Whether a GSP bit address is one of the TMS34010's on-chip I/O registers.
+    const fn is_tms_io(addr: u32) -> bool {
+        (addr & !0x1FF) == 0xC000_0000
+    }
+
     /// Authentic TI TMS34010 host-side register read (`0=HSTADRL, 1=HSTADRH, 2=HSTDATA, 3=HSTCTL`).
     fn tms_host_read(&mut self, reg: usize) -> u16 {
         match reg & 3 {
@@ -1079,7 +1084,14 @@ impl ArtMagicHw {
                 let addr = ((u32::from(self.tms.io[io_reg::HSTADRH]) << 16)
                     | u32::from(self.tms.io[io_reg::HSTADRL]))
                     & !0xF;
-                let val = self.tms_side.read_u16(addr);
+                // The host reaches the GSP's own I/O registers through its address space (MAME
+                // `tms34010.cpp` host_r goes through the program space), so HSTCTLL there follows
+                // the GSP-side rules.
+                let val = if Self::is_tms_io(addr) {
+                    self.tms.read_field(&mut self.tms_side, addr, 16, false) as u16
+                } else {
+                    self.tms_side.read_u16(addr)
+                };
                 self.tms.io[io_reg::HSTDATA] = val;
                 if (self.tms.io[io_reg::HSTCTLH] & hstctl::INCR) != 0 {
                     let next = addr.wrapping_add(0x10);
@@ -1102,7 +1114,11 @@ impl ArtMagicHw {
                     | u32::from(self.tms.io[io_reg::HSTADRL]))
                     & !0xF;
                 self.tms.io[io_reg::HSTDATA] = data;
-                self.tms_side.write_u16(addr, data);
+                if Self::is_tms_io(addr) {
+                    self.tms.write_field(&mut self.tms_side, addr, 16, u32::from(data));
+                } else {
+                    self.tms_side.write_u16(addr, data);
+                }
                 if (self.tms.io[io_reg::HSTCTLH] & hstctl::INCW) != 0 {
                     let next = addr.wrapping_add(0x10);
                     self.tms.io[io_reg::HSTADRL] = next as u16;
@@ -1765,5 +1781,36 @@ impl ArcadeDriver for ArtMagicDriver {
                 self.oki_buf.clear();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_data_writes_reach_the_gsp_hstctll_and_set_intout() {
+        let game = ArtMagicGame::StoneBall;
+        let mut hw = ArtMagicHw {
+            game,
+            main_rom: Vec::new(),
+            main_ram: vec![0; 0x8_0000],
+            eeprom: vec![0; EEPROM_BYTES],
+            oki_rom: Vec::new(),
+            oki_bank: 0,
+            oki: Oki6295::new(false),
+            control: [0; 2],
+            prot: ArtMagicProt::new(game),
+            tms: Tms34010::new(),
+            tms_side: TmsSide::new(game, &[]),
+            hack_irq_until: 0,
+            last_fetch_pc: 0,
+            ports: [0xFFFF; 8],
+        };
+        // HSTADR = 0xC00000F0 (HSTCTLL), then HSTDATA = 0x0080 sets INTOUT.
+        hw.tms_host_write(0, 0x00F0, true, true);
+        hw.tms_host_write(1, 0xC000, true, true);
+        hw.tms_host_write(2, 0x0080, true, true);
+        assert_ne!(hw.tms_host_read(3) & 0x0080, 0, "host sees INTOUT in HSTCTL");
     }
 }

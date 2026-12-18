@@ -50,7 +50,7 @@ emuforge.org, and never here.
 | Dual-export core (`apps/cabemu-libretro`) | done | Exports both `retro_*` and `emuforge_*` (`forge-c` v0.2) with embedded controller SVG, layout TOML, PNG icon, and `identify` |
 | WebAssembly (`apps/cabemu-wasm`) | done | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
 | Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `catalog`, `identify`, `run`, `verify`, `core`, `reload`, `disk`, `cps3` (`words`, `disasm`, `watch`), and `--features firmware` (`firmware-id` / `--firmware`) |
-| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with 1,903 of the 1,975 Wave 1 to Wave 4 parent sets in `games.tsv`; the 72 that are or could be pornographic are in `not-listed.tsv`, run by the emulator but never swept or listed |
+| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with 1,903 of the 1,977 parent sets in `games.tsv` (`kinst` and `kinst2` not yet); the 72 that are or could be pornographic are in `not-listed.tsv`, run by the emulator but never swept or listed |
 | Logo and controller artwork | done | `assets/logo/cabemu-{text,icon,mark}.svg`, `packaging/linux/cabemu.{png,desktop}`, and `assets/controller/cabemu-{controller.svg,layout.toml}` |
 
 ## Commandments not kept yet
