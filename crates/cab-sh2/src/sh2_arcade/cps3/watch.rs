@@ -56,6 +56,8 @@ pub struct Report {
     pub scsi_log: Vec<(usize, u32, bool, u32, u32)>,
     /// Pictures taken at the frames asked for: `(frame, width, height, rgba)`.
     pub shots: Vec<(usize, u32, u32, Vec<u8>)>,
+    /// Instructions executed, by 4-byte block of their address.
+    pub pc_blocks: BTreeMap<u32, u64>,
 }
 
 struct WatchBus<'a> {
@@ -215,6 +217,7 @@ pub fn run(
         driver.run_frame(&input, true, true, |cpu: &mut Sh2, hw, until| {
             while cpu.cycles() < until {
                 let pc = cpu.pc;
+                *report_ref.pc_blocks.entry(pc & !0x3).or_default() += 1;
                 let mut bus = WatchBus {
                     hw,
                     pc,

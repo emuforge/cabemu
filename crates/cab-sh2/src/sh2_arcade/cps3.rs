@@ -492,6 +492,9 @@ struct Cps3Hardware {
     // Flash chip command state machines: SIMM1(4), SIMM2(4), SIMM3..6(8 each).
     simm_main: [[Fujitsu29f016a; 4]; 2],
     simm_gfx: [[Fujitsu29f016a; 8]; 4],
+    // Per program SIMM: all four chips present and in read-array mode, so a CPU read is a
+    // plain read of the image (derived, rebuilt after every flash write, reset and load).
+    prog_read: [bool; 2],
     // Blocks (user4 first, then user5) changed since load, and their contents at load,
     // kept from the first change so a savestate can put a block back.
     flash_dirty: [u64; FLASH_BLOCKS / 64],
@@ -645,7 +648,7 @@ impl Cps3Hardware {
         let mut spritelist = vec![0u32; SPRITE_RAM_WORDS];
         spritelist[0] = 0x8000_0000;
 
-        Ok(Self {
+        let mut hw = Self {
             meta,
             config: *config,
             bios_raw,
@@ -655,6 +658,7 @@ impl Cps3Hardware {
             user5,
             simm_main,
             simm_gfx,
+            prog_read: [false; 2],
             flash_dirty: [0; FLASH_BLOCKS / 64],
             flash_backup: vec![None; FLASH_BLOCKS],
             main_ram: vec![0u8; MAIN_RAM_SIZE],
@@ -703,7 +707,9 @@ impl Cps3Hardware {
             port_inputs: 0xFFFF_FFFF,
             port_extra: 0xFFFF_FFFF,
             renderbuffer: vec![0u32; RB_WIDTH * RB_HEIGHT],
-        })
+        };
+        hw.refresh_prog_read();
+        Ok(hw)
     }
 
     fn decrypt_region_into(src: &[u8], dst: &mut [u8], base_addr: u32, meta: Cps3Meta) {
@@ -793,6 +799,7 @@ impl Cps3Hardware {
             }
         }
         self.renderbuffer.fill(0);
+        self.refresh_prog_read();
     }
 
     fn latch_inputs(&mut self, input: &FrameInput) {
@@ -1043,7 +1050,23 @@ impl Cps3Hardware {
         }
     }
 
+    fn refresh_prog_read(&mut self) {
+        self.prog_read = [self.flash_main_all_read_array(0), self.flash_main_all_read_array(1)];
+    }
+
+    /// A data read of program SIMM flash in read-array mode: the decrypted image (or the
+    /// raw one where the set decrypts only opcodes), as `flash_main_read_u32` gives it.
+    #[inline(always)]
+    fn prog_image(&self) -> &[u8] {
+        if self.meta.alt_encryption == 0 { &self.decrypted_gamerom } else { &self.user4_raw }
+    }
+
     fn flash_main_write_u32(&mut self, slot: usize, word_off: usize, data: u32, mask: u32) {
+        self.flash_main_write_u32_inner(slot, word_off, data, mask);
+        self.refresh_prog_read();
+    }
+
+    fn flash_main_write_u32_inner(&mut self, slot: usize, word_off: usize, data: u32, mask: u32) {
         let s = &self.simm_main[slot];
         if !s[0].is_installed()
             || !s[1].is_installed()
@@ -2012,6 +2035,10 @@ impl Cps3Hardware {
                 let flipx = (data & 0x8000) != 0;
                 let ty = if flipy { 7 - tile_y } else { tile_y };
                 let gfx_off = 0x4000 + tile * 32 + ty * 4;
+                // A row of pen 0 draws nothing.
+                if self.ss_ram[gfx_off..gfx_off + 4] == [0; 4] {
+                    continue;
+                }
 
                 // Draw at both base and wrapped +512 X coordinates.
                 for base_sx in [x * 8 - rowscroll, 512 + x * 8 - rowscroll] {
@@ -2351,6 +2378,9 @@ impl Sh2Bus for Cps3Hardware {
         if (0x0200_0000..0x0208_0000).contains(&a) {
             return self.main_ram[(a - 0x0200_0000) as usize];
         }
+        if (0x0600_0000..0x0700_0000).contains(&a) && self.prog_read[((a >> 23) & 1) as usize] {
+            return self.prog_image()[(a - 0x0600_0000) as usize];
+        }
         if a < BIOS_SIZE as u32 {
             return self.bios_decrypted[a as usize];
         }
@@ -2365,6 +2395,11 @@ impl Sh2Bus for Cps3Hardware {
         if (0x0200_0000..0x0208_0000).contains(&a) {
             let off = (a - 0x0200_0000) as usize;
             return u16::from_be_bytes([self.main_ram[off], self.main_ram[off + 1]]);
+        }
+        if (0x0600_0000..0x0700_0000).contains(&a) && self.prog_read[((a >> 23) & 1) as usize] {
+            let off = (a - 0x0600_0000) as usize;
+            let src = self.prog_image();
+            return u16::from_be_bytes([src[off], src[off + 1]]);
         }
         if a < BIOS_SIZE as u32 {
             let off = a as usize;
@@ -2386,6 +2421,11 @@ impl Sh2Bus for Cps3Hardware {
                 self.main_ram[off + 2],
                 self.main_ram[off + 3],
             ]);
+        }
+        if (0x0600_0000..0x0700_0000).contains(&a) && self.prog_read[((a >> 23) & 1) as usize] {
+            let off = (a - 0x0600_0000) as usize;
+            let src = self.prog_image();
+            return u32::from_be_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]]);
         }
         if a < BIOS_SIZE as u32 {
             let off = a as usize;
@@ -2744,6 +2784,7 @@ impl ArcadeDriver for Cps3Driver {
             if io.loading() {
                 self.hw.rebuild_palette();
                 self.hw.rebuild_decrypted_caches();
+                self.hw.refresh_prog_read();
                 self.hw.sync_eeprom_bytes();
                 let needed = self.hw.screen_width * SCREEN_HEIGHT * 4;
                 if self.fb.len() != needed {

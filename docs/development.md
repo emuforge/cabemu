@@ -289,7 +289,8 @@ cabemu-dev cps3 install GAME.zip [MAX_FRAMES]        # install from the CD into 
 `watch` runs the game on our boot program one instruction at a time and lists
 its reads of the boot flash area, jumps into it, reads of main RAM it never
 wrote, reads that no hardware answers, and WD33C93 accesses. With `CPS3_SCSI_LOG=1` set it also
-prints the first 40,000 WD33C93A accesses in order.
+prints the first 40,000 WD33C93A accesses in order. With `CPS3_PC_BLOCKS=1` it prints the
+addresses where the most instructions ran.
 
 ## The lab (`cabemu-lab`)
 

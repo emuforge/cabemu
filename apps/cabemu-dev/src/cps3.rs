@@ -202,6 +202,14 @@ fn cmd_watch(args: &[String]) -> Result<(), DevErr> {
             println!("scsi {f:5} {pc:08X} {op} {a:08X} {v:02X}");
         }
     }
+    if std::env::var_os("CPS3_PC_BLOCKS").is_some() {
+        let mut blocks: Vec<(&u32, &u64)> = report.pc_blocks.iter().collect();
+        blocks.sort_by(|a, b| b.1.cmp(a.1));
+        let total: u64 = report.pc_blocks.values().sum();
+        for (b, n) in blocks.iter().take(12) {
+            println!("pc-block {b:08X} {n} {:.1}%", **n as f64 * 100.0 / total as f64);
+        }
+    }
     let tail: Vec<String> =
         report.frame_pc.iter().rev().take(8).rev().map(|p| format!("{p:08X}")).collect();
     println!("last frame PCs: {}", tail.join(" "));
