@@ -534,9 +534,21 @@ pub fn identify_bytes(
     let archive = Archive::open(zip_bytes)?;
 
     // 1. Direct shortname match from filename stem (fast path for split/merged/non-merged zips).
+    //    MAME renames revisions between versions (0.276's `aburner` is 0.289's `aburner131`), so a
+    //    named set that lacks some of its own ROMs gives way to a set of the same game that the
+    //    archive holds completely.
     if let Some(stem) = filename_hint.and_then(stem_from_filename)
         && let Some(&desc) = catalog.iter().find(|d| d.shortname.eq_ignore_ascii_case(&stem))
     {
+        if missing_required(&archive, desc) > 0
+            && let Some(&other) = catalog.iter().find(|d| {
+                d.shortname != desc.shortname
+                    && d.canonical_parent() == desc.canonical_parent()
+                    && missing_required(&archive, d) == 0
+            })
+        {
+            return Ok((other, identity_for(other)));
+        }
         return Ok((desc, identity_for(desc)));
     }
 
@@ -603,6 +615,20 @@ pub fn identify_path(
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let hint = path.file_name().and_then(|n| n.to_str());
     identify_bytes(&bytes, hint, catalog)
+}
+
+/// How many of `desc`'s required ROMs (not optional, not fill) `archive` lacks.
+fn missing_required(archive: &Archive<'_>, desc: &RomSetDesc) -> usize {
+    desc.regions
+        .iter()
+        .flat_map(|region| region.entries)
+        .filter(|rom| {
+            !rom.flags.contains(RomFlags::FILL)
+                && !rom.flags.contains(RomFlags::OPTIONAL)
+                && !rom.flags.contains(RomFlags::NO_DUMP)
+        })
+        .filter(|rom| find_entry_index(archive, rom, None).is_none())
+        .count()
 }
 
 fn identity_for(desc: &'static RomSetDesc) -> RomIdentity {
@@ -749,6 +775,80 @@ mod tests {
         uses_analog: false,
         regions: &CLONE_REGIONS,
     };
+
+    fn revision_desc(
+        shortname: &'static str,
+        parent: Option<&'static str>,
+        regions: &'static [RomRegionDesc],
+    ) -> RomSetDesc {
+        RomSetDesc {
+            shortname,
+            parent,
+            bios: None,
+            description: "Test Game",
+            year: "1987",
+            manufacturer: "Test",
+            driver_id: "test",
+            screen: ScreenSpec {
+                width: 320,
+                height: 224,
+                refresh_hz: 60.0,
+                orientation: Orientation::Horizontal,
+            },
+            players: 2,
+            buttons: 3,
+            uses_pointer: false,
+            uses_analog: false,
+            regions,
+        }
+    }
+
+    static NEW_REGIONS: [RomRegionDesc; 1] = [RomRegionDesc {
+        name: "maincpu",
+        total_size: 4,
+        fill_byte: 0,
+        entries: &[RomEntry {
+            name: "new.bin",
+            size: 4,
+            crc32: 0,
+            offset: 0,
+            flags: RomFlags::NONE,
+        }],
+    }];
+    static OLD_REGIONS: [RomRegionDesc; 1] = [RomRegionDesc {
+        name: "maincpu",
+        total_size: 4,
+        fill_byte: 0,
+        entries: &[RomEntry {
+            name: "old.bin",
+            size: 4,
+            crc32: 0,
+            offset: 0,
+            flags: RomFlags::NONE,
+        }],
+    }];
+
+    #[test]
+    fn a_zip_named_for_one_revision_but_holding_another_is_identified_by_its_contents() {
+        let new = Box::leak(Box::new(revision_desc("game", None, &NEW_REGIONS)));
+        let old = Box::leak(Box::new(revision_desc("game131", Some("game"), &OLD_REGIONS)));
+        let catalog: [&'static RomSetDesc; 2] = [new, old];
+        let older_zip = make_stored_zip(&[("old.bin", b"OLD1")]);
+        assert_eq!(
+            identify_bytes(&older_zip, Some("game.zip"), &catalog).unwrap().0.shortname,
+            "game131"
+        );
+        let newer_zip = make_stored_zip(&[("new.bin", b"NEW1")]);
+        assert_eq!(
+            identify_bytes(&newer_zip, Some("game.zip"), &catalog).unwrap().0.shortname,
+            "game"
+        );
+        let merged_zip = make_stored_zip(&[("new.bin", b"NEW1"), ("old.bin", b"OLD1")]);
+        assert_eq!(
+            identify_bytes(&merged_zip, Some("game.zip"), &catalog).unwrap().0.shortname,
+            "game"
+        );
+    }
 
     #[test]
     fn split_clone_resolves_parent_and_bios_archives_and_swaps_16_bit_words() {

@@ -7521,6 +7521,231 @@ static SET_ABURNER: RomSetDesc = RomSetDesc {
     regions: R44,
 };
 static LAY_ABURNER: SetRomLayout = SetRomLayout { shortname: "aburner", regions: RL44 };
+// After Burner VER 1.31 (MAME 0.289 `aburner131`, the set MAME 0.276 and earlier call `aburner`).
+static E_ABURNER131_MAIN: &[RomEntry] = &[
+    RomEntry {
+        name: "epr-10940.58",
+        size: 0x20000,
+        crc32: 0x4D132C4E,
+        offset: 0x0,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10941.63",
+        size: 0x20000,
+        crc32: 0x136EA264,
+        offset: 0x20000,
+        flags: RomFlags::NONE,
+    },
+];
+static E_ABURNER131_SUB: &[RomEntry] = &[
+    RomEntry {
+        name: "epr-10927.20",
+        size: 0x20000,
+        crc32: 0x66D36757,
+        offset: 0x0,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10928.29",
+        size: 0x20000,
+        crc32: 0x7C01D40B,
+        offset: 0x20000,
+        flags: RomFlags::NONE,
+    },
+];
+static E_ABURNER131_GFX1: &[RomEntry] = &[
+    RomEntry {
+        name: "epr-10926.154",
+        size: 0x10000,
+        crc32: 0xED8BD632,
+        offset: 0x0,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10925.153",
+        size: 0x10000,
+        crc32: 0x4EF048CC,
+        offset: 0x10000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10924.152",
+        size: 0x10000,
+        crc32: 0x50C15A6D,
+        offset: 0x20000,
+        flags: RomFlags::NONE,
+    },
+];
+static E_ABURNER131_SPRITES: &[RomEntry] = &[
+    RomEntry {
+        name: "mpr-10932.90",
+        size: 0x20000,
+        crc32: 0xCC0821D6,
+        offset: 0x0,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "mpr-10934.94",
+        size: 0x20000,
+        crc32: 0x4A51B1FA,
+        offset: 0x20000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "mpr-10936.98",
+        size: 0x20000,
+        crc32: 0xADA70D64,
+        offset: 0x40000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "mpr-10938.102",
+        size: 0x20000,
+        crc32: 0xE7675BAF,
+        offset: 0x60000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "mpr-10933.91",
+        size: 0x20000,
+        crc32: 0xC8EFB2C3,
+        offset: 0x80000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "mpr-10935.95",
+        size: 0x20000,
+        crc32: 0xC1E23521,
+        offset: 0xA0000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "mpr-10937.99",
+        size: 0x20000,
+        crc32: 0xF0199658,
+        offset: 0xC0000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "mpr-10939.103",
+        size: 0x20000,
+        crc32: 0xA0D49480,
+        offset: 0xE0000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10942.92",
+        size: 0x20000,
+        crc32: 0x5CE10B8C,
+        offset: 0x100000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10943.96",
+        size: 0x20000,
+        crc32: 0xB98294DC,
+        offset: 0x120000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10944.100",
+        size: 0x20000,
+        crc32: 0x17BE8F67,
+        offset: 0x140000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10945.104",
+        size: 0x20000,
+        crc32: 0xDF4D4C4F,
+        offset: 0x160000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10946.93",
+        size: 0x20000,
+        crc32: 0xD7D485F4,
+        offset: 0x180000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10947.97",
+        size: 0x20000,
+        crc32: 0x08838392,
+        offset: 0x1A0000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10948.101",
+        size: 0x20000,
+        crc32: 0x64284761,
+        offset: 0x1C0000,
+        flags: RomFlags::NONE,
+    },
+    RomEntry {
+        name: "epr-10949.105",
+        size: 0x20000,
+        crc32: 0xD8437D92,
+        offset: 0x1E0000,
+        flags: RomFlags::NONE,
+    },
+];
+static R_ABURNER131: &[RomRegionDesc] = &[
+    RomRegionDesc {
+        name: "mainpcb:maincpu",
+        total_size: 0x80000,
+        fill_byte: 0x00,
+        entries: E_ABURNER131_MAIN,
+    },
+    RomRegionDesc {
+        name: "mainpcb:subcpu",
+        total_size: 0x40000,
+        fill_byte: 0x00,
+        entries: E_ABURNER131_SUB,
+    },
+    RomRegionDesc {
+        name: "mainpcb:gfx1",
+        total_size: 0x30000,
+        fill_byte: 0x00,
+        entries: E_ABURNER131_GFX1,
+    },
+    RomRegionDesc {
+        name: "mainpcb:sprites",
+        total_size: 0x200000,
+        fill_byte: 0x00,
+        entries: E_ABURNER131_SPRITES,
+    },
+    RomRegionDesc {
+        name: "mainpcb:segaic16road",
+        total_size: 0x10000,
+        fill_byte: 0x00,
+        entries: E153,
+    },
+    RomRegionDesc { name: "mainpcb:soundcpu", total_size: 0x10000, fill_byte: 0x00, entries: E154 },
+    RomRegionDesc { name: "mainpcb:pcm", total_size: 0x60000, fill_byte: 0xFF, entries: E155 },
+];
+static SET_ABURNER131: RomSetDesc = RomSetDesc {
+    shortname: "aburner131",
+    parent: Some("aburner"),
+    bios: None,
+    description: "After Burner (VER 1.31, deluxe/upright)",
+    year: "1987",
+    manufacturer: "Sega",
+    driver_id: "sega_xboard",
+    screen: ScreenSpec {
+        width: 320,
+        height: 224,
+        refresh_hz: 60.0_f64,
+        orientation: Orientation::Horizontal,
+    },
+    players: 2,
+    buttons: 3,
+    uses_pointer: false,
+    uses_analog: true,
+    regions: R_ABURNER131,
+};
+static LAY_ABURNER131: SetRomLayout = SetRomLayout { shortname: "aburner131", regions: RL44 };
 static E156: &[RomEntry] = &[
     RomEntry {
         name: "epr-11107.58",
@@ -17484,6 +17709,7 @@ pub static ROM_SETS: &[&RomSetDesc] = &[
     &SET_TOUTRUNJ1D,
     &SET_TOUTRUN2D,
     &SET_ABURNER,
+    &SET_ABURNER131,
     &SET_ABURNER2,
     &SET_ABURNER2G,
     &SET_THNDRBLD,
@@ -17619,6 +17845,7 @@ pub static ROM_LAYOUTS: &[&SetRomLayout] = &[
     &LAY_TOUTRUNJ1D,
     &LAY_TOUTRUN2D,
     &LAY_ABURNER,
+    &LAY_ABURNER131,
     &LAY_ABURNER2,
     &LAY_ABURNER2G,
     &LAY_THNDRBLD,
@@ -18019,6 +18246,13 @@ pub static GAME_META: &[SegaGameMeta] = &[
     },
     SegaGameMeta {
         shortname: "aburner",
+        machine: "sega_aburner2",
+        input: "aburner",
+        init: "init_aburner2",
+        source_driver: "segaxbd",
+    },
+    SegaGameMeta {
+        shortname: "aburner131",
         machine: "sega_aburner2",
         input: "aburner",
         init: "init_aburner2",

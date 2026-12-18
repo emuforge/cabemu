@@ -14,6 +14,10 @@ cabemu loads 2D arcade ROM sets packaged as `.zip` archives:
   size first across `[self.zip, parent.zip, bios.zip]` before falling back to
   filename.
 - **Merged sets:** a parent `.zip` containing both parent and clone ROM entries.
+- **Sets from other MAME versions:** MAME sometimes renames a revision between versions (MAME
+  0.276's `aburner` is the game MAME 0.289 calls `aburner131`). When a `.zip` is named for one
+  revision but holds another revision of the same game completely, cabemu loads the revision the
+  `.zip` really holds.
 - **No separate BIOS archives needed for Wave 1 boards:** Neo Geo MVS uses
   built-in open-source `forge-ng-bios`, CPS-1.5 QSound boards use built-in
   QSound HLE, and Galaga uses built-in Namco 06xx/51xx/54xx HLE.
