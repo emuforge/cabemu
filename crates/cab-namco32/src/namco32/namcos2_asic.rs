@@ -9,6 +9,7 @@
 //! - `src/mame/namco/namco_c139.cpp`
 //! - `src/mame/namco/namcos2.cpp`
 
+use cab_board::drive::{Drive, LowHigh};
 use cab_board::{ArcadePad, FrameInput};
 use forge_state::{StateIo, Stateful};
 
@@ -1031,10 +1032,8 @@ pub struct NamcoC65C68Hle {
     pub is_c68: bool,
     /// DIP switch register (`DSW`, active-low bits; bit 7 = test mode).
     pub dsw: u8,
-    /// Current latched gear-shift toggle for driving games (`false` = Low, `true` = High).
-    pub gear_high: bool,
-    /// Previous gear button state for edge-triggered toggle.
-    prev_gear_btn: bool,
+    /// The two-position gear lever of the driving games.
+    pub gear: LowHigh,
     /// Previous P1/P2 switch state for edge detection.
     prev_p1: u8,
     prev_p2: u8,
@@ -1070,8 +1069,7 @@ impl NamcoC65C68Hle {
             profile,
             is_c68,
             dsw,
-            gear_high: false,
-            prev_gear_btn: false,
+            gear: LowHigh::default(),
             prev_p1: 0,
             prev_p2: 0,
             prev_sys: 0,
@@ -1090,8 +1088,7 @@ impl NamcoC65C68Hle {
 
     /// Resets transient MCU state while preserving DIP switch configuration.
     pub fn reset(&mut self) {
-        self.gear_high = false;
-        self.prev_gear_btn = false;
+        self.gear.reset();
         self.prev_p1 = 0;
         self.prev_p2 = 0;
         self.prev_sys = 0;
@@ -1103,6 +1100,22 @@ impl NamcoC65C68Hle {
         self.boot_ticks = 0;
         self.coin_count = [0; 2];
         self.reset_analog_defaults();
+    }
+
+    /// Wheel (AN5, 0x01-0xFF), brake (AN6, 0x00-0x40) and gas (AN7, 0x00-0x80) on the driving
+    /// layout (`namcos2.cpp`). The D-pad turns the wheel a step a frame, and it comes back to
+    /// the centre when let go.
+    fn drive_analog(&mut self, drive: Drive, pad: ArcadePad) {
+        let wheel = self.analog[5];
+        self.analog[5] = match (pad.has(ArcadePad::LEFT), pad.has(ArcadePad::RIGHT)) {
+            (true, false) => wheel.saturating_sub(14).max(0x01),
+            (false, true) => wheel.saturating_add(14),
+            _ if drive.steer != 0 => drive.steer_in(0x01, 0xFF),
+            _ if wheel < 0x80 => (wheel + 10).min(0x80),
+            _ => wheel.saturating_sub(10).max(0x80),
+        };
+        self.analog[6] = drive.brake_in(0x00, 0x40);
+        self.analog[7] = drive.gas_in(0x00, 0x80);
     }
 
     fn reset_analog_defaults(&mut self) {
@@ -1281,87 +1294,24 @@ impl NamcoC65C68Hle {
                 if p2_pad.has(ArcadePad::START) {
                     p2_bits |= 0x80;
                 }
-                // Toggle gear on rising edge of BTN3, or direct High/Low on UP/DOWN.
-                let gear_btn = p1_pad.has(ArcadePad::BTN3);
-                if gear_btn && !self.prev_gear_btn {
-                    self.gear_high = !self.gear_high;
-                }
-                if p1_pad.has(ArcadePad::UP) {
-                    self.gear_high = true;
-                } else if p1_pad.has(ArcadePad::DOWN) {
-                    self.gear_high = false;
-                }
-                self.prev_gear_btn = gear_btn;
-                if self.gear_high {
+                // The two-position Shift Gear lever (`PORT_TOGGLE`; Suzuka 8 Hours has none).
+                let drive = Drive::read(input, 0);
+                self.gear.step(drive);
+                if self.gear.high() {
                     p1_bits |= 0x10;
                 }
-
-                // Steering on AN5 (left analog X or Left/Right with smooth self-centering).
-                self.analog[5] = if p1_axes[0].abs() > 2048 {
-                    axis_to_u8(p1_axes[0])
-                } else if p1_pad.has(ArcadePad::LEFT) {
-                    self.analog[5].saturating_sub(14).max(0x01)
-                } else if p1_pad.has(ArcadePad::RIGHT) {
-                    self.analog[5].saturating_add(14)
-                } else if self.analog[5] < 0x80 {
-                    (self.analog[5] + 10).min(0x80)
-                } else if self.analog[5] > 0x80 {
-                    (self.analog[5] - 10).max(0x80)
-                } else {
-                    0x80
-                };
-
-                // Brake on AN6 (0x00..=0x40 via L2 trigger or BTN2).
-                // Gas on AN7 (0x00..=0x80 via R2 trigger or BTN1).
-                self.analog[6] = if p1_trig[0] > 8 {
-                    (u16::from(p1_trig[0]) * 0x40 / 255) as u8
-                } else if p1_pad.has(ArcadePad::BTN2) {
-                    (self.analog[6] + 0x10).min(0x40)
-                } else {
-                    self.analog[6].saturating_sub(0x10)
-                };
-                self.analog[7] = if p1_trig[1] > 8 {
-                    (u16::from(p1_trig[1]) * 0x80 / 255) as u8
-                } else if p1_pad.has(ArcadePad::BTN1) {
-                    (self.analog[7] + 0x18).min(0x80)
-                } else {
-                    self.analog[7].saturating_sub(0x18)
-                };
+                self.drive_analog(drive, p1_pad);
             }
             S2InputProfile::DirtFox => {
-                if p1_pad.has(ArcadePad::UP) || p1_pad.has(ArcadePad::BTN3) {
+                // Gear Shift Down is the cabinet's joystick up, Gear Shift Up its down.
+                let drive = Drive::read(input, 0);
+                if drive.gear_down {
                     p1_bits |= 0x08;
                 }
-                if p1_pad.has(ArcadePad::DOWN) || p1_pad.has(ArcadePad::BTN4) {
+                if drive.gear_up {
                     p1_bits |= 0x80;
                 }
-                self.analog[5] = if p1_axes[0].abs() > 2048 {
-                    axis_to_u8(p1_axes[0])
-                } else if p1_pad.has(ArcadePad::LEFT) {
-                    self.analog[5].saturating_sub(12).max(0x01)
-                } else if p1_pad.has(ArcadePad::RIGHT) {
-                    self.analog[5].saturating_add(12)
-                } else if self.analog[5] < 0x80 {
-                    (self.analog[5] + 8).min(0x80)
-                } else if self.analog[5] > 0x80 {
-                    (self.analog[5] - 8).max(0x80)
-                } else {
-                    0x80
-                };
-                self.analog[6] = if p1_trig[0] > 8 {
-                    (u16::from(p1_trig[0]) * 0x40 / 255) as u8
-                } else if p1_pad.has(ArcadePad::BTN2) {
-                    0x40
-                } else {
-                    0x00
-                };
-                self.analog[7] = if p1_trig[1] > 8 {
-                    (u16::from(p1_trig[1]) * 0x80 / 255) as u8
-                } else if p1_pad.has(ArcadePad::BTN1) {
-                    0x80
-                } else {
-                    0x00
-                };
+                self.drive_analog(drive, p1_pad);
             }
             S2InputProfile::MetalHawk => {
                 if p1_pad.has(ArcadePad::START) {
@@ -1451,10 +1401,13 @@ impl NamcoC65C68Hle {
                 self.analog[3] = gy(g2, reverse);
             }
             S2InputProfile::LuckyWild => {
+                // Player 1 drives on the driving layout and fires with R1 (or the left mouse
+                // button), as A and R2 are the gas; player 2 has the gun alone.
+                let drive = Drive::read(input, 0);
                 if p1_pad.has(ArcadePad::START) {
                     p1_bits |= 0x80;
                 }
-                if g1.fire {
+                if p1_pad.has(ArcadePad::BTN6) || input.pointer.left {
                     p1_bits |= 0x10;
                 }
                 if p2_pad.has(ArcadePad::START) {
@@ -1463,35 +1416,7 @@ impl NamcoC65C68Hle {
                 if g2.fire {
                     p2_bits |= 0x10;
                 }
-
-                // Driving on left stick / D-pad (AN5 wheel, AN6 brake, AN7 gas).
-                self.analog[5] = if p1_axes[0].abs() > 2048 {
-                    axis_to_u8(p1_axes[0])
-                } else if p1_pad.has(ArcadePad::LEFT) {
-                    self.analog[5].saturating_sub(14).max(0x01)
-                } else if p1_pad.has(ArcadePad::RIGHT) {
-                    self.analog[5].saturating_add(14)
-                } else if self.analog[5] < 0x80 {
-                    (self.analog[5] + 10).min(0x80)
-                } else if self.analog[5] > 0x80 {
-                    (self.analog[5] - 10).max(0x80)
-                } else {
-                    0x80
-                };
-                self.analog[6] = if p1_trig[0] > 8 {
-                    (u16::from(p1_trig[0]) * 0x40 / 255) as u8
-                } else if p1_pad.has(ArcadePad::BTN3) {
-                    0x40
-                } else {
-                    0x00
-                };
-                self.analog[7] = if p1_trig[1] > 8 {
-                    (u16::from(p1_trig[1]) * 0x80 / 255) as u8
-                } else if p1_pad.has(ArcadePad::BTN2) {
-                    0x80
-                } else {
-                    0x00
-                };
+                self.drive_analog(drive, p1_pad);
 
                 // P1 gun (AN4 X, AN2 Y) aims with the mouse or the right stick (the left one steers),
                 // P2 gun (AN3 X, AN1 Y) with P2's sticks.
@@ -1631,8 +1556,7 @@ impl Stateful for NamcoC65C68Hle {
     fn state(&mut self, io: &mut StateIo) {
         io.section(*b"C65H", 2, |io, ver| {
             self.dsw.state(io);
-            self.gear_high.state(io);
-            self.prev_gear_btn.state(io);
+            self.gear.state(io);
             self.prev_p1.state(io);
             self.prev_p2.state(io);
             self.prev_sys.state(io);
