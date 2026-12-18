@@ -1,5 +1,5 @@
 -- Traces one of MAME's CPUs for `cabemu-dev reference trace`: frames @FROM@ to @TO@ from power
--- on, in the layout `cab_drivers::trace` writes (Z80 or 68000), into mame.tr. A V60/V70 line holds
+-- on, in the layout `cab_drivers::trace` writes (Z80, 68000 or 6809), into mame.tr. A V60/V70 line holds
 -- R0..R28, AP, FP, SP and PSW before the disassembly; cabemu has no V60 trace to compare it with.
 local from, to = @FROM@, @TO@
 local file = "@ROOT@/mame.tr"
@@ -25,6 +25,10 @@ if cpu[2].state["R0"] and cpu[2].state["PSW"] then
   for i = 0, 28 do regs[#regs + 1] = "r" .. i end
   for _, r in ipairs({ "ap", "fp", "sp", "psw" }) do regs[#regs + 1] = r end
   fmt = 'tracelog "' .. string.rep("%08X ", #regs) .. '",' .. table.concat(regs, ",")
+elseif cpu[2].state["DP"] and cpu[2].state["U"] then
+  -- 6809 family: PC, A and B, X, Y, U, S, CC, DP.
+  fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %02X %02X %d ",'
+    .. 'pc,a,b,x,y,u,s,cc,dp,totalcycles'
 elseif cpu[2].state["D0"] then
   fmt = 'tracelog "%06X %04X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X '
     .. '%08X %08X %08X %d ",pc,sr,d0,d1,d2,d3,d4,d5,d6,d7,a0,a1,a2,a3,a4,a5,a6,'
