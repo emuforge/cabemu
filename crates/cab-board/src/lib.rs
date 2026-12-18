@@ -339,6 +339,11 @@ pub trait ArcadeDriver: Send {
         0
     }
 
+    /// Whether the game draws each gun's sight itself while it plays: `cabemu-core` then draws none.
+    fn game_draws_sights(&self) -> bool {
+        false
+    }
+
     /// Optional BIOS / MCU firmware override for `--features firmware` boundary watching.
     fn set_firmware_override(&mut self, _bytes: Vec<u8>) {}
 }

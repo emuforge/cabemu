@@ -124,6 +124,8 @@ pub struct Console {
     aimed: [bool; 4],
     /// Whether the mouse moved player 1's aim last (its own cursor shows it then).
     mouse_aims: bool,
+    /// Whether the game draws the sights itself.
+    own_sights: bool,
     /// The picture with the sights drawn on it.
     sight_buf: Vec<u8>,
 }
@@ -166,9 +168,11 @@ impl Console {
             aims: [GunAim::CENTRE; 4],
             aimed: [true, false, false, false],
             mouse_aims: false,
+            own_sights: false,
             sight_buf: Vec::new(),
         };
         console.guns = console.driver.light_guns().min(4);
+        console.own_sights = console.driver.game_draws_sights();
         if console.settings.fast_boot {
             console.run_fast_boot();
         }
@@ -450,7 +454,7 @@ impl Console {
         let angle = self.output_angle();
         let frame = self.driver.video_frame();
         let (w, h, rgba) = self.rotator.transform(frame.rgba, frame.width, frame.height, angle);
-        if self.guns == 0 || !self.settings.crosshair {
+        if self.guns == 0 || self.own_sights || !self.settings.crosshair {
             return (w, h, rgba);
         }
         self.sight_buf.clear();

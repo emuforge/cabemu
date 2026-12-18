@@ -60,7 +60,8 @@ together.
    the mouse, which holds the aim until a stick is pushed. Each board gets a
    `GunInput` per player in its own unrotated picture (`0..=AIM_ONE` across and
    down, trigger, second button, off-screen shot) and maps it to its own ADC or
-   counter range. The aim is integer fixed point, kept in the `CORE` section
+   counter range. A board whose game draws its own sights says so
+   (`ArcadeDriver::game_draws_sights`) and the core draws none. The aim is integer fixed point, kept in the `CORE` section
    (version 2).
 2. The active `ArcadeDriver::step_frame` executes one video frame using integer
    cycle budgets: scanline and VBlank interrupts fire at hardware scanline
