@@ -731,10 +731,15 @@ impl Sys1State {
                 0x10 | 0x11 => return self.gun_output,
                 0x12 | 0x13 => return if self.gun_trigger { !0x40 } else { 0xFF },
                 0x18..=0x1B => return self.sw_b,
-                // The gun from the shared aim: X 0x00..=0xFE, Y 0xF0 at the top to 0x10 at the
-                // bottom (`PORT_MINMAX`, `PORT_REVERSE` in MAME `system1.cpp`).
-                0x1C | 0x1E => return self.input.guns[0].scale_x(0, 0xFE) as u8,
-                0x1D | 0x1F => return self.input.guns[0].scale_y(0xF0, 0x10) as u8,
+                // The gun from the shared aim: X over 0x00..=0xFE, Y from 0xF0 at the top to 0x10 at
+                // the bottom (`PORT_MINMAX`, `PORT_REVERSE` in MAME `system1.cpp`), moved 17 left and
+                // 12 up: the game's bullet marks then land under the sight (measured in play).
+                0x1C | 0x1E => {
+                    return self.input.guns[0].scale_x(-17, 0xFE - 17).clamp(0, 0xFE) as u8;
+                }
+                0x1D | 0x1F => {
+                    return self.input.guns[0].scale_y(0xF0 + 12, 0x10 + 12).clamp(0, 0xFF) as u8;
+                }
                 _ => {}
             },
             SpecialIo::BlockGal => match p {
@@ -1372,6 +1377,11 @@ impl Sys1Driver {
 impl ArcadeDriver for Sys1Driver {
     fn light_guns(&self) -> usize {
         usize::from(self.state.profile.special_io == SpecialIo::ShootingMaster)
+    }
+
+    /// Shooting Master checks its RAM and ROM for about a minute before its attract mode.
+    fn fast_boot_frames(&self) -> usize {
+        if self.state.profile.special_io == SpecialIo::ShootingMaster { 3_600 } else { 0 }
     }
 
     fn rom_set(&self) -> &'static RomSetDesc {

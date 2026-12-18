@@ -100,7 +100,9 @@ dial, and light-gun boards.
     Terminator 2, Lord of Gun): the stick's position is the aim. Centred, you aim
     at the middle of the screen; pushed fully into a corner, at that corner; let
     go, back to the middle. Either stick aims (the one pushed further wins), and
-    every spot on the screen can be reached, corners included. In Lucky & Wild the
+    every spot on the screen can be reached, corners included. A small dead zone keeps
+    a resting stick on the centre, and the outer edge of the stick's travel counts as the
+    screen's edge; **Light-Gun Stick Dead Zone** and **Light-Gun Stick Edge** set both. In Lucky & Wild the
     left stick steers, so player 1 aims with the right stick. The mouse aims
     too: the sight goes where it points and stays there until a stick is
     pushed. `R2`, `A` (`Z`) or the left mouse button fires; `L2`, `B` (`X`) or
@@ -138,6 +140,8 @@ runs:
 | Save High Scores | `Off`, `On` | `Off` | On reset |
 | Fast Boot | `Off`, `On` | `Off` | On reset |
 | Light-Gun Crosshair | `On`, `Off` | `On` | Live |
+| Light-Gun Stick Dead Zone | `0%` to `20%` (step `1%`) | `6%` | Live |
+| Light-Gun Stick Edge | `0%` to `15%` (step `1%`) | `4%` | Live |
 
 ## Data directory and savestates
 

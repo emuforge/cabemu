@@ -151,9 +151,13 @@ the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
   Scalers, System 16/18 special cabinets (`sdi`, `dunkshot`, `lghost`, `wwally`), and
   System 24 (`hotrod`, `roughrac`) read from `FrameInput::axes` and `FrameInput::pointer`.
 - Light guns take the shared `cab_drivers::gun` aim: *Shooting Master* (System 1) reads X
-  `0x00..=0xFE` and Y `0xF0` (top) to `0x10` (`system1.cpp`); *Line of Fire* (X-board) and
+  `0x00..=0xFE` and Y `0xF0` (top) to `0x10` (`system1.cpp`), with a measured offset; *Line of Fire* (X-board) and
   *Rail Chase* (Y-board) read `0..=255` on ADC channels 0-3 (P1 X, P1 Y, P2 X, P2 Y),
-  Line of Fire's Y reversed by the board. Rail Chase draws a sight for each gun
+  Line of Fire's Y reversed by the board. The X-board's ADC0804 converts the channel selected when the
+  conversion ends, as MAME's `adc0804.cpp` reads its input at `conversion_done`: Line of Fire
+  selects the next channel before it reads, and sampled at the start its gun adjustment showed
+  X and Y swapped. With no saved settings it boots into that adjustment and stays there (only
+  the left gun's minimum and maximum take, the screen does not leave); not solved. Rail Chase draws a sight for each gun
   (`ArcadeDriver::game_draws_sights`), so the core draws none: with MAME's full-range
   ports its sight sits up to 30 pixels from a sight drawn at the aim (its own range is
   about 12..307 across and 41..209 down).

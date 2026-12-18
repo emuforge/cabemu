@@ -1389,34 +1389,27 @@ impl S32Board {
                 self.io_in[1][0] = pack_sc(p2, input.triggers[1][0]);
             }
             S32ControlScheme::LightGun2p { is_alien3 } => {
-                // Pointer controls P1 directly when on-screen; Left Stick / D-pad smoothly steers reticle.
-                if input.pointer.on_screen {
-                    self.gun_x[0] = input.pointer.x.clamp(0.0, 1.0);
-                    self.gun_y[0] = input.pointer.y.clamp(0.0, 1.0);
-                } else {
-                    self.step_virtual_gun(0, p1, input.axes[0], sens);
+                // Both guns from the shared aim: X 0..=255, Y 1..=255 down the picture.
+                let guns = [input.guns[0], input.guns[1]];
+                for (p, g) in guns.iter().enumerate() {
+                    self.gun_x[p] = g.norm_x();
+                    self.gun_y[p] = g.norm_y();
+                    self.analog_in[p * 2] = g.scale_x(0, 255) as u8;
+                    self.analog_in[p * 2 + 1] = g.scale_y(1, 255) as u8;
                 }
-                self.step_virtual_gun(1, p2, input.axes[1], sens);
-
-                self.analog_in[0] = (self.gun_x[0] * 255.0).round().clamp(0.0, 255.0) as u8;
-                self.analog_in[1] = (self.gun_y[0] * 254.0 + 1.0).round().clamp(1.0, 255.0) as u8;
-                self.analog_in[2] = (self.gun_x[1] * 255.0).round().clamp(0.0, 255.0) as u8;
-                self.analog_in[3] = (self.gun_y[1] * 254.0 + 1.0).round().clamp(1.0, 255.0) as u8;
 
                 let mut pa = 0xFFu8;
-                if p1.has(ArcadePad::BTN1) || input.pointer.left || input.triggers[0][1] > 64 {
+                if guns[0].fire {
                     pa &= !0x01;
                 }
-                if is_alien3
-                    && (p1.has(ArcadePad::BTN2) || input.pointer.right || input.triggers[0][0] > 64)
-                {
+                if is_alien3 && guns[0].second {
                     pa &= !0x02;
                 }
                 let mut pb = 0xFFu8;
-                if p2.has(ArcadePad::BTN1) || input.triggers[1][1] > 64 {
+                if guns[1].fire {
                     pb &= !0x01;
                 }
-                if is_alien3 && (p2.has(ArcadePad::BTN2) || input.triggers[1][0] > 64) {
+                if is_alien3 && guns[1].second {
                     pb &= !0x02;
                 }
                 self.io_in[0][0] = pa;
@@ -1603,30 +1596,6 @@ impl S32Board {
         } else {
             0x00
         }
-    }
-
-    fn step_virtual_gun(&mut self, idx: usize, pad: ArcadePad, axes: [i16; 4], sens: f32) {
-        let step = 0.025 * sens;
-        let dx = if axes[0].abs() > 2500 {
-            (f32::from(axes[0]) / 32767.0) * step
-        } else if pad.has(ArcadePad::LEFT) {
-            -step
-        } else if pad.has(ArcadePad::RIGHT) {
-            step
-        } else {
-            0.0
-        };
-        let dy = if axes[1].abs() > 2500 {
-            -(f32::from(axes[1]) / 32767.0) * step
-        } else if pad.has(ArcadePad::UP) {
-            -step
-        } else if pad.has(ArcadePad::DOWN) {
-            step
-        } else {
-            0.0
-        };
-        self.gun_x[idx] = (self.gun_x[idx] + dx).clamp(0.0, 1.0);
-        self.gun_y[idx] = (self.gun_y[idx] + dy).clamp(0.0, 1.0);
     }
 
     // ========================================================================
@@ -2545,6 +2514,10 @@ impl SegaS32Driver {
 }
 
 impl ArcadeDriver for SegaS32Driver {
+    fn light_guns(&self) -> usize {
+        if matches!(self.board.cfg.controls, S32ControlScheme::LightGun2p { .. }) { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

@@ -275,6 +275,7 @@ pub fn run(zip: &Path) -> Result<Value, String> {
     // boot that sets up NVRAM waits for Start on a setup screen (Exidy 440).
     let nvram = super::cab::warm_nvram(zip);
     let settings = CoreSettings {
+        crosshair: false,
         save_nvram: nvram.is_some(),
         fast_boot: true,
         rotation: RotationMode::Rot0,

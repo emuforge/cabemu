@@ -18,11 +18,33 @@ use forge_state::{StateIo, Stateful};
 /// The right or bottom edge of the picture in aim units (the left or top edge is `0`).
 pub const AIM_ONE: i32 = 1 << 16;
 
-/// Stick radius (of `32_767`) read as centred.
-const STICK_DEAD: f64 = 2_000.0;
-/// Stick radius read as fully pushed: real gates fall a little short of `32_767`, and near
-/// the corners the square mapping is steep, so the outer 4% counts as the edge.
-const STICK_FULL: f64 = 31_500.0;
+/// Full stick deflection.
+const STICK_MAX: f64 = 32_767.0;
+
+/// How a stick reading becomes an aim: the Light-Gun Dead Zone and Light-Gun Edge settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StickTuning {
+    /// Stick radius read as centred, in percent of full travel (`0..=20`).
+    pub dead_zone_pct: u8,
+    /// Outer band of travel read as the edge, in percent (`0..=15`): real gates fall a little
+    /// short of full travel, and near the corners the square mapping is steep.
+    pub edge_pct: u8,
+}
+
+impl Default for StickTuning {
+    fn default() -> Self {
+        Self { dead_zone_pct: 6, edge_pct: 4 }
+    }
+}
+
+impl StickTuning {
+    /// The dead zone's radius and the radius read as the edge, in stick units.
+    fn radii(self) -> (f64, f64) {
+        let dead = STICK_MAX * f64::from(self.dead_zone_pct.min(20)) / 100.0;
+        let full = STICK_MAX * f64::from(100 - self.edge_pct.min(15)) / 100.0;
+        (dead, full.max(dead + 1.0))
+    }
+}
 /// Analog trigger pressure (`0..=255`) that counts as pulled.
 pub const TRIGGER_PULLED: u8 = 64;
 
@@ -64,13 +86,13 @@ impl GunAim {
     }
 
     /// Puts the aim where the sticks in `axes` point (`[left_x, left_y, right_x, right_y]`,
-    /// up above zero), the stick pushed further winning. Returns `false`, leaving the aim, when
-    /// both rest in the dead zone.
-    pub fn follow_stick(&mut self, axes: [i16; 4]) -> bool {
+    /// up above zero), the stick pushed further winning, with `tuning`'s dead zone and edge.
+    /// Returns `false`, leaving the aim, when both rest in the dead zone.
+    pub fn follow_stick(&mut self, axes: [i16; 4], tuning: StickTuning) -> bool {
         let (lx, ly) = (f64::from(axes[0]), f64::from(axes[1]));
         let (rx, ry) = (f64::from(axes[2]), f64::from(axes[3]));
         let (sx, sy) = if rx * rx + ry * ry > lx * lx + ly * ly { (rx, ry) } else { (lx, ly) };
-        let Some((u, v)) = stick_to_square(sx, sy) else {
+        let Some((u, v)) = stick_to_square(sx, sy, tuning) else {
             return false;
         };
         self.x = to_aim((u + 1.0) / 2.0);
@@ -108,17 +130,18 @@ fn to_aim(v: f64) -> i32 {
 }
 
 /// A stick position (`-32_767..=32_767` each way) on the unit square, `None` in the dead zone.
-/// The radius between the dead zone and [`STICK_FULL`] is stretched to `0..=1` (beyond is
+/// The radius between the dead zone and the edge band is stretched to `0..=1` (beyond is
 /// the edge), and the disc is then mapped onto the square by the elliptical grid
 /// mapping (Fong, "Analytical Methods for Squaring the Disc", 2014): the axes reach the edge
 /// midpoints and the diagonals the corners. Square roots are exactly rounded (IEEE 754), so the
 /// result is the same on every host.
-fn stick_to_square(sx: f64, sy: f64) -> Option<(f64, f64)> {
+fn stick_to_square(sx: f64, sy: f64, tuning: StickTuning) -> Option<(f64, f64)> {
+    let (dead, full) = tuning.radii();
     let r = (sx * sx + sy * sy).sqrt();
-    if r <= STICK_DEAD {
+    if r <= dead || r == 0.0 {
         return None;
     }
-    let k = ((r - STICK_DEAD) / (STICK_FULL - STICK_DEAD)).min(1.0) / r;
+    let k = ((r - dead) / (full - dead)).min(1.0) / r;
     let (u, v) = (sx * k, sy * k);
     let (uu, vv) = (u * u, v * v);
     let t = 2.0 * std::f64::consts::SQRT_2;
@@ -279,14 +302,14 @@ mod tests {
     /// Where a stick reading puts a centred aim, as `(x, y)` in aim units.
     fn aim_of(axes: [i16; 4]) -> (i32, i32) {
         let mut aim = GunAim::CENTRE;
-        aim.follow_stick(axes);
+        aim.follow_stick(axes, StickTuning::default());
         (aim.x(), aim.y())
     }
 
     #[test]
     fn a_resting_stick_leaves_the_aim_where_it_is() {
         let mut aim = GunAim { x: 100, y: 200 };
-        assert!(!aim.follow_stick([1_400, -1_400, -1_000, 900]));
+        assert!(!aim.follow_stick([1_300, -1_300, -1_000, 900], StickTuning::default()));
         assert_eq!((aim.x(), aim.y()), (100, 200));
     }
 
@@ -405,5 +428,19 @@ mod tests {
         draw_sight(&mut fb, w, h, 0, 0, 0);
         draw_sight(&mut fb, w, h, 63, 47, 3);
         assert_eq!(px(&fb, 63, 44), SIGHT_COLOURS[3]);
+    }
+
+    #[test]
+    fn the_dead_zone_and_the_edge_band_follow_their_settings() {
+        let tuned = |dead_zone_pct, edge_pct, axes: [i16; 4]| {
+            let mut aim = GunAim::CENTRE;
+            let moved = aim.follow_stick(axes, StickTuning { dead_zone_pct, edge_pct });
+            (moved, aim.x())
+        };
+        assert!(tuned(0, 4, [500, 0, 0, 0]).0);
+        assert!(!tuned(20, 4, [6_000, 0, 0, 0]).0);
+        // With a 15% edge band, 85% of travel already reaches the edge; with none it does not.
+        assert_eq!(tuned(6, 15, [27_900, 0, 0, 0]).1, AIM_ONE);
+        assert!(tuned(6, 0, [27_900, 0, 0, 0]).1 < AIM_ONE);
     }
 }

@@ -325,8 +325,11 @@ fn start_of(zip: &Path) -> Option<mame::Start> {
 }
 
 fn driver_of(zip: &Path) -> String {
-    let settings =
-        cabemu_core::CoreSettings { save_nvram: false, ..cabemu_core::CoreSettings::default() };
+    let settings = cabemu_core::CoreSettings {
+        save_nvram: false,
+        crosshair: false,
+        ..cabemu_core::CoreSettings::default()
+    };
     cabemu_core::Console::load_file(zip, settings)
         .map_or_else(|_| "unknown".into(), |c| c.rom_set().driver_id.to_string())
 }
