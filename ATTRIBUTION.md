@@ -529,6 +529,8 @@ problems here, and not to them.
     `segas32_m.cpp` (`BSD-3-Clause`)
   - `src/mame/seta/ssv.cpp`, `ssv.h`, `ssv_v.cpp`, `st0020.cpp`
     (`BSD-3-Clause`)
+  - `src/devices/sound/es5506.cpp` (`BSD-3-Clause`, Aaron Giles): the ES5506 compressed
+    sample expansion
   - `src/mame/jaleco/ms32.cpp`, `ms32.h`, `ms32_v.cpp`, `ms32_sprite.cpp`,
     `jaleco_ms32_sysctrl.cpp`, `bnstars.cpp` (`BSD-3-Clause`)
   - `src/mame/vsystem/pipedrm.cpp`, `tail2nos.cpp`, `src/mame/snk/mechatt.cpp`
