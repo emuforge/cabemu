@@ -119,8 +119,14 @@ keyboard with zero manual remapping:
   *Hyper Crash*, *Road Fighter*) play on the driving layout (`cab_board::drive`,
   [using](../using.md#driving-games)): Left Stick X or the D-pad steers (Konami GT's endless
   wheel turns as far as the stick is pushed), `R2`/`A` accelerates, `L2`/`B` brakes, and
-  `R1` changes the Low/High gear lever (`L1` is Low). Road Fighter's two accelerator buttons
-  are the gas in Low and in High gear.
+  `R1` changes the Low/High gear lever (`L1` is Low). Road Fighter has no lever: its cabinet
+  has a low-speed and a high-speed accelerator button (MAME `hyperspt.cpp` buttons 1 and 2).
+  `R2`/`A` is low speed and `R1`/`X` high speed. The game moves a standing car off only in
+  low speed and stays in low while both are held.
+- **Hyper Sports / Track & Field tilemap on a flipped screen**: the board turns the 64x32
+  tilemap and its row scroll counts the other way (`scrollx = -scrollx` in MAME
+  `hyperspt.cpp` and `trackfld.cpp`). Road Fighter plays with the screen flipped, so the road
+  scrolls by this rule in every race.
 - **Sports / Track & Field cabinets** (*Track & Field*, *Hyper Sports*,
   *'88 Games*): map Run Left / Run Right / Action comfortably to `BTN1` / `BTN2`
   / `BTN3` as well as D-pad `LEFT` / `RIGHT` / `UP`.
