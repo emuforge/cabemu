@@ -91,6 +91,10 @@ HLE so no external `decocass.zip` BIOS archive is required:
   `RESET`, `NMI`, and `IRQ` vectors into the loaded game's RAM vectors while
   preserving the standard DECO Cassette I/O, video, watchdog, and dual-AY-3-8910
   sound hardware registers.
+- The HLE has no 8041 program. On a board without a dongle, a command written to
+  `$E501` leaves 0 in the 8041 data register that `$E500` reads (else `$FF`): *Flying
+  Ball* sends command 0 after its load and jumps back to the loader at `$F000` unless it
+  reads 0. This answer is inferred from what the game checks, not from the 8041's program.
 
 ### Liberator and 18 Holes Pro Golf (`liberate`, `progolf`)
 
@@ -118,6 +122,12 @@ hardware behavior.
   `YM3812`, and `MSM5205` audio, `DECO RM-C3` color DACs, and either `BAC06` + `MXC06`
   (*The Real Ghostbusters*, *Psycho-Nics Oscar*, *Cobra-Command*) or `DecoKarnSprites`
   (*Gondomania*, *Super Real Darwin*, *Last Mission*, *Shackled*, *Captain Silver*).
+- **DEC8 NMI gate** (*Gondomania*, *Garyo Retsuden*, *The Real Ghostbusters*,
+  *Meikyuu Hunter G*): the main CPU's NMI is VBLANK gated by bit 1 of the bank
+  register. A change of the gate and the start of VBLANK both reach the NMI one
+  instruction late, while the VBLANK bit of `$3803` reads at once (MAME `dec8.cpp`).
+  Ghostbusters waits for that bit in a loop that the VBLANK NMI handler outlasts, so
+  the loop sees VBLANK only in that instruction.
 - **Karnov** (*Karnov*, *Wonder Planet*, *Chelnov*) pairs an MC68000 main CPU with a
   6502 + `YM2203` + `YM3526` sound CPU, 16x16 background + 8x8 foreground tilemaps,
   `DecoKarnSprites`, and `RM-C3` resistor-weighted color PROMs.

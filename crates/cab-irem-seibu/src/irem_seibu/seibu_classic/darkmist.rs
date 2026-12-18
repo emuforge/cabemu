@@ -23,7 +23,9 @@ use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use super::common::{CoinImpulse, bitswap8, decode_gfx_layout, xrgb444_to_rgba};
-use super::t5182::{T5182, T5182_BIOS_NAME, T5182_CPU_REGION, descramble_darkmist_t5182_rom};
+use super::t5182::{
+    T5182, T5182_BIOS_NAME, T5182_CPU_REGION, T5182_GAIN_ROUTE_FULL, descramble_darkmist_t5182_rom,
+};
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -954,7 +956,7 @@ impl ArcadeDriver for DarkmistDriver {
         self.audio_sample_rem -= out_frames as f64;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.bus.t5182.mix_into(&mut self.mixer, 224);
+            self.bus.t5182.mix_into(&mut self.mixer, T5182_GAIN_ROUTE_FULL);
         }
         self.mixer.finish_frame(false);
     }

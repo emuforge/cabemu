@@ -29,12 +29,28 @@ The 8-bit generation spans three audio/video eras:
    - `commando` (*Commando*): Encrypted-opcode Z80 + Z80 sound + 2x YM2203, 256x224 vertical.
    - `gunsmoke` (*Gun.Smoke*): Z80 + Z80 sound + 2x YM2203, 256x224 vertical.
    - `lwings` (*Legendary Wings* / *Trojan* / *Avengers*): Z80 + Z80 sound + 2x YM2203, 256x224.
+     *Avengers* adds an Intel 8751 (`av.13k`, run on `forge-mcs51`) that sends the sound
+     commands, answers the main CPU's direction queries after a fixed delay loop and supplies
+     background colours. The main Z80 takes one wait state in each memory cycle and each M1
+     (the board's MREQ/WAIT wiremods), and it and the MCU take turns in 16 slices a line. The
+     one dump of the 8751 has bit 7 of `$0B84` flipped; it reads `$02` (MAME `lwings.cpp`).
+     *Fire Ball* (`fball`, FM Work) has one DIP bank whose bit 7, the test switch, is active
+     high: it defaults to `$6D` (MAME `fball` DSWA).
    - `srumbler` (*The Speed Rumbler*): MC6809 with PROM banking + Z80 sound + 2x YM2203, 352x240 vertical.
    - `sidearms` (*Side Arms* / *Turtle Ship* / *Dyger* / *Twin Falcons* / *Whizz*): 8 MHz Z80 + Z80 sound (2x YM2203 or YM2151), 384x224 with EPROM starfield and 32x32 ROM tilemap.
+     The Philko YM2151 board (*Twin Falcons*, *Whizz*) routes both outputs at 1.0 (MAME
+     `whizz`); its mixer gain, 2048, is set against MAME's measured level.
    - `1943` (*1943* / *1943 Kai*): 6 MHz Z80 + i8751 MCU + Z80 sound + 2x YM2203, 256x224 vertical, dual 32x32 ROM tilemaps.
    - `blktiger` (*Black Tiger*): 6 MHz Z80 + i8751 MCU + Z80 sound + 2x YM2203, 256x224, paged 16x16 BG with color split priority.
 3. **Mitchell / Comad derivatives (1989-1995)**:
    - `mitchell` (*Pang* / *Super Pang* / *Block Block* / *Super Buster Bros.* / *Mahjong*): Kabuki-encrypted Z80 + YM2413 (OPLL) + OKI MSM6295, 384x240, optional 93C46 EEPROM / NVRAM.
+     The quiz boards *Quiz Tonosama no Yabou* and *Quiz Sangokushi* wait at power on with a
+     blank EEPROM until START 2 is pressed, which has them initialize it (the operator's
+     setup); cabemu reads START 2 pressed while their EEPROM is blank, so a first boot plays.
+     *Monsters World* (`mstworld`, TCH bootleg): bit 0 of both player ports reads 0, which the
+     game needs to copy a stage's background to the screen; its three DIP banks default to
+     MAME's settings (`$A0`, `$F0`, `$F0`), and descrambling its program keeps the ROM's
+     own bytes in the banks the table leaves out (MAME `mitchell.cpp` `init_mstworld`).
    - `egghunt` (*Egg Hunt*): Mitchell-style unencrypted Z80 + OKI MSM6295.
    - `supduck` (*Super Duck*): 8 MHz MC68000 + 2 MHz Z80 + banked OKI MSM6295 + Tiger Road sprites.
 

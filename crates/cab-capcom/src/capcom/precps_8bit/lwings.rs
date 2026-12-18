@@ -37,6 +37,8 @@ const YM_CLOCK_HZ: u64 = 1_500_000;
 const MSM_CLOCK_HZ: u64 = 384_000;
 const OKI_CLOCK_HZ: u64 = 1_000_000;
 const MCU_OSC_HZ: u64 = 6_000_000;
+/// Turns the main CPU and the Avengers MCU take in each line.
+const MCU_SLICES_PER_LINE: u64 = 16;
 const REFRESH_HZ: f64 = 6_000_000.0 / (384.0 * 282.0);
 const TOTAL_SCANLINES: usize = 282;
 const VBLANK_LINE: u32 = 248;
@@ -125,6 +127,20 @@ impl LwingsMainBus<'_> {
 }
 
 impl Z80Bus for LwingsMainBus<'_> {
+    /// Avengers adds a wait state to each memory cycle and each M1 (the board's MREQ/WAIT
+    /// wiremods that keep the Z80 in step with the MCU; MAME `lwings.cpp` `avengers`).
+    fn has_waits(&self) -> bool {
+        self.drv.variant == LwingsVariant::Avengers
+    }
+
+    fn refresh(&mut self, _at: u64) -> u32 {
+        1
+    }
+
+    fn memory_waits(&mut self) -> u32 {
+        1
+    }
+
     fn read(&mut self, addr: u16, _at: u64) -> u8 {
         match addr {
             0x0000..=0x7FFF => self.drv.main_rom.get(usize::from(addr)).copied().unwrap_or(0xFF),
@@ -510,7 +526,12 @@ impl LwingsDriver {
         let main_rom = rom_set.require_region("maincpu")?.to_vec();
         let sound_rom = rom_set.region("soundcpu").unwrap_or(&[]).to_vec();
         let adpcm_rom = rom_set.region("adpcmcpu").unwrap_or(&[]).to_vec();
-        let mcu_rom = rom_set.region("mcu").unwrap_or(&[]).to_vec();
+        let mut mcu_rom = rom_set.region("mcu").unwrap_or(&[]).to_vec();
+        // The one dump of the Avengers 8751 (`av.13k`) has bit 7 of $0B84 flipped; the
+        // instruction reads $02 (MAME `lwings.cpp` `AVENGERS_MCU` ROM_FILL).
+        if mcu_rom.get(0x0B84) == Some(&0x82) {
+            mcu_rom[0x0B84] = 0x02;
+        }
         let fball_oki_rom = rom_set.region("oki").unwrap_or(&[]).to_vec();
         let bg2_map_rom = rom_set.region("gfx5").unwrap_or(&[]).to_vec();
 
@@ -589,7 +610,9 @@ impl LwingsDriver {
             LwingsVariant::SectionZ => (0xFF, 0x3F),
             LwingsVariant::Lwings => (0xFF, 0xFF),
             LwingsVariant::Trojan | LwingsVariant::Avengers => (0xFF, 0xFF),
-            LwingsVariant::Fball => (0xFF, 0xFF),
+            // Fire Ball's one DIP bank: its test switch (bit 7) is active high, off by default
+            // (MAME `lwings.cpp` `fball` DSWA).
+            LwingsVariant::Fball => (0x6D, 0xFF),
         };
 
         let mut drv = Self {
@@ -912,6 +935,7 @@ impl ArcadeDriver for LwingsDriver {
         let mcu_frame_cycles = ((MCU_OSC_HZ / 12) as f64 / REFRESH_HZ).round() as u64;
 
         let mut prev_mcu = 0u64;
+        let mut mcu_done = 0u64;
 
         // Step scanline-by-scanline (282 scanlines) for exact V128 IRQ, V248 NMI, VBlank DMA, and MCU sync.
         for i in 0..TOTAL_SCANLINES {
@@ -926,17 +950,29 @@ impl ArcadeDriver for LwingsDriver {
             }
 
             let target_abs = grid.line_end(i as u32);
-            {
+            if !has_mcu {
                 let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
                 let mut bus = LwingsMainBus { drv: self, input, in_vblank };
                 cpu.run(&mut bus, target_abs);
                 self.main_cpu = cpu;
+                continue;
             }
-
-            if has_mcu {
-                let mcu_rel = (mcu_frame_cycles * (i as u64 + 1)) / (TOTAL_SCANLINES as u64);
-                let mcu_delta = mcu_rel - prev_mcu;
-                prev_mcu = mcu_rel;
+            // The main CPU and the MCU take turns in slices of a line: the MCU answers a
+            // command within the main CPU's polling loop (MAME runs them in lockstep then).
+            let line_start = self.main_cpu.cycles();
+            let mcu_rel_end = (mcu_frame_cycles * (i as u64 + 1)) / (TOTAL_SCANLINES as u64);
+            for s in 1..=MCU_SLICES_PER_LINE {
+                let main_target =
+                    line_start + (target_abs.saturating_sub(line_start) * s) / MCU_SLICES_PER_LINE;
+                {
+                    let mut cpu = std::mem::replace(&mut self.main_cpu, crate::z80::power_on());
+                    let mut bus = LwingsMainBus { drv: self, input, in_vblank };
+                    crate::trace::run_z80(&mut cpu, &mut bus, main_target);
+                    self.main_cpu = cpu;
+                }
+                let mcu_rel = prev_mcu + ((mcu_rel_end - prev_mcu) * s) / MCU_SLICES_PER_LINE;
+                let mcu_delta = mcu_rel - mcu_done;
+                mcu_done = mcu_rel;
                 let mcu_target = self.mcu_cpu.cycles().saturating_add(mcu_delta);
                 let mut mcu =
                     std::mem::replace(&mut self.mcu_cpu, Mcs51Cpu::new(Mcs51Model::I8751));
@@ -952,6 +988,7 @@ impl ArcadeDriver for LwingsDriver {
                 mcu.run(&mut mbus, mcu_target);
                 self.mcu_cpu = mcu;
             }
+            prev_mcu = mcu_rel_end;
         }
 
         // Audio generation

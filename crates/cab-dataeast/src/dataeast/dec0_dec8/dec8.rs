@@ -180,6 +180,18 @@ impl MainCpu {
         }
     }
 
+    /// The developer trace line before an instruction: `PC AB X Y U S CC DP cycles`, the layout
+    /// of MAME's 6809 trace (`cabemu-dev reference trace`).
+    fn trace_line(&self, cycles: u64) -> String {
+        let (pc, a, b, x, y, u, s, cc, dp) = match self {
+            Self::M6809(c) => (c.pc, c.a, c.b, c.x, c.y, c.u, c.s, c.cc, c.dp),
+            Self::Hd6309(c) => (c.pc, c.a, c.b, c.x, c.y, c.u, c.s, c.cc, c.dp),
+        };
+        format!(
+            "{pc:04X} {a:02X}{b:02X} {x:04X} {y:04X} {u:04X} {s:04X} {cc:02X} {dp:02X} {cycles}\n"
+        )
+    }
+
     fn step(&mut self, hw: &mut Dec8Hw) -> u32 {
         let mut bus = MainBus(hw);
         match self {
@@ -2535,6 +2547,8 @@ pub struct Dec8Driver {
     audio_cpu: AudioCpu,
     mcu: Option<Mcs51Cpu>,
     main_debt: i32,
+    /// Main CPU cycles since power on, for the developer trace only; not saved.
+    main_cycles: u64,
     sub_debt: i32,
     audio_debt: i32,
     mcu_debt: i32,
@@ -2709,6 +2723,7 @@ impl Dec8Driver {
             audio_cpu: AudioCpu::new(variant.uses_deco222_audio()),
             mcu: variant.has_mcu().then(|| Mcs51Cpu::new(Mcs51Model::I8751)),
             main_debt: 0,
+            main_cycles: 0,
             sub_debt: 0,
             audio_debt: 0,
             mcu_debt: 0,
@@ -2826,7 +2841,15 @@ impl Dec8Driver {
             | Dec8Variant::Garyoret
             | Dec8Variant::Ghostb
             | Dec8Variant::Meikyuh => {
-                self.hw.main_nmi = self.hw.nmigate_in0 && vblank;
+                // The VBLANK flag reads at once; the NMI it gates is taken one instruction
+                // later (MAME `dec8.cpp`: Ghostbusters reads the flag in its wait loop at
+                // 88D5 before the NMI comes, or it never leaves the loop).
+                if vblank {
+                    let gate = self.hw.pending_nmigate_in0.unwrap_or(self.hw.nmigate_in0);
+                    self.hw.pending_nmigate_in0 = Some(gate);
+                } else {
+                    self.hw.main_nmi = false;
+                }
                 self.hw.mcu_int0 = vblank;
             }
             Dec8Variant::Csilver => {
@@ -2846,7 +2869,11 @@ impl Dec8Driver {
         self.main_debt += main_budget;
         while self.main_debt > 0 {
             self.sync_cpu_irqs();
+            if crate::trace::active() {
+                crate::trace::write_lines(&self.main_cpu.trace_line(self.main_cycles));
+            }
             let cycles = self.main_cpu.step(&mut self.hw) as i32;
+            self.main_cycles += cycles as u64;
             self.main_debt -= cycles * main_tpc;
 
             // Honor the 1-instruction NMI gate delay on ghostb/gondo/garyoret/meikyuh.

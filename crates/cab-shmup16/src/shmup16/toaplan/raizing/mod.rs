@@ -476,10 +476,11 @@ impl RaizingState {
         let samples = (self.ymz_sample_rem / MASTER_CLOCK_HZ) as usize;
         self.ymz_sample_rem %= MASTER_CLOCK_HZ;
         for _ in 0..samples {
+            // The board is mono: both YMZ280B outputs go to one speaker (MAME
+            // `raizing_batrider.cpp` `bbakraid`), so a sound panned hard to one side still plays.
             let (l, r) = self.ymz280b.step_sample_stereo(&self.ymz_rom);
             if self.render_audio_now {
-                self.ymz_buf.push(l);
-                self.ymz_buf.push(r);
+                self.ymz_buf.push((i32::from(l) + i32::from(r)).clamp(-32768, 32767) as i16);
             }
         }
     }
@@ -1924,7 +1925,7 @@ impl ArcadeDriver for RaizingBoard {
                     self.mixer.mix_resampled_mono(&self.state.oki2_buf, 150);
                 }
                 BoardKind::Bbakraid => {
-                    self.mixer.mix_resampled_stereo(&self.state.ymz_buf, 256);
+                    self.mixer.mix_resampled_mono(&self.state.ymz_buf, 256);
                 }
                 BoardKind::Snowbro2 | BoardKind::Truxton2 | BoardKind::Enmadaio => {
                     self.mixer.mix_resampled_stereo(&self.state.ym_buf, 160);

@@ -711,10 +711,11 @@ impl Itech32Board {
                 [r, g, b, 0xFF]
             }
             BoardMap::Bloodstm => {
-                // xBGR_888 written in little-endian halfwords (bloodstm_paletteram_w)
-                let b = ((raw >> 16) & 0xFF) as u8;
-                let g = ((raw >> 8) & 0xFF) as u8;
-                let r = (raw & 0xFF) as u8;
+                // xBGR_888 in little-endian halfwords (MAME `bloodstm_paletteram_w`): the entry's
+                // low halfword is at its first address, so the bus bytes are G, R, x, B.
+                let g = ((raw >> 24) & 0xFF) as u8;
+                let r = ((raw >> 16) & 0xFF) as u8;
+                let b = (raw & 0xFF) as u8;
                 [r, g, b, 0xFF]
             }
             BoardMap::Itech020 | BoardMap::Shoottv | BoardMap::Pubball | BoardMap::Drivedge => {
@@ -1692,6 +1693,9 @@ impl Itech32Board {
             }
             0x580000..=0x59FFFF => {
                 let off = a - 0x580000;
+                // A byte to the high halfword's upper half (game mode) lands in its lower half,
+                // the blue byte (MAME `bloodstm_paletteram_w`).
+                let off = if (off & 3) == 2 { off + 1 } else { off };
                 write_u8_to_u32(&mut self.palette_ram, off, val);
                 self.update_palette_entry(off >> 2);
             }

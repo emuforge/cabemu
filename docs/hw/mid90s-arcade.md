@@ -197,6 +197,11 @@ Module: 17 drivers, 27 parents, 72 clones (99 ROM sets).
     sub-CPUs and MC68705P3 (`forge-m6805` via `Taito68705Mcu`) protection MCUs
     (*Double Dragon*, *Renegade*, *Mania Challenge*, *Xain'd Sleena*, *Super
     Dodge Ball*).
+  - The 6502 main CPUs (*Renegade*, *Mat Mania*, *U.S. Championship V'ball*, *Super Dodge
+    Ball*) run to each line's end on the frame's cycle grid, so an instruction past a line's
+    end does not add up over the frame. *Mat Mania* frames start at VBLANK, where its
+    inputs change and its IRQ comes: the game sees a coin in the IRQ and reads it again
+    after a debounce delay later in the same frame.
   - 16-bit boards (*Double Dragon 3*, *The Combatribes*, *WWF WrestleFest*,
     *WWF Superstars*, *Shadow Force*, *Block Out*) pair a Motorola MC68000 with
     a Z80 sound CPU driving Yamaha YM2151 + OKI M6295 (with 2x MSM5205 ADPCM
@@ -245,6 +250,12 @@ Submodules: 14 drivers, 29 parents, 67 clones (96 ROM sets).
 - **Modern Gamepad Trackball**: *Tehkan World Cup*, *Tee'd Off*, and *Gridiron
   Fight* (`tehkanwc`) map trackball velocity from Pointer/Mouse deltas, Left
   Stick, Right Stick, and D-pad simultaneously.
+- **`tehkanwc` sound CPU reset and command**: the main CPU holds the sound Z80
+  in reset (`$F850` = 0), releases it and writes the first command (`$F820`,
+  an NMI) about 850 cycles later. The sound CPU runs from the release and takes
+  the NMI at the write's cycle, so its program sets the stack pointer first;
+  an NMI while it is held in reset is lost (MAME `tehkanwc.cpp`). *Gridiron
+  Fight* waits on the answer in `$F820` before it starts.
 
 ## 6. Nichibutsu (`mid90s/tecmo_nichibutsu/nichi_16/` and `nichi_8/`)
 

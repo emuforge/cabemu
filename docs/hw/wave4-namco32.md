@@ -60,7 +60,9 @@ and `finehour`).
    unmapped-register `0xFF` quirk on *Final Lap 1*. Covers *Final Lap 1/2/3*
    and *Four Trax*.
 3. **Metal Hawk (`S2BoardKind::MetalHawk`)**: `C123` + `NamcoS2Sprites`
-   (unscrambled 32x32 Metal Hawk sprite ROM) + `C169` Dual ROZ.
+   (unscrambled 32x32 Metal Hawk sprite ROM) + `C169` Dual ROZ. A ROZ map word's bits 9-12 reach
+   the tile code as bits 12, 9, 10, 11 (bit 12 to tile bit 9, bits 9-11 to tile bits 10-12);
+   the mask ROM takes the word unchanged (`RozCB_metlhawk`).
 4. **Steel Gunner (`S2BoardKind::SteelGunner`)**: `C123` + unbuffered `C355`
    zoomed sprites. Covers *Steel Gunner* and *Steel Gunner 2*.
 5. **Suzuka 8 Hours (`S2BoardKind::Suzuka8h`)**: `C123` + double-buffered

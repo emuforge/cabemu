@@ -126,9 +126,29 @@ fn copy_padded(src: &[u8], len: usize, fill: u8) -> Vec<u8> {
     out
 }
 
-/// Steps a `forge_6502::Cpu` for `cycles` bus cycles.
-fn step_6502(cpu: &mut M6502Cpu, bus: &mut impl M6502Bus, cycles: u64) {
-    let target = cpu.cycles().saturating_add(cycles);
+/// Steps a `forge_6502::Cpu` until its cycle count reaches `target`: callers give each line's end on
+/// the frame's grid, so an instruction that runs past a line's end shortens the next line.
+fn step_6502(cpu: &mut M6502Cpu, bus: &mut impl M6502Bus, target: u64) {
+    if crate::trace::active() {
+        // The developer trace in MAME's 6502 layout: `PC A X Y P S cycles`; MAME shows P with
+        // its B bit set.
+        let mut lines = String::new();
+        while cpu.cycles() < target && !cpu.halted() {
+            lines.push_str(&format!(
+                "{:04X} {:02X} {:02X} {:02X} {:02X} {:02X} {}\n",
+                cpu.pc,
+                cpu.a,
+                cpu.x,
+                cpu.y,
+                cpu.p | 0x10,
+                cpu.s,
+                cpu.cycles()
+            ));
+            cpu.step(bus);
+        }
+        crate::trace::write_lines(&lines);
+        return;
+    }
     while cpu.cycles() < target && !cpu.halted() {
         cpu.step(bus);
     }
@@ -693,6 +713,7 @@ impl ArcadeDriver for RenegadeDriver {
         self.ym_buf.clear();
         self.msm_buf.clear();
         let main_per_line = scale_cycles(96, self.config.cpu_speed_percent);
+        let main_base = self.main_cpu.cycles();
 
         for scanline in 0..TOTAL_SCANLINES {
             self.board.vblank = !(19..257).contains(&scanline);
@@ -705,7 +726,11 @@ impl ArcadeDriver for RenegadeDriver {
 
             {
                 let mut bus = RenegadeMainBus(&mut self.board);
-                step_6502(&mut self.main_cpu, &mut bus, main_per_line);
+                step_6502(
+                    &mut self.main_cpu,
+                    &mut bus,
+                    main_base + main_per_line * (scanline as u64 + 1),
+                );
             }
             if let Some(mcu) = &mut self.board.mcu {
                 mcu.step_cycles(48);
@@ -1351,8 +1376,17 @@ impl ArcadeDriver for MatmaniaDriver {
         self.board.update_inputs(input, &self.config);
         self.audio_buf.clear();
         let main_per_line = scale_cycles(96, self.config.cpu_speed_percent);
+        let main_base = self.main_cpu.cycles();
+        let audio_base = match &self.audio {
+            MatmaniaAudio::Matmania { cpu, .. } => cpu.cycles(),
+            MatmaniaAudio::Maniach { .. } => 0,
+        };
 
-        for scanline in 0..TOTAL_SCANLINES {
+        // The frame starts at VBLANK (line 248), where the inputs change and the main IRQ comes
+        // (MAME `screen.cpp`): a coin seen in the IRQ is still held when the game reads it
+        // again after its debounce delay later in the frame.
+        for line in 0..TOTAL_SCANLINES {
+            let scanline = (line + 248) % TOTAL_SCANLINES;
             self.board.vblank = !(8..248).contains(&scanline);
             if scanline == 248 {
                 self.board.main_irq = true;
@@ -1360,7 +1394,11 @@ impl ArcadeDriver for MatmaniaDriver {
 
             {
                 let mut bus = MatmaniaMainBus(&mut self.board);
-                step_6502(&mut self.main_cpu, &mut bus, main_per_line);
+                step_6502(
+                    &mut self.main_cpu,
+                    &mut bus,
+                    main_base + main_per_line * (line as u64 + 1),
+                );
             }
             if let Some(mcu) = &mut self.board.mcu {
                 mcu.step_cycles(48);
@@ -1393,7 +1431,7 @@ impl ArcadeDriver for MatmaniaDriver {
                             soundlatch: &mut self.board.soundlatch,
                             dac_val: &mut self.board.dac_val,
                         };
-                        step_6502(cpu, &mut bus, 64);
+                        step_6502(cpu, &mut bus, audio_base + 64 * (line as u64 + 1));
                     }
                     // 1.5 MHz AY clock = 96 clocks/scanline = 3 samples at 46,875 Hz (32 clocks/sample).
                     for _ in 0..3 {
@@ -2929,6 +2967,7 @@ impl ArcadeDriver for VballDriver {
         self.ym_buf.clear();
         self.oki_buf.clear();
         let main_per_line = scale_cycles(128, self.config.cpu_speed_percent);
+        let main_base = self.main_cpu.cycles();
 
         for scanline in 0..TOTAL_SCANLINES {
             self.board.vblank = !(8..248).contains(&scanline);
@@ -2948,7 +2987,11 @@ impl ArcadeDriver for VballDriver {
 
             {
                 let mut bus = VballMainBus(&mut self.board);
-                step_6502(&mut self.main_cpu, &mut bus, main_per_line);
+                step_6502(
+                    &mut self.main_cpu,
+                    &mut bus,
+                    main_base + main_per_line * (scanline as u64 + 1),
+                );
             }
             if self.board.z80_nmi_trigger {
                 self.board.z80_nmi_trigger = false;
@@ -3876,6 +3919,7 @@ impl ArcadeDriver for SpdodgebDriver {
         self.ym_buf.clear();
         self.msm_buf.clear();
         let main_per_line = scale_cycles(128, self.config.cpu_speed_percent);
+        let main_base = self.main_cpu.cycles();
 
         for scanline in 0..TOTAL_SCANLINES {
             self.board.vblank = scanline >= 240;
@@ -3887,7 +3931,11 @@ impl ArcadeDriver for SpdodgebDriver {
 
             {
                 let mut bus = SpdodgebMainBus(&mut self.board);
-                step_6502(&mut self.main_cpu, &mut bus, main_per_line);
+                step_6502(
+                    &mut self.main_cpu,
+                    &mut bus,
+                    main_base + main_per_line * (scanline as u64 + 1),
+                );
             }
             self.board.mcu.step_cycles(64);
             {

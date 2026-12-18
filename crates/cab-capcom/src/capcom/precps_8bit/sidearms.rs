@@ -222,7 +222,9 @@ impl WhizzSoundBoard {
         }
 
         if render_audio && !self.stereo_buf.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.stereo_buf, 256);
+            // Both YM2151 outputs to the mono speaker at 1.0 (MAME `sidearms.cpp` `whizz`); the
+            // gain is set against MAME's measured level (`forge-ym2151`'s output scale).
+            self.mixer.mix_resampled_stereo(&self.stereo_buf, 2048);
         }
         self.mixer.finish_frame(false)
     }
