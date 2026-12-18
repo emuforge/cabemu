@@ -901,49 +901,33 @@ impl Seta2Driver {
             self.hw.in_ex1 = ex1;
         }
 
-        // Sammy Shooting lightguns
+        // Sammy Shooting lightguns from the shared aim: `y << 8 | x`, each 0..=255.
         if self.hw.variant == Variant::Samshoot {
-            let gx1 = if input.pointer.on_screen {
-                (input.pointer.x.clamp(0.0, 1.0) * 255.0) as u8
-            } else {
-                ((0.5 + (f32::from(input.axes[0][0]) / 32767.0) * 0.5).clamp(0.0, 1.0) * 255.0)
-                    as u8
+            let [g1, g2] = [input.guns[0], input.guns[1]];
+            let pos = |g: crate::gun::GunInput| {
+                (g.scale_y(0, 255) as u16) << 8 | g.scale_x(0, 255) as u16
             };
-            let gy1 = if input.pointer.on_screen {
-                (input.pointer.y.clamp(0.0, 1.0) * 255.0) as u8
-            } else {
-                ((0.5 - (f32::from(input.axes[0][1]) / 32767.0) * 0.5).clamp(0.0, 1.0) * 255.0)
-                    as u8
-            };
-            self.hw.gun1_pos = (u16::from(gy1) << 8) | u16::from(gx1);
-            let gx2 = ((0.5 + (f32::from(input.axes[1][0]) / 32767.0) * 0.5).clamp(0.0, 1.0)
-                * 255.0) as u8;
-            let gy2 = ((0.5 - (f32::from(input.axes[1][1]) / 32767.0) * 0.5).clamp(0.0, 1.0)
-                * 255.0) as u8;
-            self.hw.gun2_pos = (u16::from(gy2) << 8) | u16::from(gx2);
+            self.hw.gun1_pos = pos(g1);
+            self.hw.gun2_pos = pos(g2);
 
             // :BUTTONS at 0x400002 (P1 BTN1/2 = bits 0..1, P2 BTN1/2 = bits 4..5)
             let mut btns = 0xFFFFu16;
-            if input.pointer.left || input.pads[0].has(ArcadePad::BTN1) {
-                btns &= !0x01;
-            }
-            if input.pointer.right || input.pads[0].has(ArcadePad::BTN2) {
-                btns &= !0x02;
-            }
-            if input.pads[1].has(ArcadePad::BTN1) {
-                btns &= !0x10;
-            }
-            if input.pads[1].has(ArcadePad::BTN2) {
-                btns &= !0x20;
+            for (shift, g) in [(0, g1), (4, g2)] {
+                if g.fire {
+                    btns &= !(0x01 << shift);
+                }
+                if g.second {
+                    btns &= !(0x02 << shift);
+                }
             }
             self.hw.in_p1 = btns;
 
             // :TRIGGER at 0x700000 (bit 7 = P1 START)
             let mut trig = 0xFFFFu16;
-            if input.pointer.left || input.pads[0].has(ArcadePad::BTN1) {
+            if g1.fire {
                 trig &= !0x01;
             }
-            if input.pads[1].has(ArcadePad::BTN1) {
+            if g2.fire {
                 trig &= !0x02;
             }
             if input.pads[0].has(ArcadePad::START) {
@@ -953,10 +937,10 @@ impl Seta2Driver {
 
             // :PUMP at 0x700002 (bit 7 = P2 START)
             let mut pump = 0xFFFFu16;
-            if input.pointer.right || input.pads[0].has(ArcadePad::BTN2) {
+            if g1.second {
                 pump &= !0x01;
             }
-            if input.pads[1].has(ArcadePad::BTN2) {
+            if g2.second {
                 pump &= !0x02;
             }
             if input.pads[1].has(ArcadePad::START) {
@@ -1019,6 +1003,10 @@ impl Seta2Driver {
 }
 
 impl ArcadeDriver for Seta2Driver {
+    fn light_guns(&self) -> usize {
+        if self.hw.variant == Variant::Samshoot { 2 } else { 0 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
