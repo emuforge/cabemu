@@ -144,6 +144,13 @@ and 4 tile layers with window/linescroll, `315-5293` linked-list tile-based spri
 A frame is 424 lines of 656 pixels and starts at VBLANK, line 384, with the VBLANK interrupt;
 the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
 
+### Sound levels
+
+Each board mixes its chips at the levels of MAME's routes for it. `forge-ym2151` sums its
+channels at a quarter of the operator scale, so a YM2151 that MAME routes at `r` takes a gain
+of `4 r`: on System 24 the YM2151 and the 8-bit DAC are both routed at 0.5, and the YM2151
+takes 2.0.
+
 ## Controls, DIP switches, and savestates
 
 - Digital sticks and 3-button layouts map directly from `FrameInput::pads` (active-low
