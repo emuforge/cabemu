@@ -77,6 +77,8 @@ const BPP_MASK_TABLE: [(u8, u8); 8] =
 #[derive(Clone)]
 struct Eeprom93c46x16 {
     words: [u16; 64],
+    /// The words as bytes, high byte first, for `ArcadeDriver::nvram` (not saved: kept from `words`).
+    bytes: [u8; 128],
     cs: bool,
     clk: bool,
     writable: bool,
@@ -91,9 +93,24 @@ struct Eeprom93c46x16 {
 }
 
 impl Eeprom93c46x16 {
+    fn sync_bytes(&mut self) {
+        for (b, w) in self.bytes.as_chunks_mut::<2>().0.iter_mut().zip(self.words) {
+            *b = w.to_be_bytes();
+        }
+    }
+
+    /// Loads saved contents (64 words, high byte first).
+    fn load_saved(&mut self, data: &[u8]) {
+        for (w, b) in self.words.iter_mut().zip(data.as_chunks::<2>().0) {
+            *w = u16::from_be_bytes(*b);
+        }
+        self.sync_bytes();
+    }
+
     fn new() -> Self {
         Self {
             words: [0xFFFF; 64],
+            bytes: [0xFF; 128],
             cs: false,
             clk: false,
             writable: false,
@@ -157,6 +174,7 @@ impl Eeprom93c46x16 {
                             // ERASE word.
                             if self.writable {
                                 self.words[usize::from(self.addr)] = 0xFFFF;
+                                self.sync_bytes();
                             }
                             self.do_pin = true;
                             self.phase = 4;
@@ -175,6 +193,7 @@ impl Eeprom93c46x16 {
                                 0b10 => {
                                     if self.writable {
                                         self.words.fill(0xFFFF);
+                                        self.sync_bytes();
                                     }
                                     self.phase = 4;
                                 }
@@ -196,8 +215,10 @@ impl Eeprom93c46x16 {
                     if self.writable {
                         if self.opcode == 0b01 {
                             self.words[usize::from(self.addr)] = self.bits;
+                            self.sync_bytes();
                         } else if self.opcode == 0b00 && (self.addr >> 4) == 0b01 {
                             self.words.fill(self.bits);
+                            self.sync_bytes();
                         }
                     }
                     self.do_pin = true;
@@ -229,6 +250,9 @@ impl Eeprom93c46x16 {
 impl Stateful for Eeprom93c46x16 {
     fn state(&mut self, io: &mut StateIo) {
         self.words.state(io);
+        if io.loading() {
+            self.sync_bytes();
+        }
         self.cs.state(io);
         self.clk.state(io);
         self.writable.state(io);
@@ -2379,14 +2403,23 @@ impl ArcadeDriver for SsvDriver {
         self.config = *config;
     }
 
+    /// The battery RAM, or on `gdfs` the 93C46 EEPROM (calibration, settings and scores).
     fn nvram(&self) -> Option<&[u8]> {
-        if !self.board.nvram.is_empty() { Some(&self.board.nvram) } else { None }
+        if !self.board.nvram.is_empty() {
+            Some(&self.board.nvram)
+        } else if self.board.controls == ControlScheme::LightGun {
+            Some(&self.board.eeprom.bytes)
+        } else {
+            None
+        }
     }
 
     fn load_nvram(&mut self, data: &[u8]) {
         if !self.board.nvram.is_empty() {
             let n = data.len().min(self.board.nvram.len());
             self.board.nvram[..n].copy_from_slice(&data[..n]);
+        } else if self.board.controls == ControlScheme::LightGun {
+            self.board.eeprom.load_saved(data);
         }
     }
 
@@ -2804,5 +2837,28 @@ mod sample_tests {
         assert_eq!(es5506_sample(&rom, 1, true), es5506_ulaw_decode(0xA5));
         assert_eq!(es5506_sample(&rom, 1, false), i32::from(0xA500u16 as i16));
         assert_ne!(es5506_ulaw_decode(0xA5), es5506_ulaw_decode(0x00));
+    }
+}
+
+#[cfg(test)]
+mod eeprom_tests {
+    use super::Eeprom93c46x16;
+    use forge_state::{StateIo, Stateful};
+
+    #[test]
+    fn the_eeprom_is_kept_as_bytes_high_byte_first_and_after_a_savestate() {
+        let mut e = Eeprom93c46x16::new();
+        let mut saved = [0xFFu8; 128];
+        saved[..4].copy_from_slice(&[0x4A, 0x00, 0x00, 0x7F]);
+        e.load_saved(&saved);
+        assert_eq!(e.words[0], 0x4A00);
+        assert_eq!(e.words[1], 0x007F);
+        assert_eq!(e.bytes, saved);
+
+        let mut io = StateIo::save();
+        e.state(&mut io);
+        let mut back = Eeprom93c46x16::new();
+        back.state(&mut StateIo::load(io.into_bytes()));
+        assert_eq!(back.bytes, saved);
     }
 }

@@ -2455,6 +2455,17 @@ impl Galpani3Board {
 }
 
 impl ArcadeDriver for Galpani3Board {
+    /// The 93C46 EEPROM (settings and scores), kept as the board keeps it.
+    fn nvram(&self) -> Option<&[u8]> {
+        Some(self.st.eeprom.data())
+    }
+
+    fn load_nvram(&mut self, data: &[u8]) {
+        if !data.is_empty() {
+            self.st.eeprom.load_bytes(data);
+        }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

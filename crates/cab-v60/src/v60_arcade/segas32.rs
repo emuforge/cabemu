@@ -72,6 +72,8 @@ const SOUND_IRQ_V60: u8 = 1;
 #[derive(Clone)]
 struct Eeprom93c46 {
     words: [u16; 64],
+    /// The words as bytes, high byte first, for `ArcadeDriver::nvram` (not saved: kept from `words`).
+    bytes: [u8; 128],
     cs: bool,
     clk: bool,
     writable: bool,
@@ -86,6 +88,12 @@ struct Eeprom93c46 {
 }
 
 impl Eeprom93c46 {
+    fn sync_bytes(&mut self) {
+        for (b, w) in self.bytes.as_chunks_mut::<2>().0.iter_mut().zip(self.words) {
+            *b = w.to_be_bytes();
+        }
+    }
+
     fn new(default_bytes: Option<&[u8]>) -> Self {
         let mut words = [0xFFFFu16; 64];
         if let Some(src) = default_bytes {
@@ -93,8 +101,9 @@ impl Eeprom93c46 {
                 words[i] = u16::from_be_bytes([chunk[0], chunk[1]]);
             }
         }
-        Self {
+        let mut e = Self {
             words,
+            bytes: [0; 128],
             cs: false,
             clk: false,
             writable: false,
@@ -106,7 +115,9 @@ impl Eeprom93c46 {
             shift_out: 0,
             out_bits: 0,
             do_pin: true,
-        }
+        };
+        e.sync_bytes();
+        e
     }
 
     fn write_pins(&mut self, cs: bool, clk: bool, di: bool) {
@@ -154,6 +165,7 @@ impl Eeprom93c46 {
                         3 => {
                             if self.writable {
                                 self.words[usize::from(self.addr)] = 0xFFFF;
+                                self.sync_bytes();
                             }
                             self.do_pin = true;
                             self.phase = 0;
@@ -165,6 +177,7 @@ impl Eeprom93c46 {
                                 2 => {
                                     if self.writable {
                                         self.words.fill(0xFFFF);
+                                        self.sync_bytes();
                                     }
                                 }
                                 1 => {
@@ -190,8 +203,10 @@ impl Eeprom93c46 {
                     if self.writable {
                         if self.phase == 2 {
                             self.words[usize::from(self.addr)] = self.bits;
+                            self.sync_bytes();
                         } else {
                             self.words.fill(self.bits);
+                            self.sync_bytes();
                         }
                     }
                     self.do_pin = true;
@@ -212,24 +227,20 @@ impl Eeprom93c46 {
         }
     }
 
-    fn export_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(128);
-        for &w in &self.words {
-            out.extend_from_slice(&w.to_be_bytes());
-        }
-        out
-    }
-
     fn load_bytes(&mut self, data: &[u8]) {
         for (i, chunk) in data.as_chunks::<2>().0.iter().take(64).enumerate() {
             self.words[i] = u16::from_be_bytes([chunk[0], chunk[1]]);
         }
+        self.sync_bytes();
     }
 }
 
 impl Stateful for Eeprom93c46 {
     fn state(&mut self, io: &mut StateIo) {
         self.words.state(io);
+        if io.loading() {
+            self.sync_bytes();
+        }
         self.cs.state(io);
         self.clk.state(io);
         self.writable.state(io);
@@ -2701,21 +2712,13 @@ impl ArcadeDriver for SegaS32Driver {
     }
 
     fn nvram(&self) -> Option<&[u8]> {
-        None
+        Some(&self.board.eeprom.bytes)
     }
 
     fn load_nvram(&mut self, data: &[u8]) {
         if !data.is_empty() {
             self.board.eeprom.load_bytes(data);
         }
-    }
-
-    fn hiscore_snapshot(&self) -> Option<Vec<u8>> {
-        Some(self.board.eeprom.export_bytes())
-    }
-
-    fn load_hiscore(&mut self, data: &[u8]) {
-        self.board.eeprom.load_bytes(data);
     }
 
     fn system_ram_words(&self) -> Option<&[u16]> {

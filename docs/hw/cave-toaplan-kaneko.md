@@ -94,6 +94,8 @@ Module: `crates/cab-drivers/src/shmup16/kaneko/` (9 drivers, 47 parents, 129 ROM
   per-game CALC3 key tables in `kaneko/tables.rs`) for *Blood Warrior*, *Bonk's
   Adventure*, *Great 1000 Miles Rally 1 & 2*, *Shogun Warriors*, *B.Rap Boys*,
   and *Gals Panic 3*.
+- **93C46 EEPROM** on `kaneko16` and `galpani3` boards (settings and scores, read and written
+  through the Toybox on some games) is kept between runs as the board's NVRAM.
 - **`KanekoHit` (CALC1)**: Hardware bounding-box collision and arithmetic
   coprocessor used by *Air Buster*, *Gals Panic*, *EXPRO-02*, and *Sand Scorpion*.
 - **`KanekoGrap2` & `KanekoRleSprites`**: Three independent RLE-decompressed
