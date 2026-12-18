@@ -672,7 +672,7 @@ mod tests {
             KinstDriver::new(ROM_SETS[0], &pattern_rom(), Vec::new(), AtaDrive::new(None, 0), &cfg);
         drv.step_frame(&FrameInput::default(), true, true);
         let fb = drv.video_frame();
-        assert!(fb.rgba.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]));
+        assert!(fb.rgba.as_chunks::<4>().0.iter().any(|p| p[..3] != [0, 0, 0]));
     }
 
     #[test]
