@@ -172,29 +172,46 @@ pub fn run_m68k_as<B: forge_m68000::Bus, F: Fn(&forge_m68000::Cpu) -> bool>(
     }
     let mut lines = String::new();
     while cpu.cycles() < until && keep_running(cpu) {
-        use std::fmt::Write as _;
-        // The supervisor stack an interrupt entry pushes on, whether or not it was the active one.
-        let (stopped, sr, ssp) = (cpu.stopped, cpu.sr, cpu.ssp);
-        if !stopped {
-            let _ = write!(lines, "{:06X} {:04X}", cpu.pc & 0x00FF_FFFF, cpu.sr);
-            for r in cpu.d {
-                let _ = write!(lines, " {r:08X}");
-            }
-            for r in 0..8 {
-                let _ = write!(lines, " {:08X}", cpu.a(r));
-            }
-            let _ = write!(lines, " {}", cpu.cycles());
-        }
+        let before = m68k_before(cpu, &mut lines);
         cpu.step(bus);
-        if !stopped {
-            // An interrupt entry raises the mask and stacks 6 bytes on the supervisor stack.
-            let entry = (cpu.sr & 0x0700) > (sr & 0x0700) && cpu.ssp == ssp.wrapping_sub(6);
-            lines.push_str(if entry { " int\n" } else { "\n" });
-        }
+        m68k_after(cpu, before, &mut lines);
     }
-    if let Ok(mut sink) = SINK.lock()
-        && let Some(s) = sink.as_mut()
-    {
-        let _ = s.out.write_all(lines.as_bytes());
+    write_lines(&lines);
+}
+
+/// The 68000's state before one traced instruction, for [`m68k_after`].
+#[derive(Clone, Copy, Debug)]
+pub struct M68kBefore {
+    stopped: bool,
+    sr: u16,
+    ssp: u32,
+}
+
+/// Starts the trace line of the instruction `cpu` runs next, as [`run_m68k`] writes it, for a
+/// board that steps its 68000 itself (an FD1094 board).
+pub fn m68k_before(cpu: &forge_m68000::Cpu, lines: &mut String) -> M68kBefore {
+    use std::fmt::Write as _;
+    // The supervisor stack an interrupt entry pushes on, whether or not it was the active one.
+    let before = M68kBefore { stopped: cpu.stopped, sr: cpu.sr, ssp: cpu.ssp };
+    if !before.stopped {
+        let _ = write!(lines, "{:06X} {:04X}", cpu.pc & 0x00FF_FFFF, cpu.sr);
+        for r in cpu.d {
+            let _ = write!(lines, " {r:08X}");
+        }
+        for r in 0..8 {
+            let _ = write!(lines, " {:08X}", cpu.a(r));
+        }
+        let _ = write!(lines, " {}", cpu.cycles());
+    }
+    before
+}
+
+/// Ends the line [`m68k_before`] started, once the instruction has run.
+pub fn m68k_after(cpu: &forge_m68000::Cpu, before: M68kBefore, lines: &mut String) {
+    if !before.stopped {
+        // An interrupt entry raises the mask and stacks 6 bytes on the supervisor stack.
+        let entry =
+            (cpu.sr & 0x0700) > (before.sr & 0x0700) && cpu.ssp == before.ssp.wrapping_sub(6);
+        lines.push_str(if entry { " int\n" } else { "\n" });
     }
 }

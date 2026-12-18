@@ -1480,11 +1480,20 @@ impl SegaS16ADriver {
             return;
         }
         if self.board.crypto.is_fd1094() {
+            let trace = crate::trace::active();
+            let mut lines = String::new();
             while self.maincpu.cycles() < until {
+                let before = trace.then(|| crate::trace::m68k_before(&self.maincpu, &mut lines));
                 self.board.crypto.begin_instruction(self.maincpu.pc);
                 let mut bus = S16AM68kBus(&mut self.board);
                 self.maincpu.step(&mut bus);
                 self.board.crypto.end_instruction();
+                if let Some(before) = before {
+                    crate::trace::m68k_after(&self.maincpu, before, &mut lines);
+                }
+            }
+            if trace {
+                crate::trace::write_lines(&lines);
             }
         } else {
             let mut bus = S16AM68kBus(&mut self.board);
@@ -3098,11 +3107,20 @@ impl SegaS16BDriver {
             }
         }
         if self.board.crypto.is_fd1094() {
+            let trace = crate::trace::active();
+            let mut lines = String::new();
             while self.maincpu.cycles() < until {
+                let before = trace.then(|| crate::trace::m68k_before(&self.maincpu, &mut lines));
                 self.board.crypto.begin_instruction(self.maincpu.pc);
                 let mut bus = S16BM68kBus(&mut self.board);
                 self.maincpu.step(&mut bus);
                 self.board.crypto.end_instruction();
+                if let Some(before) = before {
+                    crate::trace::m68k_after(&self.maincpu, before, &mut lines);
+                }
+            }
+            if trace {
+                crate::trace::write_lines(&lines);
             }
         } else {
             let mut bus = S16BM68kBus(&mut self.board);
@@ -4118,11 +4136,20 @@ impl SegaS18Driver {
         }
         let until = self.maincpu.cycles().saturating_add(slice_cycles);
         if self.board.crypto.is_fd1094() {
+            let trace = crate::trace::active();
+            let mut lines = String::new();
             while self.maincpu.cycles() < until {
+                let before = trace.then(|| crate::trace::m68k_before(&self.maincpu, &mut lines));
                 self.board.crypto.begin_instruction(self.maincpu.pc);
                 let mut bus = S18M68kBus(&mut self.board);
                 self.maincpu.step(&mut bus);
                 self.board.crypto.end_instruction();
+                if let Some(before) = before {
+                    crate::trace::m68k_after(&self.maincpu, before, &mut lines);
+                }
+            }
+            if trace {
+                crate::trace::write_lines(&lines);
             }
         } else {
             let mut bus = S18M68kBus(&mut self.board);
