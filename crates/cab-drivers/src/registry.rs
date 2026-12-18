@@ -77,6 +77,7 @@ pub fn all_disk_sets() -> Vec<&'static SetDisks> {
     let mut out = Vec::new();
     out.extend(sh2_arcade::disk_sets());
     out.extend(v60_arcade::disk_sets());
+    out.extend(midway::disk_sets());
     out
 }
 

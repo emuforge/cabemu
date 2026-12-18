@@ -39,7 +39,7 @@ emuforge.org, and never here.
 | Wave 4 Midway, Exidy 440 & ArtMagic (`midyunit`, `midtunit`, `midwunit`, `midxunit`, `exidy440`, `artmagic` - 6 drivers) | done | TMS34010/TMS34020 GSP, ADSP-2105 DCS sound, PIC16C57 security, Williams CVSD/ADPCM, dual-6809 Exidy 440, twin-stick & light-gun controls ([doc](hw/wave4-midway.md)) |
 | Wave 4 Namco 32-Bit & Reunion (`namcos2`, `namcona1`, `namconb1`, `namco_20pacgal` - 4 drivers) | done | Dual-68000/68EC020/M37710/Z180, C140/C219/C352 PCM, shared C116/C123/C148/C169/C355/C45 ASICs, zero-BIOS C65/C68/C69/C70/C75 HLE, driving/light-gun/twin-stick controls ([doc](hw/wave4-namco32.md)) |
 | Wave 4 V60/V70 & OPNA Boards (`sega_s32`, `seta_ssv`, `jaleco_ms32`, `jaleco_bnstars`, `vsystem_pipedrm`, `vsystem_tail2nos`, `snk_mechatt` - 7 drivers) | done | NEC V60/V70 + uPD96050 DSP, MultiPCM, YM3438, ES5506, YMF271 OPX, YM2608 OPNA (clean-room rhythm, no `ym2608.zip`), System 32/SSV/MS32 video, driving/light-gun/trackball controls ([doc](hw/wave4-v60.md)) |
-| Killer Instinct (`kinst` - 1 driver, 11 sets) | in progress | MIPS R4600 (`forge-mips3`), RAM framebuffer, Midway DCS 2K sound; the IDE hard disk is not attached yet ([doc](hw/kinst.md)) |
+| Killer Instinct (`kinst` - 1 driver, 11 sets) | done | MIPS R4600 (`forge-mips3`), RAM framebuffer, Midway DCS 2K sound, IDE hard disk CHD (`forge-ata`) ([doc](hw/kinst.md)) |
 | Wave 5 board families (Cave CV1K SH-3, Seibu SPI, Data East ARM2/3, Gaelco, Metro H8, Hyperstone E1, Atari Vector/68k, remaining 2D long tail) | planned | See [Roadmap](../ROADMAP.md) |
 
 ## The app

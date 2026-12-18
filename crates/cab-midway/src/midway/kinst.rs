@@ -16,12 +16,14 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
+use forge_ata::{AtaDrive, Image, put_text};
+use forge_disc::HardDisk;
 use forge_mips3::{Bus as MipsBus, Config as MipsConfig, Mips3, Model};
 use forge_state::{StateIo, Stateful};
 
 use super::dcs::{DCS_CLOCK_HZ, DcsBoard, DcsVariant};
 pub use super::kinst_manifest::{DRIVER_ID, FAMILY_NAME, ROM_SETS};
-use super::kinst_manifest::{REFRESH_HZ, SCREEN_H, SCREEN_W};
+use super::kinst_manifest::{HDD_REGION, REFRESH_HZ, SCREEN_H, SCREEN_W};
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 /// Pipeline cycles per scanline: 406 pixel clocks of `50 MHz / 8` at 100 MHz.
@@ -88,33 +90,8 @@ struct KinstHw {
     prot_cnt: u8,
     prot_rega: u8,
     prot_regb: u8,
-    ide: IdeStub,
+    ide: AtaDrive,
     wait: u64,
-}
-
-/// No disk attached: every task file register reads as a drive that is ready and idle.
-#[derive(Clone, Copy, Debug, Default)]
-struct IdeStub {
-    regs: [u8; 8],
-    device_control: u8,
-}
-
-impl IdeStub {
-    fn read(&mut self, reg: usize) -> u32 {
-        match reg {
-            0 => 0xFFFF,
-            7 => 0x50,
-            _ => u32::from(self.regs[reg & 7]),
-        }
-    }
-
-    fn write(&mut self, reg: usize, v: u32) {
-        self.regs[reg & 7] = v as u8;
-    }
-
-    fn irq(&self) -> bool {
-        false
-    }
 }
 
 impl KinstHw {
@@ -199,10 +176,10 @@ impl KinstHw {
                 return (u32::from(self.prot_sel) << 4)
                     | u32::from(self.prot_cnt ^ self.prot_rega ^ self.prot_regb);
             }
-            return self.ide.read(reg);
+            return self.ide_read(reg);
         }
         if a == 0x1000_0170 {
-            return self.ide.read(7);
+            return u32::from(self.ide.read_alt_status());
         }
         0xFFFF_FFFF
     }
@@ -220,12 +197,22 @@ impl KinstHw {
             if self.variant == Variant::Kinst2Uk && a == 0x1000_0130 {
                 self.cpld_w(v);
             }
-            self.ide.write(reg, v);
+            if reg == 0 {
+                self.ide.write_data(v as u16);
+            } else {
+                self.ide.write(reg as u8, v as u8);
+            }
             return;
         }
         if a == 0x1000_0170 {
-            self.ide.device_control = v as u8;
+            self.ide.write_control(v as u8);
         }
+    }
+
+    /// A task file register through the 32-bit bus: one 16-bit word from the data register
+    /// (`kinst.cpp` hands the ATA interface a 16-bit mask), a byte from the others.
+    fn ide_read(&mut self, reg: usize) -> u32 {
+        if reg == 0 { u32::from(self.ide.read_data()) } else { u32::from(self.ide.read(reg as u8)) }
     }
 
     /// The upgrade kit's CPLD, on writes to the drive/head register (`kinst.cpp`, `cpld_w`).
@@ -370,7 +357,12 @@ pub fn create_driver(
     let boot =
         rom_set.region("maincpu").ok_or_else(|| "kinst: missing 'maincpu' region".to_string())?;
     let dcs_rom = rom_set.region("dcs").map(ToOwned::to_owned).unwrap_or_default();
-    Ok(Box::new(KinstDriver::new(rom_set.desc, boot, dcs_rom, config)))
+    let image: Option<Box<dyn Image>> = match rom_set.take_disk(HDD_REGION) {
+        Some(file) => Some(Box::new(HardDisk::from_chd(file)?)),
+        None => None,
+    };
+    let drive = AtaDrive::new(image, 0);
+    Ok(Box::new(KinstDriver::new(rom_set.desc, boot, dcs_rom, drive, config)))
 }
 
 impl KinstDriver {
@@ -378,6 +370,7 @@ impl KinstDriver {
         desc: &'static RomSetDesc,
         boot: &[u8],
         dcs_rom: Vec<u8>,
+        mut drive: AtaDrive,
         config: &DriverConfig,
     ) -> Self {
         let mut rom = boot.to_vec();
@@ -401,7 +394,10 @@ impl KinstDriver {
             prot_cnt: 0,
             prot_rega: 0,
             prot_regb: 0,
-            ide: IdeStub::default(),
+            ide: {
+                set_drive_model(&mut drive, variant);
+                drive
+            },
             wait: 0,
         };
         let mut drv = KinstDriver {
@@ -417,6 +413,17 @@ impl KinstDriver {
         drv.reset();
         drv
     }
+}
+
+/// The drive model the boot ROM checks: `kinst.cpp` blanks the serial number and model fields
+/// and writes `ST9150AG` at word 27 (Killer Instinct) or word 11 (Killer Instinct 2).
+fn set_drive_model(drive: &mut AtaDrive, variant: Variant) {
+    let mut w = drive.identify();
+    w[10..20].fill(u16::from_be_bytes(*b"00"));
+    w[27..47].fill(u16::from_be_bytes(*b"  "));
+    let at = if variant == Variant::Kinst { 27 } else { 11 };
+    put_text(&mut w[at..at + 4], "ST9150AG");
+    drive.set_identify(w);
 }
 
 /// Active-low player word: buttons in bits 0..=5, stick in 6..=9, start 10, coin 11.
@@ -534,7 +541,7 @@ impl ArcadeDriver for KinstDriver {
         self.hw.prot_cnt = 0;
         self.hw.prot_rega = 0;
         self.hw.prot_regb = 0;
-        self.hw.ide = IdeStub::default();
+        self.hw.ide.reset();
         self.hw.wait = 0;
         self.hw.dcs.hard_reset();
         self.fb.clear([0, 0, 0, 0xFF]);
@@ -604,8 +611,7 @@ impl ArcadeDriver for KinstDriver {
             self.hw.prot_cnt.state(io);
             self.hw.prot_rega.state(io);
             self.hw.prot_regb.state(io);
-            self.hw.ide.regs.state(io);
-            self.hw.ide.device_control.state(io);
+            self.hw.ide.state(io);
             self.mixer.state(io);
             self.audio_phase.state(io);
             self.dcs_debt.state(io);
@@ -653,7 +659,8 @@ mod tests {
     #[test]
     fn the_cpu_draws_into_the_ram_framebuffer() {
         let cfg = DriverConfig::default();
-        let mut drv = KinstDriver::new(ROM_SETS[0], &pattern_rom(), Vec::new(), &cfg);
+        let mut drv =
+            KinstDriver::new(ROM_SETS[0], &pattern_rom(), Vec::new(), AtaDrive::new(None, 0), &cfg);
         drv.step_frame(&FrameInput::default(), true, true);
         let fb = drv.video_frame();
         assert!(fb.rgba.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]));
@@ -663,7 +670,8 @@ mod tests {
     fn a_savestate_replays_the_same_frames() {
         let cfg = DriverConfig::default();
         let input = FrameInput::default();
-        let mut drv = KinstDriver::new(ROM_SETS[5], &pattern_rom(), Vec::new(), &cfg);
+        let mut drv =
+            KinstDriver::new(ROM_SETS[5], &pattern_rom(), Vec::new(), AtaDrive::new(None, 0), &cfg);
         drv.step_frame(&input, true, true);
         let snap = save(&mut drv);
         drv.step_frame(&input, true, true);
