@@ -268,10 +268,24 @@ impl Adc0844 {
         self.latched = 0x80;
     }
 
-    /// Writes the 4-bit mux control nibble (`bits 0..=1` select channel `0..=3`).
+    /// Writes the 4-bit mux control nibble and converts at once, as the ADC0844 data sheet's
+    /// modes (MAME `adc0844.cpp`): `0x4..=0x7` single-ended channels 1 to 4, `0x0..=0x3` (and
+    /// `0x8..=0xB`) differential pairs, `0xC..=0xE` pseudo-differential against channel 4.
     pub fn write(&mut self, mux: u8, inputs: [u8; 4]) {
-        self.channel = mux & 0x03;
-        self.latched = inputs[usize::from(self.channel)];
+        let [ch1, ch2, ch3, ch4] = inputs.map(i32::from);
+        let diff = |a: i32, b: i32| (0xFF - (a - b)).clamp(0, 0xFF) as u8;
+        self.channel = mux & 0x0F;
+        self.latched = match self.channel {
+            0x0 | 0x8 => diff(ch2, ch1),
+            0x1 | 0x9 => diff(ch1, ch2),
+            0x2 | 0xA => diff(ch4, ch3),
+            0x3 | 0xB => diff(ch3, ch4),
+            0x4..=0x7 => inputs[usize::from(self.channel - 4)],
+            0xC => diff(ch4, ch1),
+            0xD => diff(ch4, ch2),
+            0xE => diff(ch4, ch3),
+            _ => 0x00,
+        };
     }
 
     /// Reads the currently latched conversion byte.

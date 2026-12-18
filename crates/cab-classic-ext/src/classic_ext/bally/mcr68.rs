@@ -778,8 +778,8 @@ impl Mcr68Driver {
                 adc_in = [
                     0xFFu8.saturating_sub((self.gas[1] * 207.0) as u8).max(0x30),
                     0xFFu8.saturating_sub((self.gas[0] * 207.0) as u8).max(0x30),
-                    (128.0 - self.steer[1] * 110.0).clamp(16.0, 240.0) as u8,
-                    (128.0 - self.steer[0] * 110.0).clamp(16.0, 240.0) as u8,
+                    (128.0 - self.steer[1] * 112.0).clamp(16.0, 240.0) as u8,
+                    (128.0 - self.steer[0] * 112.0).clamp(16.0, 240.0) as u8,
                 ];
             }
             Mcr68Game::Blasted => {
