@@ -38,6 +38,8 @@ The 8-bit generation spans three audio/video eras:
      high: it defaults to `$6D` (MAME `fball` DSWA).
    - `srumbler` (*The Speed Rumbler*): MC6809 with PROM banking + Z80 sound + 2x YM2203, 352x240 vertical.
    - `sidearms` (*Side Arms* / *Turtle Ship* / *Dyger* / *Twin Falcons* / *Whizz*): 8 MHz Z80 + Z80 sound (2x YM2203 or YM2151), 384x224 with EPROM starfield and 32x32 ROM tilemap.
+     The Philko YM2151 board (*Twin Falcons*, *Whizz*) routes both outputs at 1.0 (MAME
+     `whizz`); its mixer gain, 2048, is set against MAME's measured level.
    - `1943` (*1943* / *1943 Kai*): 6 MHz Z80 + i8751 MCU + Z80 sound + 2x YM2203, 256x224 vertical, dual 32x32 ROM tilemaps.
    - `blktiger` (*Black Tiger*): 6 MHz Z80 + i8751 MCU + Z80 sound + 2x YM2203, 256x224, paged 16x16 BG with color split priority.
 3. **Mitchell / Comad derivatives (1989-1995)**:
