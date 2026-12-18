@@ -30,7 +30,9 @@ FD1089A, FD1089B, or FD1094 security module containing an 8 KiB key table (`main
   state register and an IRQ-mode flag. Reset vectors (`$000000..$000007`) are decrypted
   using the dedicated vector key; interrupt acknowledge enters IRQ state (`key[0]`),
   `RTE` (`0x4E73`) restores the normal state, and `CMPI.L #$xxxxFFFF, D0` (`0x0C80`)
-  switches states directly.
+  switches states directly. Words that decrypt to one of the PC-relative opcodes in MAME's
+  list (`s_masked_opcodes`, 387 words) read as `$FFFF`; every other word, operands
+  included, reads as decrypted.
 
 ### NEC MC-8123 and Sega 315-5xxx Z80 encryption
 
