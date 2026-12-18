@@ -30,7 +30,11 @@ use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, Vide
 pub const DRIVER_ID: &str = "taito_z";
 
 const SCREEN_WIDTH: usize = 320;
-const SCREEN_HEIGHT: usize = 224;
+/// Visible lines: 224 on Continental Circus and Enforce (lines 24..248), 240 on the others
+/// (16..256), from `screen_config` in MAME `taito_z.cpp`.
+const fn screen_height(vis_y: i32) -> usize {
+    if vis_y == 24 { 224 } else { 240 }
+}
 const SCANLINES_PER_FRAME: u32 = 262;
 const VBLANK_LINE: u32 = 240;
 
@@ -2039,7 +2043,7 @@ impl TaitoZState {
 
         for py in 0..zy {
             let sy = cury + py - vis_y;
-            if (0..SCREEN_HEIGHT as i32).contains(&sy) {
+            if sy >= 0 && (sy as usize) < dest.len() / SCREEN_WIDTH {
                 let src_y = ((sy_fp >> 16) as usize).min(tile_h - 1);
                 let dst_row = (sy as usize) * SCREEN_WIDTH;
                 let mut sx_fp = if flipx { (zx - 1) * step_x } else { 0 };
@@ -2491,6 +2495,8 @@ pub struct TaitoZBoard {
     mixer: AudioMixer,
     audio_sample_rem: u64,
     cpu_speed_percent: u32,
+    /// Visible lines, `screen_height`.
+    height: usize,
 }
 
 impl TaitoZBoard {
@@ -2500,15 +2506,17 @@ impl TaitoZBoard {
     /// Returns an error if required ROM regions are missing.
     pub fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let state = TaitoZState::new(rom_set, config)?;
+        let height = screen_height(state.spec.vis_y);
         let mut board = Self {
             desc: rom_set.desc,
             state,
             cpua: M68kCpu::new(),
             cpub: M68kCpu::new(),
             z80: crate::z80::power_on(),
-            indexed: vec![0u16; SCREEN_WIDTH * SCREEN_HEIGHT],
-            pri_buf: vec![0u8; SCREEN_WIDTH * SCREEN_HEIGHT],
-            fb: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
+            indexed: vec![0u16; SCREEN_WIDTH * height],
+            pri_buf: vec![0u8; SCREEN_WIDTH * height],
+            fb: Framebuffer::new(SCREEN_WIDTH as u32, height as u32),
+            height,
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_sample_rem: 0,
             cpu_speed_percent: config.cpu_speed_percent.clamp(25, 400),
@@ -2518,6 +2526,7 @@ impl TaitoZBoard {
     }
 
     fn render_video(&mut self) {
+        let h = self.height;
         self.indexed.fill(0);
         self.pri_buf.fill(0);
         let vis_y = self.state.spec.vis_y;
@@ -2529,7 +2538,7 @@ impl TaitoZBoard {
                 &mut self.indexed,
                 &mut self.pri_buf,
                 SCREEN_WIDTH,
-                SCREEN_HEIGHT,
+                h,
                 0,
                 vis_y,
                 l0,
@@ -2541,7 +2550,7 @@ impl TaitoZBoard {
                 &mut self.indexed,
                 &mut self.pri_buf,
                 SCREEN_WIDTH,
-                SCREEN_HEIGHT,
+                h,
                 0,
                 vis_y,
                 l1,
@@ -2550,28 +2559,33 @@ impl TaitoZBoard {
                 0xFF,
             );
             if let Some(ref rod) = self.state.rod {
-                let (y_offs, pal_offs, trans) = match self.state.spec.variant {
+                // `tc0150rod->draw` arguments of each `screen_update` in `taito_z_v.cpp`.
+                let (y_offs, pal_offs, kind, trans) = match self.state.spec.variant {
                     ZVariant::Contcirc | ZVariant::Enforce => {
-                        (-3, u16::from(self.state.road_palbank) << 6, false)
+                        (-3, i32::from(self.state.road_palbank) << 6, 1, false)
                     }
-                    ZVariant::Aquajack => (-1, 0, true),
-                    ZVariant::Bshark => (-1, 0xC0, true),
-                    _ => (-1, 0xC0, false),
+                    ZVariant::Aquajack => (-1, 0, 2, true),
+                    ZVariant::Bshark => (-1, 0xC0, 0, true),
+                    _ => (-1, 0xC0, 0, false),
                 };
                 rod.draw(
                     &mut self.indexed,
+                    &mut self.pri_buf,
                     SCREEN_WIDTH,
-                    SCREEN_HEIGHT,
-                    vis_y + y_offs,
+                    h,
+                    vis_y,
+                    y_offs,
                     pal_offs,
+                    kind,
                     trans,
+                    (1, 2),
                 );
             }
             scn.draw_layer(
                 &mut self.indexed,
                 &mut self.pri_buf,
                 SCREEN_WIDTH,
-                SCREEN_HEIGHT,
+                h,
                 0,
                 vis_y,
                 2,
@@ -2586,7 +2600,7 @@ impl TaitoZBoard {
                 &mut self.indexed,
                 &mut self.pri_buf,
                 SCREEN_WIDTH,
-                SCREEN_HEIGHT,
+                h,
                 0,
                 vis_y,
                 order[0],
@@ -2598,7 +2612,7 @@ impl TaitoZBoard {
                 &mut self.indexed,
                 &mut self.pri_buf,
                 SCREEN_WIDTH,
-                SCREEN_HEIGHT,
+                h,
                 0,
                 vis_y,
                 order[1],
@@ -2611,7 +2625,7 @@ impl TaitoZBoard {
                     &mut self.indexed,
                     &mut self.pri_buf,
                     SCREEN_WIDTH,
-                    SCREEN_HEIGHT,
+                    h,
                     0,
                     vis_y,
                     order[2],
@@ -2623,7 +2637,7 @@ impl TaitoZBoard {
                     &mut self.indexed,
                     &mut self.pri_buf,
                     SCREEN_WIDTH,
-                    SCREEN_HEIGHT,
+                    h,
                     0,
                     vis_y,
                     order[3],
@@ -2634,11 +2648,15 @@ impl TaitoZBoard {
                 if let Some(ref rod) = self.state.rod {
                     rod.draw(
                         &mut self.indexed,
+                        &mut self.pri_buf,
                         SCREEN_WIDTH,
-                        SCREEN_HEIGHT,
-                        vis_y - 1,
+                        h,
+                        vis_y,
+                        -1,
                         0xC0,
+                        0,
                         false,
+                        (1, 2),
                     );
                 }
                 self.state.draw_sprites(&mut self.indexed, &mut self.pri_buf);
@@ -2647,7 +2665,7 @@ impl TaitoZBoard {
                     &mut self.indexed,
                     &mut self.pri_buf,
                     SCREEN_WIDTH,
-                    SCREEN_HEIGHT,
+                    h,
                     0,
                     vis_y,
                     order[2],
@@ -2658,11 +2676,15 @@ impl TaitoZBoard {
                 if let Some(ref rod) = self.state.rod {
                     rod.draw(
                         &mut self.indexed,
+                        &mut self.pri_buf,
                         SCREEN_WIDTH,
-                        SCREEN_HEIGHT,
-                        vis_y - 1,
+                        h,
+                        vis_y,
+                        -1,
                         0xC0,
+                        0,
                         false,
+                        (1, 2),
                     );
                 }
                 self.state.draw_sprites(&mut self.indexed, &mut self.pri_buf);
@@ -2670,7 +2692,7 @@ impl TaitoZBoard {
                     &mut self.indexed,
                     &mut self.pri_buf,
                     SCREEN_WIDTH,
-                    SCREEN_HEIGHT,
+                    h,
                     0,
                     vis_y,
                     order[3],
@@ -2683,7 +2705,7 @@ impl TaitoZBoard {
                 &mut self.indexed,
                 &mut self.pri_buf,
                 SCREEN_WIDTH,
-                SCREEN_HEIGHT,
+                h,
                 0,
                 vis_y,
                 4,

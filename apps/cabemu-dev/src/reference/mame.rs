@@ -421,6 +421,19 @@ fn user_ids() -> String {
     format!("{}:{}", field("Uid:"), field("Gid:"))
 }
 
+/// The inputs `mame.lua` sets in every run, quoted as in its `tracked` list.
+const TRACKED: [&str; 9] = [
+    "\"COIN1\"",
+    "\"START1\"",
+    "\"P1_JOYSTICK_UP\"",
+    "\"P1_JOYSTICK_DOWN\"",
+    "\"P1_JOYSTICK_LEFT\"",
+    "\"P1_JOYSTICK_RIGHT\"",
+    "\"P1_BUTTON1\"",
+    "\"P1_BUTTON2\"",
+    "\"P1_BUTTON3\"",
+];
+
 fn lua(
     total: i64,
     spans: &[Span],
@@ -430,18 +443,31 @@ fn lua(
     start: Option<Start>,
 ) -> String {
     let cps: Vec<String> = checkpoints.iter().map(|f| format!("[{f}] = true")).collect();
+    let mut more = Vec::new();
     let sp: Vec<String> = spans
         .iter()
         .map(|s| {
-            let b: Vec<String> =
-                s.buttons.iter().map(|b| format!("\"{}\"", schedule::mame_token(b))).collect();
+            let b: Vec<String> = s
+                .buttons
+                .iter()
+                .map(|b| {
+                    let token = format!("\"{}\"", schedule::mame_token(b, s.player));
+                    if !TRACKED.contains(&token.as_str()) && !more.contains(&token) {
+                        more.push(token.clone());
+                    }
+                    token
+                })
+                .collect();
             format!("  {{ s = {}, e = {}, b = {{ {} }} }},", s.start, s.end, b.join(", "))
         })
         .collect();
+    // Tokens past the script's own list are added to it; without them the script is unchanged.
+    let more: String = more.iter().map(|t| format!(", {t}")).collect();
     include_str!("mame.lua")
         .replace("@TOTAL@", &total.to_string())
         .replace("@CHECKPOINTS@", &cps.join(", "))
         .replace("@SPANS@", &sp.join("\n"))
+        .replace("@MORE@", &more)
         .replace("@RECORD@", if record { "true" } else { "false" })
         .replace("@ROOT@", root)
         .replace("@STARTPC@", &start.map_or("nil".into(), |s| s.pc_below.to_string()))

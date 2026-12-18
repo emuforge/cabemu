@@ -35,6 +35,8 @@ struct Opts {
     play: i64,
     games: Vec<String>,
     cache: cache::Cache,
+    /// `--inputs-json`: the buttons `shot` and `watch` feed both emulators.
+    inputs: Vec<schedule::Span>,
 }
 
 const USAGE: &str = "usage:
@@ -53,15 +55,18 @@ const USAGE: &str = "usage:
       reference.tsv and families.tsv again from the games' reports in DIR, the families
       worst first by what a player sees (blank, hangs, garbled pictures, sound), then RAM
   cabemu-dev reference watch --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
-      [--attract N] [--from F] [--to F] [--offset N] GAME ADDR...
-      both emulators from power on with nothing pressed: MAME's and cabemu's value of each
-      RAM address (hex, MAME's addresses) every frame that one of them changes; cabemu's
-      frame is MAME's plus --offset; with no ADDR, the number of RAM bytes that differ each
-      frame, and the first of them
+      [--attract N] [--from F] [--to F] [--offset N] [--inputs-json PATH] GAME ADDR...
+      both emulators from power on with nothing pressed (or the script's buttons): MAME's
+      and cabemu's value of each RAM address (hex, MAME's addresses) every frame that one
+      of them changes, for --attract frames; cabemu's frame is MAME's plus --offset; with no
+      ADDR, the number of RAM bytes that differ each frame, and the first of them
   cabemu-dev reference shot --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
-      GAME FRAME...
-      both emulators' pictures at each FRAME with nothing pressed, lossless at their own
-      size: DIR/GAME-FRAME.png, cabemu left and MAME right
+      [--inputs-json PATH] GAME FRAME...
+      both emulators' pictures at each FRAME with nothing pressed (or the script's
+      buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
+  --inputs-json PATH: the spans of `cabemu-dev run --inputs-json` (start, end, player,
+  buttons), fed to both emulators from the compared run's frame 0; MAME gets each button
+  as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
   cabemu-dev reference trace --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
       [--cpu TAG] GAME FROM TO
       both emulators from power on with nothing pressed, one CPU (MAME's tag, maincpu by
@@ -192,6 +197,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let mut play = 1800;
     let mut games = Vec::new();
     let (mut cache_dir, mut refresh) = (None, false);
+    let mut inputs = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
@@ -206,6 +212,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--play" => play = val()?.parse().map_err(|_| "invalid --play")?,
             "--mame-cache" => cache_dir = Some(val()?),
             "--refresh-mame-cache" => refresh = true,
+            "--inputs-json" => inputs = schedule::read(&val()?)?,
             "--games-file" => {
                 let text = fs::read_to_string(val()?).map_err(|e| e.to_string())?;
                 games.extend(
@@ -237,6 +244,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         play,
         games,
         cache,
+        inputs,
     })
 }
 
@@ -629,19 +637,20 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
         start,
         &o.cache,
     );
-    let m = match swept {
+    let m = match swept.filter(|_| o.inputs.is_empty()) {
         Some(Ok(mut m)) => {
             m.ram.truncate(m.per * o.attract as usize);
             m.sp.truncate(o.attract as usize);
             m
         }
         _ => {
-            let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &[], &[], start, &o.cache);
+            let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &o.inputs, &[], start, &o.cache);
             let _ = fs::remove_dir_all(&work);
             m?
         }
     };
-    let q = cab::run(&zip, o.attract + offset.max(0), &[], &BTreeSet::new())?;
+    let spans = schedule::shift(&o.inputs, offset);
+    let q = cab::run(&zip, o.attract + offset.max(0), &spans, &BTreeSet::new())?;
     let stack = m.stack();
     let mrows = Rows { data: m.ram, width: m.per };
     let crows = Rows { data: q.ram, width: q.size };
@@ -720,10 +729,10 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
     let _ = fs::remove_dir_all(&work);
     // MAME's picture at a frame's end is the frame before's.
     let after: Vec<i64> = frames.iter().map(|f| f + 1).collect();
-    let m = o.mame.run(g, &o.roms, &work, WARM, total, &[], &after, start_of(&zip), &o.cache);
+    let m = o.mame.run(g, &o.roms, &work, WARM, total, &o.inputs, &after, start_of(&zip), &o.cache);
     let _ = fs::remove_dir_all(&work);
     let m = m?;
-    let q = cab::run(&zip, total, &[], &frames.iter().copied().collect())?;
+    let q = cab::run(&zip, total, &o.inputs, &frames.iter().copied().collect())?;
     fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
     for f in frames {
         let (Some(c), Some(mf)) = (q.frames.get(f), m.frames.get(f)) else {
@@ -820,7 +829,7 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
                 .buttons
                 .iter()
                 .copied()
-                .filter(|b| m.matched.iter().any(|t| t == schedule::mame_token(b)))
+                .filter(|b| m.matched.iter().any(|t| *t == schedule::mame_token(b, sp.player)))
                 .collect(),
             ..sp.clone()
         })

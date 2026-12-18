@@ -30,7 +30,7 @@ use super::shared::{
     DcBlocker, Konami1Cpu, Sn76489Stream, decode_konami_rgb332_prom, decode_konami_rgb444_3prom,
     load_region_padded, rearrange_quiz_question_roms, samples_for_frame, scale_cycles,
 };
-use crate::drive::{Drive, LowHigh, Shifter};
+use crate::drive::{Drive, LowHigh};
 use crate::registry::DriverFactory;
 use crate::{
     ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, Region, VideoFrame,
@@ -1507,8 +1507,10 @@ impl TrackfldBoard {
             let row_off = fb_y * (SCREEN_W as usize) * 4;
 
             for sx in 0..(SCREEN_W as usize) {
+                // Flipped, the tilemap turns and its scroll counts the other way (`scrollx = -scrollx`
+                // in MAME's `hyperspt.cpp` and `trackfld.cpp`).
                 let tm_x = if flip {
-                    (255 - sx).wrapping_add(raw_scroll) & 511
+                    (255 + 512 - sx - raw_scroll) & 511
                 } else {
                     (sx + raw_scroll) & 511
                 };
@@ -1969,8 +1971,6 @@ pub struct HypersptBoard {
     frame_count: u64,
     config: DriverConfig,
     inputs: HypersptInputs,
-    /// Road Fighter's Low/High gear for each player.
-    gears: [LowHigh; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -2140,7 +2140,6 @@ impl HypersptBoard {
                 dsw1: 0xFF,
                 dsw2: 0x49,
             },
-            gears: [LowHigh::default(); 2],
         };
         board.reset();
         Ok(board)
@@ -2172,8 +2171,9 @@ impl HypersptBoard {
             if p1.has(ArcadePad::SERVICE) || input.service_active {
                 system &= !0x04;
             }
-            // The driving layout: the stick steers, and the gas is button 1 in Low gear and
-            // button 2 in High (the two accelerator buttons of the cabinet).
+            // The driving layout: the stick steers, the gas (R2 or A) is the cabinet's low-speed
+            // accelerator (button 1) and R1 or X its high-speed one (button 2). The game moves a
+            // standing car off only in low speed and keeps to low while both are held.
             let road_pad = |player: usize| -> u8 {
                 let drive = Drive::read(input, player);
                 let mut v = 0xFFu8;
@@ -2184,7 +2184,10 @@ impl HypersptBoard {
                     v &= !0x02;
                 }
                 if drive.gas_on() {
-                    v &= if self.gears[player].high() { !0x20 } else { !0x10 };
+                    v &= !0x10;
+                }
+                if drive.gear_up || drive.extra[0] {
+                    v &= !0x20;
                 }
                 v
             };
@@ -2244,8 +2247,10 @@ impl HypersptBoard {
             let row_off = fb_y * (SCREEN_W as usize) * 4;
 
             for sx in 0..(SCREEN_W as usize) {
+                // Flipped, the tilemap turns and its scroll counts the other way (`scrollx = -scrollx`
+                // in MAME's `hyperspt.cpp` and `trackfld.cpp`).
                 let tm_x = if flip {
-                    (255 - sx).wrapping_add(raw_scroll) & 511
+                    (255 + 512 - sx - raw_scroll) & 511
                 } else {
                     (sx + raw_scroll) & 511
                 };
@@ -2336,7 +2341,11 @@ impl HypersptBoard {
 impl ArcadeDriver for HypersptBoard {
     fn control_hints(&self) -> Vec<ControlHint> {
         if self.variant == HypersptVariant::RoadFighter {
-            crate::drive::hints(Shifter::LowHigh, false, &[])
+            vec![
+                crate::drive::STEER_HINT,
+                ("R2 or A", "accelerate, low speed"),
+                ("R1 or X", "accelerate, high speed"),
+            ]
         } else {
             Vec::new()
         }
@@ -2364,11 +2373,6 @@ impl ArcadeDriver for HypersptBoard {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
-        if self.variant == HypersptVariant::RoadFighter {
-            for (player, gear) in self.gears.iter_mut().enumerate() {
-                gear.step(Drive::read(input, player));
-            }
-        }
         self.inputs = self.build_inputs(input);
         let total_samples = samples_for_frame(self.desc.screen.refresh_hz, &mut self.audio_frac);
         if render_audio {
@@ -2446,7 +2450,6 @@ impl ArcadeDriver for HypersptBoard {
         self.audio_frac = 0.0;
         self.frame_count = 0;
         self.sound.reset();
-        self.gears = [LowHigh::default(); 2];
         self.mixer.reset();
 
         let mut bus = HypersptBus {
@@ -2485,7 +2488,7 @@ impl ArcadeDriver for HypersptBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"HYPS", 2, |io, ver| {
+        io.section(*b"HYPS", 3, |io, ver| {
             self.cpu.state(io);
             self.sound.state(io);
             self.spriteram.state(io);
@@ -2499,10 +2502,10 @@ impl ArcadeDriver for HypersptBoard {
             self.mixer.state(io);
             self.audio_frac.state(io);
             self.frame_count.state(io);
-            if ver >= 2 {
-                self.gears.state(io);
-            } else if io.loading() {
-                self.gears = [LowHigh::default(); 2];
+            if ver == 2 {
+                // Version 2 kept a Low/High gear for each player, which the layout no longer has.
+                let mut gears = [LowHigh::default(); 2];
+                gears.state(io);
             }
         });
     }

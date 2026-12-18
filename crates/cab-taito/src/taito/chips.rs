@@ -2446,15 +2446,21 @@ impl Stateful for Tc0080Vco {
 pub struct Tc0150Rod {
     /// 8 KiB (`0x1000` words) road RAM.
     pub ram: Vec<u16>,
-    /// Road graphics ROM (2bpp line tiles, 0x200 bytes per tile).
-    pub rom: Vec<u8>,
+    /// Road graphics ROM as little-endian 16-bit words (2bpp line tiles, 0x100 words per
+    /// tile), padded with zeros to a power of two.
+    rom: Vec<u16>,
 }
 
 impl Tc0150Rod {
     /// Creates a new `TC0150ROD`.
     #[must_use]
     pub fn new(rom: Vec<u8>) -> Self {
-        Self { ram: vec![0; 0x1000], rom }
+        let mut words: Vec<u16> =
+            rom.as_chunks::<2>().0.iter().map(|w| u16::from_le_bytes(*w)).collect();
+        if !words.is_empty() {
+            words.resize(words.len().next_power_of_two(), 0);
+        }
+        Self { ram: vec![0; 0x1000], rom: words }
     }
 
     /// Resets road RAM.
@@ -2476,62 +2482,186 @@ impl Tc0150Rod {
         self.ram[idx] = (self.ram[idx] & !mask) | (data & mask);
     }
 
-    /// Draws the road layers into `dest` for scanlines `0..height`.
+    /// One 2bpp pixel of road line graphics: tile `tile`, pixel `x` of its 2048 (the edge line,
+    /// then the body line), each 16-bit word 8 pixels, low byte bit 0 and high byte bit 1, the
+    /// leftmost pixel in bit 7 (`tc0150rod.cpp`).
+    #[inline]
+    fn road_pixel(&self, tile: usize, x: i32) -> u16 {
+        let w = self.rom[((tile << 8) + ((x as usize & 0x7FF) >> 3)) & (self.rom.len() - 1)];
+        let bit = 7 - (x & 7) as u16;
+        (((w >> (bit + 8)) & 1) << 1) | ((w >> bit) & 1)
+    }
+
+    /// Draws road A and road B into `dest` (palette indices) for its `height` lines, which are
+    /// screen lines `first_y..`. Pixels carry the priority `low_pri` above the control word's
+    /// switch line and `high_pri` below it, ORed into `pri_buf`. `kind` and `road_trans` are
+    /// MAME's `type` and `road_trans` arguments of `tc0150rod_device::draw`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         dest: &mut [u16],
+        pri_buf: &mut [u8],
         width: usize,
         height: usize,
+        first_y: i32,
         y_offs: i32,
-        palette_offs: u16,
+        palette_offs: i32,
+        kind: u8,
         road_trans: bool,
+        (low_pri, high_pri): (u8, u8),
     ) {
+        const X_OFFS: i32 = 0xA7;
+        const CLEAR: u16 = 0x8000;
         if self.rom.is_empty() {
             return;
         }
-        let ctrl = self.ram[0x0FFF];
-        let bank_a = usize::from((ctrl >> 8) & 1) * 0x400;
-        let bank_b = 0x800 + usize::from((ctrl >> 10) & 1) * 0x400;
-        let rom_len = self.rom.len();
+        let w = width.min(512) as i32;
+        let ctrl = i32::from(self.ram[0x0FFF]);
+        let road_a = y_offs * 4 + ((ctrl & 0x0300) << 2);
+        let road_b = y_offs * 4 + (ctrl & 0x0C00);
+        let switch_line = (ctrl & 0xFF) - y_offs;
+        let pen_base = if kind != 0 { 1 } else { 4 };
+        let mut line_a = [CLEAR; 512];
+        let mut line_b = [CLEAR; 512];
 
-        for sy in 0..height {
-            let line = (sy as i32 + y_offs) & 0xFF;
-            let dst_row = sy * width;
+        for row in 0..height {
+            let y = first_y + row as i32;
+            let ram = |base: i32, k: i32| self.ram[((base + y * 4 + k) & 0x0FFF) as usize];
+            let (a_clipr, a_clipl, a_body, a_tile) =
+                (ram(road_a, 0), ram(road_a, 1), ram(road_a, 2), ram(road_a, 3));
+            let (b_clipr, b_clipl, b_body, b_tile) =
+                (ram(road_b, 0), ram(road_b, 1), ram(road_b, 2), ram(road_b, 3));
+            line_a[..w as usize].fill(CLEAR);
+            line_b[..w as usize].fill(CLEAR);
 
-            // Draw Road B then Road A (higher priority) per scanline.
-            for &bank in &[bank_b, bank_a] {
-                let entry = bank + (line as usize) * 4;
-                let w0 = self.ram[entry];
-                let w1 = self.ram[entry + 1];
-                let w2 = self.ram[entry + 2];
-                let w3 = self.ram[entry + 3];
-                let tile = usize::from(w3 & 0x0FFF);
-                if tile == 0 {
-                    continue;
+            // Left edge A, right edge A, body A, left edge B, right edge B, body B.
+            let mut pri = [1i32, 1, 2, 3, 3, 4];
+            if a_body & 0x2000 != 0 {
+                pri[2] += 2;
+            }
+            if b_body & 0x2000 != 0 {
+                pri[2] += 1;
+            }
+            if a_clipl & 0x2000 != 0 {
+                pri[3] -= 1;
+            }
+            if b_clipl & 0x2000 != 0 {
+                pri[3] -= 2;
+            }
+            if a_clipr & 0x2000 != 0 {
+                pri[4] -= 1;
+            }
+            if b_clipr & 0x2000 != 0 {
+                pri[4] -= 2;
+            }
+            if pri[4] == 0 {
+                pri[4] = 1;
+            }
+
+            let a_drawn = a_clipl != 0 || a_clipr != 0;
+            let b_drawn = (b_clipl != 0 || b_clipr != 0) && ((ctrl & 0x0800) != 0 || kind == 2);
+            let needs_drawing = a_drawn || b_drawn;
+            for (is_b, line, clipr, clipl, body, tile_word, pri_edge_l, pri_edge_r, pri_body) in [
+                (false, &mut line_a, a_clipr, a_clipl, a_body, a_tile, pri[0], pri[1], pri[2]),
+                (true, &mut line_b, b_clipr, b_clipl, b_body, b_tile, pri[3], pri[4], pri[5]),
+            ] {
+                let drawn = if is_b { b_drawn } else { a_drawn };
+                let pal_r = i32::from((clipr & 0x1000) >> 11);
+                let pal_l = i32::from((clipl & 0x1000) >> 11);
+                let xoffset = i32::from(body & 0x07FF);
+                let pal_body = i32::from((body & 0x1800) >> 11);
+                let colbank = i32::from((tile_word & 0xF000) >> 10);
+                let tile = usize::from(tile_word & 0x03FF);
+                let center = 0x5FF - ((-xoffset + X_OFFS) & 0x7FF);
+                let mut left_edge = center - i32::from(clipl & 0x03FF);
+                let mut right_edge = center + 1 + i32::from(clipr & 0x03FF);
+                let begin = (left_edge + 1).max(0);
+                let end = right_edge.min(w);
+                let (mut right_over, mut left_over) = (0, 0);
+                if right_edge < 0 {
+                    right_over = -right_edge;
+                    right_edge = 0;
                 }
-                let color_bank = ((w3 >> 12) & 0x0F) * 4 + palette_offs;
-                let x_scroll = i32::from(w2 & 0x07FF);
-                let left_edge = i32::from(w0 & 0x03FF);
-                let right_edge = i32::from(w1 & 0x03FF);
-                let draw_bg = (w2 & 0x8000) != 0;
+                if left_edge >= w {
+                    left_over = left_edge - w + 1;
+                    left_edge = w - 1;
+                }
+                let background_only = center > w - 2 + 512;
+                let color = |pal: i32| ((palette_offs + colbank + pal) << 4) + pen_base;
+                let shade = |p: u16| if kind != 0 { p.wrapping_sub(1) & 3 } else { p };
+                let at = |i: i32| (w - 1 - i) as usize;
 
-                // Body graphics live in the second half of the 0x200-byte tile (+0x100 bytes).
-                let body_base = (tile * 0x200 + 0x100) % rom_len;
-                let center = 0xA7 + (width as i32 / 2) - x_scroll;
-
-                for sx in 0..width {
-                    let rx = (sx as i32 - center + 512) & 0x3FF;
-                    let byte_idx = (body_base + ((rx as usize) >> 3) * 2) % rom_len;
-                    let lo = self.rom[byte_idx];
-                    let hi = self.rom[(byte_idx + 1) % rom_len];
-                    let bit = (rx as usize) & 7;
-                    let pen = (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1);
-                    let dist = (sx as i32 - (width as i32 / 2)).abs();
-                    let in_road = dist <= left_edge.max(right_edge);
-                    if (pen != 0 || (!road_trans && in_road)) && (in_road || draw_bg) {
-                        dest[dst_row + sx] = (color_bank + u16::from(pen)) & 0x0FFF;
+                // The body; road B's only from the second half of the line graphics.
+                let mut x_index = (-xoffset + X_OFFS + begin) & 0x7FF;
+                let body_drawn = if is_b { drawn && tile != 0 && x_index > 0x3FF } else { drawn };
+                if body_drawn && begin < end {
+                    let (c, p) = (color(pal_body) as u16, (pri_body as u16) << 12);
+                    for i in begin..end {
+                        if tile != 0 {
+                            let px = self.road_pixel(tile, x_index);
+                            line[at(i)] =
+                                if px != 0 || !road_trans { (c + shade(px)) | p } else { 0xF000 };
+                        }
+                        x_index = (x_index + 1) & 0x7FF;
                     }
+                }
+
+                // The left edge, drawn outwards from the road, or only the background colour
+                // when the edge line is off the screen.
+                let c = color(pal_l) as u16;
+                if background_only {
+                    if clipl & 0x8000 != 0 && (drawn || !is_b) {
+                        line[..w as usize].fill(c + if kind != 0 { 3 } else { 0 });
+                    }
+                } else if (0..w).contains(&left_edge) && drawn {
+                    let p = (pri_edge_l as u16) << 12;
+                    let mut x_index = (512 - 1 - left_over) & 0x7FF;
+                    for i in (0..=left_edge).rev() {
+                        let px = self.road_pixel(tile, x_index);
+                        if px != 0 || clipl & 0x8000 != 0 {
+                            line[at(i)] = (c + shade(px)) | if px == 0 { 0 } else { p };
+                        }
+                        x_index -= 1;
+                        if is_b && x_index < 0 {
+                            break;
+                        }
+                        x_index &= 0x7FF;
+                    }
+                }
+
+                // The right edge.
+                if (0..w).contains(&right_edge) && drawn {
+                    let (c, p) = (color(pal_r) as u16, (pri_edge_r as u16) << 12);
+                    let mut x_index = (512 + right_over) & 0x7FF;
+                    for i in right_edge..w {
+                        let px = self.road_pixel(tile, x_index);
+                        if px != 0 || clipr & 0x8000 != 0 {
+                            line[at(i)] = (c + shade(px)) | if px == 0 { 0 } else { p };
+                        }
+                        x_index += 1;
+                        if is_b && x_index > 0x3FF {
+                            break;
+                        }
+                        x_index &= 0x7FF;
+                    }
+                }
+            }
+
+            if !needs_drawing {
+                continue;
+            }
+            let layer_pri = if y > switch_line { high_pri } else { low_pri };
+            let dst_row = row * width;
+            for i in 0..w as usize {
+                let (a, b) = (line_a[i], line_b[i]);
+                let px = if a == CLEAR || (b != CLEAR && (b & 0x7000) > (a & 0x7000)) {
+                    b & 0x8FFF
+                } else {
+                    a & 0x8FFF
+                };
+                if px < 0x7FFF {
+                    dest[dst_row + i] = px & 0x0FFF;
+                    pri_buf[dst_row + i] |= layer_pri;
                 }
             }
         }

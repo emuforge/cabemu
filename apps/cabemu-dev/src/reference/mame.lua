@@ -25,7 +25,7 @@ end
 local tracked = {
   "COIN1", "START1",
   "P1_JOYSTICK_UP", "P1_JOYSTICK_DOWN", "P1_JOYSTICK_LEFT", "P1_JOYSTICK_RIGHT",
-  "P1_BUTTON1", "P1_BUTTON2", "P1_BUTTON3"
+  "P1_BUTTON1", "P1_BUTTON2", "P1_BUTTON3"@MORE@
 }
 
 local name_fallback = {
