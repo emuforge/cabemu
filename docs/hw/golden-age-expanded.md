@@ -228,6 +228,8 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   - Pisces-style tile banking extends tile codes by the whole latched bank byte (bits 8
     up) and sprite codes from bit 6 up. On Moon Cresta boards (Port Man, Sky Base) the
     latch sits at `0xA002`, where the coin lockout was.
+  - Fast Freddie's boards send each AY-3-8910 to the speaker at a quarter of its level, the
+    same on Jump Coaster and Boggy '84 with one AY as on the two-AY boards.
   - Strategy X fills each 8-pixel column with the background latches (red `0x7C`, green
     `0x3C`, blue `0x47`), gated by its 32-byte column PROM: bit 1 low passes red and
     green, bit 0 low passes blue.
