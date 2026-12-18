@@ -296,13 +296,15 @@ impl Kaneko16State {
         );
         if is_gtmr && p == 0 {
             // The driving layout (`cab_board::drive`): the stick or the D-pad steers, R2/A is
-            // the gas (button 1) and L2/B the brake (button 2); up and down do nothing.
+            // the gas and L2/B the brake; up and down do nothing. The games accelerate on
+            // button 2 and brake on button 1 (GTMR's "Press ACCELERATOR" screen leaves on
+            // button 2, GTMR 2 revs its engine on button 2).
             let drive = Drive::read(&self.input, 0);
             for (held, bit) in [
                 (drive.left_on(), 0x0400),
                 (drive.right_on(), 0x0800),
-                (drive.gas_on(), 0x1000),
-                (drive.brake_on(), 0x2000),
+                (drive.gas_on(), 0x2000),
+                (drive.brake_on(), 0x1000),
             ] {
                 if held {
                     bits &= !bit;

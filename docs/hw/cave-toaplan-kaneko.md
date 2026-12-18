@@ -114,8 +114,8 @@ Module: `crates/cab-drivers/src/shmup16/kaneko/` (9 drivers, 47 parents, 129 ROM
 - **Modern Gamepad Mapping**:
   - *Great 1000 Miles Rally* (`gtmr`) and *GTMR 2* (`gtmr2`) play on the driving layout
     (`cab_board::drive`, [using](../using.md#driving-games)): the stick or the D-pad steers
-    (the wheel, or the joystick's left and right), `R2`/`A` is the gas and `L2`/`B` the
-    brake; up and down do nothing.
+    (the wheel, or the joystick's left and right), `R2`/`A` is the gas (the board's
+    button 2) and `L2`/`B` the brake (button 1); up and down do nothing.
   - *Snow Bros.* and all 34 SemiCom/bootleg variants apply exact per-set
     active-low vs active-high input polarity.
 
