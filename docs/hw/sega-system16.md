@@ -151,7 +151,7 @@ the sprite interrupt comes at line 0 (MAME `segas24.cpp`, `irq_vbl`).
   Scalers, System 16/18 special cabinets (`sdi`, `dunkshot`, `lghost`, `wwally`), and
   System 24 (`hotrod`, `roughrac`) read from `FrameInput::axes` and `FrameInput::pointer`.
 - Light guns take the shared `cab_drivers::gun` aim: *Shooting Master* (System 1) reads X
-  `0x00..=0xFE` and Y `0xF0` (top) to `0x10` (`system1.cpp`); *Line of Fire* (X-board) and
+  `0x00..=0xFE` and Y `0xF0` (top) to `0x10` (`system1.cpp`), with a measured offset; *Line of Fire* (X-board) and
   *Rail Chase* (Y-board) read `0..=255` on ADC channels 0-3 (P1 X, P1 Y, P2 X, P2 Y),
   Line of Fire's Y reversed by the board. The X-board's ADC0804 converts the channel selected when the
   conversion ends, as MAME's `adc0804.cpp` reads its input at `conversion_done`: Line of Fire

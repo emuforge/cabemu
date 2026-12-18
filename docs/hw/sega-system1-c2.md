@@ -62,6 +62,11 @@ on (bit 6) and drives its /INT (bit 0, low for 5 machine cycles); the Z80's cloc
 held. *Star Jacker*, *Mister Viking*, *Water Match* and *Spatter* show 480 of the 512 dots, from dot
 16, as their monitors do (MAME `sys1ppis`, `sys1pios`).
 
+*Shooting Master* checks its RAM and ROM for about 3,600 frames (a minute) before its attract mode;
+Fast Boot skips them. Its gun takes the shared `cab_drivers::gun` aim at ports `0x1C`-`0x1F`: X over
+`0x00..=0xFE` and Y from `0xF0` at the top to `0x10` (`PORT_MINMAX`, `PORT_REVERSE` in MAME
+`system1.cpp`), moved 17 left and 12 up, where the game's bullet marks land under the sight in play.
+
 Main Z80 I/O ports decode the low 5 bits (`$00-$1F`): `$00-$03` P1 inputs,
 `$04-$07` P2 inputs, `$08-$0B` coin/start/service, `$0C/$0E` DIP bank A,
 `$0D/$0F/$10-$13` DIP bank B, `$14-$17` Intel 8255 PPI (PPI System 1 and all
