@@ -9,8 +9,8 @@
 //! - Video: `320 x 240` @ 60 Hz (`Rotate90`, `visarea 0..320, 8..248`), Konami K051316 PSAC
 //!   RAM-tile ROZ background (`128 KiB` 4bpp tile RAM), 16x32 4bpp sprites, 64x32 8x8 4bpp
 //!   text overlay, and 2048-entry `xRGB_555` palette.
-//! - Controls: Modern gamepad driving adaptation (Left Stick X / D-pad = steering, R2 / BTN1 /
-//!   Up / Right Stick Y+ = gas, L2 / BTN2 / Down / Right Stick Y- = brake).
+//! - Controls: the driving layout (`cab_board::drive`): Left Stick X or the D-pad steers,
+//!   R2/A accelerates and L2/B brakes.
 
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
@@ -21,8 +21,10 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2608::Ym2608;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use crate::drive::{Drive, Shifter};
 use crate::{
-    ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame, frame, m68k, z80,
+    ArcadeDriver, ArcadePad, ControlHint, Difficulty, DriverConfig, FrameInput, VideoFrame, frame,
+    m68k, z80,
 };
 
 /// Board driver identifier for Tail to Nose / Super Formula hardware.
@@ -508,23 +510,19 @@ impl Tail2NosState {
     fn read_in0(&self) -> u16 {
         let p0 = self.input.pads[0];
         let p1 = self.input.pads[1];
-        let axes = self.input.axes[0];
-        let trig = self.input.triggers[0]; // [L2, R2]
+        let drive = Drive::read(&self.input, 0);
 
         let mut v = 0xFFFFu16;
-        // Steering: Left Stick X or D-pad LEFT/RIGHT.
-        if p0.has(ArcadePad::LEFT) || axes[0] < -8192 {
+        // The driving layout: the stick or the D-pad steers (a two-way joystick here).
+        if drive.left_on() {
             v &= !0x0004;
         }
-        if p0.has(ArcadePad::RIGHT) || axes[0] > 8192 {
+        if drive.right_on() {
             v &= !0x0008;
         }
         // Standard control panel (DSW bit 14 == 1): digital brake/accelerate.
         let standard = (self.read_dsw() & 0x4000) != 0;
-        let brake_pressed =
-            p0.has(ArcadePad::BTN2) || p0.has(ArcadePad::DOWN) || trig[0] > 32 || axes[3] < -8192;
-        let gas_pressed =
-            p0.has(ArcadePad::BTN1) || p0.has(ArcadePad::UP) || trig[1] > 32 || axes[3] > 8192;
+        let (brake_pressed, gas_pressed) = (drive.brake_on(), drive.gas_on());
 
         if standard {
             if brake_pressed {
@@ -534,13 +532,7 @@ impl Tail2NosState {
                 v &= !0x0020;
             }
         } else {
-            let brake_lvl: u16 = if trig[0] > 0 {
-                u16::from(trig[0]) >> 5
-            } else if brake_pressed {
-                7
-            } else {
-                0
-            };
+            let brake_lvl = u16::from(drive.brake) >> 5;
             v = (v & !0x0070) | ((brake_lvl & 7) << 4);
         }
 
@@ -567,15 +559,7 @@ impl Tail2NosState {
         if standard {
             return 0xFFFF;
         }
-        let p0 = self.input.pads[0];
-        let trig = self.input.triggers[0];
-        let gas_lvl: u16 = if trig[1] > 0 {
-            u16::from(trig[1]) >> 5
-        } else if p0.has(ArcadePad::BTN1) || p0.has(ArcadePad::UP) {
-            7
-        } else {
-            0
-        };
+        let gas_lvl = u16::from(Drive::read(&self.input, 0).gas) >> 5;
         !0x0070 | ((gas_lvl & 7) << 4)
     }
 
@@ -1134,6 +1118,10 @@ pub fn create(
 }
 
 impl ArcadeDriver for Tail2NosDriver {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        crate::drive::hints(Shifter::None, true, &[])
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.state.rom_set
     }
