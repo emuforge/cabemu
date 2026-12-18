@@ -29,6 +29,13 @@ pub struct Eeprom93c46 {
     read_bit: u8,
     out: bool,
     writable: bool,
+    /// Time (in the board's clock) until which a programming cycle keeps the chip busy.
+    busy_until: u64,
+    /// Duration of a WRITE and an ERASE in the board's clock; 0 completes them at once.
+    write_time: u64,
+    erase_time: u64,
+    /// Duration of an ERAL or WRAL.
+    all_time: u64,
 }
 
 impl Eeprom93c46 {
@@ -48,7 +55,20 @@ impl Eeprom93c46 {
             read_bit: 0,
             out: true,
             writable: false,
+            busy_until: 0,
+            write_time: 0,
+            erase_time: 0,
+            all_time: 0,
         }
+    }
+
+    /// Sets how long programming cycles keep the chip busy, in the clock the board passes to
+    /// [`Self::wire_at`] and [`Self::output_at`]: while busy, `DO` reads low with `CS` high
+    /// and a start bit is ignored (93C46 data sheet READY/BUSY status).
+    pub fn set_timing(&mut self, write: u64, erase: u64, all: u64) {
+        self.write_time = write;
+        self.erase_time = erase;
+        self.all_time = all;
     }
 
     /// Resets serial bus pins and command state while preserving EEPROM contents.
@@ -67,6 +87,11 @@ impl Eeprom93c46 {
 
     /// Updates the Microwire `CS`, `CLK`, and `DI` pins.
     pub fn wire(&mut self, cs: bool, clk: bool, di: bool) {
+        self.wire_at(cs, clk, di, 0);
+    }
+
+    /// [`Self::wire`] at time `now` in the clock of [`Self::set_timing`].
+    pub fn wire_at(&mut self, cs: bool, clk: bool, di: bool, now: u64) {
         let rise = clk && !self.clk;
         self.clk = clk;
         if !cs {
@@ -77,7 +102,7 @@ impl Eeprom93c46 {
         }
         self.cs = true;
         if rise {
-            self.clock(di);
+            self.clock(di, now);
         }
     }
 
@@ -86,6 +111,13 @@ impl Eeprom93c46 {
     #[must_use]
     pub const fn output(&self) -> bool {
         self.out
+    }
+
+    /// The `DO` pin at time `now`: low while a programming cycle runs and `CS` is high.
+    #[inline]
+    #[must_use]
+    pub const fn output_at(&self, now: u64) -> bool {
+        if now < self.busy_until && self.cs && self.phase == PHASE_IDLE { false } else { self.out }
     }
 
     /// Loads saved EEPROM bytes.
@@ -122,10 +154,10 @@ impl Eeprom93c46 {
         }
     }
 
-    fn clock(&mut self, di: bool) {
+    fn clock(&mut self, di: bool, now: u64) {
         match self.phase {
             PHASE_IDLE => {
-                if di {
+                if di && now >= self.busy_until {
                     self.phase = PHASE_CMD;
                     self.bits = 0;
                     self.count = 0;
@@ -135,7 +167,7 @@ impl Eeprom93c46 {
                 self.bits = (self.bits << 1) | u16::from(di);
                 self.count += 1;
                 if self.count == self.cmd_bits() {
-                    self.dispatch_command();
+                    self.dispatch_command(now);
                 }
             }
             PHASE_DATA => {
@@ -145,14 +177,18 @@ impl Eeprom93c46 {
                     if self.writable {
                         if self.opcode == 1 {
                             self.write_cell(self.address, self.bits);
-                        } else if self.is_16bit {
-                            let [hi, lo] = self.bits.to_be_bytes();
-                            for chunk in self.data.as_chunks_mut::<2>().0 {
-                                chunk[0] = hi;
-                                chunk[1] = lo;
-                            }
+                            self.busy_until = now + self.write_time;
                         } else {
-                            self.data.fill(self.bits as u8);
+                            if self.is_16bit {
+                                let [hi, lo] = self.bits.to_be_bytes();
+                                for chunk in self.data.as_chunks_mut::<2>().0 {
+                                    chunk[0] = hi;
+                                    chunk[1] = lo;
+                                }
+                            } else {
+                                self.data.fill(self.bits as u8);
+                            }
+                            self.busy_until = now + self.all_time;
                         }
                     }
                     self.phase = PHASE_DONE;
@@ -174,7 +210,7 @@ impl Eeprom93c46 {
         }
     }
 
-    fn dispatch_command(&mut self) {
+    fn dispatch_command(&mut self, now: u64) {
         let addr_bits = if self.is_16bit { 6 } else { 7 };
         let opcode = ((self.bits >> addr_bits) & 3) as u8;
         let addr_mask = (1u16 << addr_bits) - 1;
@@ -197,6 +233,7 @@ impl Eeprom93c46 {
                 // ERASE
                 if self.writable {
                     self.write_cell(self.address, 0xFFFF);
+                    self.busy_until = now + self.erase_time;
                 }
                 self.phase = PHASE_DONE;
                 self.out = true;
@@ -215,6 +252,7 @@ impl Eeprom93c46 {
                     2 => {
                         if self.writable {
                             self.data.fill(0xFF);
+                            self.busy_until = now + self.all_time;
                         }
                         self.phase = PHASE_DONE;
                         self.out = true;
@@ -234,7 +272,7 @@ impl Eeprom93c46 {
 
 impl Stateful for Eeprom93c46 {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"E93C", 1, |io, _| {
+        io.section(*b"E93C", 2, |io, v| {
             self.is_16bit.state(io);
             io.bytes(&mut self.data);
             self.cs.state(io);
@@ -247,6 +285,11 @@ impl Stateful for Eeprom93c46 {
             self.read_bit.state(io);
             self.out.state(io);
             self.writable.state(io);
+            if v >= 2 {
+                self.busy_until.state(io);
+            } else if io.loading() {
+                self.busy_until = 0;
+            }
         });
     }
 }
@@ -374,5 +417,40 @@ mod tests {
         send_bits(&mut ee16, 0b1_1000_0111, 9);
         assert!(!ee16.output());
         assert_eq!(read_bits(&mut ee16, 16), 0xBEEF);
+    }
+
+    fn send_bits_at(ee: &mut Eeprom93c46, bits: u32, n: u8, now: u64) {
+        for i in (0..n).rev() {
+            let di = ((bits >> i) & 1) != 0;
+            ee.wire_at(true, false, di, now);
+            ee.wire_at(true, true, di, now);
+        }
+    }
+
+    #[test]
+    fn eeprom_93c46_write_is_busy_for_its_programming_time() {
+        let mut ee = Eeprom93c46::new(true);
+        ee.set_timing(100, 50, 400);
+        send_bits_at(&mut ee, 0b1_0011_0000, 9, 0);
+        ee.wire_at(false, false, false, 0);
+        send_bits_at(&mut ee, (0b1_0100_0111 << 16) | 0xBEEF, 25, 10);
+        ee.wire_at(false, false, false, 10);
+
+        // CS high after the WRITE shows BUSY until 10 + 100, and an ERASE sent then is ignored.
+        ee.wire_at(true, false, true, 20);
+        assert!(!ee.output_at(20));
+        send_bits_at(&mut ee, 0b1_1100_0111, 9, 20);
+        ee.wire_at(false, false, false, 20);
+        assert_eq!(ee.data[14..16], [0xBE, 0xEF]);
+        ee.wire_at(true, false, false, 110);
+        assert!(ee.output_at(110));
+    }
+
+    #[test]
+    fn eeprom_93c46_state_layout() {
+        let mut ee = Eeprom93c46::new(true);
+        let mut probe = StateIo::probe();
+        ee.state(&mut probe);
+        assert_eq!(probe.shape(), "E93Cv2{1,128,1,1,1,2,1,1,1,1,1,1,8,}");
     }
 }

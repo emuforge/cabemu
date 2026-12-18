@@ -33,7 +33,7 @@ own versioned section):
 | `CPS1` | 2 | `cab-drivers::cps1` | CPS-1 68000, Z80, YM2151, OKI6295, RAM, sound latches, dials, protections; version 2 adds the cycle each IPL line was raised at |
 | `CPSV` | 1 | `cab-drivers::cps1::video` | CPS-A/B registers, GFXRAM, palette RAM, OBJ latch |
 | `QSND` | 1 | `cab-drivers::cps1::qsound` | QSound HLE 16 PCM + 3 ADPCM voices, echo delay line, pan/register state |
-| `E93C` | 1 | `cab-drivers::cps1::eeprom` | 93C46 Microwire EEPROM array and serial shift state |
+| `E93C` | 2 | `cab-drivers::cps1::eeprom` | 93C46 Microwire EEPROM array, serial shift state and (v2) the end of a programming cycle |
 | `M48T` | 1 | `cab-drivers::cps1::eeprom` | M48T35 32 KiB NVRAM and RTC latch state |
 | `NGMV` | 1 | `cab-drivers::neogeo::board` | Neo Geo MVS 68000, Z80, YM2610, LSPC2, work/backup SRAM, watchdog, banking |
 | `CPRT` | 1 | `cab-drivers::neogeo::prot` | Neo Geo cartridge protection state (`SMA`, `PVC`, `fatfury2`, `kof98`, `mslugx`, etc.) |

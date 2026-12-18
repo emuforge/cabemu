@@ -502,6 +502,8 @@ problems here, and not to them.
     `src/mame/capcom/cps1bl_pic.cpp`, `src/mame/misc/dreamwld.cpp`,
     `src/mame/metro/rabbit.cpp`, `src/mame/nmk/macrossp.cpp`,
     `macrossp_v.cpp` (`BSD-3-Clause`)
+  - `src/devices/machine/eeprom.cpp`, `eepromser.cpp` (`BSD-3-Clause`): the 93C46
+    programming times and READY/BUSY status that `taito_f3` turns on
 - Wave 4 Midway, Exidy 440, and ArtMagic (`crates/cab-midway/`):
   - `src/mame/williams/midyunit.cpp`, `midyunit.h`, `midyunit_m.cpp`,
     `midyunit_v.cpp`, `midtunit.cpp`, `midtunit.h`, `midtunit_m.cpp`,
