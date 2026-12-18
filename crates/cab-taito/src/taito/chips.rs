@@ -3223,7 +3223,8 @@ pub struct CChipHle {
     pub dsw_a: u8,
     /// DIP B byte.
     pub dsw_b: u8,
-    /// Frame/interrupt counter for periodic C-Chip updates.
+    /// Frames since the chip's program started (0: not started; `start`), or VBlanks seen by
+    /// `vblank_tick`.
     pub tick_count: u32,
 }
 
@@ -3358,6 +3359,17 @@ impl CChipHle {
             }
             CChipGame::Generic => {}
         }
+    }
+
+    /// Marks the chip's program as started (the 68000 set ASIC byte 1 bit 1).
+    pub fn start(&mut self) {
+        self.tick_count = 1;
+    }
+
+    /// Whether the chip's program has started since the last reset.
+    #[must_use]
+    pub fn started(&self) -> bool {
+        self.tick_count != 0
     }
 
     /// Reads from the 68000-side 1 KiB shared RAM window (`offset` in `0..=0x3FF`).

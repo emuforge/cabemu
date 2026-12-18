@@ -35,6 +35,7 @@ use forge_ym2203::Ym2203;
 use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use super::cchip_prog;
 use super::taito_z::{assemble_64bit_words_region, decode_taito_z_sprites};
 use crate::cps1::eeprom::Eeprom93c46;
 use crate::taito::chips::{
@@ -883,8 +884,8 @@ impl Early68kState {
                 self.cchip.sram[0x004] = pb;
                 self.cchip.sram[0x005] = pc;
                 self.cchip.sram[0x006] = ad;
-                if self.cchip.sram[0x008] != 0 {
-                    self.cchip.sram[0x008] = 0;
+                if self.kind == BoardKind::Rbisland && self.cchip.started() {
+                    cchip_prog::rbisland::frame(&mut self.cchip.sram, &self.cchip_eprom);
                 }
             }
             BoardKind::Opwolf => {
@@ -2087,6 +2088,11 @@ impl Early68kState {
                             self.cchip.mem68_w(((a - 0x80_0000) >> 1) as usize, data as u8);
                         }
                         0x80_0800..=0x80_0FFE if (mask & 0x00FF) != 0 => {
+                            let off = ((a - 0x80_0800) >> 1) as usize;
+                            if off == 1 && data & 2 != 0 && !self.cchip.started() {
+                                self.cchip.start();
+                                cchip_prog::rbisland::boot(&mut self.cchip.sram, &self.cchip_eprom);
+                            }
                             self.cchip.asic68_w(((a - 0x80_0800) >> 1) as usize, data as u8);
                         }
                         0xC0_0000..=0xC0_FFFE => {

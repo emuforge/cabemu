@@ -6,6 +6,8 @@
 pub mod asuka;
 #[path = "asuka_roms.rs"]
 pub mod asuka_roms;
+#[path = "cchip_prog.rs"]
+pub mod cchip_prog;
 #[path = "early68k.rs"]
 pub mod early68k;
 #[path = "early68k_roms.rs"]

@@ -64,6 +64,30 @@ C-Chip external bus contract so no external `cchip.zip` ROM archive is required:
   bank 0 input, DIP, coin, analog gun, and mailbox handshake bytes expected by the
   68000 game program.
 
+### The C-Chip programs we replace (`cchip_prog.rs`)
+
+A game's C-Chip program hands the 68000 data that lives only in the C-Chip EPROM of the
+game's own set (`cchip:cchip_eprom`). Our replacement of each program reads that EPROM at run
+time; no byte of it is in our source. Where each table lies, and what each request returns,
+was found by driving MAME 0.289's C-Chip (which runs the EPROM) with each request, writing the
+request bytes into its shared RAM, and finding the answers in the EPROM. Bank `b` offset `o`
+is written `b/o`.
+
+*Rainbow Islands* (`b22-15`; the Extra version's `b39-05` has the same layout, with the
+worlds' tables in another order):
+
+| When | The chip does |
+|---|---|
+| the 68000 sets ASIC byte 1 bit 1 (after it clears and tests the RAM) | start values to `1/005..=0FF` (EPROM `0x370`), `1/105..=140` (`0x580`) and `2/000..=061` (`0x5F8`) |
+| every frame | frame count in `0/00E`, one less in `1/000`; `1/001` = the 16-bit word of the round in `0/00D` (a word a round at `0x1FC`) |
+| `1/100` = 1 | the 68000 address of the round in `1/141` (a 32-bit word a round at `0x49E`) to `1/142..=145`; `1/100` = `0xFF` |
+| `5/000` = 1 | world `0/00D / 4`: banks 4, 5 and 7 from offset 2, each from a table of ten pointers then ten lengths (`0xFA5`, `0x8C9`, `0x854`); bank 6 from offset 2 (`0x13E` bytes at `0x714`); `5/000` = `0xFF` |
+| `1/149` = 1 | one of sixteen 12-byte goal-in position sets (`0x299`) to `1/14A..=155`; `1/149` = `0xFF` |
+
+The chip picks the goal-in set at random; ours takes the frame count's low four bits. The
+inputs are in `0/003..=006`; `0/000..=002`, `0/008` and `0/00A..=00C` are the 68000's (port
+setup, coin lockout and counters).
+
 ## Taito F2 System architecture
 
 ### Clocks and interrupts
