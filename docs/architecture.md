@@ -16,7 +16,7 @@ together.
 | `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` |
 | `apps/cabemu-libretro` | Dual-export `cdylib` (`forge-libretro` + `forge-c` v0.2 with embedded controller SVG, layout TOML, PNG icon, and `identify`) |
 | `apps/cabemu-wasm` | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
-| `apps/cabemu-dev` | Headless CLI for stepping, determinism/savestate checks (`verify`, `core`, `reload`), driver/catalog inspection (`drivers`, `catalog`, `identify`), and `--features firmware` hooks |
+| `apps/cabemu-dev` | Headless CLI for stepping, determinism/savestate checks (`verify`, `core`, `reload`), driver/catalog inspection (`drivers`, `catalog`, `identify`), CPS-3 boundary views (`cps3 words`, `disasm`, `watch`), and `--features firmware` hooks |
 | `apps/cabemu-lab` | Compatibility sweep runner via `forge-sweep` |
 
 ## Registered board families and clocks
