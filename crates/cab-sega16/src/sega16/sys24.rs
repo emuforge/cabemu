@@ -584,6 +584,8 @@ impl S24Board {
         self.upd[1].reset();
         self.adc[0].reset();
         self.adc[1].reset();
+        // The second MSM6253 has no inputs wired (`segas24.cpp`), so it reads 0xFF.
+        self.adc[1].channels = [0xFF; 4];
         self.paddle_pos = 0;
     }
 
@@ -1303,13 +1305,17 @@ impl S24Board {
 
         // Update uPD4701A rotary steering/angle encoders.
         if self.profile.upd4701_count >= 1 {
-            let d0 = Self::dial_delta(input.pads[0], input.axes[0][0], input.pointer.dx);
-            let d1 = Self::dial_delta(input.pads[1], input.axes[1][0], 0.0);
+            let d0 = Self::dial_delta(
+                input.pads[0],
+                input.drive.steer(input.axes[0][0]),
+                input.pointer.dx,
+            );
+            let d1 = Self::dial_delta(input.pads[1], input.drive.steer(input.axes[1][0]), 0.0);
             self.upd[0].add_xy(d0, d1);
         }
         if self.profile.upd4701_count >= 2 {
-            let d2 = Self::dial_delta(input.pads[2], input.axes[2][0], 0.0);
-            let d3 = Self::dial_delta(input.pads[3], input.axes[3][0], 0.0);
+            let d2 = Self::dial_delta(input.pads[2], input.drive.steer(input.axes[2][0]), 0.0);
+            let d3 = Self::dial_delta(input.pads[3], input.drive.steer(input.axes[3][0]), 0.0);
             self.upd[1].add_xy(d2, d3);
         }
 

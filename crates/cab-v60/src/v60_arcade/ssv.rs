@@ -2581,15 +2581,15 @@ const fn reverse_6bits(v: u16) -> u16 {
 }
 
 /// A joystick racer's port on the driving layout (`cab_board::drive`): the stick or the
-/// D-pad steers, R2/A is button 1 (gas), L2/B button 2 (brake), X button 3; up and down do
-/// nothing.
+/// D-pad steers, R2/A is button 2 (the gas: it accelerates in a race and confirms in the
+/// menus; MAME names no buttons), L2/B button 1 (the brake), X button 3; up and down do nothing.
 fn pack_ssv_drive(pad: ArcadePad, drive: Drive) -> u8 {
     let mut v = 0xFFu8;
     for (held, bit) in [
         (pad.has(ArcadePad::START), 0x01),
         (drive.extra[0], 0x02),
-        (drive.brake_on(), 0x04),
-        (drive.gas_on(), 0x08),
+        (drive.gas_on(), 0x04),
+        (drive.brake_on(), 0x08),
         (drive.right_on(), 0x10),
         (drive.left_on(), 0x20),
     ] {

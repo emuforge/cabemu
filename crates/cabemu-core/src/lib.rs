@@ -8,6 +8,7 @@
 
 mod settings;
 
+pub use cab_drivers::drive::DriveTuning;
 pub use cab_drivers::gun::{AIM_ONE, GunAim, GunInput, StickTuning};
 pub use cab_drivers::{
     ArcadeDriver, ArcadePad, COIN_START_HINTS, ControlHint, DYN_BUS, Difficulty, DriverConfig,
@@ -367,6 +368,7 @@ impl Console {
             triggers,
             pointer: self.pointer,
             guns,
+            drive: self.settings.drive_tuning(),
             dip_a: self.settings.dip_a,
             dip_b: self.settings.dip_b,
             service_active,
@@ -497,6 +499,12 @@ impl Console {
         }
         hints.extend(COIN_START_HINTS);
         hints
+    }
+
+    /// Whether the loaded game plays on the driving layout (its hints start with steering).
+    #[must_use]
+    pub fn has_driving_controls(&self) -> bool {
+        self.driver.control_hints().first() == Some(&cab_drivers::drive::STEER_HINT)
     }
 
     /// How many light guns the loaded set has (`0` for none).
@@ -679,7 +687,7 @@ impl Console {
         // Pre-validate driver_id from CORE section before mutating live state.
         let mut probe_io = StateIo::load(bytes.to_vec());
         let mut saved_driver = String::new();
-        probe_io.section(*b"CORE", 3, |io, _| {
+        probe_io.section(*b"CORE", CORE_VERSION, |io, _| {
             saved_driver.state(io);
         });
         if let Some(why) = probe_io.failed() {
@@ -703,9 +711,13 @@ impl Console {
     }
 }
 
+/// The version of the `CORE` savestate section: 2 adds the aims, 3 the light-gun stick tuning,
+/// 4 the driving tuning.
+const CORE_VERSION: u32 = 4;
+
 impl Stateful for Console {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CORE", 3, |io, version| {
+        io.section(*b"CORE", CORE_VERSION, |io, version| {
             let mut driver_id = self.driver.rom_set().driver_id.to_owned();
             driver_id.state(io);
             self.frame_count.state(io);
@@ -733,6 +745,18 @@ impl Stateful for Console {
                 let tuning = StickTuning::default();
                 self.settings.gun_dead_zone_pct = tuning.dead_zone_pct;
                 self.settings.gun_edge_pct = tuning.edge_pct;
+            }
+            if version >= 4 {
+                let mut tuning = self.settings.drive_tuning();
+                tuning.state(io);
+                self.settings.steer_dead_zone_pct = tuning.steer_dead_zone_pct;
+                self.settings.steer_range_pct = tuning.steer_range_pct;
+                self.settings.pedal_dead_zone_pct = tuning.pedal_dead_zone_pct;
+            } else if io.loading() {
+                let tuning = DriveTuning::default();
+                self.settings.steer_dead_zone_pct = tuning.steer_dead_zone_pct;
+                self.settings.steer_range_pct = tuning.steer_range_pct;
+                self.settings.pedal_dead_zone_pct = tuning.pedal_dead_zone_pct;
             }
         });
         io.section(*b"DRVR", 1, |io, _| {
@@ -795,7 +819,8 @@ mod tests {
 
         let mut probe = StateIo::probe();
         a.state(&mut probe);
-        assert!(probe.shape().starts_with("COREv3{blob,8,2,4,4,4,4,4,4,"));
+        assert!(probe.shape().starts_with("COREv4{blob,8,2,4,4,4,4,4,4,"));
+        assert!(probe.shape().contains(",1,1,1,1,1,}DRVRv1"));
         assert!(probe.shape().contains("DRVRv1{TESTv1{SCHDv1{"));
 
         let input =

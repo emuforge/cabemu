@@ -1678,8 +1678,8 @@ impl ArcadeDriver for Kaneko16Board {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.st.input = *input;
-        let lx = input.axes[0][0];
-        if lx.abs() > 2500 {
+        let lx = input.drive.steer(input.axes[0][0]);
+        if lx != 0 {
             self.st.wheel_val = ((i32::from(lx) * 127 / 32767 + 128).clamp(0, 255)) as u8;
         } else if input.pads[0].has(ArcadePad::LEFT) {
             self.st.wheel_val = self.st.wheel_val.saturating_sub(12);

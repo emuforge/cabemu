@@ -97,6 +97,8 @@ pub struct FrameInput {
     pub pointer: PointerInput,
     /// Each player's light gun, aimed by `cabemu-core` (centred and idle on boards without guns).
     pub guns: [gun::GunInput; 4],
+    /// How sticks and triggers become steering and pedals (`drive::Drive`), from core settings.
+    pub drive: drive::DriveTuning,
     /// Hardware DIP switch bank A (active override byte).
     pub dip_a: u8,
     /// Hardware DIP switch bank B (active override byte).

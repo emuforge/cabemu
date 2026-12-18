@@ -1116,8 +1116,8 @@ impl HangOnState {
                     v &= !0x80;
                 }
             }
-            HangOnInputKind::ShangUpb | HangOnInputKind::ShangOnRo => {
-                // Supercharger (`segahang.cpp` shangupb; shangonro's foot switches do nothing).
+            HangOnInputKind::ShangUpb => {
+                // Supercharger (`segahang.cpp` shangupb).
                 if p.has(ArcadePad::START) {
                     v &= !0x10;
                 }
@@ -1125,8 +1125,8 @@ impl HangOnState {
                     v &= !0x20;
                 }
             }
-            HangOnInputKind::HangOn2 => {
-                // Foot switches R and L.
+            HangOnInputKind::HangOn2 | HangOnInputKind::ShangOnRo => {
+                // Foot switches R and L (on shangonro bit 0x20 is unused).
                 if p.has(ArcadePad::START) {
                     v &= !0x10;
                 }
@@ -1219,7 +1219,7 @@ impl HangOnState {
                     0 => d.steer_in(0xE0, 0x20),
                     1 => d.gas,
                     2 => d.brake,
-                    _ => 0x80,
+                    _ => 0x00, // no ADC3 port (`segahang.cpp` read_safe(0))
                 }
             }
         }
@@ -2248,10 +2248,10 @@ impl ArcadeDriver for SegaHangOnBoard {
         match self.state.input_kind {
             HangOnInputKind::SpaceHarrier => Vec::new(),
             HangOnInputKind::HangOn => crate::drive::hints(Shifter::None, true, &[]),
-            HangOnInputKind::HangOn2 => {
+            HangOnInputKind::HangOn2 | HangOnInputKind::ShangOnRo => {
                 crate::drive::hints(Shifter::None, true, &["foot switch R", "foot switch L"])
             }
-            HangOnInputKind::ShangUpb | HangOnInputKind::ShangOnRo => {
+            HangOnInputKind::ShangUpb => {
                 crate::drive::hints(Shifter::None, true, &["supercharger"])
             }
             HangOnInputKind::EnduroRacer => {
@@ -2813,7 +2813,7 @@ impl OutRunState {
             2 => d.brake,
             3 => {
                 if self.shangon_video {
-                    0x10
+                    0x00 // ADC.3 unused (`segaorun.cpp` shangon)
                 } else {
                     ((self.bankmotor_pos >> 8) & 0xFF) as u8
                 }
@@ -4064,6 +4064,7 @@ impl XBoardState {
     fn adc_settle(&mut self, at: u64) {
         if self.adc.converting && at >= self.adc.done_cycle {
             self.adc.pending_val = self.read_analog();
+            self.adc.poll(at);
         }
     }
 
@@ -4519,10 +4520,12 @@ impl M68kBus for XBoardMainBus<'_> {
                 self.0.palette.write_word(((a & 0x3FFF) >> 1) as usize, wval, mask)
             }
             0x13_0000..=0x13_FFFF if (a & 1) == 1 => {
+                self.0.adc_settle(at);
                 let vin = self.0.read_analog();
                 self.0.adc.write(at, vin);
             }
             0x14_0000..=0x14_FFFF if (a & 1) == 1 => {
+                self.0.adc_settle(at);
                 let mut out_event = None;
                 self.0.io0.write((a >> 1) & 7, val, |p, v| out_event = Some((p, v)));
                 if let Some((p, v)) = out_event {
@@ -4596,10 +4599,12 @@ impl M68kBus for XBoardMainBus<'_> {
                 self.0.palette.write_word(((a & 0x3FFF) >> 1) as usize, val, 0xFFFF)
             }
             0x13_0000..=0x13_FFFF => {
+                self.0.adc_settle(at);
                 let vin = self.0.read_analog();
                 self.0.adc.write(at, vin);
             }
             0x14_0000..=0x14_FFFF => {
+                self.0.adc_settle(at);
                 let mut out_event = None;
                 self.0.io0.write((a >> 1) & 7, val as u8, |p, v| out_event = Some((p, v)));
                 if let Some((p, v)) = out_event {
@@ -5450,6 +5455,7 @@ impl YBoardState {
                     3 => d.brake,
                     4 => d.gas,
                     5 => d.steer_in(0x20, 0xE0),
+                    0..=2 => 0xFF, // no port there (`msm6253.cpp` port_read)
                     _ => 0x80,
                 }
             }
@@ -6782,6 +6788,7 @@ mod tests {
         let mut inp = FrameInput::default();
         inp.axes[0][0] = -32767;
         inp.triggers[0] = [128, 200];
+        inp.drive.pedal_dead_zone_pct = 0;
         board.state.input = inp;
         board.state.adc_select = 0;
         assert_eq!(board.state.read_analog(), 0x20, "full left steering");

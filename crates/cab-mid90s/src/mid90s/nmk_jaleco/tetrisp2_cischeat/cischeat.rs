@@ -185,8 +185,8 @@ impl CisCheatState {
 
     fn update_racing_controls(&mut self) {
         let p1 = self.input.pads[0];
-        let axis_x = self.input.axes[0][0];
-        if axis_x.abs() > 1024 {
+        let axis_x = self.input.drive.steer(self.input.axes[0][0]);
+        if axis_x != 0 {
             self.steer_pos = (0x80 + ((i32::from(axis_x) * 127) / 32767)).clamp(0, 255);
         } else if p1.has(ArcadePad::LEFT) && !p1.has(ArcadePad::RIGHT) {
             self.steer_pos = (self.steer_pos - 12).max(0x18);

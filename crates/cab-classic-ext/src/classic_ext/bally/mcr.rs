@@ -1597,7 +1597,9 @@ impl McrDriver {
         let g2 = 0xFFu8.saturating_sub((self.gas_pos[1] * 207.0) as u8).max(0x30);
         let s1 = (116.0 - self.steer_pos[0] * 64.0).clamp(52.0, 180.0) as u8;
         let s2 = (116.0 - self.steer_pos[1] * 64.0).clamp(52.0, 180.0) as u8;
-        [g1, g2, s1, s2]
+        // ch1 player 2's pedal, ch2 player 1's, ch3 player 2's wheel, ch4 player 1's
+        // (`mcr3.cpp` MONO.IP1 and ALT1..3).
+        [g2, g1, s2, s1]
     }
 
     fn render_frame(&mut self) {
@@ -2161,6 +2163,33 @@ impl McrMainBus<'_> {
     }
 }
 
+impl McrMainBus<'_> {
+    /// Spy Hunter's and Turbo Tag's ADC0804 on IP2: the wheel with the mux set, else the gas
+    /// (`mcr3.cpp`: Spy Hunter's wheel 0x34..0xB4 centred on 0x74 and gas 0x30..0xFF; Turbo
+    /// Tag's wheel 0x00..0xFF centred on 0x60 and gas 60..180, 5 more on odd frames).
+    fn spyhunt_ip2(&self) -> u8 {
+        let (steer, gas) = (self.drv.steer_pos[0], self.drv.gas_pos[0]);
+        match (self.drv.profile, self.drv.input_mux != 0) {
+            (McrGameProfile::TurboTag, true) if steer < 0.0 => (96.0 + steer * 96.0).max(0.0) as u8,
+            (McrGameProfile::TurboTag, true) => (96.0 + steer * 159.0).min(255.0) as u8,
+            (McrGameProfile::TurboTag, false) => {
+                let odd = if self.drv.frame_counter & 1 != 0 { 5.0 } else { 0.0 };
+                (60.0 + gas * 120.0 + odd).min(255.0) as u8
+            }
+            (_, true) => (116.0 + steer * 64.0).clamp(52.0, 180.0) as u8,
+            (_, false) => (48.0 + gas * 207.0).clamp(48.0, 255.0) as u8,
+        }
+    }
+
+    /// Demolition Derby's port 1 or 2: the buttons of the frame and the wheel of the pair that
+    /// the mux selects as it is read (`mcr.cpp` demoderb_ip1_r/ip2_r, `mcr3.cpp` demoderm):
+    /// players 1 and 2, or 3 and 4 with the mux set.
+    fn demoderb_wheel_port(&self, n: usize) -> u8 {
+        let dial = self.drv.dial_pos[if self.drv.input_mux != 0 { n + 1 } else { n - 1 }];
+        (self.ip[n] & 0x03) | ((!(dial as u8) & 0x3F) << 2)
+    }
+}
+
 impl Z80Bus for McrMainBus<'_> {
     fn fetch(&mut self, address: u16, at: u64) -> u8 {
         let v = self.read(address, at);
@@ -2361,6 +2390,9 @@ impl Z80Bus for McrMainBus<'_> {
                     if self.drv.profile == McrGameProfile::MaxRpm && idx == 1 {
                         return self.drv.latched_input;
                     }
+                    if self.drv.profile == McrGameProfile::DemoDerbMono && (idx == 1 || idx == 2) {
+                        return self.demoderb_wheel_port(idx);
+                    }
                     return self.ip[idx];
                 }
             }
@@ -2381,12 +2413,11 @@ impl Z80Bus for McrMainBus<'_> {
                             return (self.ip[1] & !0x60) | (st << 5);
                         }
                         if low == 2 {
-                            return if self.drv.input_mux != 0 {
-                                (116.0 + self.drv.steer_pos[0] * 64.0).clamp(52.0, 180.0) as u8
-                            } else {
-                                (48.0 + self.drv.gas_pos[0] * 207.0).clamp(48.0, 255.0) as u8
-                            };
+                            return self.spyhunt_ip2();
                         }
+                    }
+                    if self.drv.profile == McrGameProfile::DemoDerb && (low == 1 || low == 2) {
+                        return self.demoderb_wheel_port(usize::from(low));
                     }
                     self.ip[usize::from(low)]
                 } else if low == 7 {
@@ -2556,7 +2587,7 @@ impl ArcadeDriver for McrDriver {
             }
             McrGameProfile::MaxRpm => hints(Shifter::UpDown, false, &[]),
             McrGameProfile::DemoDerb | McrGameProfile::DemoDerbMono => {
-                vec![("Left stick", "steer"), ("R2 or A", "forward"), ("L2 or B", "reverse")]
+                vec![crate::drive::STEER_HINT, ("R2 or A", "forward"), ("L2 or B", "reverse")]
             }
             _ => Vec::new(),
         }

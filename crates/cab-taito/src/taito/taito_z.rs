@@ -258,7 +258,7 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             scp_yoffs: 0x08,
             has_eeprom: false,
             default_dsw_a: 0xFF,
-            default_dsw_b: if shortname == "pwheelsj" { 0xFB } else { 0x7B },
+            default_dsw_b: if matches!(shortname, "pwheelsj" | "dblaxleul") { 0xFB } else { 0x7B },
             pan_gain: 8,
             sub_slices: 2,
         },
@@ -564,13 +564,22 @@ impl TaitoZState {
         self.gear.reset();
     }
 
-    /// The wheel on the driving layout over 0x00-0xFF (the mouse steers while the stick rests).
+    /// The wheel on the driving layout over each game's range (`taito_z.cpp` STEER: 0x20-0xE0
+    /// reversed on Continental Circus, 0x20-0xE0 on Chase H.Q. and S.C.I., 0x40-0xC0 on Double
+    /// Axle, the whole byte on Racing Beat); the mouse steers while the stick rests.
     fn steer_word(&self) -> u16 {
+        let (left, right) = match self.spec.variant {
+            ZVariant::Contcirc => (0xE0u8, 0x20u8),
+            ZVariant::Chasehq | ZVariant::Sci => (0x20, 0xE0),
+            ZVariant::Dblaxle => (0x40, 0xC0),
+            _ => (0x00, 0xFF),
+        };
         let drive = Drive::read(&self.input, 0);
         let steer_byte = if self.input.pointer.on_screen && drive.steer == 0 {
-            (self.input.pointer.x.clamp(0.0, 1.0) * 255.0) as u16
+            let x = f32::from(left) + (f32::from(right) - f32::from(left)) * self.input.pointer.x;
+            x.clamp(0.0, 255.0) as u16
         } else {
-            u16::from(drive.steer_in(0x00, 0xFF))
+            u16::from(drive.steer_in(left, right))
         };
         0xFF80u16.wrapping_add(steer_byte)
     }
@@ -660,9 +669,7 @@ impl TaitoZState {
                     v &= !0x10;
                 }
                 if (self.dsw_a & 0x01) != 0 {
-                    if gas_held {
-                        v |= 0x80; // Gray code 4 (max pedal)
-                    }
+                    v |= pedal_gray(drive.gas) << 5;
                 } else {
                     v |= 0xE0;
                     if gas_held {
@@ -847,9 +854,7 @@ impl TaitoZState {
                     v &= !0x10;
                 }
                 if (self.dsw_a & 0x01) != 0 {
-                    if brake_held {
-                        v |= 0x80;
-                    }
+                    v |= pedal_gray(drive.brake) << 5;
                 } else {
                     v |= 0xE0;
                     if brake_held {
@@ -2952,4 +2957,11 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(TaitoZBoard::new(rom_set, config)?))
+}
+
+/// A three-bit pedal in the Gray code that Continental Circus reads (`taito_z.cpp`
+/// gas_pedal_r): eight steps from released to pressed fully.
+fn pedal_gray(level: u8) -> u8 {
+    const GRAY: [u8; 8] = [0, 1, 3, 2, 6, 7, 5, 4];
+    GRAY[usize::from(level >> 5)]
 }

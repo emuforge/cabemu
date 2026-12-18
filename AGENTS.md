@@ -143,7 +143,10 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   (`drive::LowHigh`, kept in savestates); the cabinet's other buttons (turbo,
   nitro, horn, lights, view, weapons) are `BTN3` (West/X), then `BTN4` (North/Y), and
   in a game without a brake `BTN2` (B) and then `L2`. D-pad `UP`/`DOWN` do nothing.
-  Joystick racers' switches follow it too (`Drive::left_on`, `gas_on`, ...). Every
+  Joystick racers' switches follow it too (`Drive::left_on`, `gas_on`, ...). The stick and
+  trigger readings go through `FrameInput::drive` (`drive::DriveTuning`: core settings Steering
+  Dead Zone, 3%, Steering Range, 100%, and Pedal Dead Zone, 4%, kept in `CORE` v4); a driver
+  that reads the stick itself passes it through `DriveTuning::steer`, never its own threshold. Every
   driving driver reports its layout with `ArcadeDriver::control_hints`
   (`drive::hints`), which the menu's "How to play" page shows.
 - **Flight yokes and rail shooters** (After Burner, Space Harrier, Galaxy Force,
