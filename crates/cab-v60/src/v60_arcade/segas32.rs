@@ -27,6 +27,7 @@ use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_multipcm::{MultiPcm, NATIVE_SAMPLE_RATE as MULTIPCM_RATE};
 use forge_state::{StateIo, Stateful};
+use forge_v30::{Bus as V30Bus, V30};
 use forge_v60::{Bus as V60Bus, Model as V60Model, V60};
 use forge_ym2612::{CLOCKS_PER_SAMPLE as YM_CLOCKS_PER_SAMPLE, Ym2612};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
@@ -40,10 +41,11 @@ use super::segas32_roms::{
 use super::segas32_video::{S32Video, SCREEN_HEIGHT};
 
 const STATE_TAG: [u8; 4] = *b"S320";
-const STATE_VERSION: u32 = 1;
+const STATE_VERSION: u32 = 2;
 
 const S32_MAIN_CLOCK_HZ: u64 = 16_107_950; // 32.2159 MHz / 2
 const S32_Z80_CLOCK_HZ: u64 = 8_053_975; // 32.2159 MHz / 4
+const S32_V25_CLOCK_HZ: u64 = 10_000_000; // V25 protection MCU (ga2, arabfgt)
 const M32_MAIN_CLOCK_HZ: u64 = 20_000_000; // 40 MHz / 2
 const M32_Z80_CLOCK_HZ: u64 = 8_000_000; // 32 MHz / 4
 const RF5C68_CLOCK_HZ: f64 = 12_500_000.0; // 50 MHz / 4
@@ -618,6 +620,7 @@ struct S32Board {
     dual_pcb_comms: [u16; 0x800],
 
     // Per-game protection state
+    mcu_rom: Vec<u8>,
     protram: [u16; 0x800],
     dpram: [u8; 0x800],
     arescue_dsp_io: [u16; 4],
@@ -664,6 +667,14 @@ impl S32Board {
 
         let work_words = if is_multi { 0x1_0000 } else { 0x8000 };
         let eeprom = Eeprom93c46::new(rom_set.region("eeprom"));
+        let mcu_rom = match cfg.protection {
+            S32Protection::Ga2 | S32Protection::ArabFgt => rom_set
+                .region("mcu")
+                .filter(|r| r.len() >= 0x1_0000 && r.iter().any(|&b| b != 0 && b != 0xFF))
+                .map(decrypt_v25_protrom)
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
 
         let mut b = Self {
             cfg,
@@ -698,6 +709,7 @@ impl S32Board {
             s32comm_cn: 0,
             s32comm_fg: 0,
             dual_pcb_comms: [0xFFFF; 0x800],
+            mcu_rom,
             protram: [0; 0x800],
             dpram: [0; 0x800],
             arescue_dsp_io: [0; 4],
@@ -759,6 +771,9 @@ impl S32Board {
     }
 
     fn seed_v25_dpram(&mut self) {
+        if !self.mcu_rom.is_empty() {
+            return;
+        }
         match self.cfg.protection {
             S32Protection::Ga2 => {
                 let msg = b"wake up! GOLDEN AXE The Revenge of Death-Adder! ";
@@ -2087,12 +2102,113 @@ impl Stateful for S32Board {
 // ArcadeDriver implementation
 // ============================================================================
 
+/// Sega System 32 V25 protection MCU opcode decryption table for Golden Axe II (`ga2`,
+/// MAME `segas32_m.cpp`, `BSD-3-Clause`).
+const GA2_V25_OPCODE_TABLE: [u8; 256] = [
+    0x00, 0x00, 0xEA, 0x00, 0x00, 0x8B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFA,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3B, 0x00, 0x49, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0xE8, 0x00, 0x00, 0x75, 0x00, 0x00, 0x00, 0x00, 0x3A, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x8D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xBF, 0x00, 0x88, 0x00,
+    0x00, 0x00, 0x00, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xBC,
+    0x00, 0x00, 0x00, 0x8A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x83, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB8, 0x26, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB5, 0x00, 0xEB,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB2, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0xC3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB9, 0xBB, 0x00, 0x43, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x8E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xBE, 0x00, 0x80, 0x00, 0x00,
+];
+
+/// Sega System 32 V25 protection MCU opcode decryption table for Arabian Fight (`arabfgt`,
+/// MAME `segas32_m.cpp`, `BSD-3-Clause`).
+const ARF_V25_OPCODE_TABLE: [u8; 256] = [
+    0x00, 0x00, 0x43, 0x00, 0x00, 0x00, 0x83, 0x00, 0x00, 0x00, 0xEA, 0x00, 0x00, 0xBC, 0x73, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x3A, 0x00, 0x00, 0xBE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00,
+    0x00, 0xB5, 0x00, 0x00, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE8, 0x8D, 0x00, 0x8B, 0x00,
+    0x00, 0x00, 0x00, 0xFA, 0x00, 0x8A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xBA, 0x88, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xBB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x75, 0x00, 0xBF,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x3B, 0x8E, 0x74, 0x00, 0x00, 0x81, 0x00,
+    0x00, 0x00, 0x00, 0xC3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB9, 0xB2, 0x00, 0x00, 0x00, 0x00, 0x49, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xEB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xB8,
+];
+
+/// Unscrambles the 64 KiB Sega System 32 V25 protection ROM address lines (`segas32_m.cpp`).
+fn decrypt_v25_protrom(raw: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xFFu8; 0x1_0000];
+    for (i, dst) in out.iter_mut().enumerate() {
+        let src = (((i >> 14) & 1) << 15)
+            | (((i >> 11) & 1) << 14)
+            | (((i >> 15) & 1) << 13)
+            | (((i >> 12) & 1) << 12)
+            | (((i >> 13) & 1) << 11)
+            | (((i >> 4) & 1) << 10)
+            | (((i >> 3) & 1) << 9)
+            | (((i >> 7) & 1) << 8)
+            | (((i >> 5) & 1) << 7)
+            | (((i >> 10) & 1) << 6)
+            | (((i >> 2) & 1) << 5)
+            | (((i >> 8) & 1) << 4)
+            | (((i >> 9) & 1) << 3)
+            | (((i >> 6) & 1) << 2)
+            | (i & 3);
+        *dst = raw[src];
+    }
+    out
+}
+
+/// NEC V25 protection MCU bus view: 64 KiB decrypted ROM at `0x00000`/`0xF0000` and 2 KiB
+/// MB8421 dual-port RAM mirrored across `0x10000..=0x1FFFF`.
+struct V25BusView<'a> {
+    rom: &'a [u8],
+    dpram: &'a mut [u8; 0x800],
+    opcode_table: &'static [u8; 256],
+}
+
+impl V30Bus for V25BusView<'_> {
+    #[inline]
+    fn read_u8(&mut self, addr: u32) -> u8 {
+        let a = addr & 0xF_FFFF;
+        match a >> 16 {
+            0x0 | 0xF => self.rom[(a as usize) & 0xFFFF],
+            0x1 => self.dpram[(a as usize) & 0x07FF],
+            _ => 0xFF,
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, addr: u32, val: u8) {
+        let a = addr & 0xF_FFFF;
+        if (a >> 16) == 0x1 {
+            self.dpram[(a as usize) & 0x07FF] = val;
+        }
+    }
+
+    #[inline]
+    fn fetch_op_u8(&mut self, addr: u32) -> u8 {
+        let raw = self.read_u8(addr);
+        self.opcode_table[usize::from(raw)]
+    }
+}
+
 /// Sega System 32 and System Multi 32 arcade board driver (`sega_s32`).
 pub struct SegaS32Driver {
     desc: &'static RomSetDesc,
     config: DriverConfig,
     main_cpu: V60,
     sound_cpu: Z80Cpu,
+    mcu_cpu: Option<V30>,
     board: S32Board,
     audio_mixer: AudioMixer,
     audio_scratch: Vec<i16>,
@@ -2122,12 +2238,20 @@ impl SegaS32Driver {
         let mut main_cpu = V60::with_model(model);
         main_cpu.reset();
         let sound_cpu = z80::power_on();
+        let mcu_cpu = if !board.mcu_rom.is_empty() {
+            let mut mcu = V30::v25();
+            mcu.reset();
+            Some(mcu)
+        } else {
+            None
+        };
 
         Ok(Box::new(Self {
             desc: rom_set.desc,
             config: *config,
             main_cpu,
             sound_cpu,
+            mcu_cpu,
             board,
             audio_mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             audio_scratch: Vec::with_capacity(SAMPLES_PER_FRAME * 2),
@@ -2228,8 +2352,10 @@ impl ArcadeDriver for SegaS32Driver {
             if is_multi { M32_MAIN_CLOCK_HZ / 60 } else { S32_MAIN_CLOCK_HZ / 60 };
         let main_frame_cycles = (base_main_frame * speed_pct) / 100;
         let z80_frame_cycles = if is_multi { M32_Z80_CLOCK_HZ / 60 } else { S32_Z80_CLOCK_HZ / 60 };
+        let v25_frame_cycles = S32_V25_CLOCK_HZ / 60;
 
         let mut main_done = 0u64;
+        let mut v25_done = 0u64;
         let z80_base = self.sound_cpu.cycles();
         let mut audio_done = 0usize;
 
@@ -2251,6 +2377,24 @@ impl ArcadeDriver for SegaS32Driver {
                 budget -= cyc;
                 main_done += cyc as u64;
                 self.board.advance_v60_timers(cyc);
+            }
+
+            if let Some(mcu) = &mut self.mcu_cpu {
+                let target_v25 = (v25_frame_cycles * u64::from(line + 1)) / u64::from(TOTAL_LINES);
+                let v25_budget = target_v25.saturating_sub(v25_done) as u32;
+                if v25_budget > 0 {
+                    let table = match self.board.cfg.protection {
+                        S32Protection::ArabFgt => &ARF_V25_OPCODE_TABLE,
+                        _ => &GA2_V25_OPCODE_TABLE,
+                    };
+                    let mut vbus = V25BusView {
+                        rom: &self.board.mcu_rom,
+                        dpram: &mut self.board.dpram,
+                        opcode_table: table,
+                    };
+                    let spent = mcu.run(&mut vbus, v25_budget);
+                    v25_done += u64::from(spent);
+                }
             }
 
             let target_z80 =
@@ -2290,6 +2434,9 @@ impl ArcadeDriver for SegaS32Driver {
         self.board.reset();
         self.main_cpu.reset();
         self.sound_cpu = z80::power_on();
+        if let Some(mcu) = &mut self.mcu_cpu {
+            mcu.reset();
+        }
         self.audio_mixer.reset();
         self.audio_scratch.clear();
         self.ym_sample_frac = 0.0;
@@ -2317,6 +2464,9 @@ impl ArcadeDriver for SegaS32Driver {
         io.section(STATE_TAG, STATE_VERSION, |io, _v| {
             self.main_cpu.state(io);
             self.sound_cpu.state(io);
+            if let Some(mcu) = &mut self.mcu_cpu {
+                mcu.state(io);
+            }
             self.board.state(io);
             self.ym_sample_frac.state(io);
             self.pcm_sample_frac.state(io);
