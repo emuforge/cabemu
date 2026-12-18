@@ -110,6 +110,8 @@ Submodules: `megasys1/`, `tetrisp2_cischeat/`, and `jaleco_classic/` (16 drivers
   early parallax hardware (*Exerion*, *Field Combat*), dual-CPU road/scroll
   boards (*City Connection*, *Argus*, *Valtric*, *Butasan*, *Psychic 5*), and
   classic AY-3-8910 / YM2203 / YM2149 / DAC audio boards.
+  Their PSGs step every 8 input clocks (16 on a YM2149), each step advancing the chip by
+  that many clocks, so a tone of period `P` sounds at `clock / (16 * P)`.
 
 ## 3. Seta 1, Seta 2, and Kiwame (`mid90s/seta/`)
 
@@ -234,6 +236,7 @@ Submodules: 14 drivers, 29 parents, 67 clones (96 ROM sets).
   scrolling tilemaps + text layer, `tecmo_spr` multi-size sprites, and
   `tecmo_mix` alpha/shadow/highlight priority blender. `tecmosys` includes
   32-VBlank watchdog cold-boot reset handling.
+  On the Gaiden boards the sound Z80 reads 0 at `0xFC00` and at unmapped addresses.
 - **8-bit Tecmo/Tehkan (`tecmo`, `bombjack`, `solomon`, `tehkanwc`, `senjyo`,
   `wc90`, `pbaction`, `tbowl`, `lvcards`)**: Dual- and triple-Z80 boards
   covering 3x AY-3-8910 (*Bomb Jack*, *Solomon's Key*, *Pinball Action*),
@@ -282,6 +285,8 @@ Submodules: 11 drivers, 27 parents, 45 clones (72 ROM sets).
     custom `WipingSound` (8-channel wavetable + one-shot at 24/48 kHz) and
     `GomokuSound` (4-channel wavetable + one-shot) synthesizers resampled
     through `cab_sched::AudioMixer`, plus DC-blocked DAC/AY/MSM5205 mixing.
+    Clash-Road's two 512-pixel layers show map pixel `x + scroll + 0x30` at screen
+    column `x` (`+ 0x2A` on Fire Battle).
 
 ## Savestates and Determinism
 

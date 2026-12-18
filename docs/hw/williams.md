@@ -76,7 +76,8 @@ and `banked` ROM bytes at load time.
   Port B with `CB1 = (val != $FF)`, triggering an edge-driven sound IRQ.
 - **DAC output**: PIA2 Port A drives an 8-bit unsigned MC1408 DAC sampled every
   20 sound E-cycles (~44.74 kHz) through a fixed-point DC-blocking high-pass
-  filter and resampled to 44.1 kHz stereo.
+  filter and resampled to 44.1 kHz stereo. Its full swing reaches the speaker at a quarter of
+  full scale on the first-generation boards and at half on the second generation.
 
 ## Controls, CMOS persistence, and savestates
 

@@ -1128,13 +1128,24 @@ pub struct KonamiSoundBoard {
     pub cpu: Cpu,
     /// Sound bus (ROM, RAM, latches, AY-3-8910s).
     pub bus: KonamiSoundBus,
+    /// Gain of the mean of the AY outputs in native samples.
+    mean_gain: f64,
 }
 
 impl KonamiSoundBoard {
     /// Creates a new Konami sound board.
     #[must_use]
     pub fn new(kind: KonamiSoundKind, rom: Vec<u8>) -> Self {
-        Self { cpu: crate::z80::power_on(), bus: KonamiSoundBus::new(kind, rom) }
+        let bus = KonamiSoundBus::new(kind, rom);
+        Self { cpu: crate::z80::power_on(), bus, mean_gain: 28_000.0 }
+    }
+
+    /// Sets each AY-3-8910's speaker route as `scramble.cpp` gives it: a channel there swings
+    /// half of full scale (`ay8910.cpp`, legacy output levels) times `route`, before the board
+    /// mixer's 220/256.
+    pub fn set_ay_route(&mut self, route: f64) {
+        let channels = self.bus.ay_count.max(1) as f64;
+        self.mean_gain = channels * route * 0.5 * 32_767.0 * 256.0 / 220.0;
     }
 
     /// Resets sound CPU and bus.
@@ -1158,7 +1169,7 @@ impl KonamiSoundBoard {
                 self.bus.ay[i].clock_many(8);
                 sum += f64::from(self.bus.ay[i].output());
             }
-            let x = (sum / n) * 28_000.0 + dac2_val;
+            let x = (sum / n) * self.mean_gain + dac2_val;
             let y = x - self.bus.dc_prev_in + 0.9992 * self.bus.dc_prev_out;
             self.bus.dc_prev_in = x;
             self.bus.dc_prev_out = y;
@@ -1458,5 +1469,19 @@ impl Stateful for KingballSpeech {
         self.cpu.state(io);
         self.bus.latch.state(io);
         self.bus.dac.state(io);
+    }
+}
+
+#[cfg(test)]
+mod konami_level_tests {
+    use super::{KonamiSoundBoard, KonamiSoundKind};
+
+    #[test]
+    fn scramble_route_sets_a_channel_swing_of_route_halves() {
+        let mut board = KonamiSoundBoard::new(KonamiSoundKind::HaremTripleAy, vec![0; 0x1000]);
+        board.set_ay_route(0.16);
+        // One channel of three at full level, after the board mixer's 220/256.
+        let swing = board.mean_gain / 3.0 * 220.0 / 256.0;
+        assert!((swing - 0.08 * 32_767.0).abs() < 1.0, "{swing}");
     }
 }

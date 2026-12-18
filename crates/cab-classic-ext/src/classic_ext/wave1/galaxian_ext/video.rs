@@ -65,8 +65,11 @@ pub enum BackgroundMode {
     AnteaterSplitStars,
     /// Switchable dark blue background + Galaxian starfield clipped to x < 232 (Jump Bug).
     JumpbugBlueStars,
-    /// Programmable 3-bit RGB background (`R=0x55, G=0x47, B=0x55`) with no stars (Turtles/Amidar/Strategy X).
+    /// Programmable 3-bit RGB background (`R=0x55, G=0x47, B=0x55`) with no stars (Turtles/Amidar).
     TurtlesRgb,
+    /// Strategy X: the 3-bit RGB latches (`R=0x7C, G=0x3C, B=0x47`) gated per 8-pixel column by the
+    /// `user1` PROM (bit 1 low passes red and green, bit 0 low passes blue).
+    StratgyxProm,
     /// Programmable 3-bit RGB background + blinking Scramble starfield (SFX).
     SfxRgbStars,
     /// Frogger horizontal river color split (`0x000047`, x < 128).
@@ -204,8 +207,8 @@ pub(crate) struct VideoRenderParams<'a> {
     pub sfx_adjust: bool,
     /// Three bit planes, eight pens a colour (New Sinbad 7).
     pub pens8: bool,
-    /// Optional 32-byte Mariner ocean gradient PROM (`user2`).
-    pub mariner_prom: &'a [u8],
+    /// Optional 32-byte background PROM (`user1`): Mariner's ocean gradient, Strategy X's column gates.
+    pub bg_prom: &'a [u8],
     /// Optional extra sprite pages (`0x9900..=0x9BFF`, 3 x 256 B) for `timefgtr`.
     pub extra_objram: &'a [u8],
 }
@@ -337,6 +340,28 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                 *px = bg;
             }
         }
+        BackgroundMode::StratgyxProm => {
+            // Background generator resistors 270/560/470 ohm (`galaxold_v.cpp` stratgyx_palette,
+            // stratgyx_draw_background).
+            let mut row = [[0u8, 0, 0, 0xFF]; 256];
+            for (col, span) in row.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                let gate = p.bg_prom.get(col).copied().unwrap_or(0xFF);
+                let rg = (gate & 0x02) == 0;
+                let c = [
+                    if rg && p.bg_rgb[0] { 0x7C } else { 0x00 },
+                    if rg && p.bg_rgb[1] { 0x3C } else { 0x00 },
+                    if (gate & 0x01) == 0 && p.bg_rgb[2] { 0x47 } else { 0x00 },
+                    0xFF,
+                ];
+                span.fill(c);
+            }
+            if p.flip_x {
+                row.reverse();
+            }
+            for line in pixels.as_chunks_mut::<{ 256 * 4 }>().0 {
+                line.as_chunks_mut::<4>().0.copy_from_slice(&row);
+            }
+        }
         BackgroundMode::SfxRgbStars => {
             let bg = [
                 if p.bg_rgb[0] { 0x55 } else { 0x00 },
@@ -413,7 +438,7 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
             let mut row_colors = [[0u8, 0, 0, 0xFF]; 256];
             for (x, slot) in row_colors.iter_mut().enumerate() {
                 let eff_x = if p.flip_x { 255 - x } else { x };
-                let v = p.mariner_prom.get(((eff_x >> 3) + 1) & 0x1F).copied().unwrap_or(0);
+                let v = p.bg_prom.get(((eff_x >> 3) + 1) & 0x1F).copied().unwrap_or(0);
                 let b =
                     14 * (v & 1) + 31 * ((v >> 1) & 1) + 67 * ((v >> 2) & 1) + 143 * ((v >> 3) & 1);
                 *slot = [0, 0, b, 0xFF];
@@ -443,6 +468,9 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
 
     // 2. Column-scrolled 32x32 tilemap
     let tile_count = p.tiles.len().max(1);
+    // Harem draws pen 0 too: its sky, river and sand are the tiles' own colours
+    // (`galaxold_v.cpp` video_start harem, opaque tilemap).
+    let opaque_tiles = p.extend == ExtendMode::Harem;
     for sy in 0..224usize {
         let eff_y = if p.flip_y { 239 - sy } else { sy + 16 };
         for sx in 0..256usize {
@@ -487,7 +515,8 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                     code |= u16::from(attrib & 0x20) << 3;
                 }
                 ExtendMode::Pisces => {
-                    code |= u16::from(p.gfxbank[0] & 1) << 8;
+                    // The whole latched byte extends the code (`galaxian_v.cpp` galaxian_gfxbank_w).
+                    code |= u16::from(p.gfxbank[0]) << 8;
                 }
                 ExtendMode::Batman2 => {
                     if (code & 0x80) != 0 {
@@ -545,7 +574,7 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
             }
 
             let pen = p.tiles[usize::from(code) % tile_count][(tile_y & 7) * 8 + (tile_x & 7)];
-            if pen != 0 {
+            if pen != 0 || opaque_tiles {
                 let pal_idx = pen_index(p, color, pen);
                 let off = (sy * 256 + sx) * 4;
                 pixels[off..off + 4].copy_from_slice(&p.palette[pal_idx]);
@@ -711,7 +740,10 @@ pub(crate) fn render_extended_galaxian_frame(fb: &mut Framebuffer, p: &VideoRend
                 ExtendMode::Moonqsr => {
                     code |= u16::from(base[2] & 0x20) << 1;
                 }
-                ExtendMode::Pisces | ExtendMode::Harem => {
+                ExtendMode::Pisces => {
+                    code |= u16::from(p.gfxbank[0]) << 6;
+                }
+                ExtendMode::Harem => {
                     code |= u16::from(p.gfxbank[0] & 1) << 6;
                 }
                 ExtendMode::Batman2 | ExtendMode::UpperSprites => {
@@ -816,5 +848,114 @@ fn pen_index(p: &VideoRenderParams<'_>, color: u8, pen: u8) -> usize {
         (usize::from(color & 3) * 8 + usize::from(pen)) & 0x1F
     } else {
         (usize::from(color) * 4 + usize::from(pen)) & 0x3F
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture {
+        vram: [u8; 0x400],
+        objram: [u8; 0x100],
+        tiles: Vec<[u8; 64]>,
+        sprites: Vec<[u8; 256]>,
+        palette: [[u8; 4]; 64],
+        stars: GalaxianStarTable,
+        exattrram: [u8; 32],
+        bg_prom: Vec<u8>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let mut palette = [[0, 0, 0, 0xFF]; 64];
+            for (i, c) in palette.iter_mut().enumerate() {
+                *c = [i as u8, 0x10, 0x20, 0xFF];
+            }
+            Self {
+                vram: [0; 0x400],
+                objram: [0; 0x100],
+                tiles: vec![[0; 64]; 1024],
+                sprites: vec![[0; 256]; 256],
+                palette,
+                stars: GalaxianStarTable::build(),
+                exattrram: [0; 32],
+                bg_prom: Vec::new(),
+            }
+        }
+
+        fn params(&self, extend: ExtendMode, bg_mode: BackgroundMode) -> VideoRenderParams<'_> {
+            VideoRenderParams {
+                vram: &self.vram,
+                objram: &self.objram,
+                tiles: &self.tiles,
+                sprites: &self.sprites,
+                palette: &self.palette,
+                stars: &self.stars,
+                extend,
+                bg_mode,
+                bullet_mode: ExtBulletMode::None,
+                gfxbank: [0; 5],
+                flip_x: false,
+                flip_y: false,
+                stars_enabled: false,
+                star_origin: 0,
+                star_blink: 0,
+                bg_enable: false,
+                bg_rgb: [false; 3],
+                darkplnt_bullet_color: false,
+                exattrram: &self.exattrram,
+                harem_tbank: 0,
+                frogger_adjust: false,
+                sfx_adjust: false,
+                pens8: false,
+                bg_prom: &self.bg_prom,
+                extra_objram: &[],
+            }
+        }
+    }
+
+    fn pixel(fb: &Framebuffer, x: usize, y: usize) -> [u8; 4] {
+        let off = (y * 256 + x) * 4;
+        fb.rgba()[off..off + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn pisces_bank_byte_extends_tile_codes_past_bit_8() {
+        let mut f = Fixture::new();
+        f.tiles[0x301] = [1; 64];
+        f.vram[2 * 32] = 0x01;
+        let mut p = f.params(ExtendMode::Pisces, BackgroundMode::Black);
+        p.gfxbank[0] = 3;
+        let mut fb = Framebuffer::new(256, 224);
+        render_extended_galaxian_frame(&mut fb, &p);
+        assert_eq!(pixel(&fb, 0, 0), f.palette[1]);
+    }
+
+    #[test]
+    fn harem_draws_pen_zero_of_its_tiles() {
+        let f = Fixture::new();
+        let mut p = f.params(ExtendMode::Harem, BackgroundMode::Black);
+        let mut objram = f.objram;
+        objram[1] = 0x02;
+        p.objram = &objram;
+        let mut fb = Framebuffer::new(256, 224);
+        render_extended_galaxian_frame(&mut fb, &p);
+        assert_eq!(pixel(&fb, 0, 0), f.palette[8]);
+    }
+
+    #[test]
+    fn stratgyx_background_is_gated_per_column_by_its_prom() {
+        let mut f = Fixture::new();
+        f.bg_prom = vec![0x00; 32];
+        f.bg_prom[0] = 0x02;
+        f.bg_prom[1] = 0x01;
+        let mut p = f.params(ExtendMode::None, BackgroundMode::StratgyxProm);
+        p.bg_rgb = [true, true, true];
+        let mut fb = Framebuffer::new(256, 224);
+        render_extended_galaxian_frame(&mut fb, &p);
+        assert_eq!(pixel(&fb, 0, 0), [0x00, 0x00, 0x47, 0xFF]);
+        assert_eq!(pixel(&fb, 8, 100), [0x7C, 0x3C, 0x00, 0xFF]);
+        assert_eq!(pixel(&fb, 16, 223), [0x7C, 0x3C, 0x47, 0xFF]);
     }
 }

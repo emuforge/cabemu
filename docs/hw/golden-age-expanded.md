@@ -104,6 +104,11 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   of RAM at `$6000`, a background of 128 colours from the gradient ROM (bank from latch bits
   3, 5 and 6), a 12-bit character palette, and a 1.5 MHz sound Z80 that polls two latches
   and drives two AY-3-8910s.
+- **Le Bagnard (`bagmanf`)**: a bootleg on Crazy Kong hardware with its own decoding
+  (`bagmanf_map`): inputs at `$8000`, `$8800` and `$9800`, no work RAM at `$8000`, sprites at
+  `$9800-$981F`, colour RAM at `$9820-$9BFF`, column scroll at `$FFE0`, and VBlank holding
+  `/INT` until acknowledged instead of pulsing `/NMI`. The set is a clone of `bagman`, whose
+  archive holds its first program ROM.
 - **Video & Audio**: 256x224 (`Rotate90`) 32x32 column-scrolled 2bpp playfield
   (`$9800-$981F`), 128x128 big sprite (`$8800-$88FF`), and 8 hardware 16x16
   sprites (`$9880-$989F`). Audio combines an AY-3-8910 (`forge-ym2149`,
@@ -218,6 +223,18 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
     ports. `0xB001` enables the main `/NMI`, `0xB003` picks which switch
     (service or speech) `IN0` bit 6 reads, `IN1` bit 5 is the noise line, and
     there are no stars.
+  - Harem draws its tilemap opaque: pen 0 shows the colour of each tile, which paints
+    the sky, river and sand.
+  - Pisces-style tile banking extends tile codes by the whole latched bank byte (bits 8
+    up) and sprite codes from bit 6 up. On Moon Cresta boards (Port Man, Sky Base) the
+    latch sits at `0xA002`, where the coin lockout was.
+  - On the `scramble.cpp` boards (`scramble_ext`) each AY-3-8910 reaches the speaker at 0.16 of
+    its level, Hot Shock's at 0.33 and A. D. 2083's at 1.0.
+  - Fast Freddie's boards send each AY-3-8910 to the speaker at a quarter of its level, the
+    same on Jump Coaster and Boggy '84 with one AY as on the two-AY boards.
+  - Strategy X fills each 8-pixel column with the background latches (red `0x7C`, green
+    `0x3C`, blue `0x47`), gated by its 32-byte column PROM: bit 1 low passes red and
+    green, bit 0 low passes blue.
 - **Pac-Man / Pengo / Jr. Pac-Man (`pacman_ext`, `pengo`, `jrpacman`)**:
   Remaining `pacman.cpp` conversions (`crush`, `eyes`, `mrtnt`, `eggor`,
   `jumpshot`, `alibaba`, `ponpoko`, `lizwiz`, `theglobp`, `vanvan`, `pacplus`),

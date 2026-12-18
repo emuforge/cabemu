@@ -32,6 +32,10 @@ pub const DRIVER_ID: &str = "fastfred";
 const MAIN_CYCLES_PER_FRAME: u64 = 51_200; // 3.072 MHz / 60 Hz
 const MAIN_VBLANK_CYCLES: u64 = 43_442; // 224 / 264 of frame
 const SOUND_CYCLES_PER_FRAME: u64 = 51_200;
+/// Each AY-3-8910 reaches the speaker at a quarter of its level (`fastfred.cpp`, route 0.25), and
+/// a channel there swings half of full scale (`ay8910.cpp`, legacy output levels): a channel
+/// (0.0..=1.0) times this gain, before the mixer's 220/256, swings 0.125 of 32,767.
+const AY_GAIN: f64 = 4_760.0;
 const AY_CLOCK_HZ: f64 = 1_536_000.0; // 18.432 MHz / 12
 const AY_NATIVE_RATE_HZ: f64 = AY_CLOCK_HZ / 8.0; // 192 kHz PSG output rate
 const SAMPLES_PER_FRAME: usize = 735; // 44,100 / 60
@@ -941,7 +945,7 @@ impl ArcadeDriver for FastfredDriver {
                     self.sound_bus.ay[1].clock_many(8);
                     let x = (f64::from(self.sound_bus.ay[0].output())
                         + f64::from(self.sound_bus.ay[1].output()))
-                        * 14_000.0;
+                        * AY_GAIN;
                     let y = x - self.dc_prev_in + 0.9992 * self.dc_prev_out;
                     self.dc_prev_in = x;
                     self.dc_prev_out = y;
@@ -951,7 +955,7 @@ impl ArcadeDriver for FastfredDriver {
             } else {
                 for _ in 0..native_per_slice {
                     self.main_bus.ay_main.clock_many(8);
-                    let x = f64::from(self.main_bus.ay_main.output()) * 28_000.0;
+                    let x = f64::from(self.main_bus.ay_main.output()) * AY_GAIN;
                     let y = x - self.dc_prev_in + 0.9992 * self.dc_prev_out;
                     self.dc_prev_in = x;
                     self.dc_prev_out = y;
@@ -1042,4 +1046,16 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(FastfredDriver::new(rom_set, config)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AY_GAIN;
+
+    #[test]
+    fn one_ay_channel_swings_an_eighth_of_full_scale_as_on_the_board() {
+        // Route 0.25 of a channel that swings half of full scale.
+        let swing = AY_GAIN * 220.0 / 256.0;
+        assert!((swing - 0.125 * 32_767.0).abs() < 50.0, "{swing}");
+    }
 }

@@ -309,7 +309,8 @@ impl BoardProfile {
         };
 
         let bg_mode = match init {
-            "init_turtles" | "init_stratgyx" => BackgroundMode::TurtlesRgb,
+            "init_turtles" => BackgroundMode::TurtlesRgb,
+            "init_stratgyx" => BackgroundMode::StratgyxProm,
             "init_sfx" => BackgroundMode::SfxRgbStars,
             "init_jumpbug" | "init_jumpbugbc" => BackgroundMode::JumpbugBlueStars,
             "init_anteater" | "init_anteateruk" => BackgroundMode::AnteaterSplitStars,
@@ -1304,6 +1305,9 @@ impl MainState {
                 0x9000..=0x97FF => self.vram[a & 0x03FF] = value,
                 0x9800..=0x9FFF => self.objram[a & 0x00FF] = value,
                 0xA000..=0xA7FF => match addr & 7 {
+                    // Pisces-style boards on Moon Cresta hardware latch a whole tile bank byte
+                    // where the coin lockout was (`galaxian.cpp` porter_map, skybase_map).
+                    2 if self.profile.extend == ExtendMode::Pisces => self.gfxbank[0] = value,
                     0..=2 => self.gfxbank[usize::from(addr & 7)] = value & 1,
                     4..=7 => self.discrete.write_lfo(usize::from((addr & 7) - 4), value),
                     _ => {}
@@ -1581,7 +1585,10 @@ impl MainState {
                     self.ppi1_write(reg, value);
                 }
                 0xB000 => {
-                    if self.profile.bg_mode == BackgroundMode::TurtlesRgb {
+                    if matches!(
+                        self.profile.bg_mode,
+                        BackgroundMode::TurtlesRgb | BackgroundMode::StratgyxProm
+                    ) {
                         self.bg_rgb[1] = (value & 1) != 0;
                     } else {
                         self.stars_enabled = (value & 1) != 0;
@@ -1591,7 +1598,10 @@ impl MainState {
                     self.irq_enable = (value & 1) != 0;
                 }
                 0xB002 => {
-                    if self.profile.bg_mode == BackgroundMode::TurtlesRgb {
+                    if matches!(
+                        self.profile.bg_mode,
+                        BackgroundMode::TurtlesRgb | BackgroundMode::StratgyxProm
+                    ) {
                         self.bg_rgb[2] = (value & 1) != 0;
                     } else {
                         self.bg_enable = (value & 1) != 0;
@@ -1603,7 +1613,10 @@ impl MainState {
                 0xB00A => {
                     if self.profile.bullet_mode == ExtBulletMode::Darkplnt {
                         self.darkplnt_bullet_color = (value & 1) != 0;
-                    } else if self.profile.bg_mode == BackgroundMode::TurtlesRgb {
+                    } else if matches!(
+                        self.profile.bg_mode,
+                        BackgroundMode::TurtlesRgb | BackgroundMode::StratgyxProm
+                    ) {
                         self.bg_rgb[0] = (value & 1) != 0;
                     }
                 }
@@ -2065,7 +2078,7 @@ pub struct GalaxianExtDriver {
     tiles: Vec<[u8; 64]>,
     sprites: Vec<[u8; 256]>,
     palette: [[u8; 4]; 64],
-    mariner_prom: Vec<u8>,
+    bg_prom: Vec<u8>,
     stars: GalaxianStarTable,
     star_origin: u32,
     star_blink: u8,
@@ -2183,7 +2196,7 @@ impl GalaxianExtDriver {
         } else {
             decode_galaxian_gfx(&gfx1)
         };
-        let mariner_prom = if meta.init == "init_mariner" {
+        let bg_prom = if matches!(meta.init, "init_mariner" | "init_stratgyx") {
             load_patched_region(rom_set, meta.patches, "user1")
         } else {
             Vec::new()
@@ -2205,7 +2218,18 @@ impl GalaxianExtDriver {
             SfxSampleBoard::new(rom2, profile.mem_map == MemMapKind::Monsterz)
         });
         let sound_board = match profile.sound_mode {
-            SoundMode::Konami(kind) => Some(KonamiSoundBoard::new(kind, sound_rom)),
+            SoundMode::Konami(kind) => {
+                let mut board = KonamiSoundBoard::new(kind, sound_rom);
+                if rom_set.desc.driver_id == SCRAMBLE_EXT_DRIVER_ID {
+                    // `scramble.cpp`: each AY at 0.16, Hot Shock's at 0.33, A. D. 2083's at 1.0.
+                    board.set_ay_route(match kind {
+                        KonamiSoundKind::HotshockDualAy => 0.33,
+                        KonamiSoundKind::Ad2083DualAy => 1.0,
+                        _ => 0.16,
+                    });
+                }
+                Some(board)
+            }
             _ => None,
         };
 
@@ -2275,7 +2299,7 @@ impl GalaxianExtDriver {
             tiles,
             sprites,
             palette,
-            mariner_prom,
+            bg_prom,
             stars: GalaxianStarTable::build(),
             star_origin: 0,
             star_blink: 0,
@@ -2637,7 +2661,7 @@ impl GalaxianExtDriver {
             frogger_adjust: self.main.profile.frogger_adjust,
             sfx_adjust: self.main.profile.sfx_adjust,
             pens8: self.pens8,
-            mariner_prom: &self.mariner_prom,
+            bg_prom: &self.bg_prom,
             extra_objram: if self.main.profile.timefgtr {
                 &self.main.extra_ram[..0x300]
             } else {

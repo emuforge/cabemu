@@ -3420,7 +3420,7 @@ static EEEKKP_REGIONS: &[RomRegionDesc] = &[
 /// ROM set descriptor for `eeekkp`.
 pub static EEEKKP_DESC: RomSetDesc = RomSetDesc {
     shortname: "eeekkp",
-    parent: None,
+    parent: Some("eeekk"),
     bios: None,
     description: "Eeekk! (Pac-Man conversion)",
     year: "1984",
@@ -12402,7 +12402,7 @@ static THEGLOBP_REGIONS: &[RomRegionDesc] = &[
 /// ROM set descriptor for `theglobp`.
 pub static THEGLOBP_DESC: RomSetDesc = RomSetDesc {
     shortname: "theglobp",
-    parent: None,
+    parent: Some("suprglob"),
     bios: None,
     description: "The Glob (Pac-Man hardware, set 1)",
     year: "1983",

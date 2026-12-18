@@ -1042,6 +1042,10 @@ enum CcHwKind {
     /// Jaleco's Top Roller: 3 banks of 315-5018 encrypted ROM at 0x0000..0x5FFF, fixed ROM at
     /// 0xC000..0xFFFF, background tilemap (gfx3) at 0x8C00/0x9400, and standard Crazy Climber audio.
     TopRollr,
+    /// Le Bagnard bootleg on Crazy Kong hardware (`cclimber.cpp` bagmanf_map): inputs at 0x8000,
+    /// 0x8800 and 0x9800, sprites at 0x9800..0x981F, colour RAM at 0x9820..0x9BFF, column scroll at
+    /// 0xFFE0, and VBLANK drives a held `/INT` instead of `/NMI`.
+    Bagmanf,
 }
 
 struct CClimberBoard {
@@ -1125,6 +1129,7 @@ impl CClimberBoard {
             "yamato" | "yamatoa" | "yamatou" => CcHwKind::Yamato,
             "tangramq" => CcHwKind::TangramQ,
             "toprollr" => CcHwKind::TopRollr,
+            "bagmanf" => CcHwKind::Bagmanf,
             _ => CcHwKind::Standard,
         };
         let is_guzzler = matches!(shortname, "guzzler" | "guzzlers");
@@ -1380,7 +1385,7 @@ impl CClimberBoard {
                 }
                 palette
             }
-            CcHwKind::Standard | CcHwKind::CannonBall | CcHwKind::TangramQ => {
+            CcHwKind::Standard | CcHwKind::CannonBall | CcHwKind::TangramQ | CcHwKind::Bagmanf => {
                 let mut palette = Palette::new(256);
                 for (i, &v) in proms.iter().take(0x60).enumerate() {
                     let r = CCLIMBER_RG_LUT[usize::from(v & 0x07)];
@@ -1541,7 +1546,7 @@ impl CClimberBoard {
                 self.in_sys = sys;
                 return;
             }
-            CcHwKind::Standard | CcHwKind::CannonBall | CcHwKind::Yamato => {}
+            CcHwKind::Standard | CcHwKind::CannonBall | CcHwKind::Yamato | CcHwKind::Bagmanf => {}
         }
 
         if self.variant == PhxCcVariant::CClimber {
@@ -1686,6 +1691,42 @@ impl CClimberBoard {
         }
     }
 
+    /// Le Bagnard's main CPU reads (`cclimber.cpp` bagmanf_map). The board's colour RAM at
+    /// 0x9800 holds what Crazy Kong keeps at 0x9C00; sprites sit at its first 32 bytes.
+    fn bagmanf_read(&self, address: u16) -> u8 {
+        match address {
+            0x0000..=0x5FFF => self.main_rom.get(usize::from(address)).copied().unwrap_or(0xFF),
+            0x6000..=0x6BFF => self.ckong_ram[usize::from(address - 0x6000)],
+            0x8000 => self.in_p1,
+            0x8800 => self.in_p2,
+            0x8801..=0x8BFF => self.bigsprite_ram[usize::from(address - 0x8800)],
+            0x9000..=0x93FF => self.video_ram[usize::from(address - 0x9000)],
+            0x9800 => self.in_sys,
+            0x9801..=0x981F => self.attr_ram[0x80 + usize::from(address - 0x9800)],
+            0x98DC..=0x98DF => self.attr_ram[usize::from(address - 0x9800)],
+            0x9820..=0x9BFF => self.color_ram[usize::from(address - 0x9800)],
+            0xA000 => 0x3F,
+            0xB000 => self.dsw,
+            0xFFE0..=0xFFFF => self.attr_ram[usize::from(address - 0xFFE0)],
+            _ => 0x00,
+        }
+    }
+
+    /// Le Bagnard's main CPU writes that differ from Crazy Kong's; false for the shared ones
+    /// (work RAM, big sprite RAM, the LS259 latch and the sample registers).
+    fn bagmanf_write(&mut self, address: u16, value: u8) -> bool {
+        match address {
+            0x9000..=0x93FF => self.video_ram[usize::from(address - 0x9000)] = value,
+            0x9800..=0x981F => self.attr_ram[0x80 + usize::from(address - 0x9800)] = value,
+            0x98DC..=0x98DF => self.attr_ram[usize::from(address - 0x9800)] = value,
+            0x9820..=0x9BFF => self.color_ram[usize::from(address - 0x9800)] = value,
+            0xFFE0..=0xFFFF => self.attr_ram[usize::from(address - 0xFFE0)] = value,
+            0x6000..=0x6BFF | 0x8800..=0x8BFF | 0xA000..=0xA007 | 0xA800 | 0xB000 => return false,
+            _ => {}
+        }
+        true
+    }
+
     fn draw_playfield(&mut self) {
         let is_3bpp = matches!(self.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
         let plane_stride = if is_3bpp { self.gfx1.len() / 3 } else { self.gfx1.len() / 2 };
@@ -1790,7 +1831,8 @@ impl CClimberBoard {
             | CcHwKind::CannonBall
             | CcHwKind::Yamato
             | CcHwKind::TangramQ
-            | CcHwKind::TopRollr => (64 + bs_color * 4, 4usize),
+            | CcHwKind::TopRollr
+            | CcHwKind::Bagmanf => (64 + bs_color * 4, 4usize),
         };
         let _ = colors_per_pal;
 
@@ -1847,7 +1889,11 @@ impl CClimberBoard {
                 let third = self.gfx1.len() / 3;
                 (0usize, third, (third / 32).max(1))
             }
-            CcHwKind::Standard | CcHwKind::Yamato | CcHwKind::TangramQ | CcHwKind::TopRollr => {
+            CcHwKind::Standard
+            | CcHwKind::Yamato
+            | CcHwKind::TangramQ
+            | CcHwKind::TopRollr
+            | CcHwKind::Bagmanf => {
                 let half = self.gfx1.len() / 2;
                 (0usize, half, (half / 32).max(1))
             }
@@ -2066,6 +2112,9 @@ impl Z80Bus for CClimberZ80Bus<'_> {
     }
 
     fn read(&mut self, address: u16, _at: u64) -> u8 {
+        if self.board.hw_kind == CcHwKind::Bagmanf {
+            return self.board.bagmanf_read(address);
+        }
         let is_swimmer = matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
         let is_toprollr = self.board.hw_kind == CcHwKind::TopRollr;
         let is_tangramq = self.board.hw_kind == CcHwKind::TangramQ;
@@ -2159,6 +2208,9 @@ impl Z80Bus for CClimberZ80Bus<'_> {
     }
 
     fn write(&mut self, address: u16, value: u8, _at: u64) {
+        if self.board.hw_kind == CcHwKind::Bagmanf && self.board.bagmanf_write(address, value) {
+            return;
+        }
         let is_swimmer = matches!(self.board.hw_kind, CcHwKind::Swimmer | CcHwKind::Au);
         let is_toprollr = self.board.hw_kind == CcHwKind::TopRollr;
         let is_tangramq = self.board.hw_kind == CcHwKind::TangramQ;
@@ -2297,10 +2349,19 @@ impl Z80Bus for CClimberZ80Bus<'_> {
     }
 
     fn int(&mut self, _at: u64) -> bool {
-        false
+        self.board.hw_kind == CcHwKind::Bagmanf && self.board.nmi_pending
+    }
+
+    fn acknowledge(&mut self, _at: u64) -> u8 {
+        // Le Bagnard's VBLANK `/INT` is held until acknowledged (`bagmanf_vblank_irq`, HOLD_LINE).
+        self.board.nmi_pending = false;
+        0xFF
     }
 
     fn nmi(&mut self, _at: u64) -> bool {
+        if self.board.hw_kind == CcHwKind::Bagmanf {
+            return false;
+        }
         let p = self.board.nmi_pending;
         self.board.nmi_pending = false;
         p
@@ -2580,6 +2641,8 @@ impl ArcadeDriver for CClimberBoard {
             CcHwKind::Swimmer | CcHwKind::Au | CcHwKind::Yamato => 0x00,
             CcHwKind::TangramQ => 0x8E,
             CcHwKind::TopRollr => 0x80,
+            // 3 lives, 1C/1C table, Easy, English, 30000 bonus, Upright (`cclimber.cpp` bagmanf ports).
+            CcHwKind::Bagmanf => 0xFE,
             CcHwKind::CannonBall => 0x07, // Scores + Progression Bars + Upright (`cclimber.cpp:1899`)
             CcHwKind::Standard => {
                 if self.variant == PhxCcVariant::CKong {
@@ -2941,5 +3004,36 @@ mod cclimber_tests {
         board.render_frame();
         assert_eq!(pixel_at(&board, 20, 8), [255, 0, 0]);
         assert_eq!(pixel_at(&board, 50, 24), [255, 0, 0]);
+    }
+
+    #[test]
+    fn bagmanf_decodes_its_own_map_and_holds_int_until_acknowledged() {
+        let mut board = make_test_board();
+        board.hw_kind = CcHwKind::Bagmanf;
+        board.in_p1 = 0x11;
+        board.in_p2 = 0x22;
+        board.in_sys = 0x33;
+        let mut bus = CClimberZ80Bus { board: &mut board };
+        assert_eq!(bus.read(0x8000, 0), 0x11);
+        assert_eq!(bus.read(0x8800, 0), 0x22);
+        assert_eq!(bus.read(0x9800, 0), 0x33);
+        bus.write(0x9801, 0xA5, 0);
+        bus.write(0x9840, 0x07, 0);
+        bus.write(0x98DC, 0x5A, 0);
+        bus.write(0xFFE3, 0x44, 0);
+        bus.write(0x9400, 0x99, 0);
+        assert_eq!(bus.board.attr_ram[0x81], 0xA5);
+        assert_eq!(bus.board.color_ram[0x40], 0x07);
+        assert_eq!(bus.board.color_ram[0x60], 0x00);
+        assert_eq!(bus.board.attr_ram[0xDC], 0x5A);
+        assert_eq!(bus.board.attr_ram[0x03], 0x44);
+        assert_eq!(bus.board.video_ram[0], 0x00);
+
+        bus.board.nmi_pending = true;
+        assert!(!bus.nmi(0));
+        assert!(bus.int(0));
+        assert!(bus.int(1));
+        bus.acknowledge(2);
+        assert!(!bus.int(3));
     }
 }
