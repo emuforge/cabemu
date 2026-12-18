@@ -54,6 +54,8 @@ cargo run --release -p cabemu-dev -- drivers
 cargo run --release -p cabemu-dev -- catalog
 cargo run --release -p cabemu-dev -- catalog --json
 cargo run --release -p cabemu-dev -- identify path/to/game.zip
+cargo run --release -p cabemu-dev -- identify path/to/disk.chd
+cargo run --release -p cabemu-dev -- disk path/to/hard-disk.chd
 cargo run --release -p cabemu-dev -- run --frames 300 path/to/game.zip
 cargo run --release -p cabemu-dev -- run --frames 300 --coin-start --require-audio path/to/game.zip
 cargo run --release -p cabemu-dev -- probe path/to/game.zip
@@ -85,6 +87,29 @@ post-coin/in-game audio is silent (`peak == 0`). Pass `--screenshot-dir DIR`
 matched frames and audio during `run` or `probe`. Pass `--coin-start` and
 `--require-audio` to `run` for the same input schedule and silence gate on a
 single run.
+
+### Disks
+
+`identify` on a set's `.zip` also prints a line for each disk the set lists: its drive, file and
+SHA-1, and where it was found (`found=jojo/cap-jjk-3.chd ok`), that it has another SHA-1
+(`WRONG`), or that it is `MISSING` and where it is looked for. `identify` on a `.chd` prints its
+header (kind, SHA-1, raw SHA-1, size, unit and hunk bytes), a hard disk's geometry or a CD's
+tracks, and which sets list it.
+
+`disk` reads a hard disk's CHD through `forge-ata`'s drive as a board does: IDENTIFY DEVICE, then
+READ MULTIPLE over the whole disk (or `--sectors N`), each block checked against the CHD read
+directly. When the whole disk was read, the SHA-1 of what came through the drive is compared with
+the CHD header's raw SHA-1:
+
+```text
+cargo run --release -p cabemu-dev -- identify path/to/kokoroj2.zip
+cargo run --release -p cabemu-dev -- identify path/to/kinst/kinst.chd
+cargo run --release -p cabemu-dev -- disk path/to/kinst/kinst.chd
+cargo run --release -p cabemu-dev -- disk --sectors 100000 path/to/area51/area51.chd
+```
+
+`run`, `probe`, `reload`, `reference` and the lab load a set's disks the way the app does, from
+the folders next to its `.zip` ([Using](using.md#disks-chds)).
 
 ## Comparing with MAME (`cabemu-dev reference`)
 

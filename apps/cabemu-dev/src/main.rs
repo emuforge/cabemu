@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod cps3;
+mod disk;
 mod reference;
 
 use std::fs;
@@ -58,6 +59,7 @@ fn main() {
         "drivers" => cmd_drivers(),
         "catalog" => cmd_catalog(&args[1..]),
         "identify" => cmd_identify(&args[1..]),
+        "disk" => disk::cmd_disk(&args[1..]).map_err(DevErr::Fatal),
         "run" => cmd_run(&args[1..]),
         "probe" => cmd_probe(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
@@ -89,7 +91,8 @@ fn print_usage() {
          Commands:\n\
          \x20 drivers\n\
          \x20 catalog [--json]\n\
-         \x20 identify <rom.zip>\n\
+         \x20 identify <rom.zip|disk.chd>\n\
+         \x20 disk [--sectors N] <hard-disk.chd>\n\
          \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
          \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--screenshot PATH.ppm] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--ram-dump PATH] [--trace PATH --trace-frames FROM-TO] [--state PATH] [--firmware PATH] <game>\n\
          \x20 verify [--frames N] [--seed N] [--out FILE] <game>\n\
@@ -891,12 +894,16 @@ fn cmd_catalog(args: &[String]) -> Result<(), DevErr> {
 }
 
 fn cmd_identify(args: &[String]) -> Result<(), DevErr> {
-    let path = args.first().ok_or("identify requires <rom.zip>")?;
-    let (_desc, info) = identify_file(Path::new(path)).map_err(DevErr::Refused)?;
+    let path = args.first().ok_or("identify requires <rom.zip> or <disk.chd>")?;
+    if Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("chd")) {
+        return disk::identify_chd(Path::new(path)).map_err(DevErr::Refused);
+    }
+    let (desc, info) = identify_file(Path::new(path)).map_err(DevErr::Refused)?;
     println!(
         "id={} shortname={} parent={} driver={} description={}",
         info.id, info.shortname, info.parent, info.driver_id, info.description
     );
+    disk::print_set_disks(desc, Path::new(path));
     Ok(())
 }
 

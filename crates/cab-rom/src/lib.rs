@@ -1,15 +1,21 @@
 //! Arcade ROM set descriptors, split/merged/non-merged `.zip` loader,
-//! byte-swap and interleave helpers, and canonical set identification.
+//! byte-swap and interleave helpers, canonical set identification, and the set's disks
+//! (CHDs found next to the `.zip`, [`disks`]).
 //!
 //! Built directly on `forge-zip` with zero host-import dependencies so it runs
 //! identically on native desktop/mobile targets and `wasm32-unknown-unknown`.
 #![forbid(unsafe_code)]
 
+pub mod disks;
 mod hash;
 mod loader;
 mod transform;
 
-pub use hash::{canonical_parent_id, crc32, sha1, sha1_hex};
+pub use disks::{
+    DiskCheck, DiskDesc, DiskFlags, DiskSource, LoadedDisk, SetDisks, attach_disks, check_disks,
+    disk_paths, disks_for, missing_disk_message,
+};
+pub use hash::{Sha1, canonical_parent_id, crc32, hex20, sha1, sha1_hex};
 #[cfg(not(target_family = "wasm"))]
 pub use loader::{DirRomSource, identify_path};
 pub use loader::{

@@ -24,6 +24,8 @@ dyn-bus = ["cab-drivers/dyn-bus"]
 cab-drivers.workspace = true
 cab-rom.workspace = true
 cabemu-core.workspace = true
+forge-ata.workspace = true
+forge-disc.workspace = true
 forge-firmware = { workspace = true, optional = true }
 forge-state.workspace = true
 jpeg-encoder = "0.7"

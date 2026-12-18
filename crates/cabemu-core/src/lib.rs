@@ -15,8 +15,9 @@ pub use cab_drivers::{
 #[cfg(not(target_family = "wasm"))]
 pub use cab_rom::{DirRomSource, identify_path};
 pub use cab_rom::{
-    EmptyRomSource, FnRomSource, LoadedRomSet, MemoryRomSource, Orientation, RomIdentity,
-    RomSetDesc, RomSource, ScreenSpec, build_stored_zip, canonical_parent_id, identify_bytes,
+    DiskCheck, DiskDesc, DiskFlags, DiskSource, EmptyRomSource, FnRomSource, LoadedDisk,
+    LoadedRomSet, MemoryRomSource, Orientation, RomIdentity, RomSetDesc, RomSource, ScreenSpec,
+    SetDisks, Sha1, build_stored_zip, canonical_parent_id, disk_paths, hex20, identify_bytes,
 };
 pub use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, RotationAngle, RotationMode, Rotator};
 pub use forge_extra_autofire::TurboRate;
@@ -78,6 +79,25 @@ pub fn identify_file(path: &std::path::Path) -> Result<(&'static RomSetDesc, Rom
     identify_path(path, &catalog)
 }
 
+/// The disk lists of every set that has disks.
+#[must_use]
+pub fn all_disk_sets() -> Vec<&'static SetDisks> {
+    cab_drivers::registry::all_disk_sets()
+}
+
+/// The disks that `desc`'s set lists (CHDs), with its parent's for a clone that lists none.
+#[must_use]
+pub fn disks_of(desc: &RomSetDesc) -> &'static [DiskDesc] {
+    cab_drivers::registry::disks_of(desc)
+}
+
+/// Looks for every disk of `desc` through `source`, and says what was found for each:
+/// `<shortname>/<disk>.chd`, then `<parent>/<disk>.chd`, under the folder of the set's `.zip`.
+#[must_use]
+pub fn check_disks(desc: &RomSetDesc, source: &dyn RomSource) -> Vec<DiskCheck> {
+    cab_rom::check_disks(desc, disks_of(desc), source)
+}
+
 /// Pure stepped 2D arcade emulator instance.
 pub struct Console {
     driver: Box<dyn ArcadeDriver>,
@@ -97,7 +117,8 @@ pub struct Console {
 }
 
 impl Console {
-    /// Loads an arcade `.zip` ROM set using `source` for split parent/BIOS fallback.
+    /// Loads an arcade `.zip` ROM set using `source` for split parent/BIOS fallback and for the
+    /// set's disks, which `source` opens and the board reads in place.
     ///
     /// # Errors
     /// Returns a player-facing error if the archive cannot be identified, any required
@@ -109,7 +130,8 @@ impl Console {
         settings: CoreSettings,
     ) -> Result<Self, String> {
         let (desc, identity) = identify_zip(zip_bytes, filename_hint)?;
-        let loaded = cab_rom::load_rom_set(desc, zip_bytes, source)?;
+        let mut loaded = cab_rom::load_rom_set(desc, zip_bytes, source)?;
+        cab_rom::attach_disks(&mut loaded, disks_of(desc), source)?;
         let driver_cfg = settings.driver_config();
         let driver = cab_drivers::registry::create_driver(&loaded, &driver_cfg)?;
 
@@ -137,7 +159,7 @@ impl Console {
     }
 
     /// Loads an arcade `.zip` directly from disk, resolving sibling parent/BIOS archives
-    /// lazily from the same directory.
+    /// lazily from the same directory, and its disks from the folders named after the set.
     ///
     /// # Errors
     /// Returns an error if the file cannot be read or loaded.

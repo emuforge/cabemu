@@ -21,8 +21,10 @@ forge-6502 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5c
 forge-adsp21xx = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-app = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-arm7tdmi = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
+forge-ata = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-c = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-deco16 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-eeprom = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-es5505 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-extra-autofire = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }

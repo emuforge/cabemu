@@ -7,16 +7,16 @@ together.
 
 | Crate / App | Role |
 |---|---|
-| `crates/cab-rom` | ROM set manifest descriptors, split/merged/non-merged `.zip` loader over `forge-zip` and `RomSource`, CRC-32-first across `[self, parent, bios]` + filename fallback, byte-swap/interleave helpers, canonical 40-hex parent `identify` |
+| `crates/cab-rom` | ROM set manifest descriptors, split/merged/non-merged `.zip` loader over `forge-zip` and `RomSource`, CRC-32-first across `[self, parent, bios]` + filename fallback, byte-swap/interleave helpers, canonical 40-hex parent `identify`, and a set's disks (`disks`: CHDs found as `<shortname>/<disk>.chd`, then `<parent>/<disk>.chd`, checked by the SHA-1 in their header, and handed to the board as opened readers) |
 | `crates/cab-sched` | Deterministic multi-CPU cycle scheduler, tilemap/sprite/palette blitter, 0/90/180/270-degree rotation and TATE transform, multi-chip audio mixer with optional low-pass filter |
 | `crates/cab-board` | What every board shares: the `ArcadeDriver` trait, input and configuration types, the frame grid (`frame`), the Z80's power-on state (`z80`), resistor networks (`resnet`), tracing and the built-in `cabtest` board |
 | `crates/cab-golden`, `cab-classic`, `cab-cps1`, `cab-neogeo`, `cab-capcom`, `cab-sega16`, `cab-taito`, `cab-shmup16`, `cab-namco-snk`, `cab-classic-ext`, `cab-igs`, `cab-konami`, `cab-irem-seibu`, `cab-dataeast`, `cab-mid90s` | The 15 hardware families, a crate each, so that a change to one family rebuilds only it and those that use it |
 | `crates/cab-drivers` | The static driver registry over every family (372 arcade board families + built-in `cabtest`, 1,715 parent games, 5,561 arcade ROM sets), with each family as a module (`cab_drivers::sega16` and so on) |
 | `crates/cabemu-core` | Pure stepped `Console` state machine, 15 flat settings, 4-player arcade stick + 6-button + analog/pointer input, DIP switches, NVRAM/EEPROM and high-score hooks, versioned `forge-state` savestates |
-| `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` |
+| `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` (sibling archives read whole, disks opened in place with `CompanionFiles::open`) |
 | `apps/cabemu-libretro` | Dual-export `cdylib` (`forge-libretro` + `forge-c` v0.2 with embedded controller SVG, layout TOML, PNG icon, and `identify`) |
 | `apps/cabemu-wasm` | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
-| `apps/cabemu-dev` | Headless CLI for stepping, determinism/savestate checks (`verify`, `core`, `reload`), driver/catalog inspection (`drivers`, `catalog`, `identify`), CPS-3 boundary views (`cps3 words`, `disasm`, `watch`), and `--features firmware` hooks |
+| `apps/cabemu-dev` | Headless CLI for stepping, determinism/savestate checks (`verify`, `core`, `reload`), driver/catalog inspection (`drivers`, `catalog`, `identify`), disks (`identify` of a set's disks or of a `.chd`, `disk` to read a hard disk through `forge-ata`), CPS-3 boundary views (`cps3 words`, `disasm`, `watch`), and `--features firmware` hooks |
 | `apps/cabemu-lab` | Compatibility sweep runner via `forge-sweep` |
 
 ## Registered board families and clocks
@@ -88,6 +88,35 @@ together.
 | Sound CPU | FM / ADPCM / PSG / DAC | Register writes advance audio chip sample output to the current cycle |
 | Main CPU | NVRAM / EEPROM / EAROM | Serialized into `battery()` (`CABS\x01`) alongside optional high-score RAM |
 | Host input | Board I/O ports | Latched once at frame start before stepping any CPU |
+
+## Disks
+
+A set's hard disks and CDs are CHD files, listed as MAME lists them (`DISK_IMAGE`,
+`DISK_IMAGE_READONLY`): a `cab_rom::DiskDesc` gives the board's name for the drive (`region`,
+MAME's `DISK_REGION` tag without the board's prefix, such as `"ata:0:hdd"` or `"cdrom"`), the
+file's name, the SHA-1 and flags (`READONLY`, `OPTIONAL`, `NO_DUMP`). A family with disks keeps a
+`SetDisks` table by shortname in its own crate and returns it from `disk_sets()`;
+`cab_drivers::registry::all_disk_sets` joins them, and a clone without a list has its parent's.
+
+The core opens no file. `Console::load` asks its `RomSource` to open each disk by its path under
+the folder of the set's `.zip` (`<shortname>/<disk>.chd`, then `<parent>/<disk>.chd`), reads the
+SHA-1 from the CHD header, prefers the listed disk, and refuses a set whose needed disk is not
+there. `DirRomSource` opens files in a folder; the app opens them with `forge-app`'s
+`CompanionFiles::open`, which libretro (the content folder) and WebAssembly (mounted files) share.
+
+A board takes its disk's reader once, while it is made, and opens it with forge:
+
+```rust
+let hdd = rom_set.take_disk("ata:0:hdd").ok_or("no hard disk")?;
+let disk = forge_disc::HardDisk::from_chd(hdd)?;                 // GDDD geometry, 512-byte sectors
+let drive = forge_ata::AtaDrive::new(Some(Box::new(disk)), 0);  // task file, PIO, DMA, INTRQ
+
+let cd = rom_set.take_disk("cdrom").ok_or("no CD")?;
+let disc = forge_disc::Disc::from_chd(cd)?;                      // tracks, raw sectors, audio
+```
+
+Disks are never written. `forge-ata` keeps what a game writes in memory, over the image, in its
+own savestate section (`ATA `), which the board saves with its other chips.
 
 ## Pictures, sound, and savestates
 

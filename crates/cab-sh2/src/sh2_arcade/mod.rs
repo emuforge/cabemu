@@ -18,6 +18,7 @@ mod common;
 mod cps3;
 mod cps3_bios;
 pub mod cps3_dev;
+mod cps3_disks;
 mod cps3_manifest;
 mod psikyo4;
 mod psikyo4_manifest;
@@ -26,7 +27,7 @@ mod psikyosh_manifest;
 mod suprnova;
 mod suprnova_manifest;
 
-use cab_rom::RomSetDesc;
+use cab_rom::{RomSetDesc, SetDisks};
 
 use crate::registry::DriverFactory;
 
@@ -74,6 +75,12 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend_from_slice(psikyosh_manifest::ROM_SETS);
     out.extend_from_slice(psikyo4_manifest::ROM_SETS);
     out
+}
+
+/// Returns the disks of the sets in this family that have them.
+#[must_use]
+pub fn disk_sets() -> Vec<&'static SetDisks> {
+    cps3_disks::DISK_SETS.iter().collect()
 }
 
 #[cfg(test)]

@@ -2,16 +2,17 @@
 //!
 //! Joins `cabemu-core` to `forge-app` with a flat settings list, 4-player
 //! 6-button arcade controls, analog stick and pointer forwarding, split-set
-//! sibling archive resolution via `CompanionFiles`, and desktop metadata.
+//! sibling archive and disk (CHD) resolution via `CompanionFiles`, and desktop metadata.
 #![deny(unsafe_code)]
 
 use cabemu_core::{
-    CPU_SPEED_CHOICES, Console as ArcadeConsole, CoreSettings, Difficulty, FnRomSource, RawInput,
-    Region, RotationMode, ServiceInputMode, TurboRate, cpu_speed_from_index,
+    CPU_SPEED_CHOICES, Console as ArcadeConsole, CoreSettings, Difficulty, DiskSource, RawInput,
+    Region, RomSource, RotationMode, ServiceInputMode, TurboRate, cpu_speed_from_index,
 };
 use forge_app::screen::Screen;
 use forge_app::standalone::{
-    Axis, Button, Console, Core, Emulator, Input, Opens, PLAYERS, Pointer, Setting, Start, Values,
+    Axis, Button, CompanionFiles, Console, Core, Emulator, Input, Opens, PLAYERS, Pointer, Setting,
+    Start, Values,
 };
 
 const fn btn(name: &'static str, pad: &'static str) -> Button {
@@ -152,6 +153,19 @@ fn settings_from_start(start: &Start) -> CoreSettings {
     }
 }
 
+/// The files next to the game: sibling archives, read whole, and disks, opened in place.
+struct Companions<'a>(&'a CompanionFiles);
+
+impl RomSource for Companions<'_> {
+    fn read_archive(&self, filename: &str) -> Option<Vec<u8>> {
+        self.0.read(filename).map(|bytes| bytes.to_vec())
+    }
+
+    fn open_disk(&self, path: &str) -> Option<Box<dyn DiskSource>> {
+        self.0.open(path)
+    }
+}
+
 struct Game {
     console: ArcadeConsole,
     id_data: Vec<u8>,
@@ -161,8 +175,7 @@ struct Game {
 impl Game {
     fn load(bytes: &[u8], start: &Start) -> Result<Self, String> {
         let settings = settings_from_start(start);
-        let companions = start.companions();
-        let source = FnRomSource(|name: &str| companions.read(name).map(|arc| arc.to_vec()));
+        let source = Companions(start.companions());
         let mut console = ArcadeConsole::load(bytes, start.game_name(), &source, settings)?;
         let id_data = format!("cabemu:set:{}", console.rom_set().canonical_parent()).into_bytes();
 
