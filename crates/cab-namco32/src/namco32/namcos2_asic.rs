@@ -1294,21 +1294,26 @@ impl NamcoC65C68Hle {
                 if p2_pad.has(ArcadePad::START) {
                     p2_bits |= 0x80;
                 }
-                // The two-position Shift Gear lever (`PORT_TOGGLE`; Suzuka 8 Hours has none).
+                // The two-position Shift Gear lever (`PORT_TOGGLE`); Suzuka 8 Hours has none and
+                // its MCUH is all unused (`namcos2.cpp`).
                 let drive = Drive::read(input, 0);
-                self.gear.step(drive);
-                if self.gear.high() {
+                if self.profile != S2InputProfile::Suzuka {
+                    self.gear.step(drive);
+                }
+                if self.profile != S2InputProfile::Suzuka && self.gear.high() {
                     p1_bits |= 0x10;
                 }
                 self.drive_analog(drive, p1_pad);
             }
             S2InputProfile::DirtFox => {
-                // Gear Shift Down is the cabinet's joystick up, Gear Shift Up its down.
+                // Gear Shift Down is the cabinet's joystick up, Gear Shift Up its down; Dirt Fox
+                // has no Start of its own, and Gear Shift Up is in Start's place (`namcos2.cpp`),
+                // so Start presses it too.
                 let drive = Drive::read(input, 0);
                 if drive.gear_down {
                     p1_bits |= 0x08;
                 }
-                if drive.gear_up {
+                if drive.gear_up || p1_pad.has(ArcadePad::START) {
                     p1_bits |= 0x80;
                 }
                 self.drive_analog(drive, p1_pad);
