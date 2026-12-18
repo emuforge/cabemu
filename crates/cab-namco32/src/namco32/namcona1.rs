@@ -755,11 +755,10 @@ impl M377Bus for Na1McuBus<'_> {
             return self.0.mcu_ram[(a - 0x003000) as usize];
         }
         if (0x200000..=0x27FFFF).contains(&a) {
-            // Byte-swapped 16-bit view of big-endian 68000 workram
-            return self.0.workram[((a - 0x200000) ^ 1) as usize];
+            return self.0.workram[(a - 0x200000) as usize];
         }
         if (0x002000..=0x002FFF).contains(&a) {
-            return self.0.workram[((a - 0x002000) ^ 1) as usize];
+            return self.0.workram[(a - 0x002000) as usize];
         }
         if (0x001000..=0x001FFF).contains(&a) {
             return self.0.c219.read_reg(((a & 0x1FF) ^ 1) as u16);
@@ -777,9 +776,9 @@ impl M377Bus for Na1McuBus<'_> {
         if (0x003000..=0x00AFFF).contains(&a) {
             self.0.mcu_ram[(a - 0x003000) as usize] = val;
         } else if (0x200000..=0x27FFFF).contains(&a) {
-            self.0.workram[((a - 0x200000) ^ 1) as usize] = val;
+            self.0.workram[(a - 0x200000) as usize] = val;
         } else if (0x002000..=0x002FFF).contains(&a) {
-            self.0.workram[((a - 0x002000) ^ 1) as usize] = val;
+            self.0.workram[(a - 0x002000) as usize] = val;
         } else if (0x001000..=0x001FFF).contains(&a) {
             self.0.c219.write_reg(((a & 0x1FF) ^ 1) as u16, val);
         } else if (0x000800..=0x000FFF).contains(&a) {
@@ -876,7 +875,7 @@ impl NamcoNa1Driver {
         }
 
         let mut c219 = NamcoC140::new(C140Variant::C219);
-        c219.set_c219_byte_swap(true);
+        c219.set_c219_byte_swap(false);
 
         let state = Na1State {
             game,
@@ -919,7 +918,7 @@ impl NamcoNa1Driver {
         let mut drv = Self {
             desc: rom_set.desc,
             maincpu: M68kCpu::new(),
-            mcu: M37710::new(M377Variant::M37710),
+            mcu: M37710::new(M377Variant::M37702),
             state,
             pen_buf: vec![0; SCREEN_PIXELS],
             pri_buf: vec![0; SCREEN_PIXELS],
@@ -1426,7 +1425,7 @@ impl ArcadeDriver for NamcoNa1Driver {
 
     fn reset(&mut self) {
         self.maincpu = M68kCpu::new();
-        self.mcu = M37710::new(M377Variant::M37710);
+        self.mcu = M37710::new(M377Variant::M37702);
         self.state.workram.fill(0);
         self.state.mcu_ram.fill(0);
         self.state.vreg.fill(0);

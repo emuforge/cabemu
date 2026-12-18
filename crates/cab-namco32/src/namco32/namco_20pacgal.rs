@@ -313,19 +313,40 @@ impl Z180Peripherals {
     }
 
     #[inline]
-    const fn irq_pending(&self) -> bool {
-        (self.ext_int0 && (self.itc & 0x01) != 0)
-            || (self.prt0_irq && (self.tcr & 0x10) != 0)
-            || (self.prt1_irq && (self.tcr & 0x20) != 0)
+    const fn int0_active(&self) -> bool {
+        self.ext_int0 && (self.itc & 0x01) != 0
     }
 
-    fn acknowledge(&mut self) -> u8 {
-        if self.ext_int0 && (self.itc & 0x01) != 0 {
+    #[inline]
+    const fn internal_irq_pending(&self) -> bool {
+        (self.prt0_irq && (self.tcr & 0x10) != 0) || (self.prt1_irq && (self.tcr & 0x20) != 0)
+    }
+
+    fn next_internal_event(&self, at: u64) -> u64 {
+        if self.internal_irq_pending() {
+            return at;
+        }
+        let mut soonest = u64::MAX;
+        if (self.tcr & 0x11) == 0x11 {
+            let cyc = (u64::from(self.tmdr0) + 1) * 20;
+            soonest =
+                soonest.min(at.saturating_add(cyc.saturating_sub(u64::from(self.timer_prescale))));
+        }
+        if (self.tcr & 0x22) == 0x22 {
+            let cyc = (u64::from(self.tmdr1) + 1) * 20;
+            soonest =
+                soonest.min(at.saturating_add(cyc.saturating_sub(u64::from(self.timer_prescale))));
+        }
+        soonest
+    }
+
+    fn acknowledge(&mut self, allow_internal: bool) -> u8 {
+        if self.int0_active() {
             self.ext_int0 = false;
             0xFF
-        } else if self.prt0_irq && (self.tcr & 0x10) != 0 {
+        } else if allow_internal && self.prt0_irq && (self.tcr & 0x10) != 0 {
             (self.il & 0xE0) | 0x04
-        } else if self.prt1_irq && (self.tcr & 0x20) != 0 {
+        } else if allow_internal && self.prt1_irq && (self.tcr & 0x20) != 0 {
             (self.il & 0xE0) | 0x06
         } else {
             0xFF
@@ -447,6 +468,7 @@ struct BoardState {
     rom: Vec<u8>,
     proms: Vec<u8>,
     is_25pacman_v3: bool,
+    is_25pacmano: bool,
     sprite_pal_base: u8,
     z180: Z180Peripherals,
     video_ram: [u8; 0x800],
@@ -564,36 +586,41 @@ impl BoardState {
     }
 }
 
-struct PacGalBus<'a>(&'a mut BoardState);
+struct PacGalBus<'a> {
+    state: &'a mut BoardState,
+    allow_internal_irq: bool,
+}
 
 impl Z80Bus for PacGalBus<'_> {
     #[inline(always)]
     fn read(&mut self, address: u16, _at: u64) -> u8 {
-        let phys = self.0.z180.translate(address);
-        self.0.read_phys(phys)
+        let phys = self.state.z180.translate(address);
+        self.state.read_phys(phys)
     }
 
     #[inline(always)]
     fn write(&mut self, address: u16, value: u8, _at: u64) {
-        let phys = self.0.z180.translate(address);
-        self.0.write_phys(phys, value);
+        let phys = self.state.z180.translate(address);
+        self.state.write_phys(phys, value);
     }
 
     fn input(&mut self, port: u16, at: u64) -> u8 {
-        self.0.z180.sync_timers(at);
-        if self.0.z180.is_internal_io(port) {
-            return self.0.z180.read_reg((port & 0x3F) as u8);
+        self.state.z180.sync_timers(at);
+        if self.state.z180.is_internal_io(port) {
+            return self.state.z180.read_reg((port & 0x3F) as u8);
         }
         match (port & 0xFF) as u8 {
-            0x80 => self.0.port_p1,
-            0x81 => self.0.port_p2,
-            0x82 => self.0.port_service,
+            0x00..=0x7F => 0x00, // Unmapped Z180 internal I/O window (e.g. cold boot ITC check at 0x74)
+            0x80 => self.state.port_p1,
+            0x81 => self.state.port_p2,
+            0x82 => self.state.port_service,
             0x87 => {
-                if self.0.is_25pacman_v3 {
+                if self.state.is_25pacman_v3 {
                     0xFF
                 } else {
-                    let bit7 = if self.0.eeprom.out { 0x80 } else { 0x00 };
-                    0x7F | bit7
+                    let bit7 = if self.state.eeprom.out { 0x80 } else { 0x00 };
+                    let low = if self.state.is_25pacmano { 0x01 } else { 0x00 };
+                    low | bit7
                 }
             }
             _ => 0xFF,
@@ -601,70 +628,62 @@ impl Z80Bus for PacGalBus<'_> {
     }
 
     fn output(&mut self, port: u16, value: u8, at: u64) -> u32 {
-        self.0.z180.sync_timers(at);
-        if self.0.z180.is_internal_io(port) {
-            self.0.z180.write_reg((port & 0x3F) as u8, value);
+        self.state.z180.sync_timers(at);
+        if self.state.z180.is_internal_io(port) {
+            self.state.z180.write_reg((port & 0x3F) as u8, value);
             return 0;
         }
         match (port & 0xFF) as u8 {
             0x82 => {
-                self.0.irq_mask = value & 1;
-                if self.0.irq_mask == 0 {
-                    self.0.z180.ext_int0 = false;
+                self.state.irq_mask = value & 1;
+                if self.state.irq_mask == 0 {
+                    self.state.z180.ext_int0 = false;
                 }
             }
-            0x85 => self.0.stars_seed[0] = value,
-            0x86 => self.0.stars_seed[1] = value,
+            0x85 => self.state.stars_seed[0] = value,
+            0x86 => self.state.stars_seed[1] = value,
             0x87 => {
-                if !self.0.is_25pacman_v3 {
+                if !self.state.is_25pacman_v3 {
                     let cs = (value & 0x20) != 0;
                     let clk = (value & 0x40) != 0;
                     let di = (value & 0x80) != 0;
-                    self.0.eeprom.wire(cs, clk, di);
+                    self.state.eeprom.wire(cs, clk, di);
                 }
             }
             0x88 => {
-                if !self.0.is_25pacman_v3 {
+                if !self.state.is_25pacman_v3 {
                     let next = value & 1;
-                    if self.0.game_selected != next {
-                        self.0.game_selected = next;
-                        self.0.rebuild_palette();
+                    if self.state.game_selected != next {
+                        self.state.game_selected = next;
+                        self.state.rebuild_palette();
                     }
                 }
             }
-            0x89 => self.0.dac_val = value,
-            0x8A => self.0.stars_ctrl = value,
-            0x8B => self.0.flip = value,
+            0x89 => self.state.dac_val = value,
+            0x8A => self.state.stars_ctrl = value,
+            0x8B => self.state.flip = value,
             _ => {}
         }
         0
     }
 
     fn int(&mut self, at: u64) -> bool {
-        self.0.z180.sync_timers(at);
-        self.0.z180.irq_pending()
+        self.state.z180.sync_timers(at);
+        self.state.z180.int0_active()
+            || (self.allow_internal_irq && self.state.z180.internal_irq_pending())
     }
 
     fn next_interrupt(&mut self, at: u64) -> u64 {
-        self.0.z180.sync_timers(at);
-        if self.0.z180.irq_pending() {
+        self.state.z180.sync_timers(at);
+        if self.state.z180.int0_active() {
             return at;
         }
-        let mut soonest = u64::MAX;
-        if (self.0.z180.tcr & 0x11) == 0x11 {
-            let cyc = (u64::from(self.0.z180.tmdr0) + 1) * 20;
-            soonest = soonest.min(at.saturating_add(cyc));
-        }
-        if (self.0.z180.tcr & 0x22) == 0x22 {
-            let cyc = (u64::from(self.0.z180.tmdr1) + 1) * 20;
-            soonest = soonest.min(at.saturating_add(cyc));
-        }
-        soonest
+        if self.allow_internal_irq { self.state.z180.next_internal_event(at) } else { u64::MAX }
     }
 
     fn acknowledge(&mut self, at: u64) -> u8 {
-        self.0.z180.sync_timers(at);
-        self.0.z180.acknowledge()
+        self.state.z180.sync_timers(at);
+        self.state.z180.acknowledge(self.allow_internal_irq)
     }
 }
 
@@ -690,6 +709,7 @@ impl Namco20PacGalDriver {
     /// Returns an error if the main program ROM region is missing.
     pub fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let is_25pacman_v3 = rom_set.desc.shortname == "25pacman";
+        let is_25pacmano = rom_set.desc.shortname == "25pacmano";
         let rom = if is_25pacman_v3 {
             rom_set
                 .region("flash")
@@ -713,6 +733,7 @@ impl Namco20PacGalDriver {
             rom,
             proms,
             is_25pacman_v3,
+            is_25pacmano,
             sprite_pal_base,
             z180: Z180Peripherals::new(),
             video_ram: [0; 0x800],
@@ -734,7 +755,13 @@ impl Namco20PacGalDriver {
             palette_rgba: Vec::new(),
             port_p1: 0xFF,
             port_p2: 0xFF,
-            port_service: 0xFF,
+            port_service: if is_25pacman_v3 {
+                0xFF
+            } else if is_25pacmano {
+                0x81
+            } else {
+                0x80
+            },
         };
         state.rebuild_palette();
 
@@ -814,7 +841,13 @@ impl Namco20PacGalDriver {
         }
         self.state.port_p2 = b2;
 
-        let mut svc = 0xFFu8;
+        let mut svc = if self.state.is_25pacman_v3 {
+            0xFFu8
+        } else if self.state.is_25pacmano {
+            0x81u8
+        } else {
+            0x80u8
+        };
         if input.service_active || p1.has(ArcadePad::TEST) || p1.has(ArcadePad::SERVICE) {
             svc &= !0x80;
         }
@@ -991,7 +1024,9 @@ impl ArcadeDriver for Namco20PacGalDriver {
         let (f_start, f_end) = frame::bounds(self.cpu.cycles(), frame_cycles.max(1));
 
         // Frame starts at VBLANK (MAME parity Rule 2): raise INT0 if unmasked (not at power-on).
+        // Z180 does not have the NMOS Z80 LD A,I / interrupt PV-clear quirk.
         if f_start >= 0 && self.state.irq_mask != 0 {
+            self.cpu.p = false;
             self.state.z180.ext_int0 = true;
         }
 
@@ -1009,9 +1044,36 @@ impl ArcadeDriver for Namco20PacGalDriver {
             let target =
                 if slice + 1 == AUDIO_SLICES { f_end } else { cursor.saturating_add(slice_len) };
             let prev_cyc = self.cpu.cycles();
-            {
-                let mut bus = PacGalBus(&mut self.state);
-                self.cpu.run(&mut bus, target);
+            while self.cpu.cycles() < target {
+                self.state.z180.sync_timers(self.cpu.cycles());
+                if self.cpu.iff1
+                    && !self.cpu.ei
+                    && !self.state.z180.int0_active()
+                    && self.state.z180.internal_irq_pending()
+                {
+                    // Z180 internal interrupts (PRT0/PRT1) always vector via (I<<8)|(IL&0xE0)|off
+                    // regardless of IM (Z180 UM0050), and Z180 does not suffer the NMOS Z80
+                    // LD A,I interrupt PV-clear bug.
+                    let saved_im = self.cpu.im;
+                    self.cpu.p = false;
+                    self.cpu.im = 2;
+                    {
+                        let mut bus =
+                            PacGalBus { state: &mut self.state, allow_internal_irq: true };
+                        self.cpu.step(&mut bus);
+                    }
+                    self.cpu.im = saved_im;
+                    continue;
+                }
+                let next_internal = self.state.z180.next_internal_event(self.cpu.cycles());
+                if self.state.z180.internal_irq_pending() {
+                    let mut bus = PacGalBus { state: &mut self.state, allow_internal_irq: false };
+                    self.cpu.step(&mut bus);
+                } else {
+                    let stop = target.min(next_internal);
+                    let mut bus = PacGalBus { state: &mut self.state, allow_internal_irq: false };
+                    self.cpu.run(&mut bus, stop);
+                }
             }
             let ran = self.cpu.cycles().saturating_sub(prev_cyc);
             self.state.z180.sync_timers(self.cpu.cycles());

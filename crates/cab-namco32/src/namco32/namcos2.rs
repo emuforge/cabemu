@@ -554,6 +554,8 @@ struct S2Shared {
     slave_in_reset: bool,
     pending_sound_reset_release: bool,
     pending_slave_reset_release: bool,
+    c140_firq_pending: bool,
+    c140_irq_enabled: bool,
     sendval: bool,
     finallap_prot_count: u32,
     prng: u32,
@@ -1119,7 +1121,18 @@ impl M6809Bus for SoundBus<'_> {
     fn write(&mut self, addr: u16, val: u8) {
         match addr {
             0x4000..=0x4001 => self.0.ym2151.write_port((addr & 1) as u8, val),
-            0x5000..=0x6FFF => self.0.c140.write_reg(addr & 0x01FF, val),
+            0x5000..=0x6FFF => {
+                let reg = addr & 0x01FF;
+                if reg == 0x01FA {
+                    self.0.c140_firq_pending = false;
+                } else if reg == 0x01FE {
+                    self.0.c140_irq_enabled = (val & 0x01) != 0;
+                    if !self.0.c140_irq_enabled {
+                        self.0.c140_firq_pending = false;
+                    }
+                }
+                self.0.c140.write_reg(reg, val);
+            }
             0x7000..=0x7FFF => self.0.dpram[usize::from(addr & 0x07FF)] = val,
             0x8000..=0x9FFF => self.0.sound_ram[usize::from(addr - 0x8000)] = val,
             0xC000..=0xC001 => {
@@ -1290,6 +1303,8 @@ impl NamcoS2Driver {
             slave_in_reset: true,
             pending_sound_reset_release: false,
             pending_slave_reset_release: false,
+            c140_firq_pending: false,
+            c140_irq_enabled: false,
             sendval: false,
             finallap_prot_count: 0,
             prng: 0x5EED_C0DE,
@@ -1324,27 +1339,31 @@ impl NamcoS2Driver {
             min_y: min_y.max(0),
             max_y: max_y.min(S2_HEIGHT as i32 - 1),
         };
-        let clip = self.shared.c116.clip_rect(0x4A, 0x21, band);
-        if clip.is_empty() {
-            return;
+        // Clear entire scanline band to background pen (0x1FFF) and priority 0 before clipping.
+        for y in band.min_y..=band.max_y {
+            let row_start = y as usize * S2_WIDTH;
+            self.pen_buf[row_start..row_start + S2_WIDTH].fill(0x1FFF);
+            self.pri_buf[row_start..row_start + S2_WIDTH].fill(0);
         }
 
-        // Clear band to background pen (0x1FFF) and priority 0.
-        for y in clip.min_y..=clip.max_y {
-            let row_start = y as usize * S2_WIDTH + clip.min_x as usize;
-            let row_len = (clip.max_x - clip.min_x + 1) as usize;
-            self.pen_buf[row_start..row_start + row_len].fill(0x1FFF);
-            self.pri_buf[row_start..row_start + row_len].fill(0);
+        let clip = self.shared.c116.clip_rect(0x4A, 0x21, band);
+        if clip.is_empty() {
+            self.shared.c116.resolve_rgba(&self.pen_buf, &mut self.rgba_buf);
+            return;
         }
 
         let flip_screen = self.shared.c123.flip_screen;
         let finalap2_tmap = self.shared.cfg.finalap2_tmap;
+        // System 2 C123 tile bit order (namcos2_v.cpp::TilemapCB / TilemapCB_finalap2):
+        // standard: bitswap<16>(code, 13, 12, 11, 15, 14, 10..0);
+        // finalap2: bitswap<15>(code, 13, 12, 11, 14, 10..0); mask uses unswapped code.
         let tile_cb = move |code: u16| -> (usize, usize) {
-            let mut tile = usize::from(code & 0x3FFF);
-            if finalap2_tmap && (code & 0x8000) != 0 {
-                tile += 0x4000;
-            }
-            (tile, tile)
+            let tile = if finalap2_tmap {
+                usize::from(((code & 0x3800) << 1) | ((code & 0x4000) >> 3) | (code & 0x07FF))
+            } else {
+                usize::from(((code & 0x3800) << 2) | ((code & 0xC000) >> 3) | (code & 0x07FF))
+            };
+            (tile, usize::from(code))
         };
 
         let sprite_bank = (self.shared.gfx_ctrl & 0x000F) as u8;
@@ -1379,17 +1398,6 @@ impl NamcoS2Driver {
                             flip_screen,
                         );
                     }
-                    if let Some(spr) = self.shared.s2_sprites.as_ref() {
-                        spr.draw(
-                            &mut self.pen_buf,
-                            &mut self.pri_buf,
-                            S2_WIDTH,
-                            clip,
-                            pri,
-                            sprite_bank,
-                            flip_screen,
-                        );
-                    }
                 }
                 S2BoardKind::FinalLap => {
                     if let Some(road) = self.shared.c45.as_ref() {
@@ -1401,17 +1409,6 @@ impl NamcoS2Driver {
                             pri,
                             &mut self.pen_buf,
                             &mut self.pri_buf,
-                        );
-                    }
-                    if let Some(spr) = self.shared.s2_sprites.as_ref() {
-                        spr.draw(
-                            &mut self.pen_buf,
-                            &mut self.pri_buf,
-                            S2_WIDTH,
-                            clip,
-                            pri,
-                            sprite_bank,
-                            flip_screen,
                         );
                     }
                 }
@@ -1430,17 +1427,6 @@ impl NamcoS2Driver {
                                 let tile = usize::from(code & 0x1FFF);
                                 (tile, tile)
                             },
-                        );
-                    }
-                    if let Some(spr) = self.shared.s2_sprites.as_ref() {
-                        spr.draw(
-                            &mut self.pen_buf,
-                            &mut self.pri_buf,
-                            S2_WIDTH,
-                            clip,
-                            pri,
-                            sprite_bank,
-                            flip_screen,
                         );
                     }
                 }
@@ -1490,6 +1476,18 @@ impl NamcoS2Driver {
             }
         }
 
+        // System 2 sprite pass (Standard / Final Lap / Metal Hawk) composited after tilemaps/ROZ.
+        if let Some(spr) = self.shared.s2_sprites.as_mut() {
+            spr.draw_all(
+                &mut self.pen_buf,
+                &mut self.pri_buf,
+                S2_WIDTH,
+                clip,
+                sprite_bank,
+                flip_screen,
+            );
+        }
+
         // C355 sprite compositing pass for Steel Gunner, Suzuka 8H, and Lucky & Wild.
         if let Some(c355) = self.shared.c355.as_ref() {
             c355.composite_s2(clip, &mut self.pen_buf, &mut self.pri_buf);
@@ -1537,9 +1535,11 @@ impl NamcoS2Driver {
         }
         let mut ran = 0u32;
         while ran < budget {
+            self.audio.set_firq(self.shared.c140_firq_pending);
             let mut bus = SoundBus(&mut self.shared);
             ran = ran.saturating_add(self.audio.step(&mut bus));
         }
+        self.audio.set_firq(self.shared.c140_firq_pending);
     }
 }
 
@@ -1590,6 +1590,8 @@ impl ArcadeDriver for NamcoS2Driver {
         self.shared.slave_in_reset = true;
         self.shared.pending_sound_reset_release = false;
         self.shared.pending_slave_reset_release = false;
+        self.shared.c140_firq_pending = false;
+        self.shared.c140_irq_enabled = false;
         self.shared.sendval = false;
         self.shared.finallap_prot_count = 0;
         self.shared.prng = 0x5EED_C0DE;
@@ -1617,9 +1619,12 @@ impl ArcadeDriver for NamcoS2Driver {
         }
 
         for line in 0..TOTAL_SCANLINES {
-            // Periodic 120 Hz IRQ to 6809 sound CPU (lines 108 and 240).
+            // Periodic 120 Hz IRQ + C140 INT1 FIRQ to 6809 sound CPU (lines 108 and 240).
             if (line == 108 || line == 240) && !self.shared.sound_in_reset {
                 self.audio.set_irq(true);
+                if self.shared.c140_irq_enabled {
+                    self.shared.c140_firq_pending = true;
+                }
             }
 
             // Scanline 200: C65/C68 I/O MCU service tick.
@@ -1777,6 +1782,8 @@ impl Stateful for NamcoS2Driver {
             self.shared.slave_in_reset.state(io);
             self.shared.pending_sound_reset_release.state(io);
             self.shared.pending_slave_reset_release.state(io);
+            self.shared.c140_firq_pending.state(io);
+            self.shared.c140_irq_enabled.state(io);
             self.shared.sendval.state(io);
             self.shared.finallap_prot_count.state(io);
             self.shared.prng.state(io);

@@ -292,12 +292,14 @@ mod tests {
         // C65/C68 HLE tick updates DPRAM without touching 6809 area (0x100..0x7FF).
         let mut dpram = [0xAAu8; 0x800];
         let mut hle = NamcoC65C68Hle::new(S2InputProfile::FinalLap, false);
+        hle.on_reset_release(&mut dpram);
         let mut inp = FrameInput::default();
         inp.pads[0] = ArcadePad(ArcadePad::COIN | ArcadePad::START);
         inp.triggers[0] = [0, 255];
         hle.tick_frame(&inp, &mut dpram);
-        assert_eq!(dpram[0x02], 1); // 1 credit added
-        assert_eq!(dpram[0x17], 0x80); // full accelerator on AN7
+        assert_eq!(dpram[0x46], 1); // 1 Coin 1 pulse added
+        assert_eq!(dpram[0x0F], 0x80); // full accelerator on AN7
+        assert_eq!(dpram[0x3A], 0xA6); // MCU ready signature
         assert_eq!(dpram[0x100], 0xAA); // 6809 region untouched
     }
 

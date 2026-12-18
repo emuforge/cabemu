@@ -142,6 +142,9 @@ pub struct NamcoS2Sprites {
     tile_count: usize,
     /// Optional 8 KiB zoom LUT ROM (reserved for diagnostics; zoom uses analytic fixed point).
     _zoom_lut_present: bool,
+    /// Persistent sprite render buffer (`S2_WIDTH * S2_HEIGHT`, `0xFFFF` = transparent).
+    /// High nibble holds `spr_pri` (`0..=15`); low 12 bits hold `(color << 8) | pen`.
+    render_buf: Vec<u16>,
 }
 
 impl NamcoS2Sprites {
@@ -162,6 +165,7 @@ impl NamcoS2Sprites {
             gfx_swapped,
             tile_count,
             _zoom_lut_present: false,
+            render_buf: vec![0xFFFFu16; S2_WIDTH * S2_HEIGHT],
         }
     }
 
@@ -231,7 +235,202 @@ impl NamcoS2Sprites {
         }
     }
 
-    /// Standard System 2 / Final Lap sprite list renderer (128 sprites per bank, 4 words each).
+    /// Draws all 128 sprites for the active `sprite_bank` into the internal render buffer
+    /// (preserving OAM order where later sprites overwrite earlier ones regardless of priority)
+    /// and composites them against `dest` / `pri_buf` clipped to `clip`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_all(
+        &mut self,
+        dest: &mut [u16],
+        pri_buf: &mut [u8],
+        stride: usize,
+        clip: ClipRect,
+        sprite_bank: u8,
+        flip_screen: bool,
+    ) {
+        if self.gfx.is_empty() || clip.is_empty() {
+            return;
+        }
+        match self.kind {
+            S2SpriteKind::Standard => {
+                self.draw_standard_all(
+                    dest,
+                    pri_buf,
+                    stride,
+                    clip,
+                    sprite_bank,
+                    flip_screen,
+                    false,
+                );
+            }
+            S2SpriteKind::FinalLap => {
+                self.draw_standard_all(dest, pri_buf, stride, clip, sprite_bank, flip_screen, true);
+            }
+            S2SpriteKind::MetalHawk => {
+                for pri in 0..8u8 {
+                    self.draw_metlhawk(dest, pri_buf, stride, clip, pri, flip_screen);
+                }
+            }
+        }
+    }
+
+    /// Standard System 2 / Final Lap sprite list renderer (128 sprites per bank, 4 words each)
+    /// matching MAME 0.289 `namcos2_sprite.cpp::draw_sprites` and `namcos2_v.cpp::sprite_mix_callback_ns2`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_standard_all(
+        &mut self,
+        dest: &mut [u16],
+        pri_buf: &mut [u8],
+        stride: usize,
+        clip: ClipRect,
+        sprite_bank: u8,
+        flip_screen: bool,
+        is_finallap: bool,
+    ) {
+        let bank_base = usize::from(sprite_bank & 0x0F) * (128 * 4);
+        if bank_base + 128 * 4 > self.ram.len() {
+            return;
+        }
+
+        // Clear render buffer within cliprect to 0xFFFF (transparent).
+        for y in clip.min_y..=clip.max_y {
+            let row_start = y as usize * stride + clip.min_x as usize;
+            let row_len = (clip.max_x - clip.min_x + 1) as usize;
+            self.render_buf[row_start..row_start + row_len].fill(0xFFFF);
+        }
+
+        let mut tx_lut = [0u8; 64];
+        for i in 0..128 {
+            let base = bank_base + i * 4;
+            let word0 = self.ram[base];
+            let word1 = self.ram[base + 1];
+            let word2 = self.ram[base + 2];
+            let word3 = self.ram[base + 3];
+
+            let sizey = (((word0 >> 10) & 0x3F) + 1) as i32;
+            let (sprn, is_32) = if is_finallap {
+                ((word1 >> 2) & 0x07FF, (word1 & 0x2000) != 0)
+            } else {
+                ((word1 >> 2) & 0x0FFF, (word0 & 0x0200) != 0)
+            };
+
+            let mut sizex = ((word3 >> 10) & 0x3F) as i32;
+            if !is_32 {
+                sizex >>= 1;
+            }
+            if (sizey - 1) == 0 || sizex == 0 {
+                continue;
+            }
+
+            let spr_pri = if is_finallap { word3 & 0x0F } else { word3 & 0x07 };
+            let color = (word3 >> 4) & 0x000F;
+            let entry_base = (spr_pri << 12) | (color << 8);
+
+            let mut flipx = (word1 & 0x4000) != 0;
+            let mut flipy = (word1 & 0x8000) != 0;
+
+            let mut ypos = (0x1FF - i32::from(word0 & 0x01FF)) - 0x50 + 0x02;
+            let mut xpos = i32::from(word2 & 0x07FF) - 0x50 + 0x07;
+
+            let (src_w, src_h, sub_x, sub_y) = if is_32 {
+                (32i32, 32i32, 0usize, 0usize)
+            } else {
+                let sx = if (word1 & 0x0001) != 0 { 16 } else { 0 };
+                let sy = if (word1 & 0x0002) != 0 { 16 } else { 0 };
+                (16i32, 16i32, sx, sy)
+            };
+
+            if flip_screen {
+                flipx = !flipx;
+                flipy = !flipy;
+                xpos = S2_WIDTH as i32 - xpos - sizex;
+                ypos = S2_HEIGHT as i32 - ypos - sizey;
+            }
+
+            let x0 = xpos.max(clip.min_x);
+            let x1 = (xpos + sizex - 1).min(clip.max_x);
+            let y0 = ypos.max(clip.min_y);
+            let y1 = (ypos + sizey - 1).min(clip.max_y);
+            if x0 > x1 || y0 > y1 {
+                continue;
+            }
+
+            let tile_idx = usize::from(sprn) % self.tile_count;
+            let tile_base = tile_idx * 1024;
+
+            let dx = ((src_w as u32) << 16) / (sizex as u32);
+            let vis_w = (x1 - x0 + 1) as usize;
+            let mut sx_acc = ((x0 - xpos) as u32).wrapping_mul(dx);
+            for slot in tx_lut.iter_mut().take(vis_w) {
+                let mut tx = (sx_acc >> 16) as usize;
+                if tx >= src_w as usize {
+                    tx = (src_w - 1) as usize;
+                }
+                if flipx {
+                    tx = (src_w as usize - 1) - tx;
+                }
+                *slot = (sub_x + tx) as u8;
+                sx_acc = sx_acc.wrapping_add(dx);
+            }
+
+            let dy = ((src_h as u32) << 16) / (sizey as u32);
+            let mut sy_acc = ((y0 - ypos) as u32).wrapping_mul(dy);
+            let x0_u = x0 as usize;
+
+            for sy in y0..=y1 {
+                let mut ty = (sy_acc >> 16) as usize;
+                if ty >= src_h as usize {
+                    ty = (src_h - 1) as usize;
+                }
+                if flipy {
+                    ty = (src_h as usize - 1) - ty;
+                }
+                let src_row =
+                    &self.gfx[tile_base + (sub_y + ty) * 32..tile_base + (sub_y + ty) * 32 + 32];
+                let dst_row = sy as usize * stride + x0_u;
+                let rbuf_slice = &mut self.render_buf[dst_row..dst_row + vis_w];
+
+                for x in 0..vis_w {
+                    let pen = src_row[tx_lut[x] as usize];
+                    if pen != 0xFF {
+                        rbuf_slice[x] = entry_base | u16::from(pen);
+                    }
+                }
+                sy_acc = sy_acc.wrapping_add(dy);
+            }
+        }
+
+        // Composite sprite render buffer onto dest / pri_buf.
+        for y in clip.min_y..=clip.max_y {
+            let row_start = y as usize * stride + clip.min_x as usize;
+            let row_len = (clip.max_x - clip.min_x + 1) as usize;
+            let rbuf_slice = &self.render_buf[row_start..row_start + row_len];
+            let dest_slice = &mut dest[row_start..row_start + row_len];
+            let pri_slice = &mut pri_buf[row_start..row_start + row_len];
+            for x in 0..row_len {
+                let packed = rbuf_slice[x];
+                if packed != 0xFFFF {
+                    let spr_pri = (packed >> 12) as u8;
+                    if pri_slice[x] <= spr_pri {
+                        let src = packed & 0x0FFF;
+                        if src == 0x0FFE {
+                            // Shadow pen (color 0xF, pen 0xFE).
+                            if (dest_slice[x] & 0x1000) != 0 {
+                                dest_slice[x] |= 0x0800;
+                            } else {
+                                dest_slice[x] = 0x1FFF;
+                            }
+                        } else {
+                            dest_slice[x] = src;
+                        }
+                        pri_slice[x] = spr_pri;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Standard System 2 / Final Lap sprite list renderer (per-priority compatibility helper).
     #[allow(clippy::too_many_arguments)]
     fn draw_standard(
         &self,
@@ -244,7 +443,7 @@ impl NamcoS2Sprites {
         flip_screen: bool,
         is_finallap: bool,
     ) {
-        let bank_base = (usize::from(sprite_bank & 0x0F) * 0x400) / 2;
+        let bank_base = usize::from(sprite_bank & 0x0F) * (128 * 4);
         if bank_base + 128 * 4 > self.ram.len() {
             return;
         }
@@ -254,7 +453,7 @@ impl NamcoS2Sprites {
         for i in 0..128 {
             let base = i * 4;
             let word3 = entries[base + 3];
-            let spr_pri = ((word3 >> 4) & 0x07) as u8;
+            let spr_pri = if is_finallap { (word3 & 0x0F) as u8 } else { (word3 & 0x07) as u8 };
             if spr_pri != pri {
                 continue;
             }
@@ -264,28 +463,28 @@ impl NamcoS2Sprites {
             let word2 = entries[base + 2];
 
             let sizey = (((word0 >> 10) & 0x3F) + 1) as i32;
-            let sizex = ((word2 >> 10) & 0x3F) as i32;
-            if sizex == 0 {
+            let (sprn, is_32) = if is_finallap {
+                ((word1 >> 2) & 0x07FF, (word1 & 0x2000) != 0)
+            } else {
+                ((word1 >> 2) & 0x0FFF, (word0 & 0x0200) != 0)
+            };
+            let mut sizex = ((word3 >> 10) & 0x3F) as i32;
+            if !is_32 {
+                sizex >>= 1;
+            }
+            if (sizey - 1) == 0 || sizex == 0 {
                 continue;
             }
 
-            let mut sprn = (word1 >> 2) & 0x0FFF;
-            let is_32 = if is_finallap { (word1 & 0x2000) != 0 } else { (word1 & 0x8000) != 0 };
-            let use_shadow = (word3 & 0x000F) == 0x000F;
-            let color = usize::from(word3 & 0x000F);
+            let color = usize::from((word3 >> 4) & 0x000F);
+            let use_shadow = color == 0x000F;
             let col_base = (color << 8) as u16;
 
-            let mut flipx = (word2 & 0x0200) != 0;
-            let mut flipy = (word0 & 0x0200) != 0;
+            let mut flipx = (word1 & 0x4000) != 0;
+            let mut flipy = (word1 & 0x8000) != 0;
 
-            let mut ypos = (0x1FF - (word0 & 0x01FF) as i32) - 0x50 + 0x02;
-            let mut xpos = (word2 & 0x03FF) as i32 - 0x50 + 0x07;
-            if xpos >= 0x200 {
-                xpos -= 0x400;
-            }
-            if ypos >= 0x100 {
-                ypos -= 0x200;
-            }
+            let mut ypos = (0x1FF - i32::from(word0 & 0x01FF)) - 0x50 + 0x02;
+            let mut xpos = i32::from(word2 & 0x07FF) - 0x50 + 0x07;
 
             // 16x16 sub-tile offset within a 32x32 sprite tile.
             let (src_w, src_h, sub_x, sub_y) = if is_32 {
@@ -311,10 +510,7 @@ impl NamcoS2Sprites {
                 continue;
             }
 
-            if !is_finallap {
-                sprn &= 0x0FFF;
-            }
-            let tile_idx = (usize::from(sprn)) % self.tile_count;
+            let tile_idx = usize::from(sprn) % self.tile_count;
             let tile_base = tile_idx * 1024;
 
             // Precompute horizontal source coordinate table on stack (sizex <= 63).
@@ -356,7 +552,11 @@ impl NamcoS2Sprites {
                         let pen = src_row[tx_lut[x] as usize];
                         if pen != 0xFF && pri >= pri_slice[x] {
                             if pen == 0xFE {
-                                dest_slice[x] |= 0x0800;
+                                if (dest_slice[x] & 0x1000) != 0 {
+                                    dest_slice[x] |= 0x0800;
+                                } else {
+                                    dest_slice[x] = 0x1FFF;
+                                }
                             } else {
                                 dest_slice[x] = col_base | u16::from(pen);
                             }
@@ -564,9 +764,9 @@ impl NamcoS2Roz {
     /// Draws the System 2 ROZ layer into `dest` / `pri_buf` clipped to `clip`.
     ///
     /// Uses MAME 0.289 `namcos2_roz.cpp` coordinate conventions:
-    /// - `ctrl[0]` = `incyy`, `ctrl[1]` = `incxy`, `ctrl[2]` = `incyx`, `ctrl[3]` = `incxx` (signed 8.8)
-    /// - `ctrl[4]` = `starty`, `ctrl[5]` = `startx` (signed 12.4)
-    /// - Fast 1:1 axis-aligned path when rotation terms are zero and scale is unity.
+    /// - `ctrl[0]` = `incxx`, `ctrl[1]` = `incxy`, `ctrl[2]` = `incyx`, `ctrl[3]` = `incyy` (signed 8.8)
+    /// - `ctrl[4]` = `startx`, `ctrl[5]` = `starty` (signed 12.4)
+    /// - `ctrl[7]` selects wrap/size mode (`0x4400` wrap 2048, `0x4488`/`0x44CC` clamp 2048, `0x44EE` clamp 256).
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
@@ -581,23 +781,36 @@ impl NamcoS2Roz {
         if self.rom.is_empty() || clip.is_empty() {
             return;
         }
-        let incyy = i32::from(self.ctrl[0] as i16) << 8;
-        let incxy = i32::from(self.ctrl[1] as i16) << 8;
-        let incyx = i32::from(self.ctrl[2] as i16) << 8;
-        let incxx = i32::from(self.ctrl[3] as i16) << 8;
-        if incxx == 0 && incxy == 0 && incyx == 0 && incyy == 0 {
+        let incxx_raw = i32::from(self.ctrl[0] as i16);
+        let incxy_raw = i32::from(self.ctrl[1] as i16);
+        let incyx_raw = i32::from(self.ctrl[2] as i16);
+        let incyy_raw = i32::from(self.ctrl[3] as i16);
+        if incxx_raw == 0 && incxy_raw == 0 && incyx_raw == 0 && incyy_raw == 0 {
             return;
         }
+
+        let (size, wrap) = match self.ctrl[7] {
+            0x4488 | 0x44CC => (2048u32, false),
+            0x44EE => (256u32, false),
+            _ => (2048u32, true),
+        };
+        let size_mask = size - 1;
 
         const XOFFSET: i32 = 38;
         const YOFFSET: i32 = 0;
 
-        let mut startx = i32::from(self.ctrl[5] as i16) << 12;
-        let mut starty = i32::from(self.ctrl[4] as i16) << 12;
-        startx = startx
-            .wrapping_sub(XOFFSET.wrapping_mul(incxx).wrapping_add(YOFFSET.wrapping_mul(incyx)));
-        starty = starty
-            .wrapping_sub(XOFFSET.wrapping_mul(incxy).wrapping_add(YOFFSET.wrapping_mul(incyy)));
+        let startx = ((i32::from(self.ctrl[4] as i16) << 4)
+            .wrapping_add(XOFFSET.wrapping_mul(incxx_raw))
+            .wrapping_add(YOFFSET.wrapping_mul(incyx_raw)))
+            << 8;
+        let starty = ((i32::from(self.ctrl[5] as i16) << 4)
+            .wrapping_add(XOFFSET.wrapping_mul(incxy_raw))
+            .wrapping_add(YOFFSET.wrapping_mul(incyy_raw)))
+            << 8;
+        let incxx = incxx_raw << 8;
+        let incxy = incxy_raw << 8;
+        let incyx = incyx_raw << 8;
+        let incyy = incyy_raw << 8;
 
         let col_base = (u16::from(color_bank & 0x0F)) << 8;
         let tile_mask = self.tile_mask;
@@ -607,15 +820,21 @@ impl NamcoS2Roz {
         let y0 = clip.min_y;
         let y1 = clip.max_y;
 
-        // 1:1 unrotated fast path (common on title/status screens).
-        if !flip_screen && incxy == 0 && incyx == 0 && incxx == 0x1_0000 && incyy == 0x1_0000 {
+        // 1:1 unrotated wrapping fast path (common on title/status screens).
+        if wrap
+            && !flip_screen
+            && incxy == 0
+            && incyx == 0
+            && incxx == 0x1_0000
+            && incyy == 0x1_0000
+        {
             let base_tx = (startx >> 16).wrapping_add(x0);
             let base_ty = (starty >> 16).wrapping_add(y0);
             let vis_w = (x1 - x0 + 1) as usize;
             let x0_u = x0 as usize;
 
             for (row_off, sy) in (y0..=y1).enumerate() {
-                let ty = (base_ty.wrapping_add(row_off as i32)) & 0x7FF;
+                let ty = (base_ty.wrapping_add(row_off as i32) as u32) & size_mask;
                 let map_row = ((ty >> 3) as usize) << 8;
                 let py_off = ((ty & 7) as usize) << 3;
                 let dst_row = sy as usize * stride + x0_u;
@@ -625,7 +844,7 @@ impl NamcoS2Roz {
                 let mut last_cell = usize::MAX;
                 let mut tile_off = 0usize;
                 for x in 0..vis_w {
-                    let tx = (base_tx.wrapping_add(x as i32)) & 0x7FF;
+                    let tx = (base_tx.wrapping_add(x as i32) as u32) & size_mask;
                     let cell = map_row | ((tx >> 3) as usize);
                     if cell != last_cell {
                         last_cell = cell;
@@ -671,8 +890,16 @@ impl NamcoS2Roz {
             let mut tile_base = 0usize;
 
             for x in 0..vis_w {
-                let tx = (cur_x >> 16) & 0x7FF;
-                let ty = (cur_y >> 16) & 0x7FF;
+                let mut tx = (cur_x >> 16) as u32;
+                let mut ty = (cur_y >> 16) as u32;
+                if wrap {
+                    tx &= size_mask;
+                    ty &= size_mask;
+                } else if tx >= size || ty >= size {
+                    cur_x = cur_x.wrapping_add(step_x);
+                    cur_y = cur_y.wrapping_add(step_y);
+                    continue;
+                }
                 let cell = (((ty >> 3) as usize) << 8) | ((tx >> 3) as usize);
                 if cell != last_cell {
                     last_cell = cell;
@@ -908,9 +1135,10 @@ impl NamcoC65C68Hle {
     pub fn on_reset_release(&mut self, dpram: &mut [u8; 0x800]) {
         self.reset();
         dpram[0x00..0x100].fill(0);
-        // Mark MCU alive/ready for boot self-tests.
-        dpram[0x01] = 0x80;
-        dpram[0x03] = !self.dsw;
+        // Active-high idle switch bytes (0x00 = released) and MCU ready signature (0xA6 at DPRAM[0x3A]).
+        dpram[0x08..0x10].copy_from_slice(&self.analog);
+        dpram[0x3A] = 0xA6;
+        dpram[0x3B] = 0x00;
     }
 
     /// Observes a 68000 write into DPRAM (`offset < 0x800`) to capture cabinet outputs and commands.
@@ -1375,8 +1603,13 @@ impl NamcoC65C68Hle {
         let p1_edge = p1_bits & !self.prev_p1;
         let p2_edge = p2_bits & !self.prev_p2;
         let coin_edge = coin_bits & !self.prev_coin;
-        if (coin_edge & 0x30) != 0 {
+        if (coin_edge & 0x20) != 0 {
             self.credits = self.credits.saturating_add(1).min(99);
+            dpram[0x46] = dpram[0x46].saturating_add(1);
+        }
+        if (coin_edge & 0x10) != 0 {
+            self.credits = self.credits.saturating_add(1).min(99);
+            dpram[0x47] = dpram[0x47].saturating_add(1);
         }
 
         self.prev_p1 = p1_bits;
@@ -1391,25 +1624,46 @@ impl NamcoC65C68Hle {
             }
         }
 
-        // Populate DPRAM C65/C68 I/O region (0x00..0x3F) without touching 6809 area (0x100..0x7FF).
-        dpram[0x00] = 0x00; // Command/handshake acknowledged
-        dpram[0x01] = 0x80 | (self.tick_counter & 0x7F);
-        dpram[0x02] = self.credits;
-        dpram[0x03] = !self.dsw;
-        dpram[0x04] = p1_bits;
-        dpram[0x05] = p2_bits;
-        dpram[0x06] = p1_edge;
-        dpram[0x07] = p2_edge;
-        dpram[0x08] = coin_bits;
-        dpram[0x09] = port_d;
-        dpram[0x0A] = !dial0;
-        dpram[0x0B] = 0x00;
-        dpram[0x0C] = 0x00;
-        dpram[0x0D] = 0x00;
-        dpram[0x10..0x18].copy_from_slice(&self.analog);
+        // Service/Test/Coin active-high raw port (DPRAM[0x05]: bit 6 = Service, bit 7 = Test).
+        let mut sys_bits = 0u8;
+        if p1_pad.has(ArcadePad::SERVICE) || input.service_active {
+            sys_bits |= 0x40;
+        }
+        if p1_pad.has(ArcadePad::TEST) {
+            sys_bits |= 0x80;
+        }
+        if p1_pad.has(ArcadePad::COIN) {
+            sys_bits |= 0x20;
+        }
+        if p2_pad.has(ArcadePad::COIN) {
+            sys_bits |= 0x10;
+        }
 
-        // Auto-acknowledge 68000 -> MCU command slots in 0x40..0x4F.
-        dpram[0x40] = 0x00;
+        // Populate DPRAM C65/C68 I/O region (0x00..0x4F) without touching 6809 area (0x100..0x7FF).
+        // Observed from System 2 68000/6809 game code:
+        // - 0x00/0x01: P1/P2 active-high held switch state bytes;
+        // - 0x02: active-high DIP switches (0x00 = all OFF);
+        // - 0x03/0x04: P1/P2 active-high rising-edge switch bytes;
+        // - 0x05: active-high system/service/test switches (bit 6 = Service, bit 7 = Test);
+        // - 0x08..0x0F: 8-channel A/D converter results (AN0..AN7);
+        // - 0x10..0x11: dial/paddle counters;
+        // - 0x3A = 0xA6, 0x3B = 0x00: MCU ready signature checked by Master 68K & Sound 6809;
+        // - 0x46/0x47: Coin 1 / Coin 2 pulse counters cleared by 68000 upon consumption;
+        // - 0x48: MCU command byte cleared to 0 upon acknowledgement.
+        dpram[0x00] = p1_bits;
+        dpram[0x01] = p2_bits;
+        dpram[0x02] = !self.dsw;
+        dpram[0x03] = p1_edge;
+        dpram[0x04] = p2_edge;
+        dpram[0x05] = sys_bits;
+        dpram[0x07] = port_d;
+        dpram[0x08..0x10].copy_from_slice(&self.analog);
+        dpram[0x10] = dial0;
+        dpram[0x3A] = 0xA6;
+        dpram[0x3B] = 0x00;
+        if dpram[0x48] != 0 {
+            dpram[0x48] = 0x00;
+        }
     }
 }
 

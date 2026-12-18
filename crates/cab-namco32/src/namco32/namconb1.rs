@@ -723,8 +723,8 @@ impl M377Bus for Nb1McuBus<'_> {
             return self.0.c75_data_rom.get((a - 0x200000) as usize).copied().unwrap_or(0xFF);
         }
         if (0x002000..=0x002FFF).contains(&a) {
-            // M37702 accesses C352 in little-endian 16-bit word layout
-            let word = self.0.c352.read_u16((a & 0x03FE) as u16);
+            // M37702 accesses C352 in little-endian 16-bit word layout (word 0x200..0x206 = byte 0x400..0x40C).
+            let word = self.0.c352.read_word(((a & 0x07FF) >> 1) as u16);
             return if (a & 1) == 0 { word as u8 } else { (word >> 8) as u8 };
         }
         0
@@ -742,10 +742,10 @@ impl M377Bus for Nb1McuBus<'_> {
                 self.0.share_ram[idx] = (self.0.share_ram[idx] & 0x00FF) | (u16::from(val) << 8);
             }
         } else if (0x002000..=0x002FFF).contains(&a) {
-            let byte_addr = (a & 0x03FF) as u16;
+            let byte_addr = (a & 0x07FF) as u16;
             // Little-endian byte to C352 16-bit register word
             let word_idx = byte_addr >> 1;
-            if word_idx == 0x101 {
+            if word_idx == 0x202 {
                 self.0.c352.apply_key_events();
             } else {
                 let cur = self.0.c352.read_word(word_idx);
@@ -967,11 +967,33 @@ impl NamcoNb1Driver {
                 }
             }
             // P2 light gun via P2 stick/D-pad
-            let ax2 = input.axes[1][0];
-            let ay2 = input.axes[1][1];
+            let ax2 = if input.axes[1][2].abs() > input.axes[1][0].abs() {
+                input.axes[1][2]
+            } else {
+                input.axes[1][0]
+            };
+            let ay2 = if input.axes[1][3].abs() > input.axes[1][1].abs() {
+                input.axes[1][3]
+            } else {
+                input.axes[1][1]
+            };
             if ax2.abs() > 2500 || ay2.abs() > 2500 {
                 self.state.gun_x[1] = ((i32::from(ax2) + 32768) * 255 / 65535).clamp(0, 255) as u8;
                 self.state.gun_y[1] = ((32767 - i32::from(ay2)) * 255 / 65535).clamp(0, 255) as u8;
+            } else {
+                let step = 4u8;
+                if input.pads[1].has(ArcadePad::LEFT) {
+                    self.state.gun_x[1] = self.state.gun_x[1].saturating_sub(step);
+                }
+                if input.pads[1].has(ArcadePad::RIGHT) {
+                    self.state.gun_x[1] = self.state.gun_x[1].saturating_add(step);
+                }
+                if input.pads[1].has(ArcadePad::UP) {
+                    self.state.gun_y[1] = self.state.gun_y[1].saturating_sub(step);
+                }
+                if input.pads[1].has(ArcadePad::DOWN) {
+                    self.state.gun_y[1] = self.state.gun_y[1].saturating_add(step);
+                }
             }
 
             let mut p1 = 0xFFu8;
@@ -1163,9 +1185,14 @@ impl ArcadeDriver for NamcoNb1Driver {
             };
 
             if scanline == 224 {
-                // VBLANK start: latch sprite buffers + delayed sprite banks + raise VBL IRQ.
+                // End of visible display (scanline 224): rasterize current frame BEFORE
+                // VBLANK latches next-frame sprite buffers and fires the VBL IRQ (so 1-frame
+                // palette flashes like Point Blank's light-gun flash display on the exact frame).
                 let full = ClipRect::full(SCREEN_W, SCREEN_H);
                 self.prepare_sprites(full);
+                if render_video {
+                    self.render_frame();
+                }
                 self.state.c355.copy_buffer_on_vblank();
                 self.state.spritebank_delayed = self.state.spritebank;
 
@@ -1204,10 +1231,6 @@ impl ArcadeDriver for NamcoNb1Driver {
                     self.mcu.run(&mut mbus, line_mcu);
                 }
             }
-        }
-
-        if render_video {
-            self.render_frame();
         }
 
         if render_audio {
