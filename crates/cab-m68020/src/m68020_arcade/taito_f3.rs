@@ -1036,7 +1036,12 @@ impl ArcadeDriver for TaitoF3Driver {
             let slice_end = if s == slices { end } else { start_cyc + (span * s) / slices };
             if !irq3_fired && slice_end >= irq3_at {
                 let sub_start = self.main_cpu.cycles();
-                self.main_cpu.run(&mut self.bus, irq3_at);
+                super::shared::run_m68020_traced(
+                    cab_board::trace::MAIN,
+                    &mut self.main_cpu,
+                    &mut self.bus,
+                    irq3_at,
+                );
                 let ran1 = self.main_cpu.cycles().saturating_sub(sub_start);
                 self.step_sound_cpu(ran1, eff_hz);
                 self.bus.irq3_pending = true;
@@ -1044,7 +1049,12 @@ impl ArcadeDriver for TaitoF3Driver {
                 irq3_fired = true;
             }
             let sub_start = self.main_cpu.cycles();
-            self.main_cpu.run(&mut self.bus, slice_end);
+            super::shared::run_m68020_traced(
+                cab_board::trace::MAIN,
+                &mut self.main_cpu,
+                &mut self.bus,
+                slice_end,
+            );
             let ran_sub = self.main_cpu.cycles().saturating_sub(sub_start);
             self.step_sound_cpu(ran_sub, eff_hz);
         }
