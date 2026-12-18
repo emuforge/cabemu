@@ -1075,7 +1075,8 @@ impl QixHw {
         // R_top = 10 kOhm, R_shunt = {22.25k, 10.25k, 5.85k, 3.55k} in parallel; 0 = full scale.
         const VOL_GAIN: [i32; 16] =
             [256, 177, 130, 105, 95, 81, 69, 62, 67, 60, 53, 49, 46, 43, 39, 37];
-        let centered = (i32::from(self.dac_value) - 128) * 180;
+        // MAME qix_a.cpp: the DAC enters the mix as `data * 128 - 16384`.
+        let centered = (i32::from(self.dac_value) - 128) * 128;
         let raw_l = (centered * VOL_GAIN[usize::from(self.vol_left & 0x0F)]) >> 8;
         let raw_r = (centered * VOL_GAIN[usize::from(self.vol_right & 0x0F)]) >> 8;
         // High-pass DC blocker matching the 1.5 kOhm / 1 uF output capacitor.
