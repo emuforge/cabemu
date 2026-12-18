@@ -195,6 +195,11 @@ Module: 17 drivers, 27 parents, 72 clones (99 ROM sets).
     sub-CPUs and MC68705P3 (`forge-m6805` via `Taito68705Mcu`) protection MCUs
     (*Double Dragon*, *Renegade*, *Mania Challenge*, *Xain'd Sleena*, *Super
     Dodge Ball*).
+  - The 6502 main CPUs (*Renegade*, *Mat Mania*, *U.S. Championship V'ball*, *Super Dodge
+    Ball*) run to each line's end on the frame's cycle grid, so an instruction past a line's
+    end does not add up over the frame. *Mat Mania* frames start at VBLANK, where its
+    inputs change and its IRQ comes: the game sees a coin in the IRQ and reads it again
+    after a debounce delay later in the same frame.
   - 16-bit boards (*Double Dragon 3*, *The Combatribes*, *WWF WrestleFest*,
     *WWF Superstars*, *Shadow Force*, *Block Out*) pair a Motorola MC68000 with
     a Z80 sound CPU driving Yamaha YM2151 + OKI M6295 (with 2x MSM5205 ADPCM
