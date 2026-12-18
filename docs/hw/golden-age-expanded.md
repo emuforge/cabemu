@@ -247,6 +247,8 @@ Jaleco Naughty Boy / Pop Flamer, and Nichibutsu Crazy Climber / Crazy Kong).
   `milliped` / `warlords` / `mazeinv` / `qwak` (`forge-6502` + dual `forge-pokey`
   + ER2055 EAROM + trackball/paddle mapped to Mouse/Pointer + Left/Right Stick +
   D-pad).
+  The Centipede bootlegs with an AY-3-8910 (`centipdb`, `caterplr`, `magworm`) clock it with
+  the 6502 at `1.512 MHz`, eight input clocks a step.
 - **Williams 1st-Gen and 2nd-Gen Extended (`williams_ext`)**: Remaining
   `williams.cpp` sets (`sinistar`, `splat`, `blaster`, `playball`, `colony7`,
   `mayday`, `alienar`, `spdball`, `lottofun`, `jin`, `mysticm`, `inferno`,

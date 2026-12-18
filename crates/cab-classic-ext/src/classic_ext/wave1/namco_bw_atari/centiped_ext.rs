@@ -1608,16 +1608,7 @@ impl CentipedExtDriver {
     }
 
     fn tick_ay(&mut self, cpu_cycles: u32, render_audio: bool) {
-        let step = u32::from(AY_CLOCKS_PER_STEP);
-        self.ay_accum += cpu_cycles;
-        while self.ay_accum >= step {
-            self.ay_accum -= step;
-            self.ay.clock();
-            if render_audio {
-                let s = (self.ay.output() * 24_000.0).round().clamp(-32_768.0, 32_767.0) as i16;
-                self.ay_buf.push(s);
-            }
-        }
+        step_ay(&mut self.ay, &mut self.ay_accum, cpu_cycles, render_audio, &mut self.ay_buf);
     }
 }
 
@@ -1947,5 +1938,49 @@ impl ArcadeDriver for CentipedExtDriver {
             self.rebuild_palette();
             self.render_frame();
         }
+    }
+}
+
+/// Runs the AY-3-8910 (clocked like the 6502, `12.096 MHz / 8`, `centiped.cpp`) for `cpu_cycles`,
+/// one native sample a step of `AY_CLOCKS_PER_STEP` input clocks.
+fn step_ay(
+    ay: &mut Ym2149,
+    accum: &mut u32,
+    cpu_cycles: u32,
+    render_audio: bool,
+    buf: &mut Vec<i16>,
+) {
+    let step = u32::from(AY_CLOCKS_PER_STEP);
+    *accum += cpu_cycles;
+    while *accum >= step {
+        *accum -= step;
+        // `Ym2149::clock` is one input clock; a step is `step` of them.
+        ay.clock_many(step);
+        if render_audio {
+            let s = (ay.output() * 24_000.0).round().clamp(-32_768.0, 32_767.0) as i16;
+            buf.push(s);
+        }
+    }
+}
+
+#[cfg(test)]
+mod ay_tests {
+    use super::{Ym2149, step_ay};
+
+    #[test]
+    fn ay_tone_has_the_data_sheet_pitch() {
+        // Tone period 256 at 1.512 MHz: 1_512_000 / (16 * 256) = 369 Hz.
+        let mut ay = Ym2149::ay38910();
+        for (reg, val) in [(0u8, 0x00u8), (1, 0x01), (7, 0x3E), (8, 0x0F)] {
+            ay.write(reg, val);
+        }
+        let (mut accum, mut buf) = (0, Vec::new());
+        step_ay(&mut ay, &mut accum, 1_512_000, true, &mut buf);
+        let low = buf.iter().copied().min().unwrap_or(0);
+        let high = buf.iter().copied().max().unwrap_or(0);
+        let mid = (i32::from(low) + i32::from(high)) / 2;
+        let rising =
+            buf.windows(2).filter(|w| i32::from(w[0]) < mid && i32::from(w[1]) >= mid).count();
+        assert!((364..=374).contains(&rising), "{rising} rising edges in one second");
     }
 }
