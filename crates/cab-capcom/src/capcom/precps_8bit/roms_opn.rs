@@ -10827,6 +10827,18 @@ pub static TROJANLT_DESC: RomSetDesc = RomSetDesc {
 
 static AVENGERS_REGIONS: &[RomRegionDesc] = &[
     RomRegionDesc {
+        name: "mcu",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "av.13k",
+            size: 0x1000,
+            crc32: 0x505A0987,
+            offset: 0x0,
+            flags: RomFlags::BAD_DUMP,
+        }],
+    },
+    RomRegionDesc {
         name: "maincpu",
         total_size: 0x20000,
         fill_byte: 0x00,
@@ -11095,6 +11107,18 @@ pub static AVENGERS_DESC: RomSetDesc = RomSetDesc {
 };
 
 static AVENGERSA_REGIONS: &[RomRegionDesc] = &[
+    RomRegionDesc {
+        name: "mcu",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "av.13k",
+            size: 0x1000,
+            crc32: 0x505A0987,
+            offset: 0x0,
+            flags: RomFlags::BAD_DUMP,
+        }],
+    },
     RomRegionDesc {
         name: "maincpu",
         total_size: 0x20000,
@@ -11365,6 +11389,18 @@ pub static AVENGERSA_DESC: RomSetDesc = RomSetDesc {
 
 static AVENGERSB_REGIONS: &[RomRegionDesc] = &[
     RomRegionDesc {
+        name: "mcu",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "av.13k",
+            size: 0x1000,
+            crc32: 0x505A0987,
+            offset: 0x0,
+            flags: RomFlags::BAD_DUMP,
+        }],
+    },
+    RomRegionDesc {
         name: "maincpu",
         total_size: 0x20000,
         fill_byte: 0x00,
@@ -11634,6 +11670,18 @@ pub static AVENGERSB_DESC: RomSetDesc = RomSetDesc {
 
 static AVENGERSC_REGIONS: &[RomRegionDesc] = &[
     RomRegionDesc {
+        name: "mcu",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "av.13k",
+            size: 0x1000,
+            crc32: 0x505A0987,
+            offset: 0x0,
+            flags: RomFlags::BAD_DUMP,
+        }],
+    },
+    RomRegionDesc {
         name: "maincpu",
         total_size: 0x20000,
         fill_byte: 0x00,
@@ -11902,6 +11950,18 @@ pub static AVENGERSC_DESC: RomSetDesc = RomSetDesc {
 };
 
 static BURAIKEN_REGIONS: &[RomRegionDesc] = &[
+    RomRegionDesc {
+        name: "mcu",
+        total_size: 0x1000,
+        fill_byte: 0x00,
+        entries: &[RomEntry {
+            name: "av.13k",
+            size: 0x1000,
+            crc32: 0x505A0987,
+            offset: 0x0,
+            flags: RomFlags::BAD_DUMP,
+        }],
+    },
     RomRegionDesc {
         name: "maincpu",
         total_size: 0x20000,

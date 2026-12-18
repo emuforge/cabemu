@@ -29,6 +29,11 @@ The 8-bit generation spans three audio/video eras:
    - `commando` (*Commando*): Encrypted-opcode Z80 + Z80 sound + 2x YM2203, 256x224 vertical.
    - `gunsmoke` (*Gun.Smoke*): Z80 + Z80 sound + 2x YM2203, 256x224 vertical.
    - `lwings` (*Legendary Wings* / *Trojan* / *Avengers*): Z80 + Z80 sound + 2x YM2203, 256x224.
+     *Avengers* adds an Intel 8751 (`av.13k`, run on `forge-mcs51`) that sends the sound
+     commands, answers the main CPU's direction queries after a fixed delay loop and supplies
+     background colours. The main Z80 takes one wait state in each memory cycle and each M1
+     (the board's MREQ/WAIT wiremods), and it and the MCU take turns in 16 slices a line. The
+     one dump of the 8751 has bit 7 of `$0B84` flipped; it reads `$02` (MAME `lwings.cpp`).
    - `srumbler` (*The Speed Rumbler*): MC6809 with PROM banking + Z80 sound + 2x YM2203, 352x240 vertical.
    - `sidearms` (*Side Arms* / *Turtle Ship* / *Dyger* / *Twin Falcons* / *Whizz*): 8 MHz Z80 + Z80 sound (2x YM2203 or YM2151), 384x224 with EPROM starfield and 32x32 ROM tilemap.
    - `1943` (*1943* / *1943 Kai*): 6 MHz Z80 + i8751 MCU + Z80 sound + 2x YM2203, 256x224 vertical, dual 32x32 ROM tilemaps.
