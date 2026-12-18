@@ -242,6 +242,12 @@ Submodules: 14 drivers, 29 parents, 67 clones (96 ROM sets).
 - **Modern Gamepad Trackball**: *Tehkan World Cup*, *Tee'd Off*, and *Gridiron
   Fight* (`tehkanwc`) map trackball velocity from Pointer/Mouse deltas, Left
   Stick, Right Stick, and D-pad simultaneously.
+- **`tehkanwc` sound CPU reset and command**: the main CPU holds the sound Z80
+  in reset (`$F850` = 0), releases it and writes the first command (`$F820`,
+  an NMI) about 850 cycles later. The sound CPU runs from the release and takes
+  the NMI at the write's cycle, so its program sets the stack pointer first;
+  an NMI while it is held in reset is lost (MAME `tehkanwc.cpp`). *Gridiron
+  Fight* waits on the answer in `$F820` before it starts.
 
 ## 6. Nichibutsu (`mid90s/tecmo_nichibutsu/nichi_16/` and `nichi_8/`)
 

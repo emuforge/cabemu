@@ -214,6 +214,10 @@ struct TehkanwcState {
     sub_irq: bool,
     audio_irq: bool,
     audio_nmi_pending: bool,
+    /// Main CPU cycle of the last sound command (NMI); taken within the slice, not saved.
+    audio_nmi_at: u64,
+    /// Main CPU cycle where the sound CPU left reset in this slice; not saved.
+    audio_release_at: Option<u64>,
     soundlatch: SoundLatch,
     soundlatch2: SoundLatch,
 
@@ -312,6 +316,8 @@ impl TehkanwcState {
         self.sub_irq = false;
         self.audio_irq = false;
         self.audio_nmi_pending = false;
+        self.audio_nmi_at = 0;
+        self.audio_release_at = None;
         self.soundlatch.clear();
         self.soundlatch2.clear();
 
@@ -599,7 +605,7 @@ impl TehkanwcState {
         }
     }
 
-    fn main_write(&mut self, addr: u16, val: u8) {
+    fn main_write(&mut self, addr: u16, val: u8, at: u64) {
         if self.shared_write(addr, val) {
             return;
         }
@@ -611,7 +617,12 @@ impl TehkanwcState {
             0xF812 => self.gridiron_led[1] = if (val & 0x80) != 0 { val & 0x7F } else { 0 },
             0xF820 => {
                 self.soundlatch.write(val);
-                self.audio_nmi_pending = true;
+                // An NMI pulse while the sound CPU is held in reset is lost; one after release
+                // is taken even when the reset and the command fall in the same slice.
+                if !self.audio_in_reset {
+                    self.audio_nmi_pending = true;
+                    self.audio_nmi_at = at;
+                }
             }
             0xF840 => {
                 let reset = val == 0;
@@ -624,6 +635,10 @@ impl TehkanwcState {
                 let reset = val == 0;
                 if reset && !self.audio_in_reset {
                     self.audio_reset_pulse = true;
+                    self.audio_nmi_pending = false;
+                }
+                if !reset && self.audio_in_reset {
+                    self.audio_release_at = Some(at);
                 }
                 self.audio_in_reset = reset;
                 self.msm.set_reset(reset);
@@ -870,8 +885,8 @@ impl Z80Bus for MainBus<'_> {
     fn read(&mut self, address: u16, _at: u64) -> u8 {
         self.0.main_read(address)
     }
-    fn write(&mut self, address: u16, value: u8, _at: u64) {
-        self.0.main_write(address, value);
+    fn write(&mut self, address: u16, value: u8, at: u64) {
+        self.0.main_write(address, value, at);
     }
     fn input(&mut self, _port: u16, _at: u64) -> u8 {
         0xFF
@@ -1007,6 +1022,8 @@ impl TehkanwcBoard {
             sub_irq: false,
             audio_irq: false,
             audio_nmi_pending: false,
+            audio_nmi_at: 0,
+            audio_release_at: None,
             soundlatch: SoundLatch::default(),
             soundlatch2: SoundLatch::default(),
             ay1: AyChannelRunner::new(),
@@ -1098,8 +1115,10 @@ impl ArcadeDriver for TehkanwcBoard {
             let remaining = (SLICES_PER_FRAME - slice) as i32;
             self.state.step_trackball_slice(remaining);
 
+            let slice_start_abs = main_start + prev_slice_end;
             let slice_end = (frame_cycles * u64::from(slice + 1)) / u64::from(SLICES_PER_FRAME);
             let slice_len = slice_end - prev_slice_end;
+            let slice_end_abs = main_start + slice_end;
             prev_slice_end = slice_end;
 
             // Trigger VBlank IRQs at the end of the active display (slice 14 of 16).
@@ -1134,19 +1153,28 @@ impl ArcadeDriver for TehkanwcBoard {
             if std::mem::take(&mut self.state.audio_reset_pulse) {
                 self.audio_cpu.reset();
                 self.state.audio_irq = false;
-                self.state.audio_nmi_pending = false;
                 audio_target = self.audio_cpu.cycles();
             }
             if !self.state.audio_in_reset {
+                // The sound CPU starts at its release and takes the command NMI at the main
+                // CPU's write: the program sets its stack in between.
+                let (base_audio, base_main) = match self.state.audio_release_at.take() {
+                    Some(at) => (self.audio_cpu.cycles(), at.clamp(slice_start_abs, slice_end_abs)),
+                    None => (audio_target, slice_start_abs),
+                };
+                audio_target = base_audio + (slice_end_abs - base_main);
                 if std::mem::take(&mut self.state.audio_nmi_pending) {
+                    let nmi_at = self.state.audio_nmi_at.clamp(base_main, slice_end_abs);
+                    let mut bus = AudioBus(&mut self.state);
+                    self.audio_cpu.run(&mut bus, base_audio + (nmi_at - base_main));
                     self.audio_cpu.nmi();
                 }
-                audio_target += slice_len;
                 let mut bus = AudioBus(&mut self.state);
                 self.audio_cpu.run(&mut bus, audio_target);
             } else {
                 audio_target = self.audio_cpu.cycles();
             }
+            self.state.audio_release_at = None;
 
             self.state.step_audio_slice(slice_len, render_audio);
         }
