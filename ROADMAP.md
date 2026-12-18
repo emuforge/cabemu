@@ -96,7 +96,7 @@ polygon arcade boards are out of scope.
    parents and 658 ROM sets across NMK (real TLCS-90 `NMK004`), Jaleco, Seta
    1/2/Kiwame/ST0016, Technos Japan, Tecmo, and Nichibutsu.
 
-## Wave 4: Late-1990s 2D 32-bit and specialty CPUs (implemented, real-ROM verification pending)
+## Wave 4: Late-1990s 2D 32-bit and specialty CPUs (done)
 
 1. **Wave 4 shared chips (`emuforge/forge`, done):** Added 14 clean-room `MPL-2.0`
    crates: `forge-sh2` (SH7604), `forge-m68020` (MC68020/MC68EC020),

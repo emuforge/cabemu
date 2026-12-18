@@ -59,7 +59,7 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1 | Wave 5 2D arcade board families are not implemented yet (Wave 4 drivers await full real-ROM MAME 0.289 verification pass) |
+| 1 | Wave 5 2D arcade board families are not implemented yet |
 | 8 | Initial published compatibility sweep batch in `cabemu-compatibility` and registration in `emuforge/frontend` |
 
 ## Known gaps and guesses
