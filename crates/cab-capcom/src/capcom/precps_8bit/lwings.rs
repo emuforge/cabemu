@@ -610,7 +610,9 @@ impl LwingsDriver {
             LwingsVariant::SectionZ => (0xFF, 0x3F),
             LwingsVariant::Lwings => (0xFF, 0xFF),
             LwingsVariant::Trojan | LwingsVariant::Avengers => (0xFF, 0xFF),
-            LwingsVariant::Fball => (0xFF, 0xFF),
+            // Fire Ball's one DIP bank: its test switch (bit 7) is active high, off by default
+            // (MAME `lwings.cpp` `fball` DSWA).
+            LwingsVariant::Fball => (0x6D, 0xFF),
         };
 
         let mut drv = Self {
