@@ -903,8 +903,24 @@ impl M68020Bus for F3Bus {
     }
 
     #[inline]
+    fn next_interrupt(&mut self, _at: u64) -> u64 {
+        // The levels change only between runs (with `invalidate_irq_cache`) and on acknowledge; a
+        // masked level is looked at again when `SR` changes.
+        u64::MAX
+    }
+
+    #[inline]
     fn write_may_affect_ipl(&self, _addr: u32) -> bool {
         false
+    }
+
+    /// The program ROM and the main RAM (MAME `taito_f3.cpp` `f3_map`).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr & 0x00FF_FFFF, 0x000000..=0x1FFFFF | 0x400000..=0x43FFFF)
+    }
+
+    fn write_is_plain(&self, addr: u32) -> bool {
+        matches!(addr & 0x00FF_FFFF, 0x400000..=0x43FFFF)
     }
 }
 

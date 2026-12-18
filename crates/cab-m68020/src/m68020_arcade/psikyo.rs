@@ -1733,8 +1733,10 @@ impl M68020Bus for PsikyoMainBus<'_> {
     }
 
     #[inline(always)]
-    fn next_interrupt(&mut self, at: u64) -> u64 {
-        if self.st.pending_irq != 0 { at } else { u64::MAX }
+    fn next_interrupt(&mut self, _at: u64) -> u64 {
+        // The level changes only between runs (with `invalidate_irq_cache`) and on acknowledge; a
+        // masked level is looked at again when `SR` changes.
+        u64::MAX
     }
 
     #[inline(always)]
@@ -1746,6 +1748,15 @@ impl M68020Bus for PsikyoMainBus<'_> {
     #[inline(always)]
     fn write_may_affect_ipl(&self, _addr: u32) -> bool {
         false
+    }
+
+    /// The program ROM and the main RAM (MAME `psikyo.cpp` `psikyo_map`).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr & 0x00FF_FFFF, 0x00_0000..=0x0F_FFFF | 0xFE_0000..=0xFF_FFFF)
+    }
+
+    fn write_is_plain(&self, addr: u32) -> bool {
+        matches!(addr & 0x00FF_FFFF, 0xFE_0000..=0xFF_FFFF)
     }
 }
 
