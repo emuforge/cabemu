@@ -1044,11 +1044,8 @@ impl Ms32State {
     }
 
     fn read_dsw(&self) -> u32 {
-        let mut dsw = 0xFFFF_FFFFu32;
-        if matches!(self.rom_set.shortname, "p47aces" | "p47acesa") {
-            // MAME default for p47aces SW3:1 (bit 23) is 0 = English (1 = Japanese).
-            dsw &= !0x0080_0000;
-        }
+        let family = self.rom_set.parent.unwrap_or(self.rom_set.shortname);
+        let mut dsw = ms32_default_dsw(family);
         if self.config.free_play {
             dsw &= !0x0000_0200;
         }
@@ -2638,5 +2635,31 @@ impl ArcadeDriver for BnStarsDriver {
         if io.loading() {
             self.state.pal_dirty = true;
         }
+    }
+}
+
+/// The DIP switches' factory settings of a game family (its parent set), as MAME 0.289
+/// `jaleco/ms32.cpp`'s input ports give them; SW3:1 is English rather than Japanese on the
+/// games that have a language switch.
+const fn ms32_default_dsw(parent: &str) -> u32 {
+    match parent.as_bytes() {
+        b"p47aces" | b"tetrisp" | b"gratia" | b"gametngk" => 0xFF7F_FFFF,
+        b"desertwr" => 0xFF6F_FFFF,
+        b"wpksocv2" => 0xFF1F_FFFF,
+        b"bbbxing" => 0xFFFF_FFFD,
+        _ => 0xFFFF_FFFF,
+    }
+}
+
+#[cfg(test)]
+mod dsw_tests {
+    use super::ms32_default_dsw;
+
+    #[test]
+    fn games_with_a_language_switch_start_in_english() {
+        for game in ["p47aces", "tetrisp", "gratia", "gametngk", "desertwr", "wpksocv2"] {
+            assert_eq!(ms32_default_dsw(game) & 0x0080_0000, 0, "{game}: SW3:1 English");
+        }
+        assert_eq!(ms32_default_dsw("hayaosi2"), 0xFFFF_FFFF);
     }
 }
