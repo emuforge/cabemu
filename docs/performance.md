@@ -161,6 +161,60 @@ all verified `exact=True` and `reload=True`):
     pre-filtered sprite slots with 64-bit active mask) and Bally MCR 1/2/3 /
     Spy Hunter tilemap and sprite renderers.
 
+## Wave 4 optimization pass (bit-exact A/B)
+
+After landing the 28 Wave 4 board drivers, a 28-driver full vs `--no-video`
+census (`300` frames, `--coin-start --fast-boot`) and `perf` profiling isolated
+four bottlenecks (`forge-sh2`, `forge-tms34010` + Midway bus dispatch, Sega
+System 32 mixer / V60 / V25 MCU, and Taito F3 / Rabbit video). All 18 measured
+titles match the frozen baseline (`cabemu` `675475d` + `forge` `20e78a3`)
+bit-for-bit on final `fb`, `ram`, and `snd` hashes:
+
+| Driver | Title | Baseline (us/f) | Optimized (us/f) | Release FPS | Speedup | Insn Delta |
+|---|---|---:|---:|---:|---:|---:|
+| `rabbit` | `rabbit` | 1,382.9 | 793.0 | 1,261 | **1.74x** | -49.80% |
+| `taito_f3` | `rayforce` | 1,459.9 | 966.1 | 1,035 | **1.51x** | -34.46% |
+| `midtunit` | `mk` | 1,127.1 | 749.4 | 1,334 | **1.50x** | -32.73% |
+| `taito_f3` | `pbobble2` | 1,396.8 | 951.3 | 1,051 | **1.47x** | -30.69% |
+| `sega_s32` | `spidman` | 1,983.9 | 1,403.9 | 712 | **1.41x** | -32.54% |
+| `sega_s32` | `orunners` | 2,169.7 | 1,535.4 | 651 | **1.41x** | -30.01% |
+| `midyunit` | `smashtv` | 1,022.5 | 775.7 | 1,289 | **1.32x** | -22.92% |
+| `psikyosh` | `s1945ii` | 2,410.8 | 1,842.5 | 543 | **1.31x** | -14.81% |
+| `midtunit` | `mk2` | 2,626.8 | 2,057.4 | 486 | **1.28x** | -19.28% |
+| `midyunit` | `term2` | 1,049.6 | 818.6 | 1,222 | **1.28x** | -20.81% |
+| `sega_s32` | `ga2` | 2,379.9 | 1,872.9 | 534 | **1.27x** | -17.90% |
+| `midwunit` | `mk3` | 2,582.0 | 2,074.0 | 482 | **1.24x** | -15.34% |
+| `midxunit` | `revxp5` | 2,964.1 | 2,409.7 | 415 | **1.23x** | -13.16% |
+| `psikyo4` | `loderndf` | 2,323.0 | 1,910.0 | 524 | **1.22x** | -19.56% |
+| `suprnova` | `cyvern` | 2,804.7 | 2,342.1 | 427 | **1.20x** | -19.67% |
+| `taito_f3` | `dariusg` | 1,308.5 | 1,126.8 | 887 | **1.16x** | -11.36% |
+| `sega_s32` | `arabfgt` | 2,932.4 | 2,671.3 | 374 | **1.10x** | -12.46% |
+| `cps3` | `sfiiin` | 2,610.1 | 2,385.7 | 419 | **1.09x** | -5.08% |
+
+14. **`forge-sh2` (`0ff3103`):** Inlined top-level `execute_opcode` into
+    `run_body`, replaced `Result<u64, u64>` with plain `u64` returns (clearing
+    `in_delay_slot` inside `take_exception_raw`), shrank all `exec_group_*`
+    helpers from up to 8 arguments to 3 (`self`, `bus`, `op`), collapsed
+    internal-RAM/peripheral checks to a single `addr < 0xC000_0000` fast path
+    with `#[cold]` slow helpers, and added a zero-IRQ bitmask short-circuit in
+    `has_pending_interrupt`.
+15. **`forge-tms34010` (`fd29696`) and `cab-midway` (`35fa8c2`):** Outlined
+    `Tms34010::run_body`, removed the duplicate halt check, split
+    `has_pending_interrupt` from a `#[cold]` `take_pending_interrupt` handler,
+    placed ROM/DRAM/VRAM fast-first ahead of `#[cold]` protection/MMIO slow
+    paths across `midtunit`/`midwunit`/`midxunit`/`midyunit`, and cached
+    `rom_bank_byte_base` in `DcsBoard`.
+16. **Sega System 32 (`b8d3edc`):** Compacted active non-transparent layers per
+    scanline in `S32Video::mix_all_layers` with a `sprpix == 0xFFFF` background
+    fast path, added power-of-two tile-count masking and all-zero row skips in
+    zoom/rowscroll tilemaps, added direct `main_rom` fast paths in `V60Bus`,
+    and pre-decrypted `mcu_op_rom` with 16-bit bus overrides in `V25BusView`.
+17. **Taito F3 and Rabbit (`2bd229d`):** Added 16-pixel horizontal tile spans,
+    power-of-two tile/sprite masks, a per-scanline 4-bit active sprite-group
+    bitmask, stable insertion sort, and unblended scanline fast paths in
+    `TaitoF3Video`, and converted `RabbitDriver::render_tilemap` to 16px/8px
+    horizontal tile spans (plus per-tile caching on zoomed layers).
+
 ## Notes on what did not help
 
 - **Aggressive `#[inline(always)]` on `forge-v30` memory/ModR/M helpers and
@@ -169,3 +223,12 @@ all verified `exact=True` and `reload=True`):
   footprint and regressed `gunforce` by ~260 us/f. Marking `run_body`
   `#[inline(never)]` and keeping `mem_*`/`rm_*` as `#[inline]` recovered the
   I-cache while preserving gains across all V25/V30/V33/V35 boards.
+- **Caching `loop_end_pc` and outlining SPORT/hardware-loop helpers in
+  `forge-adsp21xx`:** Cut instructions on `mk2`/`mk3` by 6-11%, but perturbed
+  code layout inside `DcsBoard::step_chunk` and regressed `mk3` wall time
+  (`2,536 -> 2,767 us/f`, +9.3% cycles). Reverted.
+- **Inlining full 12-arm Midway bus `match` blocks (`midwunit`/`midxunit`):**
+  Marking `read_u16`/`write_u16` `#[inline(always)]` without moving MMIO and
+  protection arms into `#[cold] #[inline(never)]` slow helpers bloated
+  `Tms34010::execute_one` and regressed `mk3`; outlining the slow paths
+  recovered I-cache and delivered 1.23x-1.50x across Midway T/W/X/Y-Unit.
