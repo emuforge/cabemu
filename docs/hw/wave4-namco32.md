@@ -111,6 +111,16 @@ clean-room so zero `namcoc65.zip` or `namcoc68.zip` BIOS files are required:
     pointer click / BTN1 -> trigger, BTN2 -> secondary / missile; *Lucky & Wild*
     combines driving steering/pedals with P1/P2 light guns simultaneously.
 
+### CPU interleave
+
+The master and slave 68000 take turns four times a scanline, each turn's
+overshoot carried into its next one so both run their full 12.288 MHz. Games
+hand work between the two through shared RAM a few instructions apart:
+*Kyuukai Douchuuki*'s slave counts frames right after the master releases it,
+and the master tests that count soon after. With one turn a line the order of
+the two flipped from frame to frame and its attract never saw the count it
+waits for.
+
 ### First boot
 
 A blank NVRAM fails the games' own settings check: the screen shows an error
@@ -212,7 +222,7 @@ serialization (including fractional audio resampler phase accumulators):
 
 | Tag | Component |
 |---|---|
-| `NS20` | `NamcoS2Driver` top-level board state (CPUs, RAM, NVRAM, DPRAM, YM2151, C140, audio phases) |
+| `NS20` | `NamcoS2Driver` top-level board state (CPUs, RAM, NVRAM, DPRAM, YM2151, C140, audio phases); version 2 adds the master and slave turn overshoot |
 | `NNA1` | `NamcoNa1Driver` top-level board state (68000, M37710, work/video/gfx/shape RAM, mailbox, C219, mixer) |
 | `NNB1` | `NamcoNb1Driver` top-level board state (68EC020, M37702, RAM, banks, gun coords, C352, mixer) |
 | `20PG` | `Namco20PacGalDriver` top-level board state (Z180, VRAM, sprites, starfield, WSG, 93LC46A EEPROM, mixer) |

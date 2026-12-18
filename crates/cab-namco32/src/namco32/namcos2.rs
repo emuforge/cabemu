@@ -49,6 +49,11 @@ use super::namcos2_roms::REFRESH_HZ;
 const MAIN_OSC: f64 = 49_152_000.0;
 const M68K_CYCLES_PER_LINE: u32 = 768; // 12.288 MHz / 60.6061 Hz / 264 lines
 const M6809_CYCLES_PER_LINE: u32 = 128; // 2.048 MHz / 60.6061 Hz / 264 lines
+/// Master and slave 68000 take turns four times a line. Kyuukai Douchuuki's slave counts frames
+/// at 0x40921C right after the master releases it and the master tests that count a few
+/// instructions later; with whole-line turns the order of the two flips from frame to frame and
+/// its attract never sees the count it waits for.
+const M68K_SLICES_PER_LINE: u32 = 4;
 const TOTAL_SCANLINES: usize = 264;
 const YM2151_RATE: f64 = 3_579_545.0 / 64.0;
 const C140_RATE: f64 = MAIN_OSC / 384.0 / 6.0; // 21_333.333 Hz
@@ -1163,6 +1168,9 @@ pub struct NamcoS2Driver {
     ym_phase: f64,
     c140_phase: f64,
     audio_frac: f64,
+    /// Cycles the master and slave 68000 ran past the end of their last turn.
+    master_over: u32,
+    slave_over: u32,
     frame_count: u64,
 }
 
@@ -1325,6 +1333,8 @@ impl NamcoS2Driver {
             ym_phase: 0.0,
             c140_phase: 0.0,
             audio_frac: 0.0,
+            master_over: 0,
+            slave_over: 0,
             frame_count: 0,
         };
         drv.reset();
@@ -1496,9 +1506,10 @@ impl NamcoS2Driver {
         self.shared.c116.resolve_rgba(&self.pen_buf, &mut self.rgba_buf);
     }
 
+    /// Runs the master for `budget` cycles less what it ran past the last turn.
     fn run_master_cycles(&mut self, budget: u32) {
         self.master.invalidate_irq_cache();
-        let mut ran = 0u64;
+        let mut ran = u64::from(self.master_over);
         let budget = u64::from(budget);
         while ran < budget {
             let mut bus = MasterBus(&mut self.shared);
@@ -1514,19 +1525,22 @@ impl NamcoS2Driver {
                 reset_m68k(&mut self.slave, &mut slbus);
             }
         }
+        self.master_over = (ran - budget) as u32;
     }
 
     fn run_slave_cycles(&mut self, budget: u32) {
         if self.shared.slave_in_reset {
+            self.slave_over = 0;
             return;
         }
         self.slave.invalidate_irq_cache();
-        let mut ran = 0u64;
+        let mut ran = u64::from(self.slave_over);
         let budget = u64::from(budget);
         while ran < budget {
             let mut bus = SlaveBus(&mut self.shared);
             ran = ran.saturating_add(self.slave.step(&mut bus));
         }
+        self.slave_over = (ran - budget) as u32;
     }
 
     fn run_audio_cycles(&mut self, budget: u32) {
@@ -1602,6 +1616,8 @@ impl ArcadeDriver for NamcoS2Driver {
         self.ym_phase = 0.0;
         self.c140_phase = 0.0;
         self.audio_frac = 0.0;
+        self.master_over = 0;
+        self.slave_over = 0;
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
@@ -1664,8 +1680,10 @@ impl ArcadeDriver for NamcoS2Driver {
             }
 
             // Run interleaved Master 68K, Slave 68K, and Sound 6809 slices for one scanline.
-            self.run_master_cycles(M68K_CYCLES_PER_LINE);
-            self.run_slave_cycles(M68K_CYCLES_PER_LINE);
+            for _ in 0..M68K_SLICES_PER_LINE {
+                self.run_master_cycles(M68K_CYCLES_PER_LINE / M68K_SLICES_PER_LINE);
+                self.run_slave_cycles(M68K_CYCLES_PER_LINE / M68K_SLICES_PER_LINE);
+            }
             self.run_audio_cycles(M6809_CYCLES_PER_LINE);
 
             // Release periodic 6809 IRQ pulse after one line.
@@ -1744,7 +1762,7 @@ impl ArcadeDriver for NamcoS2Driver {
 
 impl Stateful for NamcoS2Driver {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"NS20", 1, |io, _| {
+        io.section(*b"NS20", 2, |io, ver| {
             self.master.state(io);
             self.slave.state(io);
             self.audio.state(io);
@@ -1797,6 +1815,13 @@ impl Stateful for NamcoS2Driver {
             audio_bits.state(io);
             self.audio_frac = f64::from_bits(audio_bits);
             self.frame_count.state(io);
+            if ver >= 2 {
+                self.master_over.state(io);
+                self.slave_over.state(io);
+            } else {
+                self.master_over = 0;
+                self.slave_over = 0;
+            }
         });
     }
 }
