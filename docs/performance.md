@@ -237,6 +237,34 @@ before (900 frames, `--coin-start --fast-boot`, `fb`/`ram`/`snd` hashes equal):
 loop (`0x0600_0856..0x0600_08CC`), which polls memory with interrupts masked and
 unmasked and is not a plain spin.
 
+A second round, also bit-exact on CPS-3 and on the Psikyo SH-2, PS4 and SKNS games
+below (900 frames, `fb`/`ram`/`snd` hashes equal):
+
+- `forge-sh2` looks for a pending interrupt only after something that can raise one:
+  a bus access, an `SR` write, a peripheral or IRL change, the start of a run, or the
+  end of a delay slot (`Bus::irq_level` documents when a board may change its IRL).
+- The CPS-3 bus keeps its IRL as one byte, refreshed when an IRQ is raised or
+  acknowledged, fetches from the program SIMMs before the boot flash, reads colours
+  through a fixed-size view of colour RAM, and keeps its rare reads out of line.
+
+| Game | Before (us/f) | After (us/f) |
+|---|---|---|
+| `sfiii3n` | 2,206 / 2,134 | 2,097 / 1,947 |
+| `jojoba` | 2,212 / 2,077 | 1,924 / 1,883 |
+| `sfiiin` | 2,123 / 2,098 | 2,014 / 1,964 |
+| `s1945ii` | 2,012 / 1,976 | 2,080 / 2,095 |
+| `gunbird2` | 2,033 / 2,135 | 2,083 / 2,125 |
+| `dragnblz` | 2,164 / 2,204 | 2,085 / 2,208 |
+| `cyvern` | 2,281 / 2,368 | 2,279 / 2,298 |
+| `galpani4` | 2,376 / 2,396 | 2,302 / 2,333 |
+| `puzzloop` | 2,330 / 2,458 | 2,281 / 2,365 |
+| `hotgmck` | 1,529 / 1,570 | 1,393 / 1,509 |
+| `loderndf` | 1,906 / 1,974 | 1,813 / 1,903 |
+
+The Psikyo SH-2 games run 8% fewer instructions but about the same number of cycles
+(`s1945ii` 1 to 2% more, `perf stat`); a tighter inner loop in `run_body` cut the
+interpreter's own instructions further but cost CPS-3 cycles, and was left out.
+
 ## Notes on what did not help
 
 - **Aggressive `#[inline(always)]` on `forge-v30` memory/ModR/M helpers and

@@ -548,6 +548,8 @@ struct Cps3Hardware {
     irq12: bool,
     irq10: bool,
     irq6: bool,
+    // The highest raised IRL of the four (derived: `refresh_irq` after every change).
+    irq_lvl: u8,
     dma_irq_cycle: u64,
     spr_dma_cycle: u64,
 
@@ -717,6 +719,7 @@ impl Cps3Hardware {
             irq12: false,
             irq10: false,
             irq6: false,
+            irq_lvl: 0,
             dma_irq_cycle: u64::MAX,
             spr_dma_cycle: u64::MAX,
             sound: Cps3Sound::new(),
@@ -801,6 +804,7 @@ impl Cps3Hardware {
         self.irq12 = false;
         self.irq10 = false;
         self.irq6 = false;
+        self.irq_lvl = 0;
         self.dma_irq_cycle = u64::MAX;
         self.spr_dma_cycle = u64::MAX;
         self.sound.reset();
@@ -926,6 +930,7 @@ impl Cps3Hardware {
             self.dma_irq_cycle = u64::MAX;
             self.dma_status &= !6;
             self.irq10 = true;
+            self.refresh_irq();
         }
     }
 
@@ -1065,6 +1070,21 @@ impl Cps3Hardware {
                 self.flash_dirty[b / 64] &= !(1 << (b % 64));
             }
         }
+    }
+
+    /// IRL 14, 12, 10, 6 by priority (MAME 0.289 `cps3.cpp` raises them on the SH-2's IRL).
+    fn refresh_irq(&mut self) {
+        self.irq_lvl = if self.irq14 {
+            14
+        } else if self.irq12 {
+            12
+        } else if self.irq10 {
+            10
+        } else if self.irq6 {
+            6
+        } else {
+            0
+        };
     }
 
     fn refresh_prog_read(&mut self) {
@@ -1490,6 +1510,46 @@ impl Cps3Hardware {
     // Memory-mapped 32-bit I/O dispatch
     // -------------------------------------------------------------------------
 
+    /// Byte reads past main RAM and the program SIMMs.
+    #[cold]
+    #[inline(never)]
+    fn read_u8_slow(&mut self, a: u32) -> u8 {
+        if a < BIOS_SIZE as u32 {
+            return self.bios_decrypted[a as usize];
+        }
+        let shift = (3 - (a & 3)) * 8;
+        ((self.read_mmio_u32(a, 0xFFu32 << shift) >> shift) & 0xFF) as u8
+    }
+
+    /// Halfword reads past main RAM and the program SIMMs.
+    #[inline(never)]
+    fn read_u16_slow(&mut self, a: u32) -> u16 {
+        if a < BIOS_SIZE as u32 {
+            let off = a as usize;
+            return u16::from_be_bytes([self.bios_decrypted[off], self.bios_decrypted[off + 1]]);
+        }
+        let shift = if (a & 2) == 0 { 16 } else { 0 };
+        ((self.read_mmio_u32(a, 0xFFFFu32 << shift) >> shift) & 0xFFFF) as u16
+    }
+
+    /// Longword reads past main RAM and the program SIMMs.
+    #[inline(never)]
+    fn read_u32_slow(&mut self, a: u32) -> u32 {
+        if a < BIOS_SIZE as u32 {
+            let off = a as usize;
+            return u32::from_be_bytes([
+                self.bios_decrypted[off],
+                self.bios_decrypted[off + 1],
+                self.bios_decrypted[off + 2],
+                self.bios_decrypted[off + 3],
+            ]);
+        }
+        if (0x0400_0000..0x0408_0000).contains(&a) {
+            return self.spriteram[((a - 0x0400_0000) >> 2) as usize];
+        }
+        self.read_mmio_u32(a, 0xFFFF_FFFF)
+    }
+
     fn read_mmio_u32(&mut self, addr: u32, mask: u32) -> u32 {
         let a = addr & !3;
         match a {
@@ -1697,10 +1757,22 @@ impl Cps3Hardware {
                 }
             }
             0x0514_0000 => self.scsi.write(val, mask),
-            0x0510_0000 => self.irq12 = false,
-            0x0511_0000 => self.irq10 = false,
-            0x0512_0000 => self.irq14 = false,
-            0x0513_0000 => self.irq6 = false,
+            0x0510_0000 => {
+                self.irq12 = false;
+                self.refresh_irq();
+            }
+            0x0511_0000 => {
+                self.irq10 = false;
+                self.refresh_irq();
+            }
+            0x0512_0000 => {
+                self.irq14 = false;
+                self.refresh_irq();
+            }
+            0x0513_0000 => {
+                self.irq6 = false;
+                self.refresh_irq();
+            }
             0x0600_0000..=0x067F_FFFF => {
                 self.flash_main_write_u32(0, ((a - 0x0600_0000) >> 2) as usize, val, mask);
             }
@@ -2032,6 +2104,8 @@ impl Cps3Hardware {
 
     fn draw_fg_layer(&self, fb: &mut [u8], width: usize, height: usize) {
         let pixels = fb.as_chunks_mut::<4>().0;
+        let pal_rgba: &[[u8; 4]; CRAM_ENTRIES] =
+            self.palette_rgba.as_slice().try_into().expect("colour RAM size");
         let scrolly = (-(i32::from(self.ss_vscroll as i16))) & 0x100;
         let pal_base_shift = usize::from(self.ss_pal_base) << 5;
 
@@ -2073,7 +2147,7 @@ impl Cps3Hardware {
                             usize::from(byte >> 4)
                         };
                         if c != 0 {
-                            dst_line[px as usize] = self.palette_rgba[(pal + c) & 0x1_FFFF];
+                            dst_line[px as usize] = pal_rgba[(pal + c) & 0x1_FFFF];
                         }
                     }
                 }
@@ -2272,12 +2346,15 @@ impl Cps3Hardware {
 
         // Convert renderbuffer palette indices to RGBA8888 (with optional fullscreen zoom).
         let pixels = fb.as_chunks_mut::<4>().0;
+        // A fixed-size view: indices masked to 17 bits need no bounds check.
+        let pal: &[[u8; 4]; CRAM_ENTRIES] =
+            self.palette_rgba.as_slice().try_into().expect("colour RAM size");
         if fz_x == 0x40 && fz_y == 0x40 {
             for y in 0..height {
                 let src = &self.renderbuffer[y * RB_WIDTH..y * RB_WIDTH + width];
                 let dst = &mut pixels[y * width..(y + 1) * width];
                 for (d, &s) in dst.iter_mut().zip(src.iter()) {
-                    *d = self.palette_rgba[(s & 0x1_FFFF) as usize];
+                    *d = pal[(s & 0x1_FFFF) as usize];
                 }
             }
         } else {
@@ -2289,7 +2366,7 @@ impl Cps3Hardware {
                 let mut srcx = 0u32;
                 for d in dst.iter_mut() {
                     let sx = ((srcx >> 16) as usize).min(RB_WIDTH - 1);
-                    *d = self.palette_rgba[(src[sx] & 0x1_FFFF) as usize];
+                    *d = pal[(src[sx] & 0x1_FFFF) as usize];
                     srcx = srcx.wrapping_add(fszx);
                 }
                 srcy = srcy.wrapping_add(fszy);
@@ -2305,16 +2382,17 @@ impl Sh2Bus for Cps3Hardware {
     #[inline]
     fn fetch_u16(&mut self, addr: u32, at: u64) -> u16 {
         let a = addr & 0x1FFF_FFFE;
-        if a < BIOS_SIZE as u32 {
-            let off = a as usize;
-            return u16::from_be_bytes([self.bios_decrypted[off], self.bios_decrypted[off + 1]]);
-        }
+        // Games run from the program SIMMs; ours from the boot flash.
         if (0x0600_0000..0x0700_0000).contains(&a) {
             let off = (a - 0x0600_0000) as usize;
             return u16::from_be_bytes([
                 self.decrypted_gamerom[off],
                 self.decrypted_gamerom[off + 1],
             ]);
+        }
+        if a < BIOS_SIZE as u32 {
+            let off = a as usize;
+            return u16::from_be_bytes([self.bios_decrypted[off], self.bios_decrypted[off + 1]]);
         }
         if (0x0200_0000..0x0208_0000).contains(&a) {
             let off = (a - 0x0200_0000) as usize;
@@ -2398,12 +2476,7 @@ impl Sh2Bus for Cps3Hardware {
         if (0x0600_0000..0x0700_0000).contains(&a) && self.prog_read[((a >> 23) & 1) as usize] {
             return self.prog_image()[(a - 0x0600_0000) as usize];
         }
-        if a < BIOS_SIZE as u32 {
-            return self.bios_decrypted[a as usize];
-        }
-        let shift = (3 - (a & 3)) * 8;
-        let mask = 0xFFu32 << shift;
-        ((self.read_mmio_u32(a, mask) >> shift) & 0xFF) as u8
+        self.read_u8_slow(a)
     }
 
     #[inline]
@@ -2418,13 +2491,7 @@ impl Sh2Bus for Cps3Hardware {
             let src = self.prog_image();
             return u16::from_be_bytes([src[off], src[off + 1]]);
         }
-        if a < BIOS_SIZE as u32 {
-            let off = a as usize;
-            return u16::from_be_bytes([self.bios_decrypted[off], self.bios_decrypted[off + 1]]);
-        }
-        let shift = if (a & 2) == 0 { 16 } else { 0 };
-        let mask = 0xFFFFu32 << shift;
-        ((self.read_mmio_u32(a, mask) >> shift) & 0xFFFF) as u16
+        self.read_u16_slow(a)
     }
 
     #[inline]
@@ -2444,19 +2511,7 @@ impl Sh2Bus for Cps3Hardware {
             let src = self.prog_image();
             return u32::from_be_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]]);
         }
-        if a < BIOS_SIZE as u32 {
-            let off = a as usize;
-            return u32::from_be_bytes([
-                self.bios_decrypted[off],
-                self.bios_decrypted[off + 1],
-                self.bios_decrypted[off + 2],
-                self.bios_decrypted[off + 3],
-            ]);
-        }
-        if (0x0400_0000..0x0408_0000).contains(&a) {
-            return self.spriteram[((a - 0x0400_0000) >> 2) as usize];
-        }
-        self.read_mmio_u32(a, 0xFFFF_FFFF)
+        self.read_u32_slow(a)
     }
 
     #[inline]
@@ -2499,17 +2554,7 @@ impl Sh2Bus for Cps3Hardware {
 
     #[inline(always)]
     fn irq_level(&self) -> u8 {
-        if self.irq14 {
-            14
-        } else if self.irq12 {
-            12
-        } else if self.irq10 {
-            10
-        } else if self.irq6 {
-            6
-        } else {
-            0
-        }
+        self.irq_lvl
     }
 }
 
@@ -2589,6 +2634,7 @@ impl Cps3Driver {
                 self.hw.check_timers(now);
                 if !vbl_fired && now >= vbl_cyc {
                     self.hw.irq12 = true;
+                    self.hw.refresh_irq();
                     vbl_fired = true;
                 }
             }
@@ -2762,6 +2808,9 @@ impl ArcadeDriver for Cps3Driver {
             self.hw.irq12.state(io);
             self.hw.irq10.state(io);
             self.hw.irq6.state(io);
+            if io.loading() {
+                self.hw.refresh_irq();
+            }
             self.hw.dma_irq_cycle.state(io);
             self.hw.spr_dma_cycle.state(io);
 
