@@ -1015,62 +1015,6 @@ impl RabbitDriver {
         self.bus.inputs_word = w;
     }
 
-    /// Samples one pixel from `gfx2` for tilemap `which` (`0..=2`: 16x16, `3`: 8x8).
-    #[inline]
-    fn sample_bg_pixel(
-        &self,
-        which: usize,
-        tx: usize,
-        ty: usize,
-        px_in: usize,
-        py_in: usize,
-    ) -> Option<usize> {
-        let entry = self.bus.tilemap_ram[which][(ty << 7) | tx];
-        let depth = (entry >> 28) & 1;
-        let bank = (entry >> 16) & 0x0F;
-        let mut tileno = (entry & 0xFFFF) as usize;
-        match bank {
-            0x8 => tileno += 0x10000,
-            0xC => tileno += 0x20000,
-            _ => {}
-        }
-        let flipx = ((entry >> 29) & 1) != 0;
-        let flipy = ((entry >> 30) & 1) != 0;
-        let is16 = which != 3;
-        let tile_dim = if is16 { 16 } else { 8 };
-        let px = if flipx { tile_dim - 1 - px_in } else { px_in };
-        let py = if flipy { tile_dim - 1 - py_in } else { py_in };
-
-        if depth != 0 {
-            // 8bpp tile: transparent pen = 255
-            let code = tileno >> (if is16 { 3 } else { 1 });
-            let byte_off = if is16 { code * 256 + py * 16 + px } else { code * 64 + py * 8 + px };
-            let pen = *self.gfx2_rom.get(byte_off)?;
-            if pen == 0xFF {
-                return None;
-            }
-            let col = (((entry >> 20) & 0x0F) + 0x20) as usize;
-            Some((col * 256 + usize::from(pen)) & 0x3FFF)
-        } else {
-            // 4bpp tile: transparent pen = 15
-            let code = tileno >> (if is16 { 2 } else { 0 });
-            let byte_off =
-                if is16 { code * 128 + py * 8 + (px >> 1) } else { code * 32 + py * 4 + (px >> 1) };
-            let packed = *self.gfx2_rom.get(byte_off)?;
-            // Low nibble = even x, high nibble = odd x (matches MAME xoffset {4,0,12,8,...}).
-            let pen = if (px & 1) == 0 { packed & 0x0F } else { packed >> 4 };
-            if pen == 0x0F {
-                return None;
-            }
-            let mut col = ((entry >> 20) & 0xFF) as usize;
-            if (entry >> 31) != 0 {
-                col &= 0x3F;
-            }
-            col += 0x200;
-            Some((col * 16 + usize::from(pen)) & 0x3FFF)
-        }
-    }
-
     fn render_tilemap(&mut self, which: usize) {
         if self.gfx2_rom.is_empty() {
             return;
@@ -1084,6 +1028,7 @@ impl RabbitDriver {
         let incy = if incy == 0 { 0x1_0000 } else { incy };
 
         let is16 = which != 3;
+        let tile_dim = if is16 { 16usize } else { 8usize };
         let map_w_mask = if is16 { 2047usize } else { 1023usize };
         let map_h_mask = if is16 { 511usize } else { 255usize };
         let shift = if is16 { 4 } else { 3 };
@@ -1091,24 +1036,185 @@ impl RabbitDriver {
 
         let w = SCREEN_W as usize;
         let h = SCREEN_H as usize;
+        let gfx = &self.gfx2_rom;
+        let gfx_len = gfx.len();
+        let tmap = &self.bus.tilemap_ram[which];
+        let pal = &self.bus.palette;
+        let rgba = self.fb.rgba_mut().as_chunks_mut::<4>().0;
         let mut sy_fp = starty;
 
+        if incx == 0x1_0000 {
+            // Fast 16px/8px horizontal tile-span path for 1:1 unzoomed tilemaps.
+            let sx0 = ((startx >> 16) as usize) & map_w_mask;
+            for y in 0..h {
+                let sy = ((sy_fp >> 16) as usize) & map_h_mask;
+                sy_fp = sy_fp.wrapping_add(incy);
+                let ty_row = (sy >> shift) << 7;
+                let py_in = sy & pix_mask;
+                let dst_row = &mut rgba[y * w..(y + 1) * w];
+
+                let mut sx = sx0;
+                let mut x = 0usize;
+                while x < w {
+                    let sub = sx & pix_mask;
+                    let span = (tile_dim - sub).min(w - x);
+                    let entry = tmap[ty_row | (sx >> shift)];
+                    let bank = (entry >> 16) & 0x0F;
+                    let mut tileno = (entry & 0xFFFF) as usize;
+                    match bank {
+                        0x8 => tileno += 0x10000,
+                        0xC => tileno += 0x20000,
+                        _ => {}
+                    }
+                    let flipx = ((entry >> 29) & 1) != 0;
+                    let flipy = ((entry >> 30) & 1) != 0;
+                    let py = if flipy { tile_dim - 1 - py_in } else { py_in };
+
+                    if ((entry >> 28) & 1) != 0 {
+                        // 8bpp tile: transparent pen = 255
+                        let row_off = if is16 {
+                            (tileno >> 3) * 256 + py * 16
+                        } else {
+                            (tileno >> 1) * 64 + py * 8
+                        };
+                        if row_off + tile_dim <= gfx_len {
+                            let src_row = &gfx[row_off..row_off + tile_dim];
+                            let col_base = ((((entry >> 20) & 0x0F) + 0x20) as usize) * 256;
+                            if !flipx {
+                                for (dst, &pen) in
+                                    dst_row[x..x + span].iter_mut().zip(&src_row[sub..sub + span])
+                                {
+                                    if pen != 0xFF {
+                                        *dst = pal[(col_base + usize::from(pen)) & 0x3FFF];
+                                    }
+                                }
+                            } else {
+                                for (i, dst) in dst_row[x..x + span].iter_mut().enumerate() {
+                                    let pen = src_row[tile_dim - 1 - (sub + i)];
+                                    if pen != 0xFF {
+                                        *dst = pal[(col_base + usize::from(pen)) & 0x3FFF];
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // 4bpp tile: transparent pen = 15 (0xFF byte = both pixels transparent)
+                        let row_bytes = tile_dim >> 1;
+                        let row_off =
+                            if is16 { (tileno >> 2) * 128 + py * 8 } else { tileno * 32 + py * 4 };
+                        if row_off + row_bytes <= gfx_len {
+                            let src_row = &gfx[row_off..row_off + row_bytes];
+                            if src_row.iter().any(|&b| b != 0xFF) {
+                                let mut col = ((entry >> 20) & 0xFF) as usize;
+                                if (entry >> 31) != 0 {
+                                    col &= 0x3F;
+                                }
+                                let col_base = (col + 0x200) * 16;
+                                if !flipx {
+                                    for (i, dst) in dst_row[x..x + span].iter_mut().enumerate() {
+                                        let px = sub + i;
+                                        let packed = src_row[px >> 1];
+                                        let pen =
+                                            if (px & 1) == 0 { packed & 0x0F } else { packed >> 4 };
+                                        if pen != 0x0F {
+                                            *dst = pal[(col_base + usize::from(pen)) & 0x3FFF];
+                                        }
+                                    }
+                                } else {
+                                    for (i, dst) in dst_row[x..x + span].iter_mut().enumerate() {
+                                        let px = tile_dim - 1 - (sub + i);
+                                        let packed = src_row[px >> 1];
+                                        let pen =
+                                            if (px & 1) == 0 { packed & 0x0F } else { packed >> 4 };
+                                        if pen != 0x0F {
+                                            *dst = pal[(col_base + usize::from(pen)) & 0x3FFF];
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    x += span;
+                    sx = (sx + span) & map_w_mask;
+                }
+            }
+            return;
+        }
+
+        // General zoomed path with per-tile entry caching across adjacent pixels.
         for y in 0..h {
             let sy = ((sy_fp >> 16) as usize) & map_h_mask;
             sy_fp = sy_fp.wrapping_add(incy);
             let ty = sy >> shift;
-            let py = sy & pix_mask;
+            let py_in = sy & pix_mask;
+            let ty_row = ty << 7;
+            let dst_row = &mut rgba[y * w..(y + 1) * w];
             let mut sx_fp = startx;
-            let row_off = y * w * 4;
-            for x in 0..w {
+            let mut cached_tx = usize::MAX;
+            let mut cached_depth = false;
+            let mut cached_flipx = false;
+            let mut cached_row_off = usize::MAX;
+            let mut cached_col_base = 0usize;
+            let mut cached_empty = true;
+
+            for dst in dst_row.iter_mut() {
                 let sx = ((sx_fp >> 16) as usize) & map_w_mask;
                 sx_fp = sx_fp.wrapping_add(incx);
                 let tx = sx >> shift;
-                let px = sx & pix_mask;
-                if let Some(pal_idx) = self.sample_bg_pixel(which, tx, ty, px, py) {
-                    let c = self.bus.palette[pal_idx];
-                    let o = row_off + x * 4;
-                    self.fb.rgba_mut()[o..o + 4].copy_from_slice(&c);
+                if tx != cached_tx {
+                    cached_tx = tx;
+                    let entry = tmap[ty_row | tx];
+                    cached_depth = ((entry >> 28) & 1) != 0;
+                    let bank = (entry >> 16) & 0x0F;
+                    let mut tileno = (entry & 0xFFFF) as usize;
+                    match bank {
+                        0x8 => tileno += 0x10000,
+                        0xC => tileno += 0x20000,
+                        _ => {}
+                    }
+                    cached_flipx = ((entry >> 29) & 1) != 0;
+                    let flipy = ((entry >> 30) & 1) != 0;
+                    let py = if flipy { tile_dim - 1 - py_in } else { py_in };
+                    if cached_depth {
+                        let row_off = if is16 {
+                            (tileno >> 3) * 256 + py * 16
+                        } else {
+                            (tileno >> 1) * 64 + py * 8
+                        };
+                        cached_empty = row_off + tile_dim > gfx_len;
+                        cached_row_off = row_off;
+                        cached_col_base = ((((entry >> 20) & 0x0F) + 0x20) as usize) * 256;
+                    } else {
+                        let row_bytes = tile_dim >> 1;
+                        let row_off =
+                            if is16 { (tileno >> 2) * 128 + py * 8 } else { tileno * 32 + py * 4 };
+                        cached_empty = row_off + row_bytes > gfx_len
+                            || !gfx[row_off..row_off + row_bytes].iter().any(|&b| b != 0xFF);
+                        cached_row_off = row_off;
+                        let mut col = ((entry >> 20) & 0xFF) as usize;
+                        if (entry >> 31) != 0 {
+                            col &= 0x3F;
+                        }
+                        cached_col_base = (col + 0x200) * 16;
+                    }
+                }
+                if cached_empty {
+                    continue;
+                }
+                let px_in = sx & pix_mask;
+                let px = if cached_flipx { tile_dim - 1 - px_in } else { px_in };
+                if cached_depth {
+                    let pen = gfx[cached_row_off + px];
+                    if pen != 0xFF {
+                        *dst = pal[(cached_col_base + usize::from(pen)) & 0x3FFF];
+                    }
+                } else {
+                    let packed = gfx[cached_row_off + (px >> 1)];
+                    let pen = if (px & 1) == 0 { packed & 0x0F } else { packed >> 4 };
+                    if pen != 0x0F {
+                        *dst = pal[(cached_col_base + usize::from(pen)) & 0x3FFF];
+                    }
                 }
             }
         }

@@ -183,8 +183,10 @@ pub struct TaitoF3Video {
     // Pre-decoded 6bpp ROM graphics (1 byte per pixel, 256 bytes per 16x16 tile)
     tile_gfx: Vec<u8>,
     tile_count: usize,
+    tile_count_mask: Option<usize>,
     sprite_gfx: Vec<u8>,
     sprite_count: usize,
+    sprite_count_mask: Option<usize>,
 
     // CPU-accessible video RAMs
     /// 32 KiB palette RAM (`0x440000..=0x447FFF`, 8192 x `u32`).
@@ -217,6 +219,8 @@ pub struct TaitoF3Video {
     sprite_trails: bool,
     /// Persistent full-frame sprite buffer (`320 * 256`).
     sprite_buf: Vec<SpritePix>,
+    /// Per-scanline 4-bit bitmask of sprite priority groups present in `sprite_buf`.
+    sprite_line_mask: [u8; SPRITE_BUF_HEIGHT],
     /// Final visible RGBA framebuffer (`320 * vis_height * 4`).
     pub fb: Vec<u8>,
 }
@@ -238,12 +242,17 @@ impl TaitoF3Video {
             decode_sprite_6bpp(spr_lo, spr_hi)
         };
 
+        let tile_count_mask = tile_count.is_power_of_two().then(|| tile_count - 1);
+        let sprite_count_mask = sprite_count.is_power_of_two().then(|| sprite_count - 1);
+
         Self {
             cfg,
             tile_gfx,
             tile_count,
+            tile_count_mask,
             sprite_gfx,
             sprite_count,
+            sprite_count_mask,
             palette_ram: vec![0u32; PALETTE_ENTRIES],
             palette_rgba: vec![[0, 0, 0, 0xFF]; PALETTE_ENTRIES],
             spriteram: vec![0u16; 0x8000],
@@ -263,6 +272,7 @@ impl TaitoF3Video {
                 SpritePix { pal: 0xFFFF, group: 0 };
                 SPRITE_BUF_WIDTH * SPRITE_BUF_HEIGHT
             ],
+            sprite_line_mask: [0; SPRITE_BUF_HEIGHT],
             fb: vec![0u8; F3_VISIBLE_W * cfg.vis_height * 4],
         }
     }
@@ -286,6 +296,7 @@ impl TaitoF3Video {
         self.sprite_extra_planes = 3;
         self.sprite_trails = false;
         self.sprite_buf.fill(SpritePix { pal: 0xFFFF, group: 0 });
+        self.sprite_line_mask.fill(0);
         self.fb.fill(0);
     }
 
@@ -740,8 +751,12 @@ impl TaitoF3Video {
                 {
                     let flip_x = (spritecont & 0x01) != 0;
                     let flip_y = (spritecont & 0x02) != 0;
+                    let code = match self.sprite_count_mask {
+                        Some(mask) => tile & mask,
+                        None => tile % self.sprite_count,
+                    };
                     list[count] = TempSprite {
-                        code: tile % self.sprite_count,
+                        code,
                         color,
                         flip_x: if self.flipscreen { !flip_x } else { flip_x },
                         flip_y: if self.flipscreen { !flip_y } else { flip_y },
@@ -760,6 +775,7 @@ impl TaitoF3Video {
 
         if !self.sprite_trails {
             self.sprite_buf.fill(SpritePix { pal: 0xFFFF, group: 0 });
+            self.sprite_line_mask.fill(0);
         }
 
         let pen_mask = (self.sprite_extra_planes << 4) | 0x0F;
@@ -773,6 +789,7 @@ impl TaitoF3Video {
             let tile_off = spr.code * 256;
 
             let mut dy8 = spr.y + if !flipscreen { 255 } else { 0 };
+            let grp_bit = 1u8 << (spr.group & 3);
             for y in 0..16usize {
                 let dy = dy8 >> 8;
                 dy8 += spr.scale_y;
@@ -784,6 +801,7 @@ impl TaitoF3Video {
                 let dst_row = &mut self.sprite_buf
                     [(dy as usize) * SPRITE_BUF_WIDTH..(dy as usize + 1) * SPRITE_BUF_WIDTH];
 
+                let mut wrote_any = false;
                 let mut dx8 = spr.x + 128;
                 for x in 0..16usize {
                     let dx = dx8 >> 8;
@@ -802,8 +820,12 @@ impl TaitoF3Video {
                                 pal: (pal_base | u16::from(c)) & 0x1FFF,
                                 group: spr.group,
                             };
+                            wrote_any = true;
                         }
                     }
+                }
+                if wrote_any {
+                    self.sprite_line_mask[dy as usize] |= grp_bit;
                 }
             }
         }
@@ -950,7 +972,7 @@ impl TaitoF3Video {
                 dst_prio.fill(0);
                 src_bm.fill(0xFF);
 
-                // Fixed base order matching MAME scanline_draw, stable-sorted top-to-bottom by prio.
+                // Fixed base order matching MAME scanline_draw, stable insertion-sorted top-to-bottom.
                 let mut order = [
                     LayerId::Pivot,
                     LayerId::Sp(0),
@@ -962,7 +984,29 @@ impl TaitoF3Video {
                     LayerId::Sp(1),
                     LayerId::Pf(1),
                 ];
-                order.sort_by_key(|&a| std::cmp::Reverse(layer_prio(a, &line)));
+                let mut prios = [
+                    layer_prio(order[0], &line),
+                    layer_prio(order[1], &line),
+                    layer_prio(order[2], &line),
+                    layer_prio(order[3], &line),
+                    layer_prio(order[4], &line),
+                    layer_prio(order[5], &line),
+                    layer_prio(order[6], &line),
+                    layer_prio(order[7], &line),
+                    layer_prio(order[8], &line),
+                ];
+                for i in 1..9 {
+                    let key_id = order[i];
+                    let key_p = prios[i];
+                    let mut j = i;
+                    while j > 0 && prios[j - 1] < key_p {
+                        order[j] = order[j - 1];
+                        prios[j] = prios[j - 1];
+                        j -= 1;
+                    }
+                    order[j] = key_id;
+                    prios[j] = key_p;
+                }
 
                 for id in order {
                     match id {
@@ -992,70 +1036,168 @@ impl TaitoF3Video {
                             let tile_row_base = map_base + (src_y >> 4) * pf_w_tiles * 2;
                             let ty_in_tile = src_y & 15;
                             let mosaic = if pfs.x_sample_enable { line.x_sample } else { 1 };
+                            let tile_mask = self.tile_count_mask;
+                            let tile_count = self.tile_count;
 
-                            for x in 0..F3_VISIBLE_W {
-                                if Self::is_clipped(
-                                    x as i32,
-                                    &line.clip,
-                                    pfs.clip_enable,
-                                    pfs.clip_inv,
-                                    pfs.clip_inv_mode,
-                                ) {
-                                    continue;
-                                }
-                                let real_x = if mosaic > 1 {
-                                    let mut xc = x + 114;
-                                    if xc >= 432 {
-                                        xc -= 432;
+                            if x_step == 256
+                                && mosaic <= 1
+                                && !self.flipscreen
+                                && pfs.clip_enable == 0
+                            {
+                                // Fast 16-pixel horizontal tile-span path for 1:1 unclipped scanlines.
+                                let mut ux = (((base_x_fp >> 8) + 46) as usize) & pf_w_px_mask;
+                                let mut x = 0usize;
+                                while x < F3_VISIBLE_W {
+                                    let sub = ux & 15;
+                                    let span = (16 - sub).min(F3_VISIBLE_W - x);
+                                    let entry = tile_row_base + (ux >> 4) * 2;
+                                    let raw_code = usize::from(self.pf_ram[entry + 1]);
+                                    let code = match tile_mask {
+                                        Some(mask) => raw_code & mask,
+                                        None => raw_code % tile_count,
+                                    };
+                                    if code != 0 {
+                                        let attr = self.pf_ram[entry];
+                                        let flipx = (attr & 0x4000) != 0;
+                                        let flipy = (attr & 0x8000) != 0;
+                                        let py_in_tile =
+                                            if flipy { 15 - ty_in_tile } else { ty_in_tile };
+                                        let row_off = code * 256 + py_in_tile * 16;
+                                        let tile_row = &self.tile_gfx[row_off..row_off + 16];
+                                        if tile_row != [0u8; 16] {
+                                            let extra_planes = ((attr >> 10) & 0x03) as u8;
+                                            let pen_mask = (extra_planes << 4) | 0x0F;
+                                            let pal_base = (attr & 0x01FF) << 4;
+                                            let blend_sel = usize::from((attr >> 9) & 1);
+                                            if !flipx {
+                                                for i in 0..span {
+                                                    let pix = tile_row[sub + i] & pen_mask;
+                                                    if pix != 0 {
+                                                        let pal_idx = (pal_base | u16::from(pix))
+                                                            .wrapping_add(pfs.pal_add)
+                                                            & 0x1FFF;
+                                                        mix_pixel(
+                                                            x + i,
+                                                            pal_idx,
+                                                            pfs.prio,
+                                                            pfs.blend_mode,
+                                                            blend_sel,
+                                                            &line.blend,
+                                                            &mut src_pal,
+                                                            &mut dst_pal,
+                                                            &mut src_blend,
+                                                            &mut dst_blend,
+                                                            &mut src_prio,
+                                                            &mut dst_prio,
+                                                            &mut src_bm,
+                                                        );
+                                                    }
+                                                }
+                                            } else {
+                                                for i in 0..span {
+                                                    let pix = tile_row[15 - (sub + i)] & pen_mask;
+                                                    if pix != 0 {
+                                                        let pal_idx = (pal_base | u16::from(pix))
+                                                            .wrapping_add(pfs.pal_add)
+                                                            & 0x1FFF;
+                                                        mix_pixel(
+                                                            x + i,
+                                                            pal_idx,
+                                                            pfs.prio,
+                                                            pfs.blend_mode,
+                                                            blend_sel,
+                                                            &line.blend,
+                                                            &mut src_pal,
+                                                            &mut dst_pal,
+                                                            &mut src_blend,
+                                                            &mut dst_blend,
+                                                            &mut src_prio,
+                                                            &mut dst_prio,
+                                                            &mut src_bm,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                    x.saturating_sub(xc % mosaic)
-                                } else {
-                                    x
-                                };
-                                let mut ux = ((((base_x_fp + (real_x as i32) * x_step) >> 8) + 46)
-                                    as usize)
-                                    & pf_w_px_mask;
-                                if self.flipscreen {
-                                    ux = pf_w_px_mask - ux;
+                                    x += span;
+                                    ux = (ux + span) & pf_w_px_mask;
                                 }
-                                let tx_tile = ux >> 4;
-                                let entry = tile_row_base + tx_tile * 2;
-                                let attr = self.pf_ram[entry];
-                                let code = usize::from(self.pf_ram[entry + 1]) % self.tile_count;
-                                if code == 0 {
-                                    continue;
-                                }
-                                let flipx = (attr & 0x4000) != 0;
-                                let flipy = (attr & 0x8000) != 0;
-                                let px_in_tile = if flipx { 15 - (ux & 15) } else { ux & 15 };
-                                let py_in_tile = if flipy { 15 - ty_in_tile } else { ty_in_tile };
-                                let extra_planes = ((attr >> 10) & 0x03) as u8;
-                                let pen_mask = (extra_planes << 4) | 0x0F;
-                                let pix = self.tile_gfx[code * 256 + py_in_tile * 16 + px_in_tile]
-                                    & pen_mask;
-                                if pix == 0 {
-                                    continue;
-                                }
+                            } else {
+                                for x in 0..F3_VISIBLE_W {
+                                    if pfs.clip_enable != 0
+                                        && Self::is_clipped(
+                                            x as i32,
+                                            &line.clip,
+                                            pfs.clip_enable,
+                                            pfs.clip_inv,
+                                            pfs.clip_inv_mode,
+                                        )
+                                    {
+                                        continue;
+                                    }
+                                    let real_x = if mosaic > 1 {
+                                        let mut xc = x + 114;
+                                        if xc >= 432 {
+                                            xc -= 432;
+                                        }
+                                        x.saturating_sub(xc % mosaic)
+                                    } else {
+                                        x
+                                    };
+                                    let mut ux = ((((base_x_fp + (real_x as i32) * x_step) >> 8)
+                                        + 46)
+                                        as usize)
+                                        & pf_w_px_mask;
+                                    if self.flipscreen {
+                                        ux = pf_w_px_mask - ux;
+                                    }
+                                    let tx_tile = ux >> 4;
+                                    let entry = tile_row_base + tx_tile * 2;
+                                    let attr = self.pf_ram[entry];
+                                    let raw_code = usize::from(self.pf_ram[entry + 1]);
+                                    let code = match tile_mask {
+                                        Some(mask) => raw_code & mask,
+                                        None => raw_code % tile_count,
+                                    };
+                                    if code == 0 {
+                                        continue;
+                                    }
+                                    let flipx = (attr & 0x4000) != 0;
+                                    let flipy = (attr & 0x8000) != 0;
+                                    let px_in_tile = if flipx { 15 - (ux & 15) } else { ux & 15 };
+                                    let py_in_tile =
+                                        if flipy { 15 - ty_in_tile } else { ty_in_tile };
+                                    let extra_planes = ((attr >> 10) & 0x03) as u8;
+                                    let pen_mask = (extra_planes << 4) | 0x0F;
+                                    let pix = self.tile_gfx
+                                        [code * 256 + py_in_tile * 16 + px_in_tile]
+                                        & pen_mask;
+                                    if pix == 0 {
+                                        continue;
+                                    }
 
-                                let pal_base = (attr & 0x01FF) << 4;
-                                let pal_idx =
-                                    (pal_base | u16::from(pix)).wrapping_add(pfs.pal_add) & 0x1FFF;
-                                let blend_sel = usize::from((attr >> 9) & 1);
-                                mix_pixel(
-                                    x,
-                                    pal_idx,
-                                    pfs.prio,
-                                    pfs.blend_mode,
-                                    blend_sel,
-                                    &line.blend,
-                                    &mut src_pal,
-                                    &mut dst_pal,
-                                    &mut src_blend,
-                                    &mut dst_blend,
-                                    &mut src_prio,
-                                    &mut dst_prio,
-                                    &mut src_bm,
-                                );
+                                    let pal_base = (attr & 0x01FF) << 4;
+                                    let pal_idx = (pal_base | u16::from(pix))
+                                        .wrapping_add(pfs.pal_add)
+                                        & 0x1FFF;
+                                    let blend_sel = usize::from((attr >> 9) & 1);
+                                    mix_pixel(
+                                        x,
+                                        pal_idx,
+                                        pfs.prio,
+                                        pfs.blend_mode,
+                                        blend_sel,
+                                        &line.blend,
+                                        &mut src_pal,
+                                        &mut dst_pal,
+                                        &mut src_blend,
+                                        &mut dst_blend,
+                                        &mut src_prio,
+                                        &mut dst_prio,
+                                        &mut src_bm,
+                                    );
+                                }
                             }
                         }
                         LayerId::Pivot => {
@@ -1135,23 +1277,29 @@ impl TaitoF3Video {
                         }
                         LayerId::Sp(g) => {
                             let grp = line.sp_groups[g];
-                            if !line.sp_enable || grp.blend_mode == 0 {
+                            if !line.sp_enable
+                                || grp.blend_mode == 0
+                                || (self.sprite_line_mask[y_scan] & (1 << g)) == 0
+                            {
                                 continue;
                             }
                             let sp_base = y_scan * SPRITE_BUF_WIDTH;
+                            let sp_row = &self.sprite_buf[sp_base..sp_base + SPRITE_BUF_WIDTH];
                             let blend_sel = usize::from(grp.blend_select & 1);
-                            for x in 0..SPRITE_BUF_WIDTH {
-                                let sp = self.sprite_buf[sp_base + x];
+                            let clip_en = line.sp_clip_en;
+                            for (x, sp) in sp_row.iter().enumerate() {
                                 if sp.pal == 0xFFFF || usize::from(sp.group & 3) != g {
                                     continue;
                                 }
-                                if Self::is_clipped(
-                                    x as i32,
-                                    &line.clip,
-                                    line.sp_clip_en,
-                                    line.sp_clip_inv,
-                                    line.sp_clip_inv_mode,
-                                ) {
+                                if clip_en != 0
+                                    && Self::is_clipped(
+                                        x as i32,
+                                        &line.clip,
+                                        clip_en,
+                                        line.sp_clip_inv,
+                                        line.sp_clip_inv_mode,
+                                    )
+                                {
                                     continue;
                                 }
                                 mix_pixel(
@@ -1177,19 +1325,27 @@ impl TaitoF3Video {
                 // Finalize blended scanline (MAME render_line).
                 let dst_row =
                     &mut self.fb[out_y * F3_VISIBLE_W * 4..(out_y + 1) * F3_VISIBLE_W * 4];
-                for x in 0..F3_VISIBLE_W {
-                    let s = self.palette_rgba[usize::from(src_pal[x] & 0x1FFF)];
-                    let d = self.palette_rgba[usize::from(dst_pal[x] & 0x1FFF)];
-                    let sb = u16::from(src_blend[x]);
-                    let db = u16::from(dst_blend[x]);
-                    let r = ((u16::from(s[0]) * sb + u16::from(d[0]) * db) >> 3).min(255) as u8;
-                    let g = ((u16::from(s[1]) * sb + u16::from(d[1]) * db) >> 3).min(255) as u8;
-                    let b = ((u16::from(s[2]) * sb + u16::from(d[2]) * db) >> 3).min(255) as u8;
-                    let o = x * 4;
-                    dst_row[o] = r;
-                    dst_row[o + 1] = g;
-                    dst_row[o + 2] = b;
-                    dst_row[o + 3] = 0xFF;
+                let dst_px = dst_row.as_chunks_mut::<4>().0;
+                for (x, out) in dst_px.iter_mut().enumerate() {
+                    let sb = src_blend[x];
+                    let db = dst_blend[x];
+                    if sb == 8 && db == 0 {
+                        *out = self.palette_rgba[usize::from(src_pal[x] & 0x1FFF)];
+                    } else if sb == 0 && db == 8 {
+                        *out = self.palette_rgba[usize::from(dst_pal[x] & 0x1FFF)];
+                    } else {
+                        let s = self.palette_rgba[usize::from(src_pal[x] & 0x1FFF)];
+                        let d = self.palette_rgba[usize::from(dst_pal[x] & 0x1FFF)];
+                        let sb16 = u16::from(sb);
+                        let db16 = u16::from(db);
+                        let r =
+                            ((u16::from(s[0]) * sb16 + u16::from(d[0]) * db16) >> 3).min(255) as u8;
+                        let g =
+                            ((u16::from(s[1]) * sb16 + u16::from(d[1]) * db16) >> 3).min(255) as u8;
+                        let b =
+                            ((u16::from(s[2]) * sb16 + u16::from(d[2]) * db16) >> 3).min(255) as u8;
+                        *out = [r, g, b, 0xFF];
+                    }
                 }
             }
 
@@ -1231,6 +1387,7 @@ impl Stateful for TaitoF3Video {
                 for i in 0..PALETTE_ENTRIES {
                     self.update_palette_entry(i);
                 }
+                self.sprite_line_mask.fill(if self.sprite_trails { 0x0F } else { 0 });
             }
         });
     }
