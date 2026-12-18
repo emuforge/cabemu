@@ -490,8 +490,9 @@ impl YunitHw {
 
     fn rebuild_rgba_lut(&mut self) {
         self.rgba_lut.fill(0xFF00_0000);
-        for (i, &w) in self.palette_ram.iter().enumerate() {
-            self.rgba_lut[i & self.palette_mask] = xrgb555_to_rgba(w);
+        let count = (self.palette_mask + 1).min(self.palette_ram.len());
+        for (i, &w) in self.palette_ram[..count].iter().enumerate() {
+            self.rgba_lut[i] = xrgb555_to_rgba(w);
         }
     }
 
@@ -1613,7 +1614,12 @@ impl ArcadeDriver for MidYUnitDriver {
                     let y = (line - vis_min_y) as usize;
                     let row_off = y * vis_w * 4;
                     let row_dst = &mut self.fb.rgba_mut()[row_off..row_off + vis_w * 4];
-                    self.hw.render_scanline(row_dst, &params, vis_min_x, vis_w, flip_x);
+                    let eff_min_x = if params.hsblnk > params.heblnk {
+                        params.heblnk as i32
+                    } else {
+                        vis_min_x
+                    };
+                    self.hw.render_scanline(row_dst, &params, eff_min_x, vis_w, flip_x);
                 }
                 self.hw.autoerase_line(i32::from(params.rowaddr) - 1);
                 if line + 1 == vis_max_y {

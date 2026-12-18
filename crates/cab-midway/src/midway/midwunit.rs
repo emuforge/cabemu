@@ -581,7 +581,9 @@ impl ArcadeDriver for MidWUnitDriver {
                 let dst_y = usize::from(vcount - VIS_MIN_Y);
                 let row_off = dst_y * (SCREEN_W as usize) * 4;
                 let row = &mut self.fb.rgba_mut()[row_off..row_off + (SCREEN_W as usize) * 4];
-                self.hw.video.render_scanline(row, &params, VIS_MIN_X, SCREEN_W as usize);
+                let vis_min_x =
+                    if params.hsblnk > params.heblnk { params.heblnk } else { VIS_MIN_X };
+                self.hw.video.render_scanline(row, &params, vis_min_x, SCREEN_W as usize);
             }
 
             tms_end_scanline(&mut self.cpu, vcount);

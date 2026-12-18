@@ -15,7 +15,7 @@
 #![forbid(unsafe_code)]
 
 use forge_state::{StateIo, Stateful, state_enum};
-use forge_tms34010::{Tms34010, int_bit, io_reg};
+use forge_tms34010::{Tms34010, int_bit, io_reg, io_reg34020};
 
 /// Decoded TMS34010 / TMS34020 display parameters for the current scanline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,13 +43,15 @@ pub struct TmsDisplayParams {
 /// `DPYNX` at `vcount == VSBLNK`.
 #[inline]
 pub fn tms_begin_scanline(tms: &mut Tms34010, vcount: u16) {
-    tms.io[io_reg::VCOUNT] = vcount;
+    let is_20 = tms.model().is_34020();
+    tms.io[if is_20 { io_reg34020::VCOUNT } else { io_reg::VCOUNT }] = vcount;
     let enabled = (tms.io[io_reg::DPYCTL] & 0x8000) != 0;
     if enabled && vcount == tms.io[io_reg::DPYINT] {
         tms.io[io_reg::INTPEND] |= int_bit::DI;
     }
-    if vcount == tms.io[io_reg::VSBLNK] {
-        if !tms.model().is_34020() {
+    let vsblnk = tms.io[if is_20 { io_reg34020::VSBLNK } else { io_reg::VSBLNK }];
+    if vcount == vsblnk {
+        if !is_20 {
             tms.io[io_reg::DPYADR] = tms.io[io_reg::DPYSTRT];
         } else {
             tms.io[io_reg::DPYNXL] = tms.io[io_reg::DPYSTL] & 0xFFE0;
@@ -62,14 +64,17 @@ pub fn tms_begin_scanline(tms: &mut Tms34010, vcount: u16) {
 #[inline]
 #[must_use]
 pub fn tms_display_params(tms: &Tms34010, pixperclock: usize) -> TmsDisplayParams {
+    let is_20 = tms.model().is_34020();
     let enabled = (tms.io[io_reg::DPYCTL] & 0x8000) != 0;
-    let vcount = tms.io[io_reg::VCOUNT];
-    let veblnk = tms.io[io_reg::VEBLNK];
-    let vsblnk = tms.io[io_reg::VSBLNK];
-    let heblnk = usize::from(tms.io[io_reg::HEBLNK]) * pixperclock;
-    let hsblnk = usize::from(tms.io[io_reg::HSBLNK]) * pixperclock;
+    let vcount = tms.io[if is_20 { io_reg34020::VCOUNT } else { io_reg::VCOUNT }];
+    let veblnk = tms.io[if is_20 { io_reg34020::VEBLNK } else { io_reg::VEBLNK }];
+    let vsblnk = tms.io[if is_20 { io_reg34020::VSBLNK } else { io_reg::VSBLNK }];
+    let heblnk =
+        usize::from(tms.io[if is_20 { io_reg34020::HEBLNK } else { io_reg::HEBLNK }]) * pixperclock;
+    let hsblnk =
+        usize::from(tms.io[if is_20 { io_reg34020::HSBLNK } else { io_reg::HSBLNK }]) * pixperclock;
 
-    let (rowaddr, coladdr) = if !tms.model().is_34020() {
+    let (rowaddr, coladdr) = if !is_20 {
         let mut dpyadr = tms.io[io_reg::DPYADR];
         if (tms.io[io_reg::DPYCTL] & 0x0400) == 0 {
             dpyadr ^= 0xFFFC;
@@ -87,10 +92,11 @@ pub fn tms_display_params(tms: &Tms34010, pixperclock: usize) -> TmsDisplayParam
 /// Advances `DPYADR` (TMS34010) or `DPYNX` (TMS34020) after rendering scanline `vcount`.
 #[inline]
 pub fn tms_end_scanline(tms: &mut Tms34010, vcount: u16) {
-    let veblnk = tms.io[io_reg::VEBLNK];
-    let vsblnk = tms.io[io_reg::VSBLNK];
+    let is_20 = tms.model().is_34020();
+    let veblnk = tms.io[if is_20 { io_reg34020::VEBLNK } else { io_reg::VEBLNK }];
+    let vsblnk = tms.io[if is_20 { io_reg34020::VSBLNK } else { io_reg::VSBLNK }];
     if vcount >= veblnk && vcount < vsblnk {
-        if !tms.model().is_34020() {
+        if !is_20 {
             let dpyadr = tms.io[io_reg::DPYADR];
             tms.io[io_reg::DPYADR] = if (dpyadr & 3) == 0 {
                 (dpyadr & 0xFFFC).wrapping_sub(tms.io[io_reg::DPYCTL] & 0x03FC)

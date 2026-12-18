@@ -608,6 +608,8 @@ pub struct WilliamsSound {
     oki_buf: Vec<i16>,
     dac_buf: Vec<i16>,
     cvsd_buf: Vec<i16>,
+    dac_hp_prev_x: f32,
+    dac_hp_prev_y: f32,
 }
 
 impl WilliamsSound {
@@ -632,6 +634,8 @@ impl WilliamsSound {
             oki_buf: Vec::with_capacity(512),
             dac_buf: Vec::with_capacity(1024),
             cvsd_buf: Vec::with_capacity(1024),
+            dac_hp_prev_x: 0.0,
+            dac_hp_prev_y: 0.0,
         };
         snd.reset();
         snd
@@ -658,6 +662,8 @@ impl WilliamsSound {
         self.cpu1_rem = 0;
         self.ym_acc = 0;
         self.oki_acc = 0;
+        self.dac_hp_prev_x = 0.0;
+        self.dac_hp_prev_y = 0.0;
         let mut bus0 = MasterBus(&mut self.hw);
         self.cpu0.reset(&mut bus0);
         if let Some(cpu1) = &mut self.cpu1 {
@@ -790,7 +796,12 @@ impl WilliamsSound {
                     }
                     _ => self.hw.dac1,
                 };
-                self.dac_buf.push(dac_sum);
+                // First-order AC-coupling DC blocker (models hardware output cap on unipolar DAC).
+                let x = f32::from(dac_sum);
+                let y = x - self.dac_hp_prev_x + 0.995 * self.dac_hp_prev_y;
+                self.dac_hp_prev_x = x;
+                self.dac_hp_prev_y = y;
+                self.dac_buf.push(y.clamp(-32768.0, 32767.0) as i16);
                 if matches!(self.hw.kind, WilliamsSoundKind::Cvsd | WilliamsSoundKind::Narc) {
                     self.cvsd_buf.push(self.hw.cvsd.output());
                 }
@@ -898,6 +909,8 @@ impl Stateful for WilliamsSound {
             self.cpu1_rem.state(io);
             self.ym_acc.state(io);
             self.oki_acc.state(io);
+            self.dac_hp_prev_x.state(io);
+            self.dac_hp_prev_y.state(io);
             if io.loading() {
                 self.hw.rebuild_oki_window();
                 self.ym_buf.clear();

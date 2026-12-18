@@ -664,21 +664,17 @@ impl TmsSide {
 
         let row_word_off = (raw_off & 0x1F_FFFF) >> 4;
         let mut col = (usize::from(coladdr) << 1) & 0x1FF;
-        let active_start = heblnk.min(out_w);
-        let active_end = hsblnk.min(out_w);
+        let active_w = hsblnk.saturating_sub(heblnk).min(out_w);
 
-        for px in &mut pixels[..active_start] {
-            *px = [0, 0, 0, 0xFF];
-        }
         if row_word_off + 512 <= vram.len() {
             let src = &vram[row_word_off..row_word_off + 512];
-            for px in &mut pixels[active_start..active_end] {
+            for px in &mut pixels[..active_w] {
                 let pen = usize::from(src[col] & 0xFF);
                 *px = self.tlc.rgba[pen];
                 col = (col + 1) & 0x1FF;
             }
         }
-        for px in &mut pixels[active_end..out_w] {
+        for px in &mut pixels[active_w..out_w] {
             *px = [0, 0, 0, 0xFF];
         }
     }
@@ -1640,18 +1636,21 @@ impl ArcadeDriver for ArtMagicDriver {
         for vcount in 0..TOTAL_LINES {
             tms_begin_scanline(&mut self.hw.tms, vcount);
 
-            if render_video && vcount < SCREEN_H as u16 {
-                let params = tms_display_params(&self.hw.tms, 1);
-                let row_off = usize::from(vcount) * (SCREEN_W as usize) * 4;
-                let row = &mut self.fb.rgba_mut()[row_off..row_off + (SCREEN_W as usize) * 4];
-                self.hw.tms_side.render_scanline(
-                    row,
-                    params.enabled,
-                    params.rowaddr,
-                    params.coladdr,
-                    params.heblnk,
-                    params.hsblnk,
-                );
+            let params = tms_display_params(&self.hw.tms, 1);
+            if render_video && vcount >= params.veblnk && vcount < params.vsblnk {
+                let dst_y = usize::from(vcount - params.veblnk);
+                if dst_y < SCREEN_H as usize {
+                    let row_off = dst_y * (SCREEN_W as usize) * 4;
+                    let row = &mut self.fb.rgba_mut()[row_off..row_off + (SCREEN_W as usize) * 4];
+                    self.hw.tms_side.render_scanline(
+                        row,
+                        params.enabled,
+                        params.rowaddr,
+                        params.coladdr,
+                        params.heblnk,
+                        params.hsblnk,
+                    );
+                }
             }
 
             tms_end_scanline(&mut self.hw.tms, vcount);
