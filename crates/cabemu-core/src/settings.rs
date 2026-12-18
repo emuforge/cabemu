@@ -112,6 +112,11 @@ pub struct CoreSettings {
     /// Draw each light gun's sight over the picture (default `true`; boards without guns draw
     /// nothing). A display choice: not kept in savestates.
     pub crosshair: bool,
+    /// Light-gun stick dead zone, percent of travel read as centred (`0..=20`, default `6`).
+    /// Kept in savestates with the aims (`CORE` version 3), as it changes what the game reads.
+    pub gun_dead_zone_pct: u8,
+    /// Light-gun stick edge band, percent of outer travel read as the edge (`0..=15`, default `4`).
+    pub gun_edge_pct: u8,
 }
 
 impl Default for CoreSettings {
@@ -133,6 +138,8 @@ impl Default for CoreSettings {
             save_hiscores: false,
             fast_boot: false,
             crosshair: true,
+            gun_dead_zone_pct: 6,
+            gun_edge_pct: 4,
         }
     }
 }

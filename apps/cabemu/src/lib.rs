@@ -72,6 +72,8 @@ const SETTING_ARCADE_LOWPASS: usize = 12;
 const SETTING_SAVE_HISCORES: usize = 13;
 const SETTING_FAST_BOOT: usize = 14;
 const SETTING_CROSSHAIR: usize = 15;
+const SETTING_GUN_DEAD_ZONE: usize = 16;
+const SETTING_GUN_EDGE: usize = 17;
 
 const fn setting(
     name: &'static str,
@@ -84,7 +86,7 @@ const fn setting(
     Setting { name, label, values, default, at_reset, on_controls: false, excludes: "", per_game }
 }
 
-static SETTINGS: [Setting; 16] = [
+static SETTINGS: [Setting; 18] = [
     setting("rotation", "Screen rotation", Values::Choice(&RotationMode::CHOICES), 0, false, true),
     setting(
         "service_input",
@@ -115,6 +117,15 @@ static SETTINGS: [Setting; 16] = [
     setting("hiscores", "Save high scores", Values::Toggle, 0, true, false),
     setting("fast_boot", "Fast boot", Values::Toggle, 0, true, false),
     setting("crosshair", "Light-gun crosshair", Values::Toggle, 1, false, false),
+    setting(
+        "gun_dead_zone",
+        "Light-gun stick dead zone",
+        Values::Range(0, 20, 1, "%"),
+        6,
+        false,
+        false,
+    ),
+    setting("gun_edge", "Light-gun stick edge", Values::Range(0, 15, 1, "%"), 4, false, false),
 ];
 
 /// What `forge-app` runs.
@@ -154,6 +165,8 @@ fn settings_from_start(start: &Start) -> CoreSettings {
         save_hiscores: at(SETTING_SAVE_HISCORES, 0) != 0,
         fast_boot: at(SETTING_FAST_BOOT, 0) != 0,
         crosshair: at(SETTING_CROSSHAIR, 1) != 0,
+        gun_dead_zone_pct: at(SETTING_GUN_DEAD_ZONE, 6).clamp(0, 20) as u8,
+        gun_edge_pct: at(SETTING_GUN_EDGE, 4).clamp(0, 15) as u8,
     }
 }
 
@@ -308,6 +321,8 @@ impl Console for Game {
             SETTING_AUTOFIRE_RATE => s.autofire_rate = TurboRate::from_index(value.max(0) as usize),
             SETTING_ARCADE_LOWPASS => s.arcade_lowpass = value != 0,
             SETTING_CROSSHAIR => s.crosshair = value != 0,
+            SETTING_GUN_DEAD_ZONE => s.gun_dead_zone_pct = value.clamp(0, 20) as u8,
+            SETTING_GUN_EDGE => s.gun_edge_pct = value.clamp(0, 15) as u8,
             _ => return,
         }
         self.console.set_settings(s);

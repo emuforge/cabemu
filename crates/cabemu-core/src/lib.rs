@@ -8,7 +8,7 @@
 
 mod settings;
 
-pub use cab_drivers::gun::{AIM_ONE, GunAim, GunInput};
+pub use cab_drivers::gun::{AIM_ONE, GunAim, GunInput, StickTuning};
 pub use cab_drivers::{
     ArcadeDriver, ArcadePad, DYN_BUS, Difficulty, DriverConfig, FrameInput, PointerInput, Region,
     VideoFrame,
@@ -395,6 +395,10 @@ impl Console {
     ) -> [GunInput; 4] {
         let angle = self.output_angle();
         let ptr = self.pointer;
+        let tuning = StickTuning {
+            dead_zone_pct: self.settings.gun_dead_zone_pct,
+            edge_pct: self.settings.gun_edge_pct,
+        };
         let mut out = [GunInput::default(); 4];
         for p in 0..self.guns {
             let aim = &mut self.aims[p];
@@ -404,11 +408,10 @@ impl Console {
             if mouse_moved {
                 aim.point_at(ptr.x, ptr.y);
                 self.mouse_aims = true;
-            } else if aim.follow_stick(if self.right_stick_only[p] {
-                [0, 0, axes[p][2], axes[p][3]]
-            } else {
-                axes[p]
-            }) {
+            } else if aim.follow_stick(
+                if self.right_stick_only[p] { [0, 0, axes[p][2], axes[p][3]] } else { axes[p] },
+                tuning,
+            ) {
                 self.aimed[p] = true;
                 if p == 0 {
                     self.mouse_aims = false;
@@ -658,7 +661,7 @@ impl Console {
         // Pre-validate driver_id from CORE section before mutating live state.
         let mut probe_io = StateIo::load(bytes.to_vec());
         let mut saved_driver = String::new();
-        probe_io.section(*b"CORE", 2, |io, _| {
+        probe_io.section(*b"CORE", 3, |io, _| {
             saved_driver.state(io);
         });
         if let Some(why) = probe_io.failed() {
@@ -684,7 +687,7 @@ impl Console {
 
 impl Stateful for Console {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CORE", 2, |io, version| {
+        io.section(*b"CORE", 3, |io, version| {
             let mut driver_id = self.driver.rom_set().driver_id.to_owned();
             driver_id.state(io);
             self.frame_count.state(io);
@@ -704,6 +707,14 @@ impl Stateful for Console {
                 }
             } else if io.loading() {
                 self.aims = [GunAim::CENTRE; 4];
+            }
+            if version >= 3 {
+                self.settings.gun_dead_zone_pct.state(io);
+                self.settings.gun_edge_pct.state(io);
+            } else if io.loading() {
+                let tuning = StickTuning::default();
+                self.settings.gun_dead_zone_pct = tuning.dead_zone_pct;
+                self.settings.gun_edge_pct = tuning.edge_pct;
             }
         });
         io.section(*b"DRVR", 1, |io, _| {
@@ -766,7 +777,7 @@ mod tests {
 
         let mut probe = StateIo::probe();
         a.state(&mut probe);
-        assert!(probe.shape().starts_with("COREv2{blob,8,2,4,4,4,4,4,4,"));
+        assert!(probe.shape().starts_with("COREv3{blob,8,2,4,4,4,4,4,4,"));
         assert!(probe.shape().contains("DRVRv1{TESTv1{SCHDv1{"));
 
         let input =

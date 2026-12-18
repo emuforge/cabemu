@@ -155,7 +155,8 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   2, Point Blank): the stick's position is the aim (Left Stick or Right Stick,
   `+Y = up` at the screen top; centred = screen centre, released = back to the
   centre), mapped from the round gate onto the square and then onto the screen's
-  width and height so every pixel, corners included, is reachable; Mouse/Pointer
+  width and height so every pixel, corners included, is reachable; a centre dead zone and an
+  outer edge band (core settings Light-Gun Stick Dead Zone, 6%, and Edge, 4%) shape it; Mouse/Pointer
   sets the aim directly and holds it until a stick is pushed. Where the left stick has
   another job (Lucky & Wild steers with it), that gun aims with the right stick. Triggers and face
   buttons: `R2`/`BTN1` fire, `L2`/`BTN2` the second button (grenade, bomb, or

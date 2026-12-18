@@ -64,7 +64,7 @@ together.
    (`ArcadeDriver::game_draws_sights`) and the core draws none. A board whose left stick has
    another job (Lucky & Wild steers with it) aims that player's gun with the right stick
    only (`ArcadeDriver::gun_right_stick_only`). The aim is integer fixed point, kept in the `CORE` section
-   (version 2).
+   (version 2; version 3 adds the stick dead zone and edge settings, `gun::StickTuning`).
 2. The active `ArcadeDriver::step_frame` executes one video frame using integer
    cycle budgets: scanline and VBlank interrupts fire at hardware scanline
    boundaries, and main-to-sound command latches synchronize sound CPUs and audio
