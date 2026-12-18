@@ -246,6 +246,20 @@ fn rd32<const N: usize>(m: &[u8; N], o: usize) -> u32 {
 }
 
 #[inline(always)]
+fn rd64<const N: usize>(m: &[u8; N], o: usize) -> u64 {
+    let o = o & (N - 1) & !7;
+    let mut w = [0; 8];
+    w.copy_from_slice(&m[o..o + 8]);
+    u64::from_le_bytes(w)
+}
+
+#[inline(always)]
+fn wr64<const N: usize>(m: &mut [u8; N], o: usize, v: u64) {
+    let o = o & (N - 1) & !7;
+    m[o..o + 8].copy_from_slice(&v.to_le_bytes());
+}
+
+#[inline(always)]
 fn wr32<const N: usize>(m: &mut [u8; N], o: usize, v: u32) {
     let o = o & (N - 1) & !3;
     m[o..o + 4].copy_from_slice(&v.to_le_bytes());
@@ -302,6 +316,29 @@ impl MipsBus for KinstHw {
     }
 
     #[inline]
+    fn read_u64(&mut self, addr: u32) -> u64 {
+        if addr.wrapping_sub(RAM2_BASE) < RAM2_SIZE as u32 {
+            return rd64(&self.ram2, (addr - RAM2_BASE) as usize);
+        }
+        if (addr as usize) < RAM_SIZE {
+            return rd64(&self.ram, addr as usize);
+        }
+        u64::from(self.read_u32(addr)) | (u64::from(self.read_u32(addr.wrapping_add(4))) << 32)
+    }
+
+    #[inline]
+    fn write_u64(&mut self, addr: u32, val: u64) {
+        if addr.wrapping_sub(RAM2_BASE) < RAM2_SIZE as u32 {
+            wr64(&mut self.ram2, (addr - RAM2_BASE) as usize, val);
+        } else if (addr as usize) < RAM_SIZE {
+            wr64(&mut self.ram, addr as usize, val);
+        } else {
+            self.write_u32(addr, val as u32);
+            self.write_u32(addr.wrapping_add(4), (val >> 32) as u32);
+        }
+    }
+
+    #[inline]
     fn write_u8(&mut self, addr: u32, val: u8) {
         if (addr as usize) < RAM_SIZE {
             self.ram[addr as usize] = val;
@@ -338,7 +375,11 @@ impl MipsBus for KinstHw {
 
     #[inline(always)]
     fn take_wait_cycles(&mut self) -> u64 {
-        std::mem::take(&mut self.wait)
+        let wait = self.wait;
+        if wait != 0 {
+            self.wait = 0;
+        }
+        wait
     }
 }
 
