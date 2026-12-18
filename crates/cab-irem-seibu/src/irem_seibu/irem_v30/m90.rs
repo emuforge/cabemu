@@ -1062,6 +1062,12 @@ impl V30Bus for M90MainBus<'_> {
     fn ack_irq(&mut self, _vec: u8) {
         self.0.bootleg_irq_pending = false;
     }
+
+    /// The program ROM and the work RAM, which only this CPU writes (MAME `m90.cpp`
+    /// `m90_main_cpu_map`). Its interrupt inputs change only between runs.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        matches!(addr, 0x00000..=0x3FFFF | 0xA0000..=0xA3FFF | 0xFFFF0..=0xFFFFF)
+    }
 }
 
 struct M90SoundBus<'a>(&'a mut M90State);
