@@ -77,6 +77,9 @@ The input script of `--inputs-json PATH` is a JSON array of spans, each held fro
 `start` and `end` are required; `player` counts from 1, `axes` are `[left_x, left_y,
 right_x, right_y]` with up above zero, and `pointer` is the mouse across and down the picture
 (`0.0..=1.0`). With `--coin-start`, `run` adds the script to its coin and start schedule.
+`rom-find A.zip REGION B.zip REGION [--min N]` prints the runs of at least `N` bytes (default 32)
+of one set's region that also appear in another's, as offsets and lengths only: for finding a
+board's data in a set's own files. Input scripts also take `btn4` to `btn6`.
 `run` prints each light gun's aim at the end (`gun1: x=0.500 y=0.500`). The light-gun sight
 is left out of the pictures and hashes of the developer commands unless `--crosshair` is
 given; `--png` writes the checkpoint pictures of `--screenshot-dir` as PNG.

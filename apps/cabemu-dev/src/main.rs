@@ -59,6 +59,7 @@ fn main() {
         "drivers" => cmd_drivers(),
         "catalog" => cmd_catalog(&args[1..]),
         "identify" => cmd_identify(&args[1..]),
+        "rom-find" => cmd_rom_find(&args[1..]),
         "disk" => disk::cmd_disk(&args[1..]).map_err(DevErr::Fatal),
         "run" => cmd_run(&args[1..]),
         "probe" => cmd_probe(&args[1..]),
@@ -92,6 +93,7 @@ fn print_usage() {
          \x20 drivers\n\
          \x20 catalog [--json]\n\
          \x20 identify <rom.zip|disk.chd>\n\
+         \x20 rom-find <a.zip> <region> <b.zip> <region> [--min N]  (shared runs, offsets only)\n\
          \x20 disk [--sectors N] <hard-disk.chd>\n\
          \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\
          \x20 probe [--frames N] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--ram-dump PATH] [--trace PATH --trace-frames FROM-TO] [--state PATH] [--firmware PATH] <game>\n\
@@ -498,6 +500,9 @@ fn button_name_to_bit(name: &str) -> Result<u32, DevErr> {
         "btn1" | "b1" | "button1" => Ok(BIT_BTN1),
         "btn2" | "b2" | "button2" => Ok(BIT_BTN2),
         "btn3" | "b3" | "button3" => Ok(BIT_BTN3),
+        "btn4" | "b4" | "button4" => Ok(1 << 7),
+        "btn5" | "b5" | "button5" => Ok(1 << 8),
+        "btn6" | "b6" | "button6" => Ok(1 << 9),
         "start" | "start1" => Ok(BIT_START),
         "coin" | "coin1" => Ok(BIT_COIN),
         "service" => Ok(1 << 12),
@@ -938,6 +943,53 @@ fn cmd_catalog(args: &[String]) -> Result<(), DevErr> {
         let name = d.description.replace(['\t', '\n', '\r'], " ");
         let publisher = d.manufacturer.replace(['\t', '\n', '\r'], " ");
         println!("{key}\t{id}\t{release}\t{name}\t{publisher}\t\t");
+    }
+    Ok(())
+}
+
+/// Loads `zip`'s set and returns region `name` (for `rom-find`).
+fn load_region(zip: &str, name: &str) -> Result<Vec<u8>, DevErr> {
+    let path = Path::new(zip);
+    let (desc, _) = identify_file(path).map_err(DevErr::Refused)?;
+    let bytes = fs::read(path).map_err(|e| DevErr::Fatal(format!("cannot read {zip}: {e}")))?;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let set = cab_rom::load_rom_set(desc, &bytes, &cab_rom::DirRomSource::new(dir))
+        .map_err(DevErr::Refused)?;
+    set.region(name)
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| DevErr::Fatal(format!("{zip} has no region {name}")))
+}
+
+/// `rom-find A.zip REGION B.zip REGION [--min N]`: the runs of at least `N` bytes (default 32)
+/// of the first region that also appear in the second, as offsets and lengths only.
+fn cmd_rom_find(args: &[String]) -> Result<(), DevErr> {
+    let usage = "rom-find <a.zip> <region> <b.zip> <region> [--min N]";
+    let [za, ra, zb, rb] = [0, 1, 2, 3].map(|i| args.get(i));
+    let (Some(za), Some(ra), Some(zb), Some(rb)) = (za, ra, zb, rb) else {
+        return Err(usage.into());
+    };
+    let min = match args.get(4).map(String::as_str) {
+        Some("--min") => args.get(5).and_then(|v| v.parse().ok()).ok_or(usage)?,
+        _ => 32usize,
+    };
+    let (a, b) = (load_region(za, ra)?, load_region(zb, rb)?);
+    let mut i = 0;
+    while i + min <= a.len() {
+        let window = &a[i..i + min];
+        if window.iter().all(|&v| v == window[0]) {
+            i += 1;
+            continue;
+        }
+        if let Some(j) = b.windows(min).position(|w| w == window) {
+            let mut n = min;
+            while i + n < a.len() && j + n < b.len() && a[i + n] == b[j + n] {
+                n += 1;
+            }
+            println!("{ra}+{i:#06x} = {rb}+{j:#06x} len {n:#05x}");
+            i += n;
+        } else {
+            i += 1;
+        }
     }
     Ok(())
 }
