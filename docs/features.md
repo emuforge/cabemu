@@ -36,6 +36,7 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Region selection (`Auto`, `World`, `USA`, `Japan`, `Europe`), Free Play, Difficulty, and Hardware DIP Switches | done |
 | Save NVRAM / EEPROM (`On`, `Off`) and Save High Scores (`Off`, `On`) | done |
 | Analog, trackball, spinner, and light-gun sensitivity via `Console::set_pointer` and `Console::axes` | done |
+| Light guns aimed by stick position (circle-to-square, whole screen) or mouse, shared by every gun board (`cab-board` `gun`), with a per-player sight drawn over the output picture (Light-Gun Crosshair, `On` by default) | done |
 | Arcade low-pass filter (`Off`, `On`, zero-cost when off) | done |
 | Fast Boot / skip power-on self-test (`Off`, `On`, zero-cost when off) | done |
 | Golden Age classics (Space Invaders, Pac-Man, Ms. Pac-Man, Galaxian, Galaga, Frogger, Scramble, Donkey Kong, Centipede, Williams 1st-Gen) | done |

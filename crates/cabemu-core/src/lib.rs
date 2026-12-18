@@ -8,6 +8,7 @@
 
 mod settings;
 
+pub use cab_drivers::gun::{AIM_ONE, GunAim, GunInput};
 pub use cab_drivers::{
     ArcadeDriver, ArcadePad, DYN_BUS, Difficulty, DriverConfig, FrameInput, PointerInput, Region,
     VideoFrame,
@@ -24,6 +25,7 @@ pub use forge_extra_autofire::TurboRate;
 pub use forge_extra_speed::PercentOverclock;
 pub use settings::{CPU_SPEED_CHOICES, CoreSettings, ServiceInputMode, cpu_speed_from_index};
 
+use cab_drivers::gun::draw_sight;
 use forge_extra_autofire::{Autofire, apply_macros_consuming};
 use forge_state::{StateIo, Stateful};
 
@@ -114,6 +116,16 @@ pub struct Console {
     has_prev_pointer: bool,
     triggers: [[u8; 2]; 4],
     save_buf: Vec<u8>,
+    /// How many light guns the set has (`0` for none).
+    guns: usize,
+    /// Each player's aim, in the picture the player sees.
+    aims: [GunAim; 4],
+    /// Which players have aimed or fired: only their sights are drawn.
+    aimed: [bool; 4],
+    /// Whether the mouse moved player 1's aim last (its own cursor shows it then).
+    mouse_aims: bool,
+    /// The picture with the sights drawn on it.
+    sight_buf: Vec<u8>,
 }
 
 impl Console {
@@ -150,7 +162,13 @@ impl Console {
             has_prev_pointer: false,
             triggers: [[0; 2]; 4],
             save_buf: Vec::new(),
+            guns: 0,
+            aims: [GunAim::CENTRE; 4],
+            aimed: [true, false, false, false],
+            mouse_aims: false,
+            sight_buf: Vec::new(),
         };
+        console.guns = console.driver.light_guns().min(4);
         if console.settings.fast_boot {
             console.run_fast_boot();
         }
@@ -330,11 +348,17 @@ impl Console {
             scaled
         };
 
+        let guns = if self.guns > 0 {
+            self.aim_guns(&pads, &input.axes, &triggers)
+        } else {
+            [GunInput::default(); 4]
+        };
         let frame_input = FrameInput {
             pads,
             axes,
             triggers,
             pointer: self.pointer,
+            guns,
             dip_a: self.settings.dip_a,
             dip_b: self.settings.dip_b,
             service_active,
@@ -350,6 +374,46 @@ impl Console {
             AudioMixer::apply_lowpass_into(&mut self.lp_state, raw, &mut self.filtered_audio);
         }
         self.refresh_save_buf();
+    }
+
+    /// Aims each gun for this frame and reads its buttons. The mouse sets player 1's aim when it
+    /// moves or clicks on the picture, and the aim stays there until a stick is pushed; otherwise
+    /// the stick's position is the aim, the centre when it rests.
+    fn aim_guns(
+        &mut self,
+        pads: &[ArcadePad; 4],
+        axes: &[[i16; 4]; 4],
+        triggers: &[[u8; 2]; 4],
+    ) -> [GunInput; 4] {
+        let angle = self.output_angle();
+        let ptr = self.pointer;
+        let mut out = [GunInput::default(); 4];
+        for p in 0..self.guns {
+            let aim = &mut self.aims[p];
+            let mouse_moved = p == 0
+                && ptr.on_screen
+                && (ptr.dx != 0.0 || ptr.dy != 0.0 || ptr.left || ptr.right);
+            if mouse_moved {
+                aim.point_at(ptr.x, ptr.y);
+                self.mouse_aims = true;
+            } else if aim.follow_stick(axes[p]) {
+                self.aimed[p] = true;
+                if p == 0 {
+                    self.mouse_aims = false;
+                }
+            } else if !(p == 0 && self.mouse_aims) {
+                *aim = GunAim::CENTRE;
+            }
+            let mouse = (p == 0).then_some((ptr.left, ptr.right));
+            out[p] = GunInput::buttons(aim.native(angle), pads[p], triggers[p], mouse);
+            self.aimed[p] |= out[p].fire;
+        }
+        out
+    }
+
+    fn output_angle(&self) -> RotationAngle {
+        let native = self.driver.rom_set().screen.orientation;
+        self.settings.rotation.effective_angle(native)
     }
 
     fn evaluate_service_input(&mut self, p1: ArcadePad) -> bool {
@@ -380,11 +444,39 @@ impl Console {
     /// Returns the output `(width, height, rgba_bytes)` after applying the active [`RotationMode`].
     ///
     /// Zero-copy when the effective rotation angle is `0` degrees (`Horizontal` or `TATE`).
+    /// With the Crosshair setting on, each light gun's sight is drawn over a copy of the picture;
+    /// the board's own picture is never changed.
     pub fn video_output(&mut self) -> (u32, u32, &[u8]) {
-        let native = self.driver.rom_set().screen.orientation;
-        let angle = self.settings.rotation.effective_angle(native);
+        let angle = self.output_angle();
         let frame = self.driver.video_frame();
-        self.rotator.transform(frame.rgba, frame.width, frame.height, angle)
+        let (w, h, rgba) = self.rotator.transform(frame.rgba, frame.width, frame.height, angle);
+        if self.guns == 0 || !self.settings.crosshair {
+            return (w, h, rgba);
+        }
+        self.sight_buf.clear();
+        self.sight_buf.extend_from_slice(rgba);
+        for p in 0..self.guns {
+            if !self.aimed[p] || (p == 0 && self.mouse_aims) {
+                continue;
+            }
+            let aim = self.aims[p];
+            let at = GunInput { x: aim.x(), y: aim.y(), ..GunInput::default() };
+            draw_sight(&mut self.sight_buf, w, h, at.pixel_x(w), at.pixel_y(h), p);
+        }
+        (w, h, &self.sight_buf)
+    }
+
+    /// How many light guns the loaded set has (`0` for none).
+    #[inline]
+    #[must_use]
+    pub const fn light_guns(&self) -> usize {
+        self.guns
+    }
+
+    /// Player `player`'s aim, in the picture the player sees.
+    #[must_use]
+    pub fn gun_aim(&self, player: usize) -> GunAim {
+        self.aims[player & 3]
     }
 
     /// Returns the display aspect ratio (`4:3` landscape or `3:4` vertical upright).
@@ -554,7 +646,7 @@ impl Console {
         // Pre-validate driver_id from CORE section before mutating live state.
         let mut probe_io = StateIo::load(bytes.to_vec());
         let mut saved_driver = String::new();
-        probe_io.section(*b"CORE", 1, |io, _| {
+        probe_io.section(*b"CORE", 2, |io, _| {
             saved_driver.state(io);
         });
         if let Some(why) = probe_io.failed() {
@@ -580,7 +672,7 @@ impl Console {
 
 impl Stateful for Console {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CORE", 1, |io, _| {
+        io.section(*b"CORE", 2, |io, version| {
             let mut driver_id = self.driver.rom_set().driver_id.to_owned();
             driver_id.state(io);
             self.frame_count.state(io);
@@ -594,6 +686,13 @@ impl Stateful for Console {
             }
             self.lp_state.state(io);
             self.settings.state(io);
+            if version >= 2 {
+                for aim in &mut self.aims {
+                    aim.state(io);
+                }
+            } else if io.loading() {
+                self.aims = [GunAim::CENTRE; 4];
+            }
         });
         io.section(*b"DRVR", 1, |io, _| {
             self.driver.state(io);
@@ -655,7 +754,7 @@ mod tests {
 
         let mut probe = StateIo::probe();
         a.state(&mut probe);
-        assert!(probe.shape().starts_with("COREv1{blob,8,2,4,4,4,4,4,4,"));
+        assert!(probe.shape().starts_with("COREv2{blob,8,2,4,4,4,4,4,4,"));
         assert!(probe.shape().contains("DRVRv1{TESTv1{SCHDv1{"));
 
         let input =
@@ -722,5 +821,40 @@ mod tests {
             console.audio_samples().iter().any(|&s| s != 0),
             "L2 macro_3p should assert BTN1 when button_macros is enabled"
         );
+    }
+
+    #[test]
+    fn a_gun_aims_where_the_stick_points_is_kept_in_savestates_and_its_sight_drawn_on_a_copy() {
+        let zip = synthetic_test_zip();
+        let mut a =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+        a.guns = 1;
+        let right = RawInput { buttons: [0; 4], axes: [[32_767, 0, 0, 0], [0; 4], [0; 4], [0; 4]] };
+        for _ in 0..4 {
+            a.step_frame(&right);
+        }
+        let aim = a.gun_aim(0);
+        assert_eq!((aim.x(), aim.y()), (AIM_ONE, AIM_ONE / 2));
+
+        let (w, h, shown) = a.video_output();
+        let shown = shown.to_vec();
+        let raw = a.driver.video_frame().rgba.to_vec();
+        assert_ne!(shown, raw, "the sight is drawn");
+        let at = GunInput { x: aim.x(), y: aim.y(), ..GunInput::default() };
+        let i = ((at.pixel_y(h) * w as i32 + at.pixel_x(w)) * 4) as usize;
+        assert_eq!(shown[i..i + 3], [255, 255, 255]);
+        let mut off = *a.settings();
+        off.crosshair = false;
+        a.set_settings(off);
+        assert_eq!(a.video_output().2, raw.as_slice());
+
+        let saved = a.save_state();
+        let mut b =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+        b.guns = 1;
+        b.load_state(&saved).unwrap();
+        assert_eq!(b.gun_aim(0), aim);
     }
 }

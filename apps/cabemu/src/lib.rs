@@ -71,6 +71,7 @@ const SETTING_AUTOFIRE_RATE: usize = 11;
 const SETTING_ARCADE_LOWPASS: usize = 12;
 const SETTING_SAVE_HISCORES: usize = 13;
 const SETTING_FAST_BOOT: usize = 14;
+const SETTING_CROSSHAIR: usize = 15;
 
 const fn setting(
     name: &'static str,
@@ -83,7 +84,7 @@ const fn setting(
     Setting { name, label, values, default, at_reset, on_controls: false, excludes: "", per_game }
 }
 
-static SETTINGS: [Setting; 15] = [
+static SETTINGS: [Setting; 16] = [
     setting("rotation", "Screen rotation", Values::Choice(&RotationMode::CHOICES), 0, false, true),
     setting(
         "service_input",
@@ -113,6 +114,7 @@ static SETTINGS: [Setting; 15] = [
     setting("arcade_lowpass", "Arcade low-pass filter", Values::Toggle, 0, false, false),
     setting("hiscores", "Save high scores", Values::Toggle, 0, true, false),
     setting("fast_boot", "Fast boot", Values::Toggle, 0, true, false),
+    setting("crosshair", "Light-gun crosshair", Values::Toggle, 1, false, false),
 ];
 
 /// What `forge-app` runs.
@@ -127,6 +129,7 @@ pub static EMULATOR: Emulator = Emulator {
     help: "\
 Gamepad: D-pad or left/right sticks, Buttons 1-4 (face), Buttons 5-6 (L1/R1)
 Racing/Analog: Left Stick or D-pad (steer), R2 / A / Up (gas), L2 / B / Down (brake), X / L1 / R1 (gear), Y (turbo)
+Light guns: mouse, either stick or D-pad aim; R2 / A / left click fire, L2 / B / right click second button, X shoots off screen
 Cabinet: Start, Select (Coin), R3 (Service)
 Arcade macros (when enabled): L2 (3P), R2 (3K), L3 (A+B)",
     load: |game, start| Ok(Box::new(Game::load(game, start)?)),
@@ -150,6 +153,7 @@ fn settings_from_start(start: &Start) -> CoreSettings {
         arcade_lowpass: at(SETTING_ARCADE_LOWPASS, 0) != 0,
         save_hiscores: at(SETTING_SAVE_HISCORES, 0) != 0,
         fast_boot: at(SETTING_FAST_BOOT, 0) != 0,
+        crosshair: at(SETTING_CROSSHAIR, 1) != 0,
     }
 }
 
@@ -190,6 +194,13 @@ impl Game {
     }
 }
 
+impl Game {
+    /// Sticks and analog triggers for analog boards and for light guns, which the sticks aim.
+    fn analog_controls(&self) -> bool {
+        self.console.rom_set().uses_analog || self.console.light_guns() > 0
+    }
+}
+
 impl Console for Game {
     fn data(&self) -> Vec<u8> {
         self.id_data.clone()
@@ -225,11 +236,11 @@ impl Console for Game {
     }
 
     fn axes(&self) -> &'static [Axis] {
-        if self.console.rom_set().uses_analog { &AXES } else { &[] }
+        if self.analog_controls() { &AXES } else { &[] }
     }
 
     fn analog(&self) -> &'static [usize] {
-        if self.console.rom_set().uses_analog { &ANALOG_TRIGGERS } else { &[] }
+        if self.analog_controls() { &ANALOG_TRIGGERS } else { &[] }
     }
 
     fn step(&mut self, input: &[Input; PLAYERS]) -> Result<(), String> {
@@ -296,6 +307,7 @@ impl Console for Game {
             SETTING_BUTTON_MACROS => s.button_macros = value != 0,
             SETTING_AUTOFIRE_RATE => s.autofire_rate = TurboRate::from_index(value.max(0) as usize),
             SETTING_ARCADE_LOWPASS => s.arcade_lowpass = value != 0,
+            SETTING_CROSSHAIR => s.crosshair = value != 0,
             _ => return,
         }
         self.console.set_settings(s);
