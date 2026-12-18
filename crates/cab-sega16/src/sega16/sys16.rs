@@ -13,6 +13,7 @@ use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
+use forge_oki6295::Oki6295;
 use forge_rf5c68::Rf5c68;
 use forge_state::{StateIo, Stateful};
 use forge_upd7759::{Mode as UpdMode, Upd7759};
@@ -1875,6 +1876,8 @@ struct S16BBoard {
     ym2413: Opll,
     ym2413_clocks: u64,
     upd7759: S16bUpd7759,
+    /// Philko's Lock On board plays its speech on an MSM6295 where Sega's has the uPD7759.
+    oki: Option<PhilkoOki>,
     mcu_rom: Vec<u8>,
     has_mcu: bool,
     main_irq_level: u8,
@@ -2715,12 +2718,40 @@ impl M68kBus for S16BM68kBus<'_> {
     }
 }
 
+/// The MSM6295 of Philko's Lock On board: 1 MHz, pin 7 low (MAME `segas16b.cpp`, `lockonph`).
+struct PhilkoOki {
+    chip: Oki6295,
+    rom: Vec<u8>,
+    /// Master clocks not yet turned into a sample.
+    clocks: u32,
+}
+
+impl PhilkoOki {
+    const CLOCK_HZ: u64 = 1_000_000;
+
+    /// Runs `clocks` master clocks, pushing each sample made into `out`.
+    fn run(&mut self, clocks: u32, out: &mut Vec<i16>, render: bool) {
+        self.clocks += clocks;
+        let per = self.chip.clocks_per_sample();
+        while self.clocks >= per {
+            self.clocks -= per;
+            let s = self.chip.step_sample(&self.rom);
+            if render {
+                out.push(s);
+            }
+        }
+    }
+}
+
 struct S16BZ80Bus<'a>(&'a mut S16BBoard);
 
 impl Z80Bus for S16BZ80Bus<'_> {
     fn read(&mut self, address: u16, _at: u64) -> u8 {
         match address {
             0x0000..=0x7FFF => self.0.sound_rom.get(usize::from(address)).copied().unwrap_or(0xFF),
+            0x8000..=0xF7FF if self.0.oki.is_some() => {
+                self.0.sound_rom.get(usize::from(address)).copied().unwrap_or(0xFF)
+            }
             0x8000..=0xDFFF => {
                 let off = self.0.sound_bank_off + usize::from(address - 0x8000);
                 self.0.sound_rom.get(off).copied().unwrap_or(0xFF)
@@ -2760,6 +2791,7 @@ impl Z80Bus for S16BZ80Bus<'_> {
     fn input(&mut self, port: u16, _at: u64) -> u8 {
         match port & 0xC0 {
             0x00 => self.0.ym2151.read_port((port & 1) as u8),
+            0x80 if let Some(oki) = &self.0.oki => oki.chip.read_status(),
             0x80 => self.0.upd7759.read_status(),
             0xC0 => {
                 if self.0.use_mapper {
@@ -2776,6 +2808,8 @@ impl Z80Bus for S16BZ80Bus<'_> {
     fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
         match port & 0xC0 {
             0x00 => self.0.ym2151.write_port((port & 1) as u8, value),
+            0x40 if self.0.oki.is_some() => {}
+            0x80 if let Some(oki) = &mut self.0.oki => oki.chip.write(value, &oki.rom),
             0x40 => self.0.upd7759_control_w(value),
             0x80 => self.0.upd7759.write_port(value),
             _ => {}
@@ -2875,6 +2909,7 @@ struct SegaS16BDriver {
     mixer: AudioMixer,
     ym_buf: Vec<i16>,
     upd_buf: Vec<i16>,
+    oki_buf: Vec<i16>,
     pen_buf: Vec<u16>,
     pri_buf: Vec<u8>,
     spr_buf: Vec<u16>,
@@ -3044,6 +3079,11 @@ impl SegaS16BDriver {
             ym2413: Opll::new(&YM2413_PATCHES),
             ym2413_clocks: 0,
             upd7759: S16bUpd7759::default(),
+            oki: is_lockonph.then(|| PhilkoOki {
+                chip: Oki6295::new(false),
+                rom: regions.get("oki").cloned().unwrap_or_default(),
+                clocks: 0,
+            }),
             mcu_rom,
             has_mcu,
             main_irq_level: 0,
@@ -3073,6 +3113,7 @@ impl SegaS16BDriver {
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             ym_buf: Vec::with_capacity(2200),
             upd_buf: Vec::with_capacity(1100),
+            oki_buf: Vec::with_capacity(128),
             pen_buf: vec![0; SCREEN_W * SCREEN_H],
             pri_buf: vec![0; SCREEN_W * SCREEN_H],
             spr_buf: vec![0xFFFF; SCREEN_W * SCREEN_H],
@@ -3209,6 +3250,7 @@ impl ArcadeDriver for SegaS16BDriver {
         let upd_total_clocks = share(640_000) as u32;
         self.ym_buf.clear();
         self.upd_buf.clear();
+        self.oki_buf.clear();
 
         let slices: usize = if self.board.has_mcu { TOTAL_LINES } else { 128 };
         let (m68k_start, m68k_end, m68k_frame) =
@@ -3292,6 +3334,12 @@ impl ArcadeDriver for SegaS16BDriver {
                 if render_audio {
                     self.upd_buf.push(upd_s);
                 }
+                if let Some(oki) = &mut self.board.oki {
+                    let per_frame = PhilkoOki::CLOCK_HZ * 1000 / 60_054;
+                    let n = (per_frame * (s as u64 + 1)) / slices as u64
+                        - (per_frame * s as u64) / slices as u64;
+                    oki.run(n as u32, &mut self.oki_buf, render_audio);
+                }
                 for _ in ym_prev..ym_target {
                     let (l, r) = self.board.ym2151.step_sample();
                     if render_audio {
@@ -3345,6 +3393,11 @@ impl ArcadeDriver for SegaS16BDriver {
             self.mixer.mix_resampled_stereo(&self.ym_buf, ym_gain);
             if !self.upd_buf.is_empty() {
                 self.mixer.mix_resampled_mono(&self.upd_buf, 160);
+            }
+            if !self.oki_buf.is_empty() {
+                // MAME routes the YM2151 at 0.5 and the MSM6295 at 0.4; forge's MSM6295 sums its
+                // voices at a quarter of full scale. This keeps MAME's balance with the YM2151.
+                self.mixer.mix_resampled_mono(&self.oki_buf, 80);
             }
         }
         let _ = self.mixer.finish_frame(false);
@@ -3402,6 +3455,10 @@ impl ArcadeDriver for SegaS16BDriver {
             self.board.bootleg_page.state(io);
             if let Some(isg) = self.board.isgsm.as_mut() {
                 isg.state(io);
+            }
+            if let Some(oki) = self.board.oki.as_mut() {
+                oki.chip.state(io);
+                oki.clocks.state(io);
             }
             self.mixer.state(io);
         });

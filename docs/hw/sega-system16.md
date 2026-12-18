@@ -129,6 +129,11 @@ of the `315-5195` mapper and uPD7759 sound ROM banking:
 | `171-5797` | ROM `0x00000..0x7FFFF` | `315-5248` mul + `315-5250` #1 + tile bank | `315-5250` #2 | Linear (`0..15`) |
 | Korean (`atomicp`) | ROM `0x00000..0x3FFFF` | Direct YM2413 writes | Unmapped (mapper regs) | Linear (`0..15`) |
 
+Philko's Lock On board (`lockonph`) has no uPD7759: its Z80 runs flat from ROM up to `$F7FF`,
+reads the sound latch at port `$C0` (an IRQ, not an NMI) and drives an MSM6295 at port `$80`
+(1 MHz, pin 7 low), as MAME `segas16b.cpp` has it. The speech plays at MAME's balance with the
+YM2151 (routes 0.5 and 0.4).
+
 ### System 18 VDP layer mixing
 
 System 18 pairs a standard System 16B tilemap/sprite pipeline with a clean-room Sega
