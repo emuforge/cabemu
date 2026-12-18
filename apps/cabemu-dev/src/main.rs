@@ -721,8 +721,10 @@ fn dump_ram(
     Ok(())
 }
 
+/// Hash of the board's work RAM in address order (`Console::work_ram`, so boards that keep it
+/// as words count too); 0 for a board that exposes none.
 fn ram_hash(console: &mut Console) -> u64 {
-    console.system_ram().map_or(0, |ram| fnv1a(ram))
+    console.work_ram().map_or(0, |ram| fnv1a(&ram))
 }
 
 fn audio_hash(console: &Console) -> u64 {
