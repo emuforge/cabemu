@@ -164,7 +164,14 @@ Single MC68000 paired with `PC090OJ` sprites, `PC080SN` or `TC0100SCN` tilemaps,
   `CChipHle`, Z80 + `YM2151`. *Operation Wolf*'s gun reads the shared aim as the
   beam position of `gun_x_r`/`gun_y_r` in MAME `opwolf.cpp`: picture column + `0x15`
   and 8-bit row - `0x24`, plus the offsets the program keeps at `0x3FFB1`/`0x3FFAF`
-  (`opwolfb`: -2, 17). *Operation Bear* (`opwolfb`) replaces the C-Chip with a Z80 at 4 MHz: it reads
+  (`opwolfb`: -2, 17). Our replacement for its C-Chip (the board's protection CPU) does what
+  `opwolfb`'s sub CPU does at the shared RAM: when the 68000 sets a level in `0x1B` and clears
+  `0x7A`, it copies that level's 0x199-byte table to `0x200` from the set's own C-Chip EPROM
+  (`b20-18.73`, one table every 0x19A bytes from `0x0CC5` for levels 0-7; the bootleg's tables
+  for levels 1-7 match them but for one byte each) and sets `0x7A`; it clears the level's state
+  bytes while `0x34` is 0 or 1, sets `0x32` when no enemies are left, answers `0x0E`, and
+  writes four play parameters for the difficulty switch, without which no enemy appears. Not
+  done: what the bootleg's sub CPU does on level 6 and when `0x7F` reads `0x0A`. *Operation Bear* (`opwolfb`) replaces the C-Chip with a Z80 at 4 MHz: it reads
   `IN1` (trigger, grenade, service, start, active low) at `0x8800` and `IN0` (coins active high)
   at `0x9800`, shares RAM with the 68000 at `0xC000-0xC7FF` (`0x0F0000` on the 68000, low bytes),
   and takes an interrupt at each vertical blank, held until it is acknowledged (`irq0_line_hold`

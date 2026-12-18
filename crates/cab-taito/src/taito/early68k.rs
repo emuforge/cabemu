@@ -72,6 +72,12 @@ pub const NINJAW_DRIVER_ID: &str = "taito_ninjaw";
 pub const WARRIORB_DRIVER_ID: &str = "taito_warriorb";
 
 const SCANLINES_PER_FRAME: u32 = 262;
+
+/// Operation Wolf's C-Chip writes four play parameters for the difficulty switch (`0x15` bits
+/// 0-1) to `0x2C`, `0x77`, `0x25` and `0x26`; without them no enemy appears. The values are those
+/// `opwolfb`'s sub CPU writes there.
+const OPWOLF_DIFFICULTY: [[u8; 4]; 4] =
+    [[0x20, 6, 0x07, 0x03], [0x25, 6, 0x0E, 0x06], [0x3C, 4, 0x13, 0x0F], [0x31, 5, 0x0F, 0x0B]];
 const VBLANK_LINE: u32 = 240;
 /// 68000 cycles (12 MHz) from an ADC0808 start to its end of conversion: about 72 clocks at
 /// 500 kHz (16 MHz / 32 on the Operation Thunderbolt board; 64 clocks a conversion, data sheet).
@@ -898,6 +904,7 @@ impl Early68kState {
                 self.cchip.sram[0x005] = in1;
                 self.cchip.sram[0x0FE] = 0xF7;
                 self.cchip.sram[0x0FF] = 0x6E;
+                self.opwolf_cchip_step();
             }
             BoardKind::TaitoX => {
                 // Superman C-Chip bank 0: 0x000 = PA (IN0), 0x001 = PB (IN1), 0x002 = AD (IN2),
@@ -917,6 +924,54 @@ impl Early68kState {
                 self.cchip.sram[0x002] = in2;
             }
             _ => {}
+        }
+    }
+
+    /// Operation Wolf asks for a level's data by setting the level in `0x1B` and clearing
+    /// `0x7A`; the C-Chip copies that level's 0x199-byte table to `0x200` and sets `0x7A`. The
+    /// tables are in the set's own C-Chip EPROM (`b20-18.73`), one every 0x19A bytes from
+    /// `0x0CC5` for levels 0-7 (found with `cabemu-dev rom-find` against the tables `opwolfb`'s
+    /// sub CPU copies, whose levels 1-7 match them byte for byte but one).
+    /// The C-Chip's work between levels, as `opwolfb`'s sub CPU (the bootleg's replacement for
+    /// it) does it at the shared RAM: while `0x34` is 0 or 1 it clears the level's state bytes;
+    /// `0x64` and `0x66` (acknowledges) always; with no enemies left (`0x1C`-`0x1F`) it sets
+    /// `0x32` (on level 6 only once `0x27` is 1); and it answers `0x0E` = 1 with `0xFD` and
+    /// `0x61` = 4; it also sets the difficulty's play parameters ([`OPWOLF_DIFFICULTY`]).
+    fn opwolf_cchip_step(&mut self) {
+        let ram = &mut self.cchip.sram;
+        if matches!(ram[0x034], 0 | 1) {
+            for a in [0x76, 0x75, 0x74, 0x72, 0x71, 0x70, 0x2B, 0x30, 0x31, 0x32, 0x27] {
+                ram[a] = 0;
+            }
+        }
+        ram[0x064] = 0;
+        ram[0x066] = 0;
+        if ram[0x02C] == 0 && ram[0x015] != 0 {
+            let [a, b, c, d] = OPWOLF_DIFFICULTY[usize::from(ram[0x015] & 3)];
+            (ram[0x02C], ram[0x077], ram[0x025], ram[0x026]) = (a, b, c, d);
+        }
+        if ram[0x01C..0x020].iter().all(|&v| v == 0) && (ram[0x01B] != 6 || ram[0x027] == 1) {
+            ram[0x032] = 1;
+        }
+        if ram[0x00E] == 1 {
+            ram[0x00E] = 0xFD;
+            ram[0x061] = 4;
+        }
+        self.opwolf_level_data();
+    }
+
+    fn opwolf_level_data(&mut self) {
+        const TABLES: usize = 0x0CC5;
+        const STRIDE: usize = 0x19A;
+        const LEN: usize = 0x199;
+        let level = usize::from(self.cchip.sram[0x01B] & 0x0F);
+        if self.cchip.sram[0x07A] != 0 || level == 0 {
+            return;
+        }
+        let at = TABLES + level.min(7) * STRIDE;
+        if let Some(table) = self.cchip_eprom.get(at..at + LEN) {
+            self.cchip.sram[0x200..0x200 + LEN].copy_from_slice(table);
+            self.cchip.sram[0x07A] = 1;
         }
     }
 
