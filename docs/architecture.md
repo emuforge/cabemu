@@ -101,6 +101,17 @@ together.
    arcade low-pass filter is disabled, the raw driver buffer is returned directly
    with zero extra work.
 
+### Idle loops on the SH-2 boards
+
+`forge-sh2` skips whole periods of a loop that only waits for an interrupt (its README and
+`spin.rs` say how a skip is proved), on every host. A board takes part by naming its plain
+memory in `forge_sh2::Bus::plain`: RAM and ROM that reads have no effect on and that only the
+CPU changes during a run. CPS-3 names main RAM, the boot flash, the program SIMMs while they
+read as an array, and the scroll registers that read as 0; Psikyo SH-2 and PS4 main RAM and
+program ROM; SuperNova main RAM, game ROM and boot ROM. Each driver applies the developer
+setting `DriverConfig::cpu` (`CpuMode`) at the start of a frame (`Plain` runs every
+instruction).
+
 ## Chip interaction summary
 
 | Producer | Consumer | Synchronization boundary |

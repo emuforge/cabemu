@@ -22,10 +22,10 @@
 //! - Inputs: 6-button fighting cabinet layout (2 players, 6 action buttons,
 //!   start, coin, service, and test)
 
-use cab_board::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame, frame};
+use cab_board::{ArcadeDriver, ArcadePad, CpuMode, DriverConfig, FrameInput, VideoFrame, frame};
 use cab_rom::LoadedRomSet;
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
-use forge_sh2::{Bus as Sh2Bus, Sh2};
+use forge_sh2::{Bus as Sh2Bus, Plain, Sh2};
 use forge_state::{StateIo, Stateful};
 
 mod scsi;
@@ -2379,7 +2379,25 @@ impl Cps3Hardware {
 }
 
 impl Sh2Bus for Cps3Hardware {
+    /// Main RAM; the boot flash; the program SIMMs while they read as an array, which only a CPU
+    /// write (a flash command) changes; and the first PPU scroll registers, which read as 0
+    /// (`read_mmio_u32`; Red Earth's idle loop reads one).
     #[inline]
+    fn plain(&self, addr: u32) -> Plain {
+        let a = addr & 0x1FFF_FFFF;
+        if (0x0200_0000..0x0208_0000).contains(&a) {
+            Plain::ReadWrite
+        } else if a < BIOS_SIZE as u32
+            || ((0x0600_0000..0x0700_0000).contains(&a) && self.prog_read[((a >> 23) & 1) as usize])
+            || (0x040C_0000..0x040C_000C).contains(&a)
+        {
+            Plain::Read
+        } else {
+            Plain::No
+        }
+    }
+
+    #[inline(always)]
     fn fetch_u16(&mut self, addr: u32, at: u64) -> u16 {
         let a = addr & 0x1FFF_FFFE;
         // Games run from the program SIMMs; ours from the boot flash.
@@ -2716,6 +2734,7 @@ impl ArcadeDriver for Cps3Driver {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
+        self.cpu.set_idle_skip(self.hw.config.cpu != CpuMode::Plain);
         self.run_frame(input, render_video, render_audio, |cpu, hw, until| cpu.run(hw, until));
     }
 

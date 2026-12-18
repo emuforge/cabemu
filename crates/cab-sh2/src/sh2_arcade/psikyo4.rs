@@ -10,10 +10,12 @@
 //!   per-screen clear color and brightness fade)
 //! - NVRAM: 93C56 (256 x 8-bit) Microwire serial EEPROM (`forge-eeprom`)
 
-use cab_board::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, Region, VideoFrame, frame};
+use cab_board::{
+    ArcadeDriver, ArcadePad, CpuMode, DriverConfig, FrameInput, Region, VideoFrame, frame,
+};
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
-use forge_sh2::{Bus as Sh2Bus, Sh2};
+use forge_sh2::{Bus as Sh2Bus, Plain, Sh2};
 use forge_state::{StateIo, Stateful};
 use forge_ymf278b::{CLOCKS_PER_SAMPLE as YMF_CLOCKS_PER_SAMPLE, WaveMemory, Ymf278b};
 
@@ -547,6 +549,22 @@ impl Ps4Hardware {
 }
 
 impl Sh2Bus for Ps4Hardware {
+    /// Main RAM, and the program ROM, which nothing writes.
+    #[inline]
+    fn plain(&self, addr: u32) -> Plain {
+        let a = (addr & 0x1FFF_FFFF) as usize;
+        if (0x0600_0000..=0x060F_FFFF).contains(&a) {
+            Plain::ReadWrite
+        } else if a < 0x10_0000.min(self.prog_rom.len())
+            || ((0x0200_0000..=0x021F_FFFF).contains(&a)
+                && 0x10_0000 + (a - 0x0200_0000) < self.prog_rom.len())
+        {
+            Plain::Read
+        } else {
+            Plain::No
+        }
+    }
+
     #[inline(always)]
     fn fetch_u16(&mut self, addr: u32, at: u64) -> u16 {
         let a = (addr & 0x1FFF_FFFF) as usize;
@@ -937,6 +955,7 @@ impl ArcadeDriver for Psikyo4Driver {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
+        self.cpu.set_idle_skip(self.hw.config.cpu != CpuMode::Plain);
         self.hw.input = *input;
         let cpu_clock = self.effective_cpu_clock();
         let (frame_start, frame_end) = frame::bounds_rate(self.cpu.cycles(), cpu_clock, 60, 1);

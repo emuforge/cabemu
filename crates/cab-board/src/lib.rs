@@ -245,6 +245,8 @@ pub struct DriverConfig {
     pub fast_boot: bool,
     /// Pointer / analog sensitivity percentage (`25..=300`, `100` = unity).
     pub analog_sensitivity_pct: u16,
+    /// Which path runs the main processor (a developer option).
+    pub cpu: CpuMode,
 }
 
 impl Default for DriverConfig {
@@ -258,8 +260,24 @@ impl Default for DriverConfig {
             cpu_speed_percent: 100,
             fast_boot: false,
             analog_sensitivity_pct: 100,
+            cpu: CpuMode::Fast,
         }
     }
+}
+
+/// Which path runs a board's main processor. A developer option, never a player's: every path
+/// gives the same frames, sound and memory, and they differ only in speed. Not kept in
+/// savestates, which move freely between them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CpuMode {
+    /// The fastest path the host has: compiled code where the processor has a recompiler that
+    /// runs here, else the interpreter with its idle-loop skip.
+    #[default]
+    Fast,
+    /// The interpreter with its idle-loop skip, as on WebAssembly.
+    Interpreter,
+    /// The interpreter alone: every instruction is run, idle loops too.
+    Plain,
 }
 
 /// A control on the gamepad and what it does in the game, such as `("R2 or A", "gas")`.

@@ -74,6 +74,15 @@ Supported flags for `run`, `probe`, `verify`, `core`, and `reload`:
 `--png`, `--screenshot PATH.ppm|PATH.png`, `--screenshot-dir DIR`, `--checkpoints F1,F2,...`,
 `--wav PATH.wav`, `--state PATH`, `--out FILE`.
 
+`--cpu fast|interp|plain` chooses how a board's main processor runs, for comparisons and
+measurements: `fast` (the default, as players get) is the fastest exact path the host has,
+`interp` the interpreter with its idle-loop skip (what WebAssembly runs), and `plain` the
+interpreter running every instruction. All three give the same frames, sound and memory;
+a hash that differs between them is a fault. Today the SH-2 boards (CPS-3, Psikyo SH-2 and
+PS4, Kaneko SuperNova) honour it; other boards run as they always do. `reload --cpu A
+--cpu-b B` saves a state in mode `A` and loads it into a console running in mode `B`,
+then checks that both go on alike.
+
 The input script of `--inputs-json PATH` is a JSON array of spans, each held from frame
 `start` up to (not including) `end`: `{"start": 600, "end": 640, "player": 2, "buttons":
 ["btn1", "r2"], "axes": [32767, 0, 0, 0], "pointer": [0.5, 0.25], "click": "left"}`. Only

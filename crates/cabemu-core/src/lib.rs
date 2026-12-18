@@ -8,6 +8,7 @@
 
 mod settings;
 
+pub use cab_drivers::CpuMode;
 pub use cab_drivers::drive::DriveTuning;
 pub use cab_drivers::gun::{AIM_ONE, GunAim, GunInput, StickTuning};
 pub use cab_drivers::{

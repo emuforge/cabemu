@@ -1,7 +1,7 @@
 //! Core settings data types shared between `cabemu-core`, `apps/cabemu`, and `apps/cabemu-dev`.
 
 use cab_drivers::drive::DriveTuning;
-use cab_drivers::{Difficulty, DriverConfig, Region};
+use cab_drivers::{CpuMode, Difficulty, DriverConfig, Region};
 use cab_sched::RotationMode;
 use forge_extra_autofire::TurboRate;
 use forge_extra_speed::PercentOverclock;
@@ -126,6 +126,8 @@ pub struct CoreSettings {
     pub steer_range_pct: u8,
     /// Pedal dead zone, percent of trigger travel read as released (`0..=20`, default `4`).
     pub pedal_dead_zone_pct: u8,
+    /// Which path runs the main processor: a developer option, not kept in savestates.
+    pub cpu: CpuMode,
 }
 
 impl Default for CoreSettings {
@@ -152,6 +154,7 @@ impl Default for CoreSettings {
             steer_dead_zone_pct: 3,
             steer_range_pct: 100,
             pedal_dead_zone_pct: 4,
+            cpu: CpuMode::Fast,
         }
     }
 }
@@ -179,6 +182,7 @@ impl CoreSettings {
             cpu_speed_percent: self.cpu_speed.percent(),
             fast_boot: self.fast_boot,
             analog_sensitivity_pct: self.analog_sensitivity_pct,
+            cpu: self.cpu,
         }
     }
 }
