@@ -164,7 +164,12 @@ Single MC68000 paired with `PC090OJ` sprites, `PC080SN` or `TC0100SCN` tilemaps,
   `CChipHle`, Z80 + `YM2151`. *Operation Wolf*'s gun reads the shared aim as the
   beam position of `gun_x_r`/`gun_y_r` in MAME `opwolf.cpp`: picture column + `0x15`
   and 8-bit row - `0x24`, plus the offsets the program keeps at `0x3FFB1`/`0x3FFAF`
-  (`opwolfb`: -2, 17).
+  (`opwolfb`: -2, 17). *Operation Bear* (`opwolfb`) replaces the C-Chip with a Z80 at 4 MHz: it reads
+  `IN1` (trigger, grenade, service, start, active low) at `0x8800` and `IN0` (coins active high)
+  at `0x9800`, shares RAM with the 68000 at `0xC000-0xC7FF` (`0x0F0000` on the 68000, low bytes),
+  and takes an interrupt at each vertical blank, held until it is acknowledged (`irq0_line_hold`
+  in MAME `opwolf.cpp`). Its interrupt reads the inputs and counts coins; without it, or with the
+  ports read as a joystick, coins never count right and the level's background is never drawn.
 - **Operation Thunderbolt / Darius / Ninja Warriors / Warrior Blade** (`taito_othunder`,
   `taito_darius`, `taito_ninjaw`, `taito_warriorb`): Single or dual MC68000, wide
   `PC080SN` or `TC0100SCN` tilemaps, zooming sprites, and `YM2610` / `YM2203` Z80 sound.

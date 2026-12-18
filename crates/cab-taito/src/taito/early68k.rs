@@ -306,6 +306,9 @@ struct Early68kState {
     adc_due: u64,
     /// CPU A's cycle at the access being made (not saved: set before each write).
     cpua_now: u64,
+    /// The `opwolfb` sub Z80's interrupt, raised at vertical blank and held until taken
+    /// (`irq0_line_hold` on the screen's VBLANK in MAME `opwolf.cpp`).
+    sub_z80_int: bool,
     irq_vbl_a: bool,
     irq_vbl_b: bool,
     z80_reset_requested: bool,
@@ -668,6 +671,7 @@ impl Early68kState {
             adc_irq: false,
             adc_due: u64::MAX,
             cpua_now: 0,
+            sub_z80_int: false,
             irq_vbl_a: false,
             irq_vbl_b: false,
             z80_reset_requested: false,
@@ -882,26 +886,7 @@ impl Early68kState {
                 // 0x004 (0x0F0009) = IN0 (COIN1=0x01, COIN2=0x02 active HIGH -> idle 0xFC)
                 // 0x005 (0x0F000B) = IN1 (BTN1/BTN2/SVC1/TILT/START1 active LOW)
                 // 0x0FE..0x0FF (0x0F01FD..0x0F01FF) = 0xF7, 0x6E (user handshake word 0x6EF7)
-                let mut in0 = 0xFCu8;
-                if p1.has(ArcadePad::COIN) {
-                    in0 |= 0x01;
-                }
-                if p2.has(ArcadePad::COIN) {
-                    in0 |= 0x02;
-                }
-                let mut in1 = 0xFFu8;
-                if self.input.guns[0].fire {
-                    in1 &= !0x01;
-                }
-                if self.input.guns[0].second {
-                    in1 &= !0x02;
-                }
-                if p1.has(ArcadePad::SERVICE) {
-                    in1 &= !0x04;
-                }
-                if p1.has(ArcadePad::START) {
-                    in1 &= !0x10;
-                }
+                let (in0, in1) = (self.opwolf_in0(), self.opwolf_in1());
                 let coin_bits = in0 & 0x03;
                 let coin_edges = coin_bits & !self.opwolf_coin_prev;
                 self.opwolf_coin_prev = coin_bits;
@@ -974,6 +959,36 @@ impl Early68kState {
             v &= !0x80;
         }
         v
+    }
+
+    /// Operation Wolf's `IN0`: coins active high, the rest idle (`0xFC`, MAME `opwolf.cpp`).
+    fn opwolf_in0(&self) -> u8 {
+        let mut in0 = 0xFCu8;
+        if self.input.pads[0].has(ArcadePad::COIN) {
+            in0 |= 0x01;
+        }
+        if self.input.pads[1].has(ArcadePad::COIN) {
+            in0 |= 0x02;
+        }
+        in0
+    }
+
+    /// Operation Wolf's `IN1`: trigger, grenade, service, tilt and start, active low.
+    fn opwolf_in1(&self) -> u8 {
+        let mut in1 = 0xFFu8;
+        if self.input.guns[0].fire {
+            in1 &= !0x01;
+        }
+        if self.input.guns[0].second {
+            in1 &= !0x02;
+        }
+        if self.input.pads[0].has(ArcadePad::SERVICE) {
+            in1 &= !0x04;
+        }
+        if self.input.pads[0].has(ArcadePad::START) {
+            in1 &= !0x10;
+        }
+        in1
     }
 
     fn coin_sys_byte(&self) -> u8 {
@@ -2912,8 +2927,8 @@ impl Z80Bus for OpwolfbSubBus<'_> {
     fn read(&mut self, address: u16, _at: u64) -> u8 {
         match address {
             0x0000..=0x7FFF => self.0.sub_rom.get(usize::from(address)).copied().unwrap_or(0xFF),
-            0x8800 => self.0.player_byte(0),
-            0x9800 => self.0.coin_sys_byte(),
+            0x8800 => self.0.opwolf_in1(),
+            0x9800 => self.0.opwolf_in0(),
             0xC000..=0xC7FF => self.0.shared_ram[usize::from(address - 0xC000)],
             _ => 0xFF,
         }
@@ -2930,7 +2945,11 @@ impl Z80Bus for OpwolfbSubBus<'_> {
         0
     }
     fn int(&mut self, _at: u64) -> bool {
-        false
+        self.0.sub_z80_int
+    }
+    fn acknowledge(&mut self, _at: u64) -> u8 {
+        self.0.sub_z80_int = false;
+        0xFF
     }
 }
 
@@ -4048,6 +4067,7 @@ impl ArcadeDriver for Early68kBoard {
                 }
                 self.state.irq_vbl_a = true;
                 self.state.irq_vbl_b = true;
+                self.state.sub_z80_int = self.state.has_sub_z80;
                 self.cpua.invalidate_irq_cache();
                 self.cpub.invalidate_irq_cache();
             }
@@ -4160,7 +4180,7 @@ impl ArcadeDriver for Early68kBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TE68", 3, |io, ver| {
+        io.section(*b"TE68", 4, |io, ver| {
             self.cpua.state(io);
             self.cpub.state(io);
             self.z80.state(io);
@@ -4214,6 +4234,11 @@ impl ArcadeDriver for Early68kBoard {
                 self.state.adc_due.state(io);
             } else if io.loading() {
                 self.state.adc_due = u64::MAX;
+            }
+            if ver >= 4 {
+                self.state.sub_z80_int.state(io);
+            } else if io.loading() {
+                self.state.sub_z80_int = false;
             }
             self.state.irq_vbl_a.state(io);
             self.state.irq_vbl_b.state(io);
