@@ -142,6 +142,9 @@ facts come from, and what is simplified or missing.
   security, twin-stick and light-gun controls), Exidy 440 (dual MC6809 + 4-ch
   HC55516 CVSD light-gun boards), and Art & Magic (MC68000 + TMS34010 host
   interface).
+- **[Killer Instinct](kinst.md)**: Rare / Midway Killer Instinct and Killer
+  Instinct 2 (`forge-mips3` R4600 at 100 MHz, a 320 x 240 BGR555 framebuffer in
+  RAM, Midway DCS 2K sound, IDE hard disk).
 - **[Wave 4 Namco System 2, NA-1, NB-1, and 20PacGal](wave4-namco32.md)**:
   Namco System 2 (dual M68000 + M6809 + YM2151 + C140 + C116/C123/C148/C169/C45
   + zero-BIOS C65/C68 HLE), Namco NA-1/NA-2 (M68000 + M37710 / C69-C70 HLE +

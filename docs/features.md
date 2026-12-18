@@ -51,6 +51,7 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Irem M72/M90/M92/M107 + classic Z80/M6803, Seibu Kaihatsu Raiden/Raiden II/COP/classic 68000/Z80, and Toaplan 2 V25/HD647180X/GP9001 (39 drivers) | done |
 | Data East DECO16, DEC0, DEC8, Karnov, mid-80s boards, and clean-room zero-BIOS DECO Cassette System (40 drivers) | done |
 | NMK16 (real TLCS-90 `NMK004`), Jaleco MegaSystem 1 / Tetris Plus 2 / Cisco Heat / classic, Seta 1/2/Kiwame/ST0016, Technos Japan, Tecmo, and Nichibutsu (71 drivers) | done |
+| Rare / Midway Killer Instinct and Killer Instinct 2 (`forge-mips3` R4600, DCS 2K sound, IDE hard disk) | in progress |
 | Wave 4-5 2D families (Capcom CPS-3, Psikyo 68020/SH-2, Taito F3, Midway TMS34010, Sega System 32, Namco System 2) | planned |
 
 ## Extras

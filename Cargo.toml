@@ -43,6 +43,7 @@ forge-m6805 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5
 forge-m6809 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-mcs48 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-mcs51 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
+forge-mips3 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-msm5205 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-multipcm = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }
 forge-namco-c140 = { git = "https://github.com/emuforge/forge", rev = "fd2969683457c5cc13d1b1f75d0897cda6e16154" }

@@ -29,7 +29,7 @@ problems here, and not to them.
    `forge-v30` V20/V25/V30/V33/V35, `forge-tlcs90`, `forge-deco16`,
    `forge-m68000`, `forge-arm7tdmi`, `forge-pic16c5x`, `forge-sh2`,
    `forge-m68020`, `forge-tms34010`, `forge-adsp21xx`, `forge-v60`,
-   `forge-upd7725`, `forge-m37710`) and off-the-shelf sound/support chips
+   `forge-upd7725`, `forge-m37710`, `forge-mips3`) and off-the-shelf sound/support chips
    (`forge-ym2149`, `forge-sn76489`, `forge-ym2413`, `forge-pokey`,
    `forge-ym2151`, `forge-oki6295`, `forge-ym2203`, `forge-ym2610`,
    `forge-ym2612`, `forge-opl`, `forge-qsound`, `forge-msm5205`,
@@ -511,6 +511,8 @@ problems here, and not to them.
   - `src/mame/exidy/exidy440.cpp`, `exidy440.h`, `exidy440_v.cpp`,
     `exidy440_a.cpp`, `src/mame/misc/artmagic.cpp`, `artmagic.h`,
     `artmagic_v.cpp` (`BSD-3-Clause`)
+  - `src/mame/rare/kinst.cpp` (`BSD-3-Clause`): the Killer Instinct board map,
+    inputs, DIP switches, video and the upgrade kit's CPLD
 - Wave 4 Namco 32-Bit and Reunion (`crates/cab-namco32/`):
   - `src/mame/namco/namcos2.cpp`, `namcos2.h`, `namcos2_v.cpp`,
     `namcos2_m.cpp`, `namcos2_sprite.cpp`, `namcos2_roz.cpp`,
@@ -538,7 +540,7 @@ problems here, and not to them.
   `forge-huc6280`, `forge-v30`, `forge-tlcs90`, `forge-deco16`, `forge-m68000`,
   `forge-arm7tdmi`, `forge-pic16c5x`, `forge-sh2`, `forge-m68020`,
   `forge-tms34010`, `forge-adsp21xx`, `forge-v60`, `forge-upd7725`,
-  `forge-m37710`), sound and support chips (`forge-ym2149`, `forge-sn76489`,
+  `forge-m37710`, `forge-mips3`), sound and support chips (`forge-ym2149`, `forge-sn76489`,
   `forge-ym2151`, `forge-ym2203`, `forge-ym2413`, `forge-ym2610`,
   `forge-ym2612`, `forge-opl`, `forge-oki6295`, `forge-msm5205`,
   `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-qsound`,
