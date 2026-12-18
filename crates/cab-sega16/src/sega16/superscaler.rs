@@ -4183,9 +4183,19 @@ impl XBoardState {
         val
     }
 
+    /// Samples the selected ADC input as the conversion ends: the ADC0804 reads its input while
+    /// it converts, so a channel selected after the start is the one converted (`adc0804.cpp`
+    /// reads `vin` at `conversion_done`).
+    fn adc_settle(&mut self, at: u64) {
+        if self.adc.converting && at >= self.adc.done_cycle {
+            self.adc.pending_val = self.read_analog();
+        }
+    }
+
     fn read_io0_port(&mut self, port: usize, at: u64) -> u8 {
         match port {
             0 => {
+                self.adc_settle(at);
                 let intr = self.adc.intr_r(at);
                 let base = 0xBF | (intr << 6); // bit 7=1, bit 6=ADC intr, bits 5..0=1
                 match self.input_kind {
@@ -4465,7 +4475,10 @@ impl M68kBus for XBoardMainBus<'_> {
             0x12_0000..=0x12_FFFF => {
                 read_u16_slice_byte(&self.0.palette.raw, (a & 0x3FFF) as usize)
             }
-            0x13_0000..=0x13_FFFF if (a & 1) == 1 => self.0.adc.read(at),
+            0x13_0000..=0x13_FFFF if (a & 1) == 1 => {
+                self.0.adc_settle(at);
+                self.0.adc.read(at)
+            }
             0x14_0000..=0x14_FFFF if (a & 1) == 1 => {
                 let port = (a >> 1) & 7;
                 let io = self.0.io0.clone();
@@ -4531,7 +4544,10 @@ impl M68kBus for XBoardMainBus<'_> {
                 self.0.spriteram[(((a & 0x0FFF) >> 1) as usize) % self.0.spriteram.len()]
             }
             0x12_0000..=0x12_FFFF => self.0.palette.read_word(((a & 0x3FFF) >> 1) as usize),
-            0x13_0000..=0x13_FFFF => 0xFF00 | u16::from(self.0.adc.read(at)),
+            0x13_0000..=0x13_FFFF => {
+                self.0.adc_settle(at);
+                0xFF00 | u16::from(self.0.adc.read(at))
+            }
             0x14_0000..=0x14_FFFF => {
                 let port = (a >> 1) & 7;
                 let io = self.0.io0.clone();
