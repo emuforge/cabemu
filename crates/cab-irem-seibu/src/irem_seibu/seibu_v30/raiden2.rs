@@ -1079,6 +1079,13 @@ impl V30Bus for Raiden2Bus<'_> {
     fn ack_irq(&mut self, _vec: u8) {
         self.board.irq_pending = false;
     }
+
+    /// Everything but the I/O window at `400h`: RAM, which only this CPU writes (the COP's DMA
+    /// runs when the CPU writes its registers), and the program ROM (MAME `raiden2.cpp` main
+    /// maps).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        !(0x00400..0x00800).contains(&(addr & 0xF_FFFF))
+    }
 }
 
 /// Seibu Raiden II / Raiden DX / Zero Team / X Se Dae arcade board driver.

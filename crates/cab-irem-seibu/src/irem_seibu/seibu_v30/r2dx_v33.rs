@@ -686,6 +686,12 @@ impl V30Bus for R2dxBoard {
     fn ack_irq(&mut self, _vector: u8) {
         self.irq_pending = false;
     }
+
+    /// Everything but the I/O window at `400h`: RAM, which only this CPU writes, and the
+    /// program ROM (MAME `r2dx_v33.cpp` `rdx_v33_map`).
+    fn read_is_pure(&self, addr: u32) -> bool {
+        !(0x00400..0x00800).contains(&(addr & 0xF_FFFF))
+    }
 }
 
 /// Seibu V33A arcade driver (`r2dx_v33`, `r2dx_v33_r2`, `nzeroteam*`, `zerotm2k`).

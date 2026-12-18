@@ -1492,6 +1492,20 @@ impl V30Bus for M72MainBus<'_> {
     fn ack_irq(&mut self, _vec: u8) {
         let _ = self.0.pic.acknowledge();
     }
+
+    /// The program ROM and the work RAM of each layout (MAME `m72.cpp` main maps), which only
+    /// this CPU writes; its interrupts come from the PIC, set between runs.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        let a = addr & 0xF_FFFF;
+        let wram = match self.0.profile.mem {
+            MemLayout::Rtype => return !(0x44000..0xFFFF0).contains(&a),
+            MemLayout::M72Common { wram_base } => wram_base,
+            MemLayout::M84Rtype2 | MemLayout::M84Hharryu | MemLayout::M84Kengo => 0xE0000,
+            MemLayout::M82 => 0xD0000,
+            MemLayout::Lohtb => 0xA0000,
+        };
+        a < 0x80000 || (wram..wram + 0x4000).contains(&a) || a >= 0xFFFF0
+    }
 }
 
 /// Sound Z80 CPU bus adapter for M72.
