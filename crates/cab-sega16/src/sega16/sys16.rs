@@ -1546,6 +1546,41 @@ impl SegaS16ADriver {
     }
 }
 
+impl SegaS16ADriver {
+    /// The `S16A` section's fields as version `v` lays them out.
+    fn state_fields(&mut self, io: &mut StateIo, v: u32) {
+        self.maincpu.state(io);
+        self.soundcpu.state(io);
+        self.mcu.state(io);
+        self.board.crypto.state(io);
+        self.board.workram.state(io);
+        self.board.spriteram.state(io);
+        self.board.tilemap.state(io);
+        self.board.palette.state(io);
+        self.board.sprite_cfg.state(io);
+        self.board.ppi.state(io);
+        self.board.sound_ram.state(io);
+        self.board.ym2151.state(io);
+        // Version 1 had no uPD7751: a loaded one keeps it at power on.
+        if v >= 2
+            && let Some(u) = self.board.upd7751.as_mut()
+        {
+            u.state(io);
+        }
+        self.board.sound_nmi_line.state(io);
+        self.board.sound_nmi_edge.state(io);
+        self.board.mcu_control.state(io);
+        self.board.mcu_int0.state(io);
+        self.board.mcu_int1.state(io);
+        self.board.main_reset_held.state(io);
+        self.board.main_irq_level.state(io);
+        self.board.video_control.state(io);
+        self.board.read_port.state(io);
+        self.board.mj_input_num.state(io);
+        self.mixer.state(io);
+    }
+}
+
 impl ArcadeDriver for SegaS16ADriver {
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
@@ -1699,34 +1734,7 @@ impl ArcadeDriver for SegaS16ADriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"S16A", 2, |io, _| {
-            self.maincpu.state(io);
-            self.soundcpu.state(io);
-            self.mcu.state(io);
-            self.board.crypto.state(io);
-            self.board.workram.state(io);
-            self.board.spriteram.state(io);
-            self.board.tilemap.state(io);
-            self.board.palette.state(io);
-            self.board.sprite_cfg.state(io);
-            self.board.ppi.state(io);
-            self.board.sound_ram.state(io);
-            self.board.ym2151.state(io);
-            if let Some(u) = self.board.upd7751.as_mut() {
-                u.state(io);
-            }
-            self.board.sound_nmi_line.state(io);
-            self.board.sound_nmi_edge.state(io);
-            self.board.mcu_control.state(io);
-            self.board.mcu_int0.state(io);
-            self.board.mcu_int1.state(io);
-            self.board.main_reset_held.state(io);
-            self.board.main_irq_level.state(io);
-            self.board.video_control.state(io);
-            self.board.read_port.state(io);
-            self.board.mj_input_num.state(io);
-            self.mixer.state(io);
-        });
+        io.section(*b"S16A", 2, |io, v| self.state_fields(io, v));
     }
 
     fn nvram(&self) -> Option<&[u8]> {
@@ -3236,6 +3244,69 @@ impl SegaS16BDriver {
     }
 }
 
+impl SegaS16BDriver {
+    /// The `S16B` section's fields as version `v` lays them out.
+    fn state_fields(&mut self, io: &mut StateIo, v: u32) {
+        self.maincpu.state(io);
+        self.soundcpu.state(io);
+        self.mcu.state(io);
+        self.board.crypto.state(io);
+        self.board.mapper.state(io);
+        self.board.workram.state(io);
+        self.board.spriteram.state(io);
+        self.board.tilemap.state(io);
+        self.board.palette.state(io);
+        self.board.sprite_cfg.state(io);
+        self.board.multiplier.state(io);
+        self.board.cmptimer_1.state(io);
+        self.board.cmptimer_2.state(io);
+        self.board.sound_ram.state(io);
+        self.board.sound_bank_off.state(io);
+        self.board.sound_latch.state(io);
+        self.board.sound_irq_pending.state(io);
+        self.board.sound_halted.state(io);
+        self.board.ym2151.state(io);
+        self.board.ym2413.state(io);
+        self.board.ym2413_clocks.state(io);
+        self.board.upd7759.state(io);
+        self.board.main_irq_level.state(io);
+        self.board.main_spin_cycles.state(io);
+        self.board.korean_irq_count.state(io);
+        self.board.mj_input_num.state(io);
+        self.board.mj_last_val.state(io);
+        self.board.last_rom_word.state(io);
+        self.board.bootleg_scroll.state(io);
+        self.board.bootleg_page.state(io);
+        if let Some(isg) = self.board.isgsm.as_mut() {
+            isg.state(io);
+        }
+        // Version 1 had neither Lock On's MSM6295 (a loaded one keeps it at power on), the frame
+        // count (derived from the main CPU's cycles) nor the output stage (at rest).
+        if v >= 2 {
+            if let Some(oki) = self.board.oki.as_mut() {
+                oki.chip.state(io);
+                oki.clocks.state(io);
+            }
+            self.board.frames.state(io);
+        } else if io.loading() {
+            let clock =
+                if self.board.romboard == S16BRomBoard::Isgsm { 16_000_000 } else { M68K_CLOCK_HZ };
+            self.board.frames = crate::frame::index_rate(
+                self.maincpu.cycles().saturating_sub(1),
+                clock,
+                S16B_PIXEL_HZ,
+                S16B_FRAME_CLOCKS,
+            );
+        }
+        self.mixer.state(io);
+        if v >= 2 {
+            self.out_stage.state(io);
+        } else if io.loading() {
+            self.out_stage = S16bOutputStage::default();
+        }
+    }
+}
+
 impl ArcadeDriver for SegaS16BDriver {
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
@@ -3496,48 +3567,7 @@ impl ArcadeDriver for SegaS16BDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"S16B", 2, |io, _| {
-            self.maincpu.state(io);
-            self.soundcpu.state(io);
-            self.mcu.state(io);
-            self.board.crypto.state(io);
-            self.board.mapper.state(io);
-            self.board.workram.state(io);
-            self.board.spriteram.state(io);
-            self.board.tilemap.state(io);
-            self.board.palette.state(io);
-            self.board.sprite_cfg.state(io);
-            self.board.multiplier.state(io);
-            self.board.cmptimer_1.state(io);
-            self.board.cmptimer_2.state(io);
-            self.board.sound_ram.state(io);
-            self.board.sound_bank_off.state(io);
-            self.board.sound_latch.state(io);
-            self.board.sound_irq_pending.state(io);
-            self.board.sound_halted.state(io);
-            self.board.ym2151.state(io);
-            self.board.ym2413.state(io);
-            self.board.ym2413_clocks.state(io);
-            self.board.upd7759.state(io);
-            self.board.main_irq_level.state(io);
-            self.board.main_spin_cycles.state(io);
-            self.board.korean_irq_count.state(io);
-            self.board.mj_input_num.state(io);
-            self.board.mj_last_val.state(io);
-            self.board.last_rom_word.state(io);
-            self.board.bootleg_scroll.state(io);
-            self.board.bootleg_page.state(io);
-            if let Some(isg) = self.board.isgsm.as_mut() {
-                isg.state(io);
-            }
-            if let Some(oki) = self.board.oki.as_mut() {
-                oki.chip.state(io);
-                oki.clocks.state(io);
-            }
-            self.board.frames.state(io);
-            self.mixer.state(io);
-            self.out_stage.state(io);
-        });
+        io.section(*b"S16B", 2, |io, v| self.state_fields(io, v));
     }
 
     fn nvram(&self) -> Option<&[u8]> {
@@ -4799,5 +4829,65 @@ mod tests {
             DriverConfig::default(),
         );
         roundtrip_state(&mut s18);
+    }
+
+    /// A state written in `tag`'s version 1 layout, from `fields` called with version 1.
+    fn v1_state(tag: [u8; 4], fields: impl FnOnce(&mut StateIo, u32)) -> Vec<u8> {
+        let mut io = StateIo::save();
+        io.section(tag, 1, fields);
+        io.into_bytes()
+    }
+
+    #[test]
+    fn s16a_loads_a_version_1_state() {
+        let desc = ROM_SETS.iter().copied().find(|d| d.shortname == "alexkidd").unwrap();
+        let meta = *find_game_meta("alexkidd").unwrap();
+        let regions = || {
+            let mut r = synthetic_regions(0x40000);
+            r.insert("upd7751".to_string(), vec![0x04, 0x00, 0, 0]); // JMP $000
+            r.insert("upd7751data".to_string(), vec![0x80; 0x8000]);
+            r
+        };
+        let mut old = SegaS16ADriver::new(desc, meta, regions(), DriverConfig::default());
+        assert!(old.board.upd7751.is_some());
+        for _ in 0..3 {
+            old.step_frame(&FrameInput::default(), true, true);
+        }
+        let bytes = v1_state(*b"S16A", |io, v| old.state_fields(io, v));
+
+        let mut new = SegaS16ADriver::new(desc, meta, regions(), DriverConfig::default());
+        let mut io = StateIo::load(bytes);
+        new.state(&mut io);
+        assert!(io.failed().is_none());
+        assert_eq!(new.maincpu.cycles(), old.maincpu.cycles());
+        assert_eq!(new.board.workram, old.board.workram);
+        new.step_frame(&FrameInput::default(), true, true);
+    }
+
+    #[test]
+    fn s16b_loads_a_version_1_state() {
+        let desc = ROM_SETS.iter().copied().find(|d| d.shortname == "lockonph").unwrap();
+        let meta = *find_game_meta("lockonph").unwrap();
+        let regions = || {
+            let mut r = synthetic_regions(0xC0000);
+            r.insert("oki".to_string(), vec![0; 0x40000]);
+            r
+        };
+        let mut old = SegaS16BDriver::new(desc, meta, regions(), DriverConfig::default());
+        assert!(old.board.oki.is_some());
+        for _ in 0..3 {
+            old.step_frame(&FrameInput::default(), true, true);
+        }
+        let bytes = v1_state(*b"S16B", |io, v| old.state_fields(io, v));
+
+        let mut new = SegaS16BDriver::new(desc, meta, regions(), DriverConfig::default());
+        let mut io = StateIo::load(bytes);
+        new.state(&mut io);
+        assert!(io.failed().is_none());
+        assert_eq!(new.maincpu.cycles(), old.maincpu.cycles());
+        assert_eq!(new.board.workram, old.board.workram);
+        // The frame count comes back from the main CPU's cycles.
+        assert_eq!(new.board.frames, old.board.frames);
+        new.step_frame(&FrameInput::default(), true, true);
     }
 }
