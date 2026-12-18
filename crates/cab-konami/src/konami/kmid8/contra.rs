@@ -140,6 +140,12 @@ impl Hd6309Bus for ContraMainState {
             _ => {}
         }
     }
+
+    /// The inputs and switches, the work and extra RAM and the program ROM (MAME `contra.cpp`
+    /// `main_map`); the board changes none of them while it steps this CPU.
+    fn read_is_pure(&self, addr: u16) -> bool {
+        matches!(addr, 0x0010..=0x0016 | 0x1000..=0x1FFF | 0x4800..=0x4FFF | 0x6000..=0xFFFF)
+    }
 }
 
 struct ContraSoundState {
@@ -174,6 +180,12 @@ impl M6809Bus for ContraSoundState {
             0x6000..=0x67FF => self.sound_ram[usize::from(addr - 0x6000)] = val,
             _ => {}
         }
+    }
+
+    /// The sound latch, which the main CPU sets only between this CPU's slices, the sound RAM
+    /// and the ROM (MAME `contra.cpp` `sound_map`).
+    fn read_is_pure(&self, addr: u16) -> bool {
+        matches!(addr, 0x0000 | 0x6000..=0x67FF | 0x8000..=0xFFFF)
     }
 }
 
@@ -530,8 +542,18 @@ impl ArcadeDriver for ContraDriver {
 
             // Step HD6309E main CPU
             self.main_frac += main_per_slice;
+            // After a step that branched back, the next turn passes the wait instead of a step.
+            let mut wait = false;
             while self.main_frac >= 1.0 {
-                let cyc = self.main_cpu.step(&mut self.main);
+                let cyc = if wait {
+                    wait = false;
+                    self.main_cpu.pass_wait(&mut self.main, self.main_frac as u32)
+                } else {
+                    let pc = self.main_cpu.pc;
+                    let cyc = self.main_cpu.step(&mut self.main);
+                    wait = self.main_cpu.branched_back(pc);
+                    cyc
+                };
                 self.main_frac -= f64::from(cyc);
                 if self.main.main_irq_clear {
                     self.main.main_irq_clear = false;
@@ -555,8 +577,17 @@ impl ArcadeDriver for ContraDriver {
 
             // Step MC6809E sound CPU
             self.sound_frac += sound_per_slice;
+            let mut wait = false;
             while self.sound_frac >= 1.0 {
-                let cyc = self.sound_cpu.step(&mut self.sound);
+                let cyc = if wait {
+                    wait = false;
+                    self.sound_cpu.pass_wait(&mut self.sound, self.sound_frac as u32)
+                } else {
+                    let pc = self.sound_cpu.pc;
+                    let cyc = self.sound_cpu.step(&mut self.sound);
+                    wait = self.sound_cpu.branched_back(pc);
+                    cyc
+                };
                 self.sound_frac -= f64::from(cyc);
                 if self.sound.irq_clear {
                     self.sound.irq_clear = false;
