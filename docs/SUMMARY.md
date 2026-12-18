@@ -48,5 +48,6 @@
   - [CPS-3 boot program (ours)](hw/cps3-bios.md)
 - [Wave 4 MC68020 Arcade Family (Taito F3, ITech32, Psikyo, CPS1-BL-PIC, Dream World, Rabbit, Macross Plus)](hw/wave4-m68020.md)
 - [Wave 4 Midway TMS34010/34020, Exidy 440, and ArtMagic](hw/wave4-midway.md)
+- [Killer Instinct](hw/kinst.md)
 - [Wave 4 Namco System 2, NA-1, NB-1, and 20PacGal](hw/wave4-namco32.md)
 - [Wave 4 V60/V70 and OPNA Arcade Family (Sega System 32, Seta SSV, Jaleco MS32/BnStars, OPNA)](hw/wave4-v60.md)
