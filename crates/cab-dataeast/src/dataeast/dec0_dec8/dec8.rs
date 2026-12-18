@@ -2841,7 +2841,15 @@ impl Dec8Driver {
             | Dec8Variant::Garyoret
             | Dec8Variant::Ghostb
             | Dec8Variant::Meikyuh => {
-                self.hw.main_nmi = self.hw.nmigate_in0 && vblank;
+                // The VBLANK flag reads at once; the NMI it gates is taken one instruction
+                // later (MAME `dec8.cpp`: Ghostbusters reads the flag in its wait loop at
+                // 88D5 before the NMI comes, or it never leaves the loop).
+                if vblank {
+                    let gate = self.hw.pending_nmigate_in0.unwrap_or(self.hw.nmigate_in0);
+                    self.hw.pending_nmigate_in0 = Some(gate);
+                } else {
+                    self.hw.main_nmi = false;
+                }
                 self.hw.mcu_int0 = vblank;
             }
             Dec8Variant::Csilver => {

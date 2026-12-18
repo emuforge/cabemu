@@ -118,6 +118,12 @@ hardware behavior.
   `YM3812`, and `MSM5205` audio, `DECO RM-C3` color DACs, and either `BAC06` + `MXC06`
   (*The Real Ghostbusters*, *Psycho-Nics Oscar*, *Cobra-Command*) or `DecoKarnSprites`
   (*Gondomania*, *Super Real Darwin*, *Last Mission*, *Shackled*, *Captain Silver*).
+- **DEC8 NMI gate** (*Gondomania*, *Garyo Retsuden*, *The Real Ghostbusters*,
+  *Meikyuu Hunter G*): the main CPU's NMI is VBLANK gated by bit 1 of the bank
+  register. A change of the gate and the start of VBLANK both reach the NMI one
+  instruction late, while the VBLANK bit of `$3803` reads at once (MAME `dec8.cpp`).
+  Ghostbusters waits for that bit in a loop that the VBLANK NMI handler outlasts, so
+  the loop sees VBLANK only in that instruction.
 - **Karnov** (*Karnov*, *Wonder Planet*, *Chelnov*) pairs an MC68000 main CPU with a
   6502 + `YM2203` + `YM3526` sound CPU, 16x16 background + 8x8 foreground tilemaps,
   `DecoKarnSprites`, and `RM-C3` resistor-weighted color PROMs.
