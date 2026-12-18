@@ -61,7 +61,9 @@ together.
    `GunInput` per player in its own unrotated picture (`0..=AIM_ONE` across and
    down, trigger, second button, off-screen shot) and maps it to its own ADC or
    counter range. A board whose game draws its own sights says so
-   (`ArcadeDriver::game_draws_sights`) and the core draws none. The aim is integer fixed point, kept in the `CORE` section
+   (`ArcadeDriver::game_draws_sights`) and the core draws none. A board whose left stick has
+   another job (Lucky & Wild steers with it) aims that player's gun with the right stick
+   only (`ArcadeDriver::gun_right_stick_only`). The aim is integer fixed point, kept in the `CORE` section
    (version 2).
 2. The active `ArcadeDriver::step_frame` executes one video frame using integer
    cycle budgets: scanline and VBlank interrupts fire at hardware scanline

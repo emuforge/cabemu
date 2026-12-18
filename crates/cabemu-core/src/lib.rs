@@ -126,6 +126,8 @@ pub struct Console {
     mouse_aims: bool,
     /// Whether the game draws the sights itself.
     own_sights: bool,
+    /// Players whose gun aims with the right stick only.
+    right_stick_only: [bool; 4],
     /// The picture with the sights drawn on it.
     sight_buf: Vec<u8>,
 }
@@ -169,10 +171,12 @@ impl Console {
             aimed: [true, false, false, false],
             mouse_aims: false,
             own_sights: false,
+            right_stick_only: [false; 4],
             sight_buf: Vec::new(),
         };
         console.guns = console.driver.light_guns().min(4);
         console.own_sights = console.driver.game_draws_sights();
+        console.right_stick_only = std::array::from_fn(|p| console.driver.gun_right_stick_only(p));
         if console.settings.fast_boot {
             console.run_fast_boot();
         }
@@ -400,7 +404,11 @@ impl Console {
             if mouse_moved {
                 aim.point_at(ptr.x, ptr.y);
                 self.mouse_aims = true;
-            } else if aim.follow_stick(axes[p]) {
+            } else if aim.follow_stick(if self.right_stick_only[p] {
+                [0, 0, axes[p][2], axes[p][3]]
+            } else {
+                axes[p]
+            }) {
                 self.aimed[p] = true;
                 if p == 0 {
                     self.mouse_aims = false;
