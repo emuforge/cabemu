@@ -439,43 +439,11 @@ impl BbustersState {
         }
     }
 
-    /// Updates P1..P3 lightgun cursor positions from mouse/pointer, dual analog sticks, and D-pad.
+    /// Takes P1..P3 gun aim from `cabemu-core`'s shared aim (mouse, sticks and D-pad).
     fn update_gun_cursors(&mut self) {
-        let sens = (f32::from(self.config.analog_sensitivity_pct.clamp(25, 300)) / 100.0) * 0.025;
         for p in 0..3 {
-            if p == 0 && self.input.pointer.on_screen {
-                self.gun_norm_x[0] = self.input.pointer.x.clamp(0.0, 1.0);
-                self.gun_norm_y[0] = self.input.pointer.y.clamp(0.0, 1.0);
-            } else {
-                let ax = self.input.axes[p];
-                let lx = i32::from(ax[0]);
-                let ly = i32::from(ax[1]);
-                let rx = i32::from(ax[2]);
-                let ry = i32::from(ax[3]);
-                let l_mag = lx.abs().max(ly.abs());
-                let r_mag = rx.abs().max(ry.abs());
-                let (sx, sy, mag) = if r_mag > l_mag { (rx, ry, r_mag) } else { (lx, ly, l_mag) };
-
-                if mag > 1024 {
-                    // Direct potentiometer aim: +X = right, +Y = up (mapped to screen top 0.0).
-                    self.gun_norm_x[p] = ((sx + 32767) as f32 / 65534.0).clamp(0.0, 1.0);
-                    self.gun_norm_y[p] = ((32767 - sy) as f32 / 65534.0).clamp(0.0, 1.0);
-                } else {
-                    let pad = self.input.pads[p];
-                    if pad.has(ArcadePad::LEFT) {
-                        self.gun_norm_x[p] = (self.gun_norm_x[p] - sens).clamp(0.0, 1.0);
-                    }
-                    if pad.has(ArcadePad::RIGHT) {
-                        self.gun_norm_x[p] = (self.gun_norm_x[p] + sens).clamp(0.0, 1.0);
-                    }
-                    if pad.has(ArcadePad::UP) {
-                        self.gun_norm_y[p] = (self.gun_norm_y[p] - sens).clamp(0.0, 1.0);
-                    }
-                    if pad.has(ArcadePad::DOWN) {
-                        self.gun_norm_y[p] = (self.gun_norm_y[p] + sens).clamp(0.0, 1.0);
-                    }
-                }
-            }
+            self.gun_norm_x[p] = self.input.guns[p].norm_x();
+            self.gun_norm_y[p] = self.input.guns[p].norm_y();
         }
         self.refresh_adc_channels();
     }
@@ -573,15 +541,11 @@ impl BbustersState {
     }
 
     fn player_fire(&self, p: usize) -> bool {
-        let pad = self.input.pads[p];
-        let r2 = self.input.triggers[p][1] > 32;
-        pad.has(ArcadePad::BTN1) || r2 || (p == 0 && self.input.pointer.left)
+        self.input.guns[p].fire
     }
 
     fn player_grenade(&self, p: usize) -> bool {
-        let pad = self.input.pads[p];
-        let l2 = self.input.triggers[p][0] > 32;
-        pad.has(ArcadePad::BTN2) || l2 || (p == 0 && self.input.pointer.right)
+        self.input.guns[p].second
     }
 
     fn in0_byte(&self) -> u8 {
@@ -1154,6 +1118,10 @@ impl BbustersBoard {
 }
 
 impl ArcadeDriver for BbustersBoard {
+    fn light_guns(&self) -> usize {
+        if self.state.variant == BbustersVariant::Japan2P { 2 } else { 3 }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.state.rom_set
     }

@@ -198,11 +198,12 @@ modern gamepads without requiring dedicated arcade hardware:
     clockwise with smooth hold repeat.
   - **Face buttons**: `BTN1` Fire, `BTN2` Grenade / Action.
 - **Beast Busters 3-player analog lightguns (`bbusters`)**:
-  - **Mouse / Pointer (`FrameInput.pointer`)**: Direct 1:1 aiming for Player 1,
-    with `pointer.left` Fire and `pointer.right` Grenade.
-  - **Left / Right Analog Sticks (`axes[p]`, `+Y` = up mapped to screen top)**:
-    Smooth aiming cursor for Players 1, 2, and 3, paired with `R2` / `BTN1` Fire
-    and `L2` / `BTN2` Grenade.
+  - All three guns take the shared `cab_drivers::gun` aim (stick position or
+    mouse). Each axis maps through the `PORT_MINMAX` range of MAME `bbusters.cpp`
+    in two straight pieces that meet at the port's default at the picture's
+    centre: shots land under the sight at the centre and at the edges, where one
+    straight line over the range lands about 10 pixels off at the centre. Fire and
+    second button are fire and grenade.
 - **Spinners and paddles** (*Quester* on `namcos1`; *Gee Bee*, *Bomb Bee*,
   *Cutie Q*, *Navarone* on `warpwarp`):
   - Respond simultaneously to `FrameInput.pointer`, Left and Right analog sticks,
