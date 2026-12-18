@@ -56,6 +56,7 @@ own versioned section):
 | `IV30`, `IZ80`, `SBV3`, `SBCL`, `TPV3` | 1 | `cab-drivers::irem_seibu` | Irem M72/M90/M92/M107 and classic Z80/M6803 boards, Seibu V30/V33/COP and classic 68000/Z80 boards, and Toaplan 2 V25/HD647180X/GP9001 boards |
 | `DECC`, `DEC0`, `DEC8`, `DE16`, `DESH` | 1 | `cab-drivers::dataeast` | Data East classic 6502 / DECO16 / DECO Cassette, DEC0/DEC8/Karnov/mid-80s, and DECO16 68000 board states plus shared DECO ASICs and HuC6280 sound state |
 | `NMKJ`, `SETA`, `TCHN`, `TCMN` | 1 | `cab-drivers::mid90s` | NMK16, Jaleco MegaSystem 1 / Tetris Plus 2 / Cisco Heat / classic, Seta 1/2/Kiwame/ST0016, Technos Japan, Tecmo, and Nichibutsu board states plus TLCS-90/MCU/ASIC subsections |
+| `CPS3` | 2 | `cab-sh2::sh2_arcade::cps3` | CPS-3 SH-2, RAM, PPU and DMA registers, EEPROM, flash command state, sound ASIC; version 2 adds the SIMM flash blocks changed since load |
 
 Golden Age drivers (`mw8080bw`, `pacman`, `galaxian`, `galaga`, `frogger`,
 `scramble`) serialize their CPUs, RAM, VRAM, audio chips, starfields, and

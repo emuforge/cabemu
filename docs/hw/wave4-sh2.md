@@ -196,10 +196,15 @@ sprite lists) on load:
 
 | Driver | Section tag | Version | NVRAM size |
 |---|---|---|---|
-| `cps3` | `CPS3` | 1 | 128 bytes (EEPROM) |
+| `cps3` | `CPS3` | 2 | 128 bytes (EEPROM) |
 | `suprnova` | `SKNS` | 1 | 8,192 bytes (battery SRAM) |
 | `psikyosh` | `PSH\0` | 1 | 256 bytes (93C56 EEPROM) |
 | `psikyo4` | `PS4\0` | 1 | 256 bytes (93C56 EEPROM) |
+
+CPS-3 version 2 adds the SIMM flash: a bitmap of the 128 KiB blocks of the
+linear program (16 MiB) and graphics/sound (64 MiB) images that were programmed or
+erased since the set was loaded, then those blocks' bytes. Loading puts every
+other changed block back as it was at load. Version 1 states load without it.
 
 ## Audited MAME `mame0289` source attribution
 

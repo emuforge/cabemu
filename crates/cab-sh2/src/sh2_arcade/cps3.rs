@@ -58,6 +58,12 @@ const SS_RAM_SIZE: usize = 0x8000;
 const USER4_SIZE: usize = 0x100_0000;
 const USER5_SIZE: usize = 0x400_0000;
 
+/// Granularity of the flash a savestate carries: blocks of the linear SIMM images that
+/// were programmed or erased since the set was loaded.
+const FLASH_BLOCK: usize = 0x2_0000;
+const USER4_BLOCKS: usize = USER4_SIZE / FLASH_BLOCK;
+const FLASH_BLOCKS: usize = USER4_BLOCKS + USER5_SIZE / FLASH_BLOCK;
+
 const DEFAULT_WIDTH: usize = 384;
 const MAX_WIDTH: usize = 512;
 const SCREEN_HEIGHT: usize = 224;
@@ -485,6 +491,10 @@ struct Cps3Hardware {
     // Flash chip command state machines: SIMM1(4), SIMM2(4), SIMM3..6(8 each).
     simm_main: [[Fujitsu29f016a; 4]; 2],
     simm_gfx: [[Fujitsu29f016a; 8]; 4],
+    // Blocks (user4 first, then user5) changed since load, and their contents at load,
+    // kept from the first change so a savestate can put a block back.
+    flash_dirty: [u64; FLASH_BLOCKS / 64],
+    flash_backup: Vec<Option<Box<[u8]>>>,
 
     // RAM and video state.
     main_ram: Vec<u8>,
@@ -635,6 +645,8 @@ impl Cps3Hardware {
             user5,
             simm_main,
             simm_gfx,
+            flash_dirty: [0; FLASH_BLOCKS / 64],
+            flash_backup: vec![None; FLASH_BLOCKS],
             main_ram: vec![0u8; MAIN_RAM_SIZE],
             fram: vec![0u8; FRAM_SIZE],
             spriteram: vec![0u32; SPRITE_RAM_WORDS],
@@ -967,6 +979,58 @@ impl Cps3Hardware {
         }
     }
 
+    /// The linear image (user4 or user5) and offset of flash block `b`.
+    fn flash_block_mut(&mut self, b: usize) -> &mut [u8] {
+        if b < USER4_BLOCKS {
+            &mut self.user4_raw[b * FLASH_BLOCK..(b + 1) * FLASH_BLOCK]
+        } else {
+            let o = (b - USER4_BLOCKS) * FLASH_BLOCK;
+            &mut self.user5[o..o + FLASH_BLOCK]
+        }
+    }
+
+    /// Notes that bytes `lo..hi` of user4 (`user5 == false`) or user5 are about to change.
+    #[cold]
+    fn touch_flash(&mut self, user5: bool, lo: usize, hi: usize) {
+        let first = if user5 { USER4_BLOCKS } else { 0 };
+        for b in (first + lo / FLASH_BLOCK)..=(first + (hi.max(lo + 1) - 1) / FLASH_BLOCK) {
+            if self.flash_dirty[b / 64] & (1 << (b % 64)) == 0 {
+                self.flash_dirty[b / 64] |= 1 << (b % 64);
+                if self.flash_backup[b].is_none() {
+                    self.flash_backup[b] =
+                        Some(self.flash_block_mut(b).to_vec().into_boxed_slice());
+                }
+            }
+        }
+    }
+
+    /// Flash in a savestate: the blocks changed since load, with their bytes. Loading puts
+    /// every other changed block back as it was at load.
+    fn flash_state(&mut self, io: &mut StateIo) {
+        let mut dirty = self.flash_dirty;
+        for w in &mut dirty {
+            w.state(io);
+        }
+        for b in 0..FLASH_BLOCKS {
+            let in_state = dirty[b / 64] & (1 << (b % 64)) != 0;
+            let here = self.flash_dirty[b / 64] & (1 << (b % 64)) != 0;
+            if in_state {
+                if io.loading() && !here {
+                    let first = if b < USER4_BLOCKS { 0 } else { USER4_BLOCKS };
+                    let off = (b - first) * FLASH_BLOCK;
+                    self.touch_flash(first != 0, off, off + FLASH_BLOCK);
+                }
+                io.bytes(self.flash_block_mut(b));
+            } else if io.loading() && here {
+                if let Some(orig) = self.flash_backup[b].take() {
+                    self.flash_block_mut(b).copy_from_slice(&orig);
+                    self.flash_backup[b] = Some(orig);
+                }
+                self.flash_dirty[b / 64] &= !(1 << (b % 64));
+            }
+        }
+    }
+
     fn flash_main_write_u32(&mut self, slot: usize, word_off: usize, data: u32, mask: u32) {
         let s = &self.simm_main[slot];
         if !s[0].is_installed()
@@ -989,6 +1053,7 @@ impl Cps3Hardware {
                 FlashWriteEffect::None => {}
                 FlashWriteEffect::ProgramByte(a, v) => {
                     let idx = base + a * 4 + c;
+                    self.touch_flash(false, idx, idx + 1);
                     self.user4_raw[idx] &= v;
                     touched_words = Some(match touched_words {
                         Some((lo, hi)) => (lo.min(a), hi.max(a + 1)),
@@ -997,6 +1062,7 @@ impl Cps3Hardware {
                 }
                 FlashWriteEffect::EraseSector(sec) => {
                     let end = (sec + Fujitsu29f016a::SECTOR_SIZE).min(0x20_0000);
+                    self.touch_flash(false, base + sec * 4, base + end * 4);
                     for a in sec..end {
                         self.user4_raw[base + a * 4 + c] = 0xFF;
                     }
@@ -1006,6 +1072,7 @@ impl Cps3Hardware {
                     });
                 }
                 FlashWriteEffect::EraseChip => {
+                    self.touch_flash(false, base, base + 0x80_0000);
                     for a in 0..0x20_0000 {
                         self.user4_raw[base + a * 4 + c] = 0xFF;
                     }
@@ -1095,16 +1162,21 @@ impl Cps3Hardware {
                 FlashWriteEffect::None => {}
                 FlashWriteEffect::ProgramByte(a, v) => {
                     let u5 = Self::user5_offset(gslot, pair, a, is_c0);
+                    self.touch_flash(true, u5, u5 + 1);
                     self.user5[u5] &= v;
                 }
                 FlashWriteEffect::EraseSector(sec) => {
                     let end = (sec + Fujitsu29f016a::SECTOR_SIZE).min(0x20_0000);
+                    let dst = (gslot * 4 + pair) * 0x40_0000;
+                    self.touch_flash(true, dst + sec * 2, dst + end * 2);
                     for a in sec..end {
                         let u5 = Self::user5_offset(gslot, pair, a, is_c0);
                         self.user5[u5] = 0xFF;
                     }
                 }
                 FlashWriteEffect::EraseChip => {
+                    let dst = (gslot * 4 + pair) * 0x40_0000;
+                    self.touch_flash(true, dst, dst + 0x40_0000);
                     for a in 0..0x20_0000 {
                         let u5 = Self::user5_offset(gslot, pair, a, is_c0);
                         self.user5[u5] = 0xFF;
@@ -2532,7 +2604,7 @@ impl ArcadeDriver for Cps3Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CPS3", 1, |io, _ver| {
+        io.section(*b"CPS3", 2, |io, ver| {
             self.cpu.state(io);
             io.bytes(&mut self.hw.main_ram);
             io.bytes(&mut self.hw.fram);
@@ -2612,6 +2684,10 @@ impl ArcadeDriver for Cps3Driver {
             self.out_frac.state(io);
             self.frame_count.state(io);
             self.mixer.state(io);
+            // v2: the SIMM flash blocks programmed or erased since load.
+            if ver >= 2 {
+                self.hw.flash_state(io);
+            }
 
             if io.loading() {
                 self.hw.rebuild_palette();
@@ -2726,5 +2802,132 @@ mod tests {
         assert_eq!(chip.write(0x555, 0xA0), FlashWriteEffect::None);
         assert_eq!(chip.write(0x1234, 0x42), FlashWriteEffect::ProgramByte(0x1234, 0x42));
         assert!(chip.is_read_array());
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use cab_rom::{EmptyRomSource, Orientation, RomEntry, RomRegionDesc, ScreenSpec};
+
+    macro_rules! simm {
+        ($region:expr, $file:expr) => {
+            RomRegionDesc {
+                name: $region,
+                total_size: 0x20_0000,
+                fill_byte: 0xFF,
+                entries: &[RomEntry {
+                    name: $file,
+                    size: 0x20_0000,
+                    crc32: 0,
+                    offset: 0,
+                    flags: cab_rom::RomFlags::NONE,
+                }],
+            }
+        };
+    }
+
+    static SET: cab_rom::RomSetDesc = cab_rom::RomSetDesc {
+        shortname: "cps3boot",
+        parent: None,
+        bios: None,
+        description: "Synthetic CPS-3 flash test",
+        year: "1999",
+        manufacturer: "test",
+        driver_id: "cps3",
+        screen: ScreenSpec {
+            width: 384,
+            height: 224,
+            refresh_hz: 59.599,
+            orientation: Orientation::Horizontal,
+        },
+        players: 2,
+        buttons: 6,
+        uses_pointer: false,
+        uses_analog: false,
+        regions: &[
+            simm!("simm1.0", "c0"),
+            simm!("simm1.1", "c1"),
+            simm!("simm1.2", "c2"),
+            simm!("simm1.3", "c3"),
+        ],
+    };
+
+    fn driver() -> Cps3Driver {
+        let chip = vec![0xFFu8; 0x20_0000];
+        let zip = cab_rom::build_stored_zip(&[
+            ("c0", &chip),
+            ("c1", &chip),
+            ("c2", &chip),
+            ("c3", &chip),
+        ]);
+        let set = cab_rom::load_rom_set(&SET, &zip, &EmptyRomSource).expect("set loads");
+        Cps3Driver::new(&set, &DriverConfig::default()).expect("driver starts")
+    }
+
+    /// Writes the same command byte to all four chips of SIMM 1 at chip address `a`.
+    fn cmd(drv: &mut Cps3Driver, a: u32, byte: u8) {
+        drv.hw.write_u32(0x0600_0000 + a * 4, u32::from_be_bytes([byte; 4]), 0);
+    }
+
+    fn program(drv: &mut Cps3Driver, a: u32, word: u32) {
+        cmd(drv, 0x555, 0xAA);
+        cmd(drv, 0x2AA, 0x55);
+        cmd(drv, 0x555, 0xA0);
+        drv.hw.write_u32(0x0600_0000 + a * 4, word, 0);
+    }
+
+    fn erase_chips(drv: &mut Cps3Driver) {
+        for b in [0xAA, 0x55, 0x80, 0xAA, 0x55] {
+            cmd(drv, if b == 0x55 { 0x2AA } else { 0x555 }, b);
+        }
+        cmd(drv, 0x555, 0x10);
+    }
+
+    fn save(drv: &mut Cps3Driver) -> Vec<u8> {
+        let mut io = StateIo::save();
+        drv.state(&mut io);
+        io.into_bytes()
+    }
+
+    fn load(drv: &mut Cps3Driver, bytes: Vec<u8>) {
+        let mut io = StateIo::load(bytes);
+        drv.state(&mut io);
+        assert!(io.failed().is_none(), "{:?}", io.failed());
+    }
+
+    #[test]
+    fn simm_flash_travels_in_savestates() {
+        let mut drv = driver();
+        program(&mut drv, 0x1000, 0x1234_5678);
+        assert_eq!(drv.hw.flash_main_read_raw_u32(0, 0x1000), 0x1234_5678);
+        let snap = save(&mut drv);
+
+        // Changes after the save are undone by loading it, in this driver and in a new one.
+        erase_chips(&mut drv);
+        program(&mut drv, 0x40_000, 0x0000_0000);
+        assert_eq!(drv.hw.flash_main_read_raw_u32(0, 0x1000), 0xFFFF_FFFF);
+        load(&mut drv, snap.clone());
+        assert_eq!(drv.hw.flash_main_read_raw_u32(0, 0x1000), 0x1234_5678);
+        assert_eq!(drv.hw.flash_main_read_raw_u32(0, 0x40_000), 0xFFFF_FFFF);
+        assert_eq!(drv.hw.decrypted_gamerom[0x4000..0x4004], 0x1234_5678u32.to_be_bytes());
+
+        let mut fresh = driver();
+        load(&mut fresh, snap);
+        assert_eq!(fresh.hw.flash_main_read_raw_u32(0, 0x1000), 0x1234_5678);
+
+        // A state saved before any change puts the flash back as it was loaded.
+        let mut clean = driver();
+        let clean_snap = save(&mut clean);
+        load(&mut drv, clean_snap);
+        assert_eq!(drv.hw.flash_main_read_raw_u32(0, 0x1000), 0xFFFF_FFFF);
+    }
+
+    #[test]
+    fn savestate_layout_is_pinned() {
+        let mut drv = driver();
+        let mut io = StateIo::probe();
+        drv.state(&mut io);
+        assert_eq!(io.shape_hash(), 0x5B5A_EF0F_3529_1B1B, "CPS3 section layout changed");
     }
 }
