@@ -18,12 +18,13 @@ use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::cps1::eeprom::Eeprom93c46;
+use crate::drive::{Drive, LowHigh, Shifter};
 use crate::taito::chips::{
     PaletteFormat, Tc0100Scn, Tc0110Pcr, Tc0140Syt, Tc0150Rod, Tc0220Ioc, Tc0480Scp,
     blit_indexed_to_fb, combine_64bit_words, decode_8x8_4bpp_packed_msb,
     decode_16x16_4bpp_packed_lsb, state_u16_slice,
 };
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Taito Z-System hardware.
 pub const DRIVER_ID: &str = "taito_z";
@@ -391,8 +392,8 @@ struct TaitoZState {
     sub_reset_requested: bool,
     z80_reset_requested: bool,
     syt_prev_nmi: bool,
-    gear_high: bool,
-    prev_gear_btn: bool,
+    /// The two-position Shifter (`PORT_TOGGLE`).
+    gear: LowHigh,
     input: FrameInput,
     dsw_a: u8,
     dsw_b: u8,
@@ -500,8 +501,7 @@ impl TaitoZState {
             sub_reset_requested: false,
             z80_reset_requested: false,
             syt_prev_nmi: false,
-            gear_high: false,
-            prev_gear_btn: false,
+            gear: LowHigh::default(),
             input: FrameInput::default(),
             dsw_a: spec.default_dsw_a,
             dsw_b: spec.default_dsw_b,
@@ -561,24 +561,17 @@ impl TaitoZState {
         self.sub_reset_requested = false;
         self.z80_reset_requested = false;
         self.syt_prev_nmi = false;
-        self.gear_high = false;
-        self.prev_gear_btn = false;
+        self.gear.reset();
     }
 
+    /// The wheel on the driving layout over 0x00-0xFF (the mouse steers while the stick rests).
     fn steer_word(&self) -> u16 {
-        let p1 = self.input.pads[0];
-        let mut steer_byte: u16 = if self.input.axes[0][0] != 0 {
-            ((i32::from(self.input.axes[0][0]) + 32768) >> 8).clamp(0, 255) as u16
-        } else if p1.has(ArcadePad::LEFT) {
-            0x20
-        } else if p1.has(ArcadePad::RIGHT) {
-            0xE0
+        let drive = Drive::read(&self.input, 0);
+        let steer_byte = if self.input.pointer.on_screen && drive.steer == 0 {
+            (self.input.pointer.x.clamp(0.0, 1.0) * 255.0) as u16
         } else {
-            0x80
+            u16::from(drive.steer_in(0x00, 0xFF))
         };
-        if self.input.pointer.on_screen && self.input.axes[0][0] == 0 {
-            steer_byte = (self.input.pointer.x.clamp(0.0, 1.0) * 255.0) as u16;
-        }
         0xFF80u16.wrapping_add(steer_byte)
     }
 
@@ -632,12 +625,8 @@ impl TaitoZState {
     fn in0_byte(&self) -> u8 {
         let p1 = self.input.pads[0];
         let p2 = self.input.pads[1];
-        let trig = self.input.triggers[0];
-        let ry = self.input.axes[0][3];
-        let gas_held =
-            p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) || trig[1] > 32 || ry > 8000;
-        let brake_held =
-            p1.has(ArcadePad::BTN2) || p1.has(ArcadePad::DOWN) || trig[0] > 32 || ry < -8000;
+        let drive = Drive::read(&self.input, 0);
+        let (gas_held, brake_held) = (drive.gas_on(), drive.brake_on());
         match self.spec.variant {
             ZVariant::Chasehq => {
                 // TC0040IOC port 2: bits 2,3 = COIN1/COIN2 (ACTIVE_HIGH), bit 4 = SERVICE1 (LOW),
@@ -723,7 +712,7 @@ impl TaitoZState {
             ZVariant::Sci => {
                 // bit 1 = Gun Trigger, bit 2 = COIN1, bit 3 = COIN2, bit 4 = SERVICE1, bit 5 = Brake.
                 let mut v = 0xFFu8;
-                if p1.has(ArcadePad::BTN5) {
+                if drive.extra[0] {
                     v &= !0x02;
                 }
                 if p1.has(ArcadePad::COIN) {
@@ -802,7 +791,7 @@ impl TaitoZState {
                 // bit 1 = Shifter, bit 2 = COIN1, bit 3 = COIN2, bit 4 = SERVICE1,
                 // bit 5 = Brake, bit 7 = Reverse (dblaxle).
                 let mut v = 0xFFu8;
-                if self.gear_high {
+                if self.gear.high() {
                     v &= !0x02;
                 }
                 if p1.has(ArcadePad::COIN) {
@@ -817,7 +806,7 @@ impl TaitoZState {
                 if brake_held {
                     v &= !0x20;
                 }
-                if self.spec.variant == ZVariant::Dblaxle && p1.has(ArcadePad::BTN5) {
+                if self.spec.variant == ZVariant::Dblaxle && drive.extra[1] {
                     v &= !0x80;
                 }
                 v
@@ -827,24 +816,20 @@ impl TaitoZState {
 
     fn in1_byte(&self) -> u8 {
         let p1 = self.input.pads[0];
-        let trig = self.input.triggers[0];
-        let ry = self.input.axes[0][3];
-        let gas_held =
-            p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) || trig[1] > 32 || ry > 8000;
-        let brake_held =
-            p1.has(ArcadePad::BTN2) || p1.has(ArcadePad::DOWN) || trig[0] > 32 || ry < -8000;
+        let drive = Drive::read(&self.input, 0);
+        let (gas_held, brake_held) = (drive.gas_on(), drive.brake_on());
         match self.spec.variant {
             ZVariant::Chasehq => {
                 // TC0040IOC port 3: bit 0 = Turbo, bit 1 = Tilt, bit 2 = Calibrate, bit 3 = START1,
                 // bit 4 = Shifter (Low/High toggle), bit 5 = Gas switch (all ACTIVE_LOW).
                 let mut v = 0x3Fu8;
-                if p1.has(ArcadePad::BTN3) || p1.has(ArcadePad::BTN4) {
+                if drive.extra[0] {
                     v &= !0x01;
                 }
                 if p1.has(ArcadePad::START) {
                     v &= !0x08;
                 }
-                if self.gear_high {
+                if self.gear.high() {
                     v &= !0x10;
                 }
                 if gas_held {
@@ -858,7 +843,7 @@ impl TaitoZState {
                 if p1.has(ArcadePad::START) {
                     v &= !0x08;
                 }
-                if self.gear_high {
+                if self.gear.high() {
                     v &= !0x10;
                 }
                 if (self.dsw_a & 0x01) != 0 {
@@ -891,15 +876,15 @@ impl TaitoZState {
                 v
             }
             ZVariant::Sci => {
-                // bit 0 = Turbo (BTN3), bit 3 = START1, bit 4 = Shifter, bit 5 = Gas (BTN1).
+                // bit 0 = Turbo, bit 3 = START1, bit 4 = Shifter, bit 5 = Gas.
                 let mut v = 0xFFu8;
-                if p1.has(ArcadePad::BTN3) {
+                if drive.extra[1] {
                     v &= !0x01;
                 }
                 if p1.has(ArcadePad::START) {
                     v &= !0x08;
                 }
-                if self.gear_high {
+                if self.gear.high() {
                     v &= !0x10;
                 }
                 if gas_held {
@@ -908,9 +893,9 @@ impl TaitoZState {
                 v
             }
             ZVariant::Dblaxle | ZVariant::Racingb => {
-                // bit 0 = Nitro / Pit In (BTN3), bit 3 = START1, bit 5 = Gas (BTN1).
+                // bit 0 = Nitro / Pit In, bit 3 = START1, bit 5 = Gas.
                 let mut v = 0xFFu8;
-                if p1.has(ArcadePad::BTN3) {
+                if drive.extra[0] {
                     v &= !0x01;
                 }
                 if p1.has(ArcadePad::START) {
@@ -2714,6 +2699,18 @@ impl TaitoZBoard {
 }
 
 impl ArcadeDriver for TaitoZBoard {
+    fn control_hints(&self) -> Vec<ControlHint> {
+        let hints = |extras: &[&'static str]| crate::drive::hints(Shifter::LowHigh, true, extras);
+        match self.state.spec.variant {
+            ZVariant::Contcirc => hints(&[]),
+            ZVariant::Chasehq => hints(&["turbo"]),
+            ZVariant::Sci => hints(&["gun", "turbo"]),
+            ZVariant::Dblaxle => hints(&["nitro", "reverse"]),
+            ZVariant::Racingb => hints(&["pit in"]),
+            _ => Vec::new(),
+        }
+    }
+
     fn light_guns(&self) -> usize {
         if self.state.spec.variant == ZVariant::Spacegun { 2 } else { 0 }
     }
@@ -2733,13 +2730,7 @@ impl ArcadeDriver for TaitoZBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.state.input = *input;
-        let gear_btn = input.pads[0].has(ArcadePad::BTN3)
-            || input.pads[0].has(ArcadePad::BTN5)
-            || input.pads[0].has(ArcadePad::BTN6);
-        if gear_btn && !self.state.prev_gear_btn {
-            self.state.gear_high = !self.state.gear_high;
-        }
-        self.state.prev_gear_btn = gear_btn;
+        self.state.gear.step(Drive::read(input, 0));
         self.state.render_audio = render_audio;
         self.state.stereo_buf.clear();
 
@@ -2919,11 +2910,9 @@ impl ArcadeDriver for TaitoZBoard {
             self.state.z80_reset_requested.state(io);
             self.state.syt_prev_nmi.state(io);
             if ver >= 2 {
-                self.state.gear_high.state(io);
-                self.state.prev_gear_btn.state(io);
+                self.state.gear.state(io);
             } else if io.loading() {
-                self.state.gear_high = false;
-                self.state.prev_gear_btn = false;
+                self.state.gear.reset();
             }
             if ver >= 3 {
                 io.bytes(&mut self.state.pan);
