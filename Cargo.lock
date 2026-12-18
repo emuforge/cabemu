@@ -574,6 +574,7 @@ dependencies = [
  "cab-rom",
  "cab-sched",
  "forge-m68000",
+ "forge-mcs48",
  "forge-mcs51",
  "forge-oki6295",
  "forge-rf5c68",

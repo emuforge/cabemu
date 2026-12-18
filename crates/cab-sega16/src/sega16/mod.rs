@@ -16,6 +16,7 @@ pub mod sys16;
 pub mod sys24;
 pub mod sysc2;
 pub mod syse;
+pub mod upd7751;
 pub mod vdp315_5313;
 
 use cab_rom::RomSetDesc;

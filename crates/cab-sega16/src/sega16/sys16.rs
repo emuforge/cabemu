@@ -56,6 +56,7 @@ use crate::sega16::segaic16::{
     PaletteMode, SegaPalette, SegaTilemap, SpriteConfig, TileLayer, TilemapType, decode_tiles_3bpp,
     decode_tiles_4bpp, render_sprites_s16a, render_sprites_s16b,
 };
+use crate::sega16::upd7751::{self, Upd7751};
 use crate::sega16::vdp315_5313::Vdp315_5313;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -824,6 +825,11 @@ struct S16ABoard {
     sound_opcodes: Option<Vec<u8>>,
     sound_ram: Vec<u8>,
     ym2151: Ym2151,
+    /// The uPD7751 sample player, on the sets that have it.
+    upd7751: Option<Upd7751>,
+    /// The uPD7751's DAC samples of the running frame.
+    dac_buf: Vec<i16>,
+    render_audio: bool,
     sound_nmi_line: bool,
     sound_nmi_edge: bool,
     mcu_rom: Vec<u8>,
@@ -844,6 +850,17 @@ struct S16ABoard {
 }
 
 impl S16ABoard {
+    /// Runs the uPD7751 to the Z80's cycle `z80_at` (4 MHz).
+    fn catch_up_upd7751(&mut self, z80_at: u64) {
+        if let Some(u) = &mut self.upd7751 {
+            u.run(
+                z80_at * upd7751::CYCLES_PER_SECOND / 4_000_000,
+                &mut self.dac_buf,
+                self.render_audio,
+            );
+        }
+    }
+
     fn apply_ppi_pb(&mut self, data: u8) {
         if self.io_mode == S16AIoMode::Sjryukoa
             && ((self.video_control ^ data) & 0x04) != 0
@@ -1259,9 +1276,25 @@ impl Z80Bus for S16AZ80Bus<'_> {
         }
     }
 
-    fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
-        if (port & 0xC0) == 0x00 {
-            self.0.ym2151.write_port((port & 1) as u8, value);
+    fn output(&mut self, port: u16, value: u8, at: u64) -> u32 {
+        match port & 0xC0 {
+            0x00 => {
+                self.0.ym2151.write_port((port & 1) as u8, value);
+                if self.0.upd7751.is_some() {
+                    self.0.catch_up_upd7751(at);
+                    let (ct1, ct2) = (self.0.ym2151.ct1(), self.0.ym2151.ct2());
+                    if let Some(u) = &mut self.0.upd7751 {
+                        u.control_w(ct1, ct2);
+                    }
+                }
+            }
+            0x80 => {
+                self.0.catch_up_upd7751(at);
+                if let Some(u) = &mut self.0.upd7751 {
+                    u.command_w(value);
+                }
+            }
+            _ => {}
         }
         0
     }
@@ -1429,6 +1462,16 @@ impl SegaS16ADriver {
             sound_opcodes,
             sound_ram: vec![0; 0x800],
             ym2151: Ym2151::new(),
+            upd7751: if meta.machine.contains("no7751") {
+                None
+            } else {
+                Upd7751::new(
+                    regions.get("upd7751").cloned().unwrap_or_default(),
+                    regions.get("upd7751data").cloned().unwrap_or_default(),
+                )
+            },
+            dac_buf: Vec::with_capacity(512),
+            render_audio: true,
             sound_nmi_line: false,
             sound_nmi_edge: false,
             mcu_rom,
@@ -1519,6 +1562,9 @@ impl ArcadeDriver for SegaS16ADriver {
         self.board.ppi.reset();
         self.board.sound_ram.fill(0);
         self.board.ym2151.reset();
+        if let Some(u) = self.board.upd7751.as_mut() {
+            u.reset();
+        }
         self.board.sound_nmi_line = false;
         self.board.sound_nmi_edge = false;
         self.board.mcu_control = 0;
@@ -1539,6 +1585,8 @@ impl ArcadeDriver for SegaS16ADriver {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.board.ports.update(input, &self.config, false);
+        self.board.dac_buf.clear();
+        self.board.render_audio = render_audio;
 
         let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(25, 400));
         let (m68k_start, m68k_end) = crate::frame::bounds_rate(
@@ -1595,14 +1643,15 @@ impl ArcadeDriver for SegaS16ADriver {
 
             let mut zbus = S16AZ80Bus(&mut self.board);
             self.soundcpu.run(&mut zbus, z80_target);
+            self.board.catch_up_upd7751(z80_target);
 
             let ym_target = (ym_total_samples * (s + 1)) / slices;
             let ym_prev = (ym_total_samples * s) / slices;
             for _ in ym_prev..ym_target {
                 let (l, r) = self.board.ym2151.step_sample();
                 if render_audio {
-                    self.ym_buf.push(l);
-                    self.ym_buf.push(r);
+                    // The board's speaker is mono: the YM2151's two outputs are summed.
+                    self.ym_buf.push(((i32::from(l) + i32::from(r)) >> 1) as i16);
                 }
             }
         }
@@ -1626,7 +1675,13 @@ impl ArcadeDriver for SegaS16ADriver {
 
         self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 220);
+            // MAME `segas16a.cpp` routes the YM2151 at 0.43 and the DAC at 0.4. forge-ym2151 sums
+            // its channels at a quarter of the operator scale (4 x 0.43, times 2 for the mean of
+            // its outputs); a DAC sample here spans its full swing, MAME's unsigned DAC half that.
+            self.mixer.mix_resampled_mono(&self.ym_buf, 881);
+            if !self.board.dac_buf.is_empty() {
+                self.mixer.mix_resampled_mono(&self.board.dac_buf, 51);
+            }
         }
         let _ = self.mixer.finish_frame(false);
     }
@@ -1644,7 +1699,7 @@ impl ArcadeDriver for SegaS16ADriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"S16A", 1, |io, _| {
+        io.section(*b"S16A", 2, |io, _| {
             self.maincpu.state(io);
             self.soundcpu.state(io);
             self.mcu.state(io);
@@ -1657,6 +1712,9 @@ impl ArcadeDriver for SegaS16ADriver {
             self.board.ppi.state(io);
             self.board.sound_ram.state(io);
             self.board.ym2151.state(io);
+            if let Some(u) = self.board.upd7751.as_mut() {
+                u.state(io);
+            }
             self.board.sound_nmi_line.state(io);
             self.board.sound_nmi_edge.state(io);
             self.board.mcu_control.state(io);
