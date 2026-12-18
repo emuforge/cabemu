@@ -49,8 +49,8 @@ emuforge.org, and never here.
 | Standalone (`apps/cabemu`) | done | `forge-app` desktop/Android wrapper, 15 flat settings, 4-player 6-button + analog + pointer controls, `CompanionFiles` split-set bridge |
 | Dual-export core (`apps/cabemu-libretro`) | done | Exports both `retro_*` and `emuforge_*` (`forge-c` v0.2) with embedded controller SVG, layout TOML, PNG icon, and `identify` |
 | WebAssembly (`apps/cabemu-wasm`) | done | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
-| Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `catalog`, `identify`, `run`, `verify`, `core`, `reload`, `cps3` (`words`, `disasm`, `watch`), and `--features firmware` (`firmware-id` / `--firmware`) |
-| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with 1,674 of the 1,715 Wave 1, Wave 2, and Wave 3 parent sets in `games.tsv`; the 41 that are or could be pornographic are in `not-listed.tsv`, run by the emulator but never swept or listed |
+| Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `catalog`, `identify`, `run`, `verify`, `core`, `reload`, `disk`, `cps3` (`words`, `disasm`, `watch`), and `--features firmware` (`firmware-id` / `--firmware`) |
+| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with 1,903 of the 1,975 Wave 1 to Wave 4 parent sets in `games.tsv`; the 72 that are or could be pornographic are in `not-listed.tsv`, run by the emulator but never swept or listed |
 | Logo and controller artwork | done | `assets/logo/cabemu-{text,icon,mark}.svg`, `packaging/linux/cabemu.{png,desktop}`, and `assets/controller/cabemu-{controller.svg,layout.toml}` |
 
 ## Commandments not kept yet
