@@ -1172,23 +1172,11 @@ impl MacrosspDriver {
         let b3 = if self.es_rom2.len() > 0x400000 { &self.es_rom2[0x400000..] } else { &[] };
         let regions = [b0, b1, b2, b3];
 
-        // Work around forge-es5505 ES5506 filter polarity (inverted LP3/LP4), K1/K2 swap,
-        // and compressed u-law format + 2-byte word stride.
+        // Compressed voices hold 8-bit u-law samples in the high byte of each word.
         let limit = self.ensoniq.active_voice_count();
-        let mut saved_cr = [0u16; 32];
         let mut is_cmpd = [false; 32];
-        for (i, v) in self.ensoniq.voices[..limit].iter_mut().enumerate() {
-            let cr = v.control;
-            saved_cr[i] = cr;
-            is_cmpd[i] = (cr & 0x2000) != 0;
-            let lp_hw = (cr >> 8) & 3;
-            let lp_forge = match lp_hw {
-                2 | 3 => 0b00u16, // 4-pole LP
-                1 => 0b10u16,     // 3-pole LP + 1-pole HP
-                _ => 0b11u16,     // 2-pole LP + 2-pole HP
-            };
-            v.control = (cr & !0x0300) | (lp_forge << 8);
-            core::mem::swap(&mut v.k1, &mut v.k2);
+        for (i, v) in self.ensoniq.voices[..limit].iter().enumerate() {
+            is_cmpd[i] = (v.control & 0x2000) != 0;
         }
 
         let (l, r) = self.ensoniq.step_sample_with(|vidx, bank, idx| {
@@ -1204,11 +1192,6 @@ impl MacrosspDriver {
                 i32::from(i16::from_be_bytes([rom[byte_off], rom[byte_off + 1]]))
             }
         });
-
-        for (i, v) in self.ensoniq.voices[..limit].iter_mut().enumerate() {
-            core::mem::swap(&mut v.k1, &mut v.k2);
-            v.control = (saved_cr[i] & !0x00C3) | (v.control & 0x00C3);
-        }
 
         // Match MAME macrossp.cpp add_route(..., 1.6) compensating forge-es5505 >> 2 headroom.
         let out_l = (i32::from(l) * 5).clamp(-32768, 32767) as i16;

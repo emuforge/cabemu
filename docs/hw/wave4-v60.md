@@ -52,7 +52,7 @@ derived exclusively from audited MAME `mame0289` (`BSD-3-Clause`) sources.
   - Main CPU: NEC V60 (`forge-v60`, `Model::V60`) @ `16.000 MHz` (`48 MHz / 3`), 24-bit address bus, 8-vector programmable interrupt controller (VBlank, HBlank/raster, UltraX line-0).
   - Optional Math DSP: Seta ST-010 (NEC uPD96050 via `forge-upd7725`, `Model::Upd96050`) @ `10.000 MHz` with 8 KiB shared RAM (`drifto94`, `stmblade`, `twineag2`).
 - **Audio**:
-  - Ensoniq ES5506 (OTTO) via `forge-es5505` (`Es550x::new_es5506()`, big-endian samples) @ `16.000 MHz` (`31,250 Hz` native stereo over 32 voices), 4 sample ROM banks with per-game ROM mirrors and dynamic bank switching on `srmp7`.
+  - Ensoniq ES5506 (OTTO) via `forge-es5505` (`Es550x::new_es5506()`, big-endian samples) @ `16.000 MHz` (`31,250 Hz` native stereo over 32 voices), 4 sample ROM banks with per-game ROM mirrors and dynamic bank switching on `srmp7`. The board fetches the samples: 16-bit big-endian words, and for a compressed (`CMPD`) voice the high byte of the word as 8-bit u-law (MAME `sound/es5506.cpp`), which is where the 8-bit sample ROMs loaded with `ROM_LOAD16_BYTE` sit.
 - **Video**:
   - Seta ST-0006 multi-sprite and 64-pixel-strip floating row-scroll tilemap processor, 32,768-color `xRGB_888` ST-0004 palette with 2-bit / 4-bit palette-index shadows, CRTC clip window (`twineag2`, `ultrax`), pre-decoded 8bpp `16 x 8` sprites, dynamic 4 MiB GFX RAM (`eaglshot`), and auxiliary ST-0020 zooming sprites + blitter + 16x16 tilemap (`gdfs`).
   - Native per-game screen sizes (`320x224` to `352x240`, vertical `Rotate270` on shmups `twineag2`, `ultrax`, `stmblade`, `cairblad`, `vasara`, `vasara2`).
@@ -134,6 +134,7 @@ All board logic, memory maps, video pipelines, decryption/protection tables, and
   - `src/mame/seta/ssv.h` (`BSD-3-Clause`, Luca Elia)
   - `src/mame/seta/ssv_v.cpp` (`BSD-3-Clause`, Luca Elia)
   - `src/mame/seta/st0020.cpp` (`BSD-3-Clause`, Luca Elia / David Haywood)
+  - `src/devices/sound/es5506.cpp` (`BSD-3-Clause`, Aaron Giles): compressed sample expansion
 - **Jaleco MegaSystem 32 & Brandnew Stars (`jaleco_ms32`, `jaleco_bnstars`)**:
   - `src/mame/jaleco/ms32.cpp` (`BSD-3-Clause`, David Haywood / Paul Priest)
   - `src/mame/jaleco/ms32_v.cpp` (`BSD-3-Clause`, David Haywood / Paul Priest)

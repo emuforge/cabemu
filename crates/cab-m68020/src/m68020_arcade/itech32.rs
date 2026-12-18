@@ -2474,27 +2474,10 @@ impl Itech32Driver {
         let es = &mut self.board.es5506;
         let limit = es.active_voice_count();
         let mut cmpd_mask = 0u32;
-        let mut saved_ctrl = [0u16; 32];
-        let mut saved_k1 = [0u16; 32];
-        let mut saved_k2 = [0u16; 32];
-        // Work around forge-es5505 inverted LP3/LP4 filter polarity and K1/K2 stage order:
-        // Hardware LP=3/2 is 4-pole LP (forge LP=0), LP=1 is LP3+HP4 (forge LP=2), LP=0 is HP3+HP4 (forge LP=3).
-        for i in 0..limit {
-            let v = &mut es.voices[i];
-            saved_ctrl[i] = v.control;
-            saved_k1[i] = v.k1;
-            saved_k2[i] = v.k2;
+        for (i, v) in es.voices[..limit].iter().enumerate() {
             if (v.control & forge_es5505::cr::ES5506_CMPD) != 0 {
                 cmpd_mask |= 1u32 << i;
             }
-            let hw_lp = (v.control & forge_es5505::cr::LP_MASK) >> 8;
-            let forge_lp = match hw_lp {
-                0 => 3u16,
-                1 => 2u16,
-                _ => 0u16,
-            };
-            v.control = (v.control & !forge_es5505::cr::LP_MASK) | (forge_lp << 8);
-            std::mem::swap(&mut v.k1, &mut v.k2);
         }
         for _ in 0..count {
             let (r, l) = es.step_sample_with(|vidx, bank, idx| {
@@ -2516,15 +2499,6 @@ impl Itech32Driver {
                 self.raw_audio.push(l);
                 self.raw_audio.push(r);
             }
-        }
-        for i in 0..limit {
-            let v = &mut es.voices[i];
-            // Preserve STOP0/IRQ/DIR mutations made by step_sample_with while restoring LP bits and K1/K2.
-            v.control = (v.control & !forge_es5505::cr::LP_MASK)
-                | (saved_ctrl[i] & forge_es5505::cr::LP_MASK);
-            // Note: ramps modify k1/k2 in place; swap them back so hardware registers remain accurate.
-            std::mem::swap(&mut v.k1, &mut v.k2);
-            let _ = (saved_k1[i], saved_k2[i]);
         }
     }
 }

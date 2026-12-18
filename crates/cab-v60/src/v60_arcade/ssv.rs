@@ -2333,8 +2333,21 @@ impl ArcadeDriver for SsvDriver {
                 };
                 let regions: [&[u8]; 4] =
                     [&self.board.snd_banks[0], &self.board.snd_banks[1], bank2, bank3];
+                let limit = self.board.ensoniq.active_voice_count();
+                let mut cmpd_mask = 0u32;
+                for (i, v) in self.board.ensoniq.voices[..limit].iter().enumerate() {
+                    if (v.control & forge_es5505::cr::ES5506_CMPD) != 0 {
+                        cmpd_mask |= 1 << i;
+                    }
+                }
                 for _ in 0..n_samples {
-                    let (l, r) = self.board.ensoniq.step_sample(&regions);
+                    let (l, r) = self.board.ensoniq.step_sample_with(|vidx, bank, idx| {
+                        es5506_sample(
+                            regions[usize::from(bank & 3)],
+                            idx,
+                            (cmpd_mask >> vidx) & 1 != 0,
+                        )
+                    });
                     if render_audio {
                         self.es_stereo_buf.push(l);
                         self.es_stereo_buf.push(r);
@@ -2748,5 +2761,49 @@ fn classify_game(shortname: &str) -> (SsvVariant, ControlScheme, u32, bool, bool
             0xFF,
             0xFF,
         ),
+    }
+}
+
+/// One ES5506 sample from a bank holding 16-bit big-endian words (`ROM_REGION16_BE`): the word
+/// itself, or for a compressed (`CMPD`) voice its high byte as 8-bit u-law, which is where the
+/// boards that load 8-bit sample ROMs with `ROM_LOAD16_BYTE` put the data.
+fn es5506_sample(rom: &[u8], idx: u32, compressed: bool) -> i32 {
+    let word_count = rom.len() >> 1;
+    if word_count == 0 {
+        return 0;
+    }
+    let off = ((idx as usize) % word_count) << 1;
+    if compressed {
+        es5506_ulaw_decode(rom[off])
+    } else {
+        i32::from(i16::from_be_bytes([rom[off], rom[off + 1]]))
+    }
+}
+
+/// ES5506 8-bit compressed sample (`[exp:3][sign:1][mant:4]`, two's complement), as MAME 0.289
+/// `sound/es5506.cpp` expands it (the same decode `cab-m68020`'s ES5506 boards use).
+fn es5506_ulaw_decode(byte: u8) -> i32 {
+    let rawval = (u16::from(byte) << 8) | 0x0080;
+    let exp = u32::from(rawval >> 13);
+    let mant = rawval.wrapping_shl(3);
+    if exp == 0 {
+        i32::from((mant as i16) >> 7)
+    } else {
+        let mant = (mant >> 1) | (!mant & 0x8000);
+        i32::from((mant as i16) >> (7 - exp))
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::{es5506_sample, es5506_ulaw_decode};
+
+    #[test]
+    fn compressed_voices_read_the_high_byte_of_each_word() {
+        // Two words: 0x5A00 and 0xA500, as ROM_LOAD16_BYTE leaves 8-bit samples.
+        let rom = [0x5A, 0x00, 0xA5, 0x00];
+        assert_eq!(es5506_sample(&rom, 1, true), es5506_ulaw_decode(0xA5));
+        assert_eq!(es5506_sample(&rom, 1, false), i32::from(0xA500u16 as i16));
+        assert_ne!(es5506_ulaw_decode(0xA5), es5506_ulaw_decode(0x00));
     }
 }
