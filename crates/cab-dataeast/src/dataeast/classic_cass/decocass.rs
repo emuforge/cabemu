@@ -578,6 +578,8 @@ struct DecocassHw {
     prev_coin1: bool,
     prev_coin2: bool,
     mahjong_mux: u8,
+    /// The 8041's data out register as `$E500` reads it on boards without a dongle.
+    mcu_data_out: u8,
     cpu_speed_percent: u32,
 
     // Audio synth & framebuffer.
@@ -683,6 +685,7 @@ impl DecocassHw {
             prev_coin1: false,
             prev_coin2: false,
             mahjong_mux: 0,
+            mcu_data_out: 0xFF,
             cpu_speed_percent: 100,
             synth: DualAySynth::new(AY_CLOCK, [0.40, 0.40]),
             fb: Framebuffer::new(VIS_W, VIS_H),
@@ -743,6 +746,7 @@ impl DecocassHw {
         self.prev_coin1 = false;
         self.prev_coin2 = false;
         self.mahjong_mux = 0;
+        self.mcu_data_out = 0xFF;
 
         self.synth.reset();
         self.fb.clear([0, 0, 0, 0xFF]);
@@ -928,6 +932,7 @@ impl DecocassHw {
                     0xFF
                 }
             }
+            DongleKind::NoDong if (offset & 1) == 0 => self.mcu_data_out,
             DongleKind::Type1 { .. } | DongleKind::NoDong => 0xFF,
         }
     }
@@ -981,6 +986,10 @@ impl DecocassHw {
                     self.widel_ctrs = (self.widel_ctrs & 0xF_FF00) | (data as u32);
                 }
             }
+            // The loader HLE has no 8041 program: a command answers 0 in the data register,
+            // which Flying Ball checks for after its load before it starts (else it jumps
+            // back to the loader).
+            DongleKind::NoDong if (offset & 0x03) == 1 => self.mcu_data_out = 0x00,
             DongleKind::Type1 { .. } | DongleKind::NoDong => {}
         }
     }
@@ -1717,7 +1726,7 @@ impl ArcadeDriver for DecocassDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"DCAS", 1, |io, _| {
+        io.section(*b"DCAS", 2, |io, version| {
             self.main_cpu.state(io);
             self.audio_cpu.state(io);
             self.hw.synth.state(io);
@@ -1774,6 +1783,9 @@ impl ArcadeDriver for DecocassDriver {
             self.hw.prev_coin1.state(io);
             self.hw.prev_coin2.state(io);
             self.hw.mahjong_mux.state(io);
+            if version >= 2 {
+                self.hw.mcu_data_out.state(io);
+            }
         });
     }
 

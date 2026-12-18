@@ -91,6 +91,10 @@ HLE so no external `decocass.zip` BIOS archive is required:
   `RESET`, `NMI`, and `IRQ` vectors into the loaded game's RAM vectors while
   preserving the standard DECO Cassette I/O, video, watchdog, and dual-AY-3-8910
   sound hardware registers.
+- The HLE has no 8041 program. On a board without a dongle, a command written to
+  `$E501` leaves 0 in the 8041 data register that `$E500` reads (else `$FF`): *Flying
+  Ball* sends command 0 after its load and jumps back to the loader at `$F000` unless it
+  reads 0. This answer is inferred from what the game checks, not from the 8041's program.
 
 ### Liberator and 18 Holes Pro Golf (`liberate`, `progolf`)
 
