@@ -38,6 +38,10 @@ The 8-bit generation spans three audio/video eras:
      The quiz boards *Quiz Tonosama no Yabou* and *Quiz Sangokushi* wait at power on with a
      blank EEPROM until START 2 is pressed, which has them initialize it (the operator's
      setup); cabemu reads START 2 pressed while their EEPROM is blank, so a first boot plays.
+     *Monsters World* (`mstworld`, TCH bootleg): bit 0 of both player ports reads 0, which the
+     game needs to copy a stage's background to the screen; its three DIP banks default to
+     MAME's settings (`$A0`, `$F0`, `$F0`), and descrambling its program keeps the ROM's
+     own bytes in the banks the table leaves out (MAME `mitchell.cpp` `init_mstworld`).
    - `egghunt` (*Egg Hunt*): Mitchell-style unencrypted Z80 + OKI MSM6295.
    - `supduck` (*Super Duck*): 8 MHz MC68000 + 2 MHz Z80 + banked OKI MSM6295 + Tiger Road sprites.
 

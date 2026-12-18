@@ -259,8 +259,11 @@ fn unpack_main_roms(shortname: &str, profile: GameProfile, raw: &[u8]) -> (Vec<u
             0, 0, 1, 1, -1, -1, -1, -1, 10, 4, 5, 13, 7, 17, 21, 2, 18, 9, 15, 3, 6, 11, 19, 8, -1,
             -1, -1, -1, -1, -1, -1, -1, 20, 20, 14, 14, 16, 16, 12, 12,
         ];
-        let mut data = vec![0u8; 0x50000];
-        let mut ops = vec![0u8; 0x50000];
+        // Slots the table leaves out (-1) keep the ROM's own bytes at that place.
+        let mut whole = raw.to_vec();
+        whole.resize(0xA0000, 0);
+        let mut data = whole[..0x50000].to_vec();
+        let mut ops = whole[0x50000..].to_vec();
         for i in 0..20 {
             let d_src = TABLE[i * 2];
             let o_src = TABLE[i * 2 + 1];
@@ -515,7 +518,15 @@ impl MitchellMainBus<'_> {
                 if p2.has(ArcadePad::START) {
                     v &= !0x02;
                 }
-                if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::COIN) {
+                if self.drv.profile.variant == MitchellVariant::Mstworld {
+                    // Monsters World: COIN 2 at bit 5, SERVICE 1 at bit 6 (MAME `mstworld` IN0).
+                    if p2.has(ArcadePad::COIN) {
+                        v &= !0x20;
+                    }
+                    if p1.has(ArcadePad::SERVICE) {
+                        v &= !0x40;
+                    }
+                } else if p1.has(ArcadePad::SERVICE) || p2.has(ArcadePad::COIN) {
                     v &= !0x40;
                 }
             }
@@ -526,6 +537,11 @@ impl MitchellMainBus<'_> {
     fn read_player_in(&self, player: usize) -> u8 {
         let p = self.input.pads[player];
         let mut v = 0xFFu8;
+        if self.drv.profile.variant == MitchellVariant::Mstworld {
+            // Bit 0 of both player ports reads 0 (active high, unused); with it at 1 the game
+            // never copies a stage's background to the screen (MAME `mstworld` IN1, IN2).
+            v &= !0x01;
+        }
         match self.drv.profile.input_mode {
             InputMode::Joystick => {
                 if p.has(ArcadePad::UP) {
@@ -782,6 +798,8 @@ impl Z80Bus for MitchellMainBus<'_> {
                 }
             }
             0x05 => self.read_port5(),
+            // Monsters World's third DIP bank, at MAME's defaults.
+            0x06 if self.drv.profile.variant == MitchellVariant::Mstworld => 0xF0,
             0x06 => 0xFF,
             _ => 0xFF,
         }
@@ -1244,8 +1262,14 @@ impl ArcadeDriver for MitchellDriver {
 
     fn apply_config(&mut self, config: &DriverConfig) {
         self.cpu_speed_percent = config.cpu_speed_percent;
-        self.dsw0 = if config.dip_a != 0 { config.dip_a } else { 0xFF };
-        self.dsw1 = if config.dip_b != 0 { config.dip_b } else { 0xFF };
+        // Monsters World's DIP banks default as MAME sets them (`mstworld` DSW0, DSW1).
+        let (dsw0, dsw1) = if self.profile.variant == MitchellVariant::Mstworld {
+            (0xA0, 0xF0)
+        } else {
+            (0xFF, 0xFF)
+        };
+        self.dsw0 = if config.dip_a != 0 { config.dip_a } else { dsw0 };
+        self.dsw1 = if config.dip_b != 0 { config.dip_b } else { dsw1 };
     }
 
     fn state(&mut self, io: &mut StateIo) {
