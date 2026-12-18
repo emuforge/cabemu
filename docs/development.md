@@ -249,6 +249,19 @@ first of them; with addresses after GAME it prints both values of each instead.
 pictures at each frame with nothing pressed, lossless at their own size, side by side:
 `DIR/GAME-FRAME.png`.
 
+**With buttons pressed.** `watch` and `shot` take `--inputs-json PATH`, a script in the
+format of `cabemu-dev run --inputs-json` (`start`, `end`, `player`, `buttons`), and feed it to
+both emulators from the compared run's frame 0 (after MAME's untouched warm-up boot).
+cabemu gets each player's buttons as they are; MAME gets each as its input token
+(`coin` is `COIN<n>`, `start` `START<n>`, `btn1` `P<n>_BUTTON1`, `left` `P<n>_JOYSTICK_LEFT`,
+`service` `SERVICE1`), set by `mame.lua` every frame. A board's own mapping of the
+gamepad (a driving or gun layout) still applies on cabemu's side, so a script for such a
+game presses the buttons that give the same port bits in both. Axes, pointer, `l2` and
+`r2` are refused: MAME's analog fields are not fed. The script is part of the Lua that MAME
+runs, so it is in the MAME cache's key; a run without one keeps the script it had before.
+`watch` with a script runs MAME for `--attract` frames with it instead of reusing a sweep's
+run, and moves cabemu's spans by `--offset` with its frames.
+
 **Input ports.** Each report also keeps MAME's input ports with nothing pressed
 (the game's DIP switch defaults) and where each input sits. `cabemu-dev reference
 ports --out DIR --tags IN0,IN1,IN2,IN3` prints them as a table for a board's
