@@ -869,4 +869,21 @@ mod tests {
         b.load_state(&saved).unwrap();
         assert_eq!(b.gun_aim(0), aim);
     }
+
+    #[test]
+    fn a_gun_kept_to_the_right_stick_ignores_the_left_one() {
+        let zip = synthetic_test_zip();
+        let mut c =
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, CoreSettings::default())
+                .unwrap();
+        c.guns = 1;
+        c.right_stick_only[0] = true;
+        let left = RawInput { buttons: [0; 4], axes: [[32_767, 0, 0, 0], [0; 4], [0; 4], [0; 4]] };
+        c.step_frame(&left);
+        assert_eq!(c.gun_aim(0), GunAim::CENTRE);
+        let right =
+            RawInput { buttons: [0; 4], axes: [[32_767, 0, -32_767, 0], [0; 4], [0; 4], [0; 4]] };
+        c.step_frame(&right);
+        assert_eq!((c.gun_aim(0).x(), c.gun_aim(0).y()), (0, AIM_ONE / 2));
+    }
 }
