@@ -26,6 +26,10 @@ needs are in the folder, whatever MAME version or fork made or named them:
   (`cabemu-dev identify --all` lists them). A copy that is longer than the listed ROM and starts
   with it is the listed ROM. This needs the archive to have the set's name, or other ROMs that
   show which game it is.
+- **Hacks and other modified games:** an archive that holds most of a supported game exactly is
+  loaded as that game with its own changed ROMs, and the menu's Board line says so (a modified
+  version of the game, and how many ROMs differ). A hack that comes as its changed files alone
+  cannot be recognized, unless the archive has the name of a set cabemu knows.
 - **Refused** only when a required ROM is in none of the folder's archives: the message names
   the set that came closest and its missing files. An archive of a game cabemu does not
   support says so.

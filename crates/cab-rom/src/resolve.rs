@@ -183,6 +183,9 @@ pub struct Plan {
     borrowed: Vec<String>,
     /// Whether the archive's own checksums show that it is this set ([`shows_set`]).
     shown: bool,
+    /// How many of the set's ROMs the archive has in a changed version, when it is loaded as a
+    /// modified version of the set ([`as_modified`]).
+    changed: usize,
 }
 
 impl Plan {
@@ -216,10 +219,25 @@ impl Plan {
         &self.missing
     }
 
+    /// That this is a modified version of the set, and how many ROMs differ, when it is.
+    #[must_use]
+    pub fn modified_note(&self) -> Option<String> {
+        (self.changed > 0).then(|| {
+            let (s, differ) = if self.changed == 1 { ("", "differs") } else { ("s", "differ") };
+            format!(
+                "a modified version of {}: {} ROM{s} {differ}",
+                self.identity.description, self.changed
+            )
+        })
+    }
+
     /// The ROMs whose copy differs from the dump the set lists.
     #[must_use]
     pub fn warnings(&self) -> Vec<String> {
-        self.slots.iter().flatten().filter_map(|s| s.near.clone()).collect()
+        self.modified_note()
+            .into_iter()
+            .chain(self.slots.iter().flatten().filter_map(|s| s.near.clone()))
+            .collect()
     }
 
     /// How many ROMs come from the archive itself, from its parent's and BIOS's, from other
@@ -247,7 +265,7 @@ impl Plan {
         let primary = Archive::open(zip)?;
         let mut whole: HashMap<String, Option<Vec<u8>>> = HashMap::new();
         let mut regions = BTreeMap::new();
-        let mut warnings = Vec::new();
+        let mut warnings: Vec<String> = self.modified_note().into_iter().collect();
         let mut slots = self.slots.iter();
         for region in self.desc.regions {
             let mut buf = vec![region.fill_byte; region.total_size];
@@ -280,13 +298,15 @@ impl Plan {
             }
             regions.insert(region.name.to_owned(), buf);
         }
-        Ok(LoadedRomSet::new(
+        let mut set = LoadedRomSet::new(
             self.desc,
             canonical_parent_id(self.desc.canonical_parent()),
             regions,
             warnings,
             self.borrowed.clone(),
-        ))
+        );
+        set.modified = self.modified_note();
+        Ok(set)
     }
 
     /// Orders plans: complete ones first; among those, the ones that need no archive but this
@@ -511,6 +531,7 @@ fn plan_for(
         near: 0,
         borrowed: Vec::new(),
         shown: false,
+        changed: 0,
     };
     for region in desc.regions {
         let optional_region = is_pld_region(region.name);
@@ -569,6 +590,83 @@ fn shows_set(
     let held = primary.iter().filter(|e| !e.is_dir()).count();
     let whole = plan.is_complete() && plan.near == 0 && plan.folder == 0 && needed;
     alone && (used.len() * 2 >= held || found * 2 >= wanted || whole)
+}
+
+/// The chip's place on the board, which many ROM files are named for (`12f` of `ffj_36.12f`).
+fn board_place(name: &str) -> Option<String> {
+    let (_, place) = basename(name).rsplit_once('.')?;
+    let place = place.to_ascii_lowercase();
+    let place_like = place.bytes().any(|b| b.is_ascii_digit())
+        && place.bytes().any(|b| b.is_ascii_alphabetic())
+        && place.len() <= 4;
+    place_like.then_some(place)
+}
+
+/// `plan` as a modified version of its set (a hack, a translation): the archive itself holds at
+/// least half of the bytes of the set's required ROMs exactly, and has the others with other
+/// contents, under their name or their chip's place on the board, at their size. What the folder
+/// holds counts for nothing here: it says nothing of this archive. Returns the bytes that are
+/// exact with the plan.
+fn as_modified(mut plan: Plan, primary: &[Entry]) -> Option<(u64, Plan)> {
+    let roms: Vec<(&RomEntry, bool)> = plan
+        .desc
+        .regions
+        .iter()
+        .flat_map(|region| {
+            let optional = is_pld_region(region.name);
+            region.entries.iter().map(move |rom| (rom, required(rom, optional)))
+        })
+        .collect();
+    let exact = |slot: &Option<Slot>| match slot {
+        Some(Slot { from: From::Own(idx), near: None, .. }) => Some(*idx),
+        _ => None,
+    };
+    let used: HashSet<usize> = plan.slots.iter().filter_map(exact).collect();
+    let left: Vec<(usize, &Entry)> =
+        primary.iter().enumerate().filter(|(i, e)| !e.is_dir() && !used.contains(i)).collect();
+    let (mut wanted, mut own) = (0u64, 0u64);
+    for (&(rom, needed), slot) in roms.iter().zip(&mut plan.slots) {
+        if !needed || rom.flags.contains(RomFlags::BIOS) {
+            continue;
+        }
+        let size = rom.size as u64;
+        wanted += size;
+        if exact(slot).is_some() {
+            own += size;
+            continue;
+        }
+        let of_size = || left.iter().filter(|(_, e)| e.size() == size);
+        let named = of_size().find(|(_, e)| basename(e.name()).eq_ignore_ascii_case(rom.name));
+        let placed = || {
+            let place = board_place(rom.name)?;
+            let mut at = of_size().filter(|(_, e)| board_place(e.name()).as_ref() == Some(&place));
+            at.next().filter(|_| at.next().is_none())
+        };
+        if let Some(&(idx, e)) = named.or_else(placed) {
+            let near = format!("{} is changed (CRC {:08x} in {})", rom.name, e.crc32(), e.name());
+            *slot = Some(Slot { from: From::Own(idx), near: Some(near), listed: 0 });
+            plan.changed += 1;
+        }
+    }
+    let whole = roms.iter().zip(&plan.slots).all(|(&(_, needed), slot)| !needed || slot.is_some());
+    if !whole || plan.changed == 0 || own * 2 < wanted {
+        return None;
+    }
+    plan.missing.clear();
+    // The changed ROMs took the place of copies found elsewhere: count what is left.
+    let from = |archive: &str| {
+        let slots = plan.slots.iter().flatten();
+        slots.filter(|s| matches!(&s.from, From::Other { archive: a, .. } if a == archive)).count()
+    };
+    let borrowed: Vec<(String, usize)> =
+        plan.borrowed.iter().map(|a| (a.clone(), from(a))).filter(|(_, n)| *n > 0).collect();
+    let own_slots = |s: &&Slot| matches!(s.from, From::Own(_)) && s.near.is_none();
+    let (slots, changed) = (plan.slots.iter().flatten(), plan.changed);
+    (plan.own, plan.near) = (slots.clone().filter(own_slots).count(), changed);
+    plan.folder = borrowed.iter().map(|(_, n)| n).sum();
+    plan.family = slots.count() - plan.own - changed - plan.folder;
+    plan.borrowed = borrowed.into_iter().map(|(a, _)| a).collect();
+    Some((own, plan))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -704,9 +802,12 @@ pub fn rank_entries(
     }
 
     let mut candidates = Vec::new();
+    // The candidates that the archive itself holds half of, by bytes, exactly.
+    let mut half_held = Vec::new();
     let mut consider = |cand: Candidate, name_set: &str| {
         let named = stem.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(cand.name));
         let mut hits = 0usize;
+        let (mut wanted, mut exact) = (0u64, 0u64);
         for region in cand.desc.regions {
             let optional_region = is_pld_region(region.name);
             for rom in region.entries.iter().filter(|r| required(r, optional_region)) {
@@ -714,12 +815,19 @@ pub fn rank_entries(
                 let by_name = held_names
                     .get(&rom.name.to_ascii_lowercase())
                     .is_some_and(|&size| size >= rom.size as u64);
-                let hit = (crc != 0 && held.contains(&(crc, rom.size as u64))) || by_name;
-                hits += usize::from(hit);
+                let same = crc != 0 && held.contains(&(crc, rom.size as u64));
+                hits += usize::from(same || by_name);
+                if !rom.flags.contains(RomFlags::BIOS) {
+                    wanted += rom.size as u64;
+                    exact += if same { rom.size as u64 } else { 0 };
+                }
             }
         }
         if named || hits > 0 {
             candidates.push(cand);
+        }
+        if exact > 0 && exact * 2 >= wanted {
+            half_held.push(cand);
         }
     };
     for &desc in catalog.sets {
@@ -748,20 +856,28 @@ pub fn rank_entries(
     }
 
     let reach = Reach { source, listings: RefCell::new(HashMap::new()) };
+    let all = |sets: &[Candidate], index: Option<&RomIndex>| -> Vec<Plan> {
+        let plan = |&c: &Candidate| {
+            plan_for(c, catalog, primary, label, stem.as_deref(), &reach, index, &shared)
+        };
+        sets.iter().map(plan).collect()
+    };
     let rank = |index: Option<&RomIndex>| {
-        let mut plans: Vec<Plan> = candidates
-            .iter()
-            .map(|&c| plan_for(c, catalog, primary, label, stem.as_deref(), &reach, index, &shared))
-            .filter(|p| p.named || p.shown)
-            .collect();
+        let mut plans: Vec<Plan> =
+            all(&candidates, index).into_iter().filter(|p| p.named || p.shown).collect();
         plans.sort_by_key(|p| p.rank_key());
         plans
     };
+    // The last resort, for an archive that is neither named for a set nor whole as one.
+    let modified = || {
+        let index = source.rom_index();
+        all(&half_held, index.as_deref())
+            .into_iter()
+            .filter_map(|p| as_modified(p, primary))
+            .min_by_key(|(own, p)| (std::cmp::Reverse(*own), p.changed, p.parent.is_some(), p.name))
+    };
     let mut plans = rank(None);
-    if plans.is_empty() {
-        return Err(unsupported(primary, label));
-    }
-    let settled = plans.first().is_some_and(Plan::is_complete);
+    let settled = plans.first().is_none_or(Plan::is_complete);
     if !settled && let Some(index) = source.rom_index() {
         plans = rank(Some(&index));
         let entries: HashSet<usize> =
@@ -781,9 +897,15 @@ pub fn rank_entries(
                 .collect();
             entries.len() > 1 && entries.is_subset(&used)
         });
-        if plans.is_empty() {
-            return Err(unsupported(primary, label));
-        }
+    }
+    if !half_held.is_empty()
+        && !plans.iter().any(|p| p.named || p.is_complete())
+        && let Some((_, plan)) = modified()
+    {
+        plans.insert(0, plan);
+    }
+    if plans.is_empty() {
+        return Err(unsupported(primary, label));
     }
     Ok(plans)
 }
@@ -1008,6 +1130,58 @@ mod tests {
             err.starts_with("unsupported arcade ROM set") || err.contains("cannot load"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_modified_game_is_shown_by_its_exact_bytes_and_plays_with_its_own_changed_roms() {
+        let set = set(
+            "game",
+            None,
+            vec![
+                rom("g_36.12f", b"PRG1", 0),
+                rom("g_37.13f", b"PRG2", 4),
+                rom("gfx.5a", b"GFXGFXGFXGFX", 8),
+            ],
+        );
+        let sets = [set];
+        // The folder has the original: the hack's own ROMs are used all the same.
+        let mut folder = MemoryRomSource::new();
+        folder.insert(
+            "game.zip",
+            build_stored_zip(&[
+                ("g_36.12f", b"PRG1"),
+                ("g_37.13f", b"PRG2"),
+                ("gfx.5a", b"GFXGFXGFXGFX"),
+            ]),
+        );
+        // One changed ROM has the set's name for it, the other only the chip's place.
+        let hack = build_stored_zip(&[
+            ("hack_36.12f", b"HCK1"),
+            ("g_37.13f", b"HCK2"),
+            ("gfx.5a", b"GFXGFXGFXGFX"),
+        ]);
+        let (set, id) = load(&hack, "hack.zip", &sets, &folder).unwrap();
+        assert_eq!(id.shortname, "game");
+        assert_eq!(set.region("maincpu").unwrap(), b"HCK1HCK2GFXGFXGFXGFX");
+        assert_eq!(set.modified(), Some("a modified version of game: 2 ROMs differ"));
+        assert!(set.borrowed().is_empty(), "{:?}", set.borrowed());
+        assert_eq!(set.warnings().len(), 3, "{:?}", set.warnings());
+
+        // Less than half of the bytes are the set's: names and places alone show nothing.
+        let other = build_stored_zip(&[
+            ("x_36.12f", b"PRG1"),
+            ("g_37.13f", b"HCK2"),
+            ("gfx.5a", b"XXXXXXXXXXXX"),
+        ]);
+        assert!(load(&other, "other.zip", &sets, &folder).is_err());
+        // A changed ROM that cannot be told from the rest is not guessed.
+        let unclear = build_stored_zip(&[
+            ("a.12f", b"HCK1"),
+            ("b.12f", b"HCK3"),
+            ("g_37.13f", b"HCK2"),
+            ("gfx.5a", b"GFXGFXGFXGFX"),
+        ]);
+        assert!(load(&unclear, "unclear.zip", &sets, &EmptyRomSource).is_err());
     }
 
     #[test]

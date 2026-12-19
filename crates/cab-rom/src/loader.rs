@@ -246,6 +246,7 @@ pub struct LoadedRomSet {
     pub(crate) disks: Vec<LoadedDisk>,
     warnings: Vec<String>,
     borrowed: Vec<String>,
+    pub(crate) modified: Option<String>,
 }
 
 impl LoadedRomSet {
@@ -256,13 +257,19 @@ impl LoadedRomSet {
         warnings: Vec<String>,
         borrowed: Vec<String>,
     ) -> Self {
-        Self { desc, canonical_id, regions, disks: Vec::new(), warnings, borrowed }
+        Self { desc, canonical_id, regions, disks: Vec::new(), warnings, borrowed, modified: None }
     }
 
     /// The ROMs whose copy differs from the dump the set lists (the set still loaded).
     #[must_use]
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// What it is a modified version of, and how many ROMs differ, when it is one (a hack).
+    #[must_use]
+    pub fn modified(&self) -> Option<&str> {
+        self.modified.as_deref()
     }
 
     /// The archives, besides the set's own, its parent's and its BIOS's, that ROMs were read from.

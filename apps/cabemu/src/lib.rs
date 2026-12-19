@@ -282,7 +282,9 @@ impl Console for Game {
         let mut board = self.console.hardware_summary();
         // ROMs that differ from the dumps the set lists may change the game: the player is told.
         let other_dumps = self.console.load_warnings().len();
-        if other_dumps > 0 {
+        if let Some(modified) = self.console.modified() {
+            board.push_str(&format!(", {modified}"));
+        } else if other_dumps > 0 {
             let s = if other_dumps == 1 { "" } else { "s" };
             board.push_str(&format!(", {other_dumps} ROM{s} from another dump"));
         }

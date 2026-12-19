@@ -167,6 +167,14 @@ the set's parent and BIOS do not have. A set that would also need ROMs from othe
 left out when the archive holds ROMs it does not use, or only one. `rank_entries` does all of this
 from the directories; only the ROMs of the set that is started are decompressed.
 
+When an archive is neither named for a set nor whole as one, it may be a modified version of a
+game (a hack, a translation). At least half of the bytes of a set's required ROMs then have to be
+in the archive itself, exactly; what the folder holds says nothing of the archive. The other ROMs
+are the archive's own files with the set's name for the ROM, or with the same chip place on the
+board (`12f` of `ffj_36.12f`, which many ROM files are named for), at the ROM's size. The set with
+the most exact bytes is loaded with those, and `Console::modified` says what it is a modified
+version of and how many ROMs differ.
+
 The archives of step 3 are a `RomIndex`: every archive the source reaches, by its ROMs' CRC-32
 and size, built only when a set cannot be completed without it. `DirRomSource` (the lab, the
 developer tools) and the app (the standalone app, libretro's content folder) index a folder

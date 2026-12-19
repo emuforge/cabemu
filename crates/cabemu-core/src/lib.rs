@@ -156,6 +156,8 @@ pub struct Console {
     identity: RomIdentity,
     /// The ROMs whose copy differs from the dump the set lists.
     load_warnings: Vec<String>,
+    /// What it is a modified version of, when it is one.
+    modified: Option<String>,
     /// The archives besides the set's own, its parent's and BIOS's that ROMs came from.
     borrowed: Vec<String>,
 }
@@ -201,6 +203,7 @@ impl Console {
         let driver_cfg = settings.driver_config();
         let driver = cab_drivers::registry::create_driver(&loaded, &driver_cfg)?;
         let load_warnings = loaded.warnings().to_vec();
+        let modified = loaded.modified().map(str::to_owned);
         let borrowed = loaded.borrowed().to_vec();
 
         let mut console = Self {
@@ -227,6 +230,7 @@ impl Console {
             sight_buf: Vec::new(),
             identity,
             load_warnings,
+            modified,
             borrowed,
         };
         console.guns = console.driver.light_guns().min(4);
@@ -271,6 +275,12 @@ impl Console {
     #[must_use]
     pub fn load_warnings(&self) -> &[String] {
         &self.load_warnings
+    }
+
+    /// What the game is a modified version of, and how many ROMs differ, when it is one (a hack).
+    #[must_use]
+    pub fn modified(&self) -> Option<&str> {
+        self.modified.as_deref()
     }
 
     /// The archives besides the set's own, its parent's and BIOS's that ROMs were read from.
