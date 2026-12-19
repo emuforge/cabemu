@@ -310,6 +310,13 @@ impl Console for Game {
         hints.map(|(control, does)| (control.to_owned(), does.to_owned())).collect()
     }
 
+    /// How many buttons the game's panel has, and whether it reads a stick's way.
+    fn controller(&self) -> Option<String> {
+        let set = self.console.rom_set();
+        let analog = set.uses_pointer || self.analog_controls();
+        Some(format!("{}{}", set.buttons.min(6), if analog { "-analog" } else { "" }))
+    }
+
     fn uses_mouse(&self) -> bool {
         self.console.rom_set().uses_pointer
     }
@@ -567,6 +574,7 @@ mod tests {
         let analog_game = Game::load(&test_zip(), &analog_start).unwrap();
         assert_eq!(analog_game.axes().len(), 4);
         assert_eq!(analog_game.analog(), &[13, 14]);
+        assert_eq!(analog_game.controller().as_deref(), Some("6-analog"));
     }
 
     #[test]
