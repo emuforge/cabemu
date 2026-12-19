@@ -899,9 +899,8 @@ mod tests {
     #[test]
     fn a_driving_game_names_what_it_has() {
         use cab_drivers::drive::{Shifter, hints};
-        let parts = |shifter, brake, extras: &[&'static str]| {
-            drive_parts(&hints(shifter, brake, extras))
-        };
+        let parts =
+            |shifter, brake, extras: &[&'static str]| drive_parts(&hints(shifter, brake, extras));
         assert_eq!(parts(Shifter::None, false, &[]), "");
         assert_eq!(
             parts(Shifter::LowHigh, true, &["turbo"]),

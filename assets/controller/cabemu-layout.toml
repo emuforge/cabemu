@@ -179,6 +179,72 @@ w = 0.090
 h = 0.069
 analog = false
 
+[[control]]
+id = "start2"
+label = "2P Start"
+group = "center"
+shape = "rect"
+x = 0.100
+y = 0.100
+w = 0.040
+h = 0.030
+analog = false
+
+[[control]]
+id = "coin2"
+label = "2P Coin"
+group = "center"
+shape = "rect"
+x = 0.200
+y = 0.100
+w = 0.040
+h = 0.030
+analog = false
+
+[[control]]
+id = "start3"
+label = "3P Start"
+group = "center"
+shape = "rect"
+x = 0.300
+y = 0.100
+w = 0.040
+h = 0.030
+analog = false
+
+[[control]]
+id = "coin3"
+label = "3P Coin"
+group = "center"
+shape = "rect"
+x = 0.400
+y = 0.100
+w = 0.040
+h = 0.030
+analog = false
+
+[[control]]
+id = "start4"
+label = "4P Start"
+group = "center"
+shape = "rect"
+x = 0.500
+y = 0.100
+w = 0.040
+h = 0.030
+analog = false
+
+[[control]]
+id = "coin4"
+label = "4P Coin"
+group = "center"
+shape = "rect"
+x = 0.600
+y = 0.100
+w = 0.040
+h = 0.030
+analog = false
+
 [[stick]]
 id = "left"
 label = "Left Analog Stick"

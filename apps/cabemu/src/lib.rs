@@ -8,9 +8,9 @@
 use std::sync::{Arc, OnceLock};
 
 use cabemu_core::{
-    CPU_SPEED_CHOICES, Console as ArcadeConsole, CoreSettings, CpuMode, Difficulty, DiskSource,
-    RawInput, Region, RomIndex, RomSource, RotationMode, ServiceInputMode, TurboRate, ZipEntry,
-    cpu_speed_from_index, read_zip_directory_from, read_zip_entry_from,
+    ArcadePad, CPU_SPEED_CHOICES, Console as ArcadeConsole, CoreSettings, CpuMode, Difficulty,
+    DiskSource, RawInput, Region, RomIndex, RomSource, RotationMode, ServiceInputMode, TurboRate,
+    ZipEntry, cpu_speed_from_index, read_zip_directory_from, read_zip_entry_from,
 };
 use forge_app::screen::Screen;
 use forge_app::standalone::{
@@ -24,9 +24,9 @@ const fn btn(name: &'static str, pad: &'static str) -> Button {
 
 /// Standard 6-button arcade fightstick + cabinet utility switches + optional combo macros.
 ///
-/// Order matches `cabemu_core::ArcadePad` bits `0..=12` and macro triggers `13..=16`,
+/// Order matches `cabemu_core::ArcadePad` bits `0..=12` and macro triggers `13..=16`, then [`OTHERS`],
 /// and every lower-case name matches `assets/controller/cabemu-layout.toml`.
-static BUTTONS: [Button; 17] = [
+static BUTTONS: [Button; 23] = [
     btn("up", "up"),
     btn("down", "down"),
     btn("left", "left"),
@@ -44,7 +44,33 @@ static BUTTONS: [Button; 17] = [
     btn("macro_3k", "r2"),
     btn("macro_ab", "l3"),
     btn("macro_cd", "none"),
+    // The other players' coins and starts, for the keyboard, which is the first player's.
+    btn("start2", "none"),
+    btn("start3", "none"),
+    btn("start4", "none"),
+    btn("coin2", "none"),
+    btn("coin3", "none"),
+    btn("coin4", "none"),
 ];
+
+/// Where `start2` is in [`BUTTONS`], and `coin2`.
+const OTHERS: [u32; 2] = [17, 20];
+
+/// What each player holds, with the other players' coins and starts that the first one holds.
+fn held(input: &[Input; PLAYERS]) -> [u32; 4] {
+    let own = (1 << OTHERS[0]) - 1;
+    let first = input[0].buttons;
+    let mut all = [0; 4];
+    for (player, held) in all.iter_mut().enumerate() {
+        *held = input[player].buttons & own;
+        if player > 0 {
+            let pressed = |from: u32| first >> (from + player as u32 - 1) & 1;
+            *held |= pressed(OTHERS[0]) * u32::from(ArcadePad::START);
+            *held |= pressed(OTHERS[1]) * u32::from(ArcadePad::COIN);
+        }
+    }
+    all
+}
 
 /// Analog axes exposed for boards that use dual analog sticks, steering wheels, yokes, or pedals.
 static AXES: [Axis; 4] = [
@@ -347,7 +373,7 @@ impl Console for Game {
             [input[3].pressure[0], input[3].pressure[1]],
         ]);
         let raw = RawInput {
-            buttons: [input[0].buttons, input[1].buttons, input[2].buttons, input[3].buttons],
+            buttons: held(input),
             axes: [input[0].axes, input[1].axes, input[2].axes, input[3].axes],
         };
         self.console.step_frame(&raw);
@@ -526,6 +552,20 @@ mod tests {
             let index = source.rom_index().unwrap();
             assert!(index.find(cab_rom::crc32(b"GFX2"), 4, None).is_some(), "every mounted file");
         }
+    }
+
+    #[test]
+    fn the_keyboard_has_the_other_players_coins_and_starts() {
+        let bit = |name: &str| 1 << BUTTONS.iter().position(|b| b.name == name).expect(name);
+        let hold = |names: &[&str]| {
+            let mut input = [Input::default(); PLAYERS];
+            input[0].buttons = names.iter().map(|name| bit(name)).sum();
+            held(&input)
+        };
+        let (start, coin) = (bit("start"), bit("coin"));
+        assert_eq!(hold(&["start", "coin2", "up"]), [start | 1, coin, 0, 0]);
+        assert_eq!(hold(&["start2", "start4", "coin3"]), [0, start, coin, start]);
+        assert_eq!((start, coin), (u32::from(ArcadePad::START), u32::from(ArcadePad::COIN)));
     }
 
     #[test]

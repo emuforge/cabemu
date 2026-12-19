@@ -102,9 +102,11 @@ dial, and light-gun boards.
   - **Movement:** D-pad / Left Stick (keyboard: Arrow keys, `W`/`A`/`S`/`D` on
     analog boards).
   - **Action buttons 1 to 6:** South/A (`Z`), East/B (`X`), West/X (`C`),
-    North/Y (`V`), `L1` (`1`), `R1` (`2`).
-  - **Cabinet switches:** `Start` (`Enter`), `Select` / Coin (`Backspace`),
+    North/Y (`V`), `L1` (`B`), `R1` (`N`).
+  - **Cabinet switches:** `Start` (`1` or `Enter`), `Select` / Coin (`5` or `Backspace`),
     `R3` / Service (`H`).
+  - **The other players' switches on the keyboard,** as in MAME: start `2`, `3` and `4`, coin `6`,
+    `7` and `8`.
   - **Triggers and macros:** When **Button Macros** is `Off` (the default),
     `L2` (`Q`) and `R2` (`E`) deliver smooth analog trigger pressure to racing,
     flight, and light-gun boards. When **Button Macros** is `On`, `L2` maps to
@@ -154,8 +156,8 @@ page shows each game's controls, its extra buttons named.
 | Steer | Left Stick X; D-pad Left/Right (arrow keys) | The D-pad is full lock. An endless wheel (Turbo, Hot Rod, Konami GT) turns as far as the stick is pushed. |
 | Gas | `R2` (`E`), as far as it is pulled; `A` (`Z`) | `A` is the pedal pressed fully. |
 | Brake | `L2` (`Q`), as far as it is pulled; `B` (`X`) | `B` is the pedal pressed fully. In Demolition Derby it is reverse. |
-| Gear up / gear down | `R1` (`2`) / `L1` (`1`) | Like paddles, on a game with up and down shifts. |
-| Low/High gear lever | `R1` (`2`) changes gear; `L1` (`1`) is Low | The game shows the gear it is in. |
+| Gear up / gear down | `R1` (`N`) / `L1` (`B`) | Like paddles, on a game with up and down shifts. |
+| Low/High gear lever | `R1` (`N`) changes gear; `L1` (`B`) is Low | The game shows the gear it is in. |
 | The cabinet's other buttons | `X` (`C`), then `Y` (`V`) | Turbo, nitro, horn, lights, weapons and so on. A game without a brake adds `B` (`X`) and then `L2` (`Q`). |
 | D-pad Up/Down | nothing | So that a thumb on the D-pad never shifts or brakes. |
 
