@@ -545,7 +545,7 @@ impl ArkanoidBoard {
                 if p2.has(ArcadePad::RIGHT) {
                     v &= !0x04;
                 }
-                if p2.has(ArcadePad::BTN1) || p2.has(ArcadePad::UP) {
+                if p2.has(ArcadePad::BTN1) {
                     v &= !0x08;
                 }
                 v
@@ -597,7 +597,7 @@ impl ArkanoidBoard {
                 if p1.has(ArcadePad::RIGHT) {
                     v &= !0x04;
                 }
-                if p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) {
+                if p1.has(ArcadePad::BTN1) {
                     v &= !0x08;
                 }
                 if p1.has(ArcadePad::START) {

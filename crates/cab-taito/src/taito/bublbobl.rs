@@ -861,7 +861,7 @@ impl BublboblBoard {
                 v &= !0x08;
             }
         }
-        if pad.has(ArcadePad::BTN2) || (!eight_way && pad.has(ArcadePad::UP)) {
+        if pad.has(ArcadePad::BTN2) {
             v &= !0x10;
         }
         if pad.has(ArcadePad::BTN1) {
@@ -899,7 +899,7 @@ impl BublboblBoard {
                 v |= 0x08;
             }
         }
-        if p1.has(ArcadePad::BTN2) || p1.has(ArcadePad::UP) {
+        if p1.has(ArcadePad::BTN2) {
             v &= !0x10;
         }
         if p1.has(ArcadePad::BTN1) {
@@ -924,7 +924,7 @@ impl BublboblBoard {
         if p1.has(ArcadePad::SERVICE) {
             v &= !0x08;
         }
-        if p2.has(ArcadePad::BTN2) || p2.has(ArcadePad::UP) {
+        if p2.has(ArcadePad::BTN2) {
             v &= !0x10;
         }
         if p2.has(ArcadePad::BTN1) {

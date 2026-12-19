@@ -569,7 +569,7 @@ impl WilliamsBoard {
                 if pad.has(ArcadePad::RIGHT) {
                     v |= 0x02;
                 }
-                if pad.has(ArcadePad::BTN1) || pad.has(ArcadePad::UP) {
+                if pad.has(ArcadePad::BTN1) {
                     v |= 0x04;
                 }
                 if p2.has(ArcadePad::START) {

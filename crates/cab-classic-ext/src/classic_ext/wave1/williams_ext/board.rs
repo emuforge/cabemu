@@ -949,7 +949,7 @@ impl WilliamsExtBoard {
                 if p1.has(ArcadePad::BTN1) || t1[1] > 64 {
                     v |= 0x01;
                 }
-                if p1.has(ArcadePad::BTN2) || t1[0] > 64 || p1.has(ArcadePad::UP) {
+                if p1.has(ArcadePad::BTN2) || t1[0] > 64 {
                     v |= 0x02;
                 }
                 v |= (((self.dial_pos >> 2) & 0x03) as u8) << 2;
@@ -1200,7 +1200,7 @@ impl WilliamsExtBoard {
                 if pad.has(ArcadePad::RIGHT) || ax[0] > 8000 {
                     v &= !0x02;
                 }
-                if pad.has(ArcadePad::BTN1) || pad.has(ArcadePad::UP) {
+                if pad.has(ArcadePad::BTN1) {
                     v &= !0x04;
                 }
                 if p2.has(ArcadePad::START) || p2.has(ArcadePad::BTN2) {

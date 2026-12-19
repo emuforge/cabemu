@@ -448,7 +448,7 @@ impl SysC2Board {
                 if pad.has(ArcadePad::BTN2) {
                     v &= !0x02;
                 }
-                if pad.has(ArcadePad::BTN3) || pad.has(ArcadePad::UP) {
+                if pad.has(ArcadePad::BTN3) {
                     v &= !0x20;
                 }
                 if pad.has(ArcadePad::RIGHT) {

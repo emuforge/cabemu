@@ -309,10 +309,10 @@ impl PaclandDriver {
             in0 &= !0x40;
         }
 
-        // Modern gamepad friendly: Left/Right/Up/A/B/X all map seamlessly to Pac-Land's
+        // Modern gamepad friendly: Left/Right/A/B/X all map seamlessly to Pac-Land's
         // original 3-button Left / Right / Jump controls.
         let mut in2 = 0xFFu8;
-        if p1.has(ArcadePad::BTN1) || p1.has(ArcadePad::UP) {
+        if p1.has(ArcadePad::BTN1) {
             in2 &= !0x08; // P1 Jump
         }
         if p1.has(ArcadePad::LEFT) || p1.has(ArcadePad::BTN3) {
@@ -321,7 +321,7 @@ impl PaclandDriver {
         if p1.has(ArcadePad::RIGHT) || p1.has(ArcadePad::BTN2) {
             in2 &= !0x20; // P1 Right
         }
-        if p2.has(ArcadePad::BTN1) || p2.has(ArcadePad::UP) {
+        if p2.has(ArcadePad::BTN1) {
             in2 &= !0x40; // P2 Jump
         }
         if p2.has(ArcadePad::LEFT) || p2.has(ArcadePad::BTN3) {
