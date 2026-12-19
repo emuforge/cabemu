@@ -100,7 +100,7 @@ fn print_usage() {
          \x20 drivers\n\
          \x20 catalog [--json]\n\
          \x20 identify [--all] <rom.zip|disk.chd>  (--all: every set it may be, in the order tried)\n\
-         \x20 loadcheck [--jobs N] [--only NAME,...] <dir>  (identify and load every zip, no frames run)\n\
+         \x20 loadcheck [--quick] [--jobs N] [--only NAME,...] <dir>  (identify and load every zip, no frames run)\n\
          \x20 mame-listed [--out FILE] <mame/src/mame>  (revisions and CRC-32s from MAME's drivers)\n\
          \x20 rom-find <a.zip> <region> <b.zip> <region> [--min N]  (shared runs, offsets only)\n\
          \x20 disk [--sectors N] <hard-disk.chd>\n\

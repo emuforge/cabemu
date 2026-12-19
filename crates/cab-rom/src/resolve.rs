@@ -181,6 +181,8 @@ pub struct Plan {
     folder: usize,
     near: usize,
     borrowed: Vec<String>,
+    /// Whether the archive's own checksums show that it is this set ([`shows_set`]).
+    shown: bool,
 }
 
 impl Plan {
@@ -468,6 +470,7 @@ fn required(rom: &RomEntry, optional_region: bool) -> bool {
         || rom.flags.contains(RomFlags::NO_DUMP))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_for(
     cand: Candidate,
     catalog: &Catalog<'_>,
@@ -476,6 +479,7 @@ fn plan_for(
     stem: Option<&str>,
     reach: &Reach<'_>,
     index: Option<&RomIndex>,
+    shared: &HashSet<(u32, u64)>,
 ) -> Plan {
     let desc = cand.desc;
     let sub = cand.parent.map(|_| cand.name);
@@ -506,6 +510,7 @@ fn plan_for(
         folder: 0,
         near: 0,
         borrowed: Vec::new(),
+        shown: false,
     };
     for region in desc.regions {
         let optional_region = is_pld_region(region.name);
@@ -524,7 +529,46 @@ fn plan_for(
     }
     plan.borrowed.sort();
     plan.borrowed.dedup();
+    plan.shown = shows_set(&plan, primary, &family, shared);
     plan
+}
+
+/// Whether the archive's contents show that it is `plan`'s set, whatever it is named. File names
+/// such as `1.bin` and chips that many games share show nothing: one of its ROMs, by checksum,
+/// has to be this game's alone, and those found by checksum have to be half of the archive, or
+/// half of the set, or all that the set's parent and BIOS do not have.
+fn shows_set(
+    plan: &Plan,
+    primary: &[Entry],
+    family: &[(String, Arc<Vec<Entry>>)],
+    shared: &HashSet<(u32, u64)>,
+) -> bool {
+    let mut wanted = 0usize;
+    let mut found = 0usize;
+    let mut alone = false;
+    let mut needed = false;
+    let mut used = HashSet::new();
+    let roms = plan.desc.regions.iter().flat_map(|region| {
+        let optional = is_pld_region(region.name);
+        region.entries.iter().map(move |rom| (rom, optional))
+    });
+    for ((rom, optional), slot) in roms.zip(&plan.slots) {
+        if !required(rom, optional) || rom.flags.contains(RomFlags::BIOS) {
+            continue;
+        }
+        wanted += 1;
+        let Some(Slot { from: From::Own(idx), near: None, .. }) = slot else { continue };
+        let entry = &primary[*idx];
+        found += 1;
+        used.insert(*idx);
+        alone |= !shared.contains(&(entry.crc32(), entry.size()));
+        needed |= !family.iter().any(|(_, entries)| {
+            entries.iter().any(|e| e.crc32() == entry.crc32() && e.size() == entry.size())
+        });
+    }
+    let held = primary.iter().filter(|e| !e.is_dir()).count();
+    let whole = plan.is_complete() && plan.near == 0 && plan.folder == 0 && needed;
+    alone && (used.len() * 2 >= held || found * 2 >= wanted || whole)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -612,8 +656,8 @@ fn find_rom(
 /// (by CRC-32 and size, or by name and at least its size).
 ///
 /// A set that needs ROMs from archives other than its own, its parent's and its BIOS's is
-/// dropped when the archive is not named after it and holds ROMs the set does not use: the
-/// archive is then another game that shares some chips.
+/// dropped when the archive is not named after it and holds ROMs the set does not use, or one ROM
+/// only: the archive is then another game that shares some chips, or a chip's own archive.
 ///
 /// # Errors
 /// Returns an error if `zip` is not a valid ZIP archive or matches no supported set.
@@ -623,8 +667,19 @@ pub fn rank_sets(
     catalog: &Catalog<'_>,
     source: &dyn RomSource,
 ) -> Result<Vec<Plan>, String> {
-    let archive = Archive::open(zip)?;
-    let primary = archive.entries();
+    rank_entries(Archive::open(zip)?.entries(), label, catalog, source)
+}
+
+/// [`rank_sets`] from an archive's central directory alone: nothing is read or decompressed.
+///
+/// # Errors
+/// Returns an error if the entries match no supported set.
+pub fn rank_entries(
+    primary: &[Entry],
+    label: Option<&str>,
+    catalog: &Catalog<'_>,
+    source: &dyn RomSource,
+) -> Result<Vec<Plan>, String> {
     let stem = label.and_then(stem);
     let held: HashSet<(u32, u64)> =
         primary.iter().filter(|e| !e.is_dir()).map(|e| (e.crc32(), e.size())).collect();
@@ -632,6 +687,20 @@ pub fn rank_sets(
     for e in primary.iter().filter(|e| !e.is_dir()) {
         let size = held_names.entry(basename(e.name()).to_ascii_lowercase()).or_default();
         *size = (*size).max(e.size());
+    }
+
+    // Which of the archive's ROMs sets of more than one game list.
+    let mut lister: HashMap<(u32, u64), &str> = HashMap::new();
+    let mut shared: HashSet<(u32, u64)> = HashSet::new();
+    for desc in catalog.sets {
+        for rom in desc.regions.iter().flat_map(|r| r.entries) {
+            let key = (catalog.crc_of(desc.shortname, rom), rom.size as u64);
+            if held.contains(&key)
+                && *lister.entry(key).or_insert(desc.canonical_parent()) != desc.canonical_parent()
+            {
+                shared.insert(key);
+            }
+        }
     }
 
     let mut candidates = Vec::new();
@@ -682,12 +751,16 @@ pub fn rank_sets(
     let rank = |index: Option<&RomIndex>| {
         let mut plans: Vec<Plan> = candidates
             .iter()
-            .map(|&c| plan_for(c, catalog, primary, label, stem.as_deref(), &reach, index))
+            .map(|&c| plan_for(c, catalog, primary, label, stem.as_deref(), &reach, index, &shared))
+            .filter(|p| p.named || p.shown)
             .collect();
         plans.sort_by_key(|p| p.rank_key());
         plans
     };
     let mut plans = rank(None);
+    if plans.is_empty() {
+        return Err(unsupported(primary, label));
+    }
     let settled = plans.first().is_some_and(Plan::is_complete);
     if !settled && let Some(index) = source.rom_index() {
         plans = rank(Some(&index));
@@ -706,7 +779,7 @@ pub fn rank_sets(
                     From::Other { .. } => None,
                 })
                 .collect();
-            entries.is_subset(&used)
+            entries.len() > 1 && entries.is_subset(&used)
         });
         if plans.is_empty() {
             return Err(unsupported(primary, label));
@@ -769,13 +842,14 @@ pub(crate) fn plan_one(
         description: desc.description,
     };
     let catalog = Catalog::default();
-    let plan = plan_for(cand, &catalog, archive.entries(), None, None, &reach, None);
+    let shared = HashSet::new();
+    let plan = plan_for(cand, &catalog, archive.entries(), None, None, &reach, None, &shared);
     if plan.is_complete() {
         return Ok(plan);
     }
     Ok(match source.rom_index() {
         Some(index) => {
-            plan_for(cand, &catalog, archive.entries(), None, None, &reach, Some(&index))
+            plan_for(cand, &catalog, archive.entries(), None, None, &reach, Some(&index), &shared)
         }
         None => plan,
     })
@@ -934,6 +1008,26 @@ mod tests {
             err.starts_with("unsupported arcade ROM set") || err.contains("cannot load"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn common_file_names_and_shared_chips_do_not_make_an_archive_another_game() {
+        let sets = [
+            set("game", None, vec![rom("1.bin", b"AAA1", 0), rom("2.bin", b"AAA2", 4)]),
+            set("other", None, vec![rom("1.bin", b"BBB1", 0), rom("snd", b"SND1", 4)]),
+            set("third", None, vec![rom("9.bin", b"CCC1", 0), rom("snd", b"SND1", 4)]),
+        ];
+        // The same names, other contents: not this game, though named for it they would load.
+        let names = build_stored_zip(&[("1.bin", b"ZZZ1"), ("2.bin", b"ZZZ2")]);
+        let err = load(&names, "unknown.zip", &sets, &EmptyRomSource).unwrap_err();
+        assert!(err.starts_with("unsupported"), "{err}");
+        assert_eq!(load(&names, "game.zip", &sets, &EmptyRomSource).unwrap().0.warnings().len(), 2);
+        // An archive of one shared chip is no game, even when the folder completes one.
+        let mut folder = MemoryRomSource::new();
+        folder.insert("other.zip", build_stored_zip(&[("1.bin", b"BBB1"), ("snd", b"SND1")]));
+        let chip = build_stored_zip(&[("snd", b"SND1")]);
+        let err = load(&chip, "soundchip.zip", &sets, &folder).unwrap_err();
+        assert!(err.starts_with("unsupported"), "{err}");
     }
 
     #[test]

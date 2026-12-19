@@ -144,7 +144,7 @@ their own (`Revision`: a base set with some ROMs swapped, played on the base set
 the CRC-32s MAME lists where a manifest entry has none (`ListedCrc`). Both tables are
 generated from MAME's drivers by `cabemu-dev mame-listed` (`crates/cab-drivers/src/mame_listed.rs`).
 
-Each set that the archive is named for, or that has one of its ROMs in the archive, gets a
+Each set that the archive is named for, or that its checksums show it to be, gets a
 `Plan`: for each of its ROMs, the first of
 
 1. a copy with its CRC-32 and size in the archive itself, in the set's own sub-folder first (as
@@ -158,9 +158,14 @@ Plans with every required ROM come first; among those, the ones that need no oth
 then the one the archive is named for, then the fewest other dumps and other archives, then a
 parent before a clone. `Console::load` tries them in that order, ROMs, disks and board, and
 keeps the first that starts; when none does, the message names the best set's missing ROMs, or
-why each set that was tried failed. A set that would need ROMs from other archives is left out
-when the archive is not named for it and holds ROMs it does not use: the archive is then another
-game that shares some of its chips.
+why each set that was tried failed.
+
+An archive that is not named for a set has to show by checksum that it is that set: file names such
+as `1.bin`, and chips that many games share, show nothing. One of its ROMs has to be that game's
+alone, and those found by checksum have to be half of the archive, or half of the set, or all that
+the set's parent and BIOS do not have. A set that would also need ROMs from other archives (3) is
+left out when the archive holds ROMs it does not use, or only one. `rank_entries` does all of this
+from the directories; only the ROMs of the set that is started are decompressed.
 
 The archives of step 3 are a `RomIndex`: every archive the source reaches, by its ROMs' CRC-32
 and size, built only when a set cannot be completed without it. `DirRomSource` (the lab, the

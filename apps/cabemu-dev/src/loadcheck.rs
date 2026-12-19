@@ -4,6 +4,9 @@
 //! A zip counts as a set of a board cabemu emulates when its name is a set's name, or when it
 //! holds at least half of one set's required ROMs (by CRC-32 and size). The rest are "other":
 //! not a supported board. Totals are printed for each.
+//!
+//! `--quick` reads only the archives' directories: whether every ROM is there, with nothing
+//! decompressed and no board made. Disks and boards are then not checked.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -80,13 +83,15 @@ impl Catalog {
 }
 
 pub fn cmd(args: &[String]) -> Result<(), DevErr> {
-    let usage = "loadcheck [--jobs N] [--only NAME,...] DIR";
+    let usage = "loadcheck [--quick] [--jobs N] [--only NAME,...] DIR";
     let mut jobs = 4usize;
+    let mut quick = false;
     let mut dir = None;
     let mut only: Option<HashSet<String>> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--quick" => quick = true,
             "--jobs" => jobs = it.next().and_then(|v| v.parse().ok()).ok_or(usage)?,
             "--only" => {
                 only = Some(
@@ -117,7 +122,7 @@ pub fn cmd(args: &[String]) -> Result<(), DevErr> {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(path) = zips.get(i) else { break };
-                    let row = check(path, &catalog);
+                    let row = check(path, &catalog, quick);
                     rows.lock().unwrap().push((i, row));
                 }
             });
@@ -153,7 +158,7 @@ fn stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-fn check(path: &Path, catalog: &Catalog) -> Row {
+fn check(path: &Path, catalog: &Catalog, quick: bool) -> Row {
     let zip = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut row = Row {
         zip,
@@ -176,6 +181,27 @@ fn check(path: &Path, catalog: &Catalog) -> Row {
         row.detail = "no ROM of a supported set".into();
         return row;
     }
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let source = DirRomSource::new(dir);
+    if quick {
+        let all = cab_drivers::registry::catalog();
+        match cab_rom::rank_entries(&entries, Some(&row.zip), &all, &source) {
+            Err(e) => row.detail = e,
+            Ok(plans) => {
+                let best = &plans[0];
+                row.set = best.name().to_owned();
+                let warnings = best.warnings();
+                row.outcome = match (best.is_complete(), warnings.is_empty()) {
+                    (false, _) => "failed",
+                    (true, true) => "loaded",
+                    (true, false) => "warned",
+                };
+                row.detail =
+                    if best.is_complete() { warnings } else { best.missing().to_vec() }.join("; ");
+            }
+        }
+        return row;
+    }
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) => {
@@ -184,8 +210,6 @@ fn check(path: &Path, catalog: &Catalog) -> Row {
             return row;
         }
     };
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let source = DirRomSource::new(dir);
     let settings = CoreSettings { save_nvram: false, ..CoreSettings::default() };
     let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Console::load(&bytes, Some(&row.zip), &source, settings)

@@ -23,8 +23,9 @@ needs are in the folder, whatever MAME version or fork made or named them:
   then a parent before a clone; they are tried in that order until one starts.
 - **Other dumps:** when no exact copy of a ROM is found in the set's own archives, a copy with
   the same name that is another dump is used, and the menu's Board line says how many
-  (`cabemu-dev identify --all` lists them). A
-  copy that is longer than the listed ROM and starts with it is the listed ROM.
+  (`cabemu-dev identify --all` lists them). A copy that is longer than the listed ROM and starts
+  with it is the listed ROM. This needs the archive to have the set's name, or other ROMs that
+  show which game it is.
 - **Refused** only when a required ROM is in none of the folder's archives: the message names
   the set that came closest and its missing files. An archive of a game cabemu does not
   support says so.

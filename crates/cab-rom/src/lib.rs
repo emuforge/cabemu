@@ -32,7 +32,9 @@ pub use loader::{
     EmptyRomSource, FnRomSource, LoadedRomSet, MemoryRomSource, RomIdentity, RomSource,
     build_stored_zip, identify_bytes, identify_in, is_pld_region, load_rom_set,
 };
-pub use resolve::{Catalog, ListedCrc, Plan, Revision, RomSwap, load_best, rank_sets, refusal};
+pub use resolve::{
+    Catalog, ListedCrc, Plan, Revision, RomSwap, load_best, rank_entries, rank_sets, refusal,
+};
 pub use transform::{
     deinterleave_bytes, interleave_bytes, interleave_words_16, reverse_bytes, swap_bytes_16,
     swap_bytes_32,
