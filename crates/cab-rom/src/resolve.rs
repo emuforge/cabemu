@@ -18,7 +18,7 @@ use forge_zip::{Archive, Entry};
 
 use crate::hash::canonical_parent_id;
 use crate::index::RomIndex;
-use crate::loader::{LoadedRomSet, MAX_ROM_ENTRY_BYTES, is_optional_pld_region, place_rom};
+use crate::loader::{LoadedRomSet, MAX_ROM_ENTRY_BYTES, is_pld_region, place_rom};
 use crate::{RomEntry, RomFlags, RomIdentity, RomRegionDesc, RomSetDesc, RomSource};
 
 /// A clone or revision that MAME lists for a supported game, whose ROMs sit where a supported
@@ -508,7 +508,7 @@ fn plan_for(
         borrowed: Vec::new(),
     };
     for region in desc.regions {
-        let optional_region = is_optional_pld_region(region.name);
+        let optional_region = is_pld_region(region.name);
         for rom in region.entries {
             if rom.flags.contains(RomFlags::FILL) {
                 plan.slots.push(None);
@@ -639,7 +639,7 @@ pub fn rank_sets(
         let named = stem.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(cand.name));
         let mut hits = 0usize;
         for region in cand.desc.regions {
-            let optional_region = is_optional_pld_region(region.name);
+            let optional_region = is_pld_region(region.name);
             for rom in region.entries.iter().filter(|r| required(r, optional_region)) {
                 let crc = catalog.crc_of(name_set, rom);
                 let by_name = held_names

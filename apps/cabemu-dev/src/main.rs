@@ -8,6 +8,7 @@
 mod cps3;
 mod disk;
 mod loadcheck;
+mod mame_listed;
 mod reference;
 
 use std::fs;
@@ -64,6 +65,7 @@ fn main() {
         "identify" => cmd_identify(&args[1..]),
         "rom-find" => cmd_rom_find(&args[1..]),
         "loadcheck" => loadcheck::cmd(&args[1..]),
+        "mame-listed" => mame_listed::cmd(&args[1..]),
         "disk" => disk::cmd_disk(&args[1..]).map_err(DevErr::Fatal),
         "run" => cmd_run(&args[1..]),
         "probe" => cmd_probe(&args[1..]),
@@ -99,6 +101,7 @@ fn print_usage() {
          \x20 catalog [--json]\n\
          \x20 identify [--all] <rom.zip|disk.chd>  (--all: every set it may be, in the order tried)\n\
          \x20 loadcheck [--jobs N] [--only NAME,...] <dir>  (identify and load every zip, no frames run)\n\
+         \x20 mame-listed [--out FILE] <mame/src/mame>  (revisions and CRC-32s from MAME's drivers)\n\
          \x20 rom-find <a.zip> <region> <b.zip> <region> [--min N]  (shared runs, offsets only)\n\
          \x20 disk [--sectors N] <hard-disk.chd>\n\
          \x20 run [--frames N] [--headless|--no-video] [--seed N] [--coin-start] [--inputs-json PATH] [--require-audio] [--rotation auto|0|90|270|180|tate] [--fast-boot] [--cpu fast|interp|plain] [--crosshair] [--png] [--screenshot PATH.ppm|.png] [--screenshot-dir DIR] [--checkpoints F1,F2,...] [--wav PATH.wav] [--state PATH] [--firmware PATH] <game>\n\

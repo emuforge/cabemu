@@ -98,7 +98,12 @@ outcome, set, detail) and the totals. A zip counts as a set of a supported board
 name is a set's or a revision's, or when it holds at least half of one set's required ROMs by
 CRC-32 and size; the others are `other`. Outcomes are `loaded`, `warned` (loaded with a
 near-miss dump), `failed` (with the reason) and `unidentified`. Zips holding no ROM of a
-supported set are only listed, never read whole.
+supported set are only listed, never read whole. `identify --all ZIP` prints every set a
+zip may be loaded as, in the order they are tried, with where its ROMs are and what is missing.
+`mame-listed --out crates/cab-drivers/src/mame_listed.rs MAME/src/mame` writes the tables of
+revisions and CRC-32s again from a copy of MAME's source (then `cargo fmt`). It adds a clone
+that MAME lists for a supported game when a supported set has the same ROM layout, machine and
+initialisation in MAME, and prints how many it left out and why.
 `run` prints each light gun's aim at the end (`gun1: x=0.500 y=0.500`). The light-gun sight
 is left out of the pictures and hashes of the developer commands unless `--crosshair` is
 given; `--png` writes the checkpoint pictures of `--screenshot-dir` as PNG.

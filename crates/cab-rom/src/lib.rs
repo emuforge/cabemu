@@ -30,7 +30,7 @@ pub use index::folder_index;
 pub use loader::{DirRomSource, identify_path, read_zip_directory};
 pub use loader::{
     EmptyRomSource, FnRomSource, LoadedRomSet, MemoryRomSource, RomIdentity, RomSource,
-    build_stored_zip, identify_bytes, identify_in, load_rom_set,
+    build_stored_zip, identify_bytes, identify_in, is_pld_region, load_rom_set,
 };
 pub use resolve::{Catalog, ListedCrc, Plan, Revision, RomSwap, load_best, rank_sets, refusal};
 pub use transform::{

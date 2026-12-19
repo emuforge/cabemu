@@ -168,6 +168,24 @@ mod tests {
     }
 
     #[test]
+    fn generated_revisions_and_crcs_fit_the_catalog_and_are_sorted() {
+        let catalog = catalog();
+        let find = |name: &str| catalog.sets.iter().find(|d| d.shortname == name);
+        for rev in catalog.revisions {
+            assert!(find(rev.shortname).is_none(), "'{}' is a set already", rev.shortname);
+            let base = find(rev.base).unwrap_or_else(|| panic!("no base '{}'", rev.base));
+            assert_eq!(base.canonical_parent(), rev.parent, "'{}'", rev.shortname);
+            assert!(!rev.swaps.is_empty(), "'{}' changes nothing", rev.shortname);
+        }
+        let key = |l: &cab_rom::ListedCrc| (l.set, l.name);
+        assert!(
+            catalog.listed.windows(2).all(|w| key(&w[0]) < key(&w[1])),
+            "sorted by set and name"
+        );
+        assert!(catalog.listed.iter().all(|l| find(l.set).is_some() && l.crc32 != 0));
+    }
+
+    #[test]
     fn every_disk_list_names_a_set_and_lists_each_disk_with_a_sha1() {
         for set in all_disk_sets() {
             let desc = find_rom_set(set.shortname)

@@ -11,7 +11,7 @@ together.
 | `crates/cab-sched` | Deterministic multi-CPU cycle scheduler, tilemap/sprite/palette blitter, 0/90/180/270-degree rotation and TATE transform, multi-chip audio mixer with optional low-pass filter |
 | `crates/cab-board` | What every board shares: the `ArcadeDriver` trait, input and configuration types, the frame grid (`frame`), light-gun aim and sights (`gun`), the Z80's power-on state (`z80`), resistor networks (`resnet`), tracing and the built-in `cabtest` board |
 | `crates/cab-golden`, `cab-classic`, `cab-cps1`, `cab-neogeo`, `cab-capcom`, `cab-sega16`, `cab-taito`, `cab-shmup16`, `cab-namco-snk`, `cab-classic-ext`, `cab-igs`, `cab-konami`, `cab-irem-seibu`, `cab-dataeast`, `cab-mid90s` | The 15 hardware families, a crate each, so that a change to one family rebuilds only it and those that use it |
-| `crates/cab-drivers` | The static driver registry over every family (401 arcade board families + built-in `cabtest`, 1,977 parent games, 6,311 arcade ROM sets), with each family as a module (`cab_drivers::sega16` and so on) |
+| `crates/cab-drivers` | The static driver registry over every family (401 arcade board families + built-in `cabtest`, 1,977 parent games, 6,311 arcade ROM sets and 35 more revisions from MAME's lists), with each family as a module (`cab_drivers::sega16` and so on) |
 | `crates/cabemu-core` | Pure stepped `Console` state machine, 16 flat settings, 4-player arcade stick + 6-button + analog/pointer input, light-gun aim and sights, DIP switches, NVRAM/EEPROM and high-score hooks, versioned `forge-state` savestates |
 | `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` (sibling archives read a directory or an entry at a time, every archive in the folder or mounted in the ROM index, disks opened in place with `CompanionFiles::open`) |
 | `apps/cabemu-libretro` | Dual-export `cdylib` (`forge-libretro` + `forge-c` v0.2 with embedded controller SVG, layout TOML, PNG icon, and `identify`) |
@@ -141,7 +141,8 @@ lists them in its central directory, so nothing is decompressed to compare them.
 `cab_rom::rank_sets` takes the archive, its name, a `Catalog` and a `RomSource`. The catalog
 holds every set (`all_rom_sets`), the clones and revisions MAME lists that are not sets of
 their own (`Revision`: a base set with some ROMs swapped, played on the base set's board), and
-the CRC-32s MAME lists where a manifest entry has none (`ListedCrc`).
+the CRC-32s MAME lists where a manifest entry has none (`ListedCrc`). Both tables are
+generated from MAME's drivers by `cabemu-dev mame-listed` (`crates/cab-drivers/src/mame_listed.rs`).
 
 Each set that the archive is named for, or that has one of its ROMs in the archive, gets a
 `Plan`: for each of its ROMs, the first of

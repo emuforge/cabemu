@@ -321,7 +321,9 @@ pub struct RomIdentity {
     pub driver_id: String,
 }
 
-pub(crate) fn is_optional_pld_region(name: &str) -> bool {
+/// Whether a region holds PLDs (logic chips), which the boards do not read: a set loads without
+/// them.
+pub fn is_pld_region(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower == "plds"
         || lower == "pld"
