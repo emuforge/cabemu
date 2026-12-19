@@ -11,7 +11,7 @@ A push to `main` runs `ci.yml`, which calls `emuforge/forge`'s shared
 pre-release named by the 7-character commit SHA (`cabemu-<commit>-...`). Pushing
 a version tag (such as `0.1.0`) through `./harness release cabemu <version> --yes`
 publishes a stable release with clean filenames (`cabemu-<platform>...`) and
-build provenance attestations (`gh attestation verify`).
+build provenance attestations (`gh attestation verify --signer-repo emuforge/forge`).
 
 Update [Releases](releases.md) with a `## <version>` section on `main` before
 cutting any version tag.
