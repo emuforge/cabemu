@@ -1646,6 +1646,7 @@ fn cmd_hints(args: &[String]) -> Result<(), DevErr> {
     for (control, does) in console.control_hints() {
         println!("{control:<18} {does}");
     }
+    println!("{:<18} {}", "(on a touch screen)", console.controller());
     Ok(())
 }
 

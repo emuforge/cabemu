@@ -162,6 +162,30 @@ pub struct Console {
     borrowed: Vec<String>,
 }
 
+/// The games with two joysticks and no buttons, by their parent sets. Their boards read the second
+/// one from the right stick and from the four face buttons.
+const TWIN_STICKS: [&str; 7] =
+    ["robotron", "smashtv", "totcarn", "kchamp", "kchampvs", "cclimber", "roishtar"];
+
+/// What a driving board's hints say that the game has, in the words of forge's touch controls.
+fn drive_parts(hints: &[ControlHint]) -> String {
+    let brake = hints.iter().any(|(control, _)| *control == "L2 or B");
+    let parts = hints.iter().filter_map(|&(control, does)| {
+        Some(match control {
+            "L2 or B" => format!("brake={does}"),
+            "R1 / L1" => "gear_up=up;gear_down=down".into(),
+            "R1" if does.starts_with("gear") => "gear_up=hi/lo".into(),
+            "L1" => "gear_down=low".into(),
+            "X" => format!("x1={does}"),
+            "Y" => format!("x2={does}"),
+            "B" if !brake => format!("x3={does}"),
+            "L2" if !brake => format!("x4={does}"),
+            _ => return None,
+        })
+    });
+    parts.collect::<Vec<_>>().join(";")
+}
+
 impl Console {
     /// Loads an arcade `.zip`: every set and revision it may hold is ranked by its contents and
     /// the archives `source` reaches (its parent's, its BIOS's, and any other that holds one of
@@ -583,6 +607,26 @@ impl Console {
         hints
     }
 
+    /// **What the loaded game is played with**, for controls on a touch screen, as forge's
+    /// `Console::controller` has it: `gun`, `drive`, `drive-gun` or `twin`, with the controls that it
+    /// has of those, or else how many buttons, and whether it reads a stick's way.
+    #[must_use]
+    pub fn controller(&self) -> String {
+        let set = self.rom_set();
+        if self.has_driving_controls() {
+            let gun = if self.right_stick_only[0] { "-gun" } else { "" };
+            return format!("drive{gun};{}", drive_parts(&self.driver.control_hints()));
+        }
+        if self.guns > 0 {
+            return format!("gun;{}", if set.buttons >= 2 { "second" } else { "" });
+        }
+        if TWIN_STICKS.contains(&set.canonical_parent()) {
+            return "twin".into();
+        }
+        let analog = set.uses_pointer || set.uses_analog;
+        format!("{}{}", set.buttons.min(6), if analog { "-analog" } else { "" })
+    }
+
     /// Whether the loaded game plays on the driving layout (its hints start with steering).
     #[must_use]
     pub fn has_driving_controls(&self) -> bool {
@@ -851,6 +895,26 @@ impl Stateful for Console {
 mod tests {
     use super::*;
     use cab_drivers::test_board::synthetic_test_zip;
+
+    #[test]
+    fn a_driving_game_names_what_it_has() {
+        use cab_drivers::drive::{Shifter, hints};
+        let parts = |shifter, brake, extras: &[&'static str]| {
+            drive_parts(&hints(shifter, brake, extras))
+        };
+        assert_eq!(parts(Shifter::None, false, &[]), "");
+        assert_eq!(
+            parts(Shifter::LowHigh, true, &["turbo"]),
+            "brake=brake;gear_up=hi/lo;gear_down=low;x1=turbo"
+        );
+        assert_eq!(
+            parts(Shifter::UpDown, false, &["guns", "missiles", "oil", "smoke"]),
+            "gear_up=up;gear_down=down;x1=guns;x2=missiles;x3=oil;x4=smoke"
+        );
+        for set in TWIN_STICKS {
+            assert!(cab_drivers::registry::find_rom_set(set).is_some(), "{set}");
+        }
+    }
 
     #[test]
     fn synthetic_test_board_boots_steps_deterministically_and_rotates_tate() {

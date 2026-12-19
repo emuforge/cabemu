@@ -96,7 +96,8 @@ dial, and light-gun boards.
   `B`, `X`, `Y`, `L1` and `R1` for as many buttons as the game has; then coin and start.
   `cabemu-dev hints GAME` prints the same.
 - **On a touch screen,** the emuforge app has as many buttons as the game, a joystick that comes to
-  your left thumb, and a low layout for a vertical game.
+  your left thumb, and a low layout for a vertical game. A racing game has pedals and its own buttons by
+  name, and in a light-gun game a tap on the picture is a shot there.
 - **Standard arcade controls (per player):**
   - **Movement:** D-pad / Left Stick (keyboard: Arrow keys, `W`/`A`/`S`/`D` on
     analog boards).

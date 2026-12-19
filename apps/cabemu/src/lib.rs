@@ -310,11 +310,8 @@ impl Console for Game {
         hints.map(|(control, does)| (control.to_owned(), does.to_owned())).collect()
     }
 
-    /// How many buttons the game's panel has, and whether it reads a stick's way.
     fn controller(&self) -> Option<String> {
-        let set = self.console.rom_set();
-        let analog = set.uses_pointer || self.analog_controls();
-        Some(format!("{}{}", set.buttons.min(6), if analog { "-analog" } else { "" }))
+        Some(self.console.controller())
     }
 
     fn uses_mouse(&self) -> bool {
