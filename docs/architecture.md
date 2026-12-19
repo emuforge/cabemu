@@ -7,13 +7,13 @@ together.
 
 | Crate / App | Role |
 |---|---|
-| `crates/cab-rom` | ROM set manifest descriptors, split/merged/non-merged `.zip` loader over `forge-zip` and `RomSource`, CRC-32-first across `[self, parent, bios]` + filename fallback, byte-swap/interleave helpers, canonical 40-hex parent `identify`, and a set's disks (`disks`: CHDs found as `<shortname>/<disk>.chd`, then `<parent>/<disk>.chd`, checked by the SHA-1 in their header, and handed to the board as opened readers) |
+| `crates/cab-rom` | ROM set manifest descriptors, the loader of split, merged and non-merged `.zip` sets over `forge-zip` and `RomSource` (sets ranked by their ROMs' CRC-32 and size, each ROM found in any archive the source reaches; [ROM sets](#rom-sets-what-an-archive-is-and-where-its-roms-are)), byte-swap/interleave helpers, canonical 40-hex parent `identify`, and a set's disks (`disks`: CHDs found as `<shortname>/<disk>.chd`, then `<parent>/<disk>.chd`, checked by the SHA-1 in their header, and handed to the board as opened readers) |
 | `crates/cab-sched` | Deterministic multi-CPU cycle scheduler, tilemap/sprite/palette blitter, 0/90/180/270-degree rotation and TATE transform, multi-chip audio mixer with optional low-pass filter |
 | `crates/cab-board` | What every board shares: the `ArcadeDriver` trait, input and configuration types, the frame grid (`frame`), light-gun aim and sights (`gun`), the Z80's power-on state (`z80`), resistor networks (`resnet`), tracing and the built-in `cabtest` board |
 | `crates/cab-golden`, `cab-classic`, `cab-cps1`, `cab-neogeo`, `cab-capcom`, `cab-sega16`, `cab-taito`, `cab-shmup16`, `cab-namco-snk`, `cab-classic-ext`, `cab-igs`, `cab-konami`, `cab-irem-seibu`, `cab-dataeast`, `cab-mid90s` | The 15 hardware families, a crate each, so that a change to one family rebuilds only it and those that use it |
 | `crates/cab-drivers` | The static driver registry over every family (401 arcade board families + built-in `cabtest`, 1,977 parent games, 6,311 arcade ROM sets), with each family as a module (`cab_drivers::sega16` and so on) |
 | `crates/cabemu-core` | Pure stepped `Console` state machine, 16 flat settings, 4-player arcade stick + 6-button + analog/pointer input, light-gun aim and sights, DIP switches, NVRAM/EEPROM and high-score hooks, versioned `forge-state` savestates |
-| `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` (sibling archives read whole, disks opened in place with `CompanionFiles::open`) |
+| `apps/cabemu` | Standalone desktop and Android app over `forge-app`, bridging `CompanionFiles` to `cab-rom` (sibling archives read a directory or an entry at a time, every archive in the folder or mounted in the ROM index, disks opened in place with `CompanionFiles::open`) |
 | `apps/cabemu-libretro` | Dual-export `cdylib` (`forge-libretro` + `forge-c` v0.2 with embedded controller SVG, layout TOML, PNG icon, and `identify`) |
 | `apps/cabemu-wasm` | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
 | `apps/cabemu-dev` | Headless CLI for stepping, determinism/savestate checks (`verify`, `core`, `reload`), driver/catalog inspection (`drivers`, `catalog`, `identify`), disks (`identify` of a set's disks or of a `.chd`, `disk` to read a hard disk through `forge-ata`), CPS-3 boundary views (`cps3 words`, `disasm`, `watch`), and `--features firmware` hooks |
@@ -131,6 +131,44 @@ instruction).
 | Sound CPU | FM / ADPCM / PSG / DAC | Register writes advance audio chip sample output to the current cycle |
 | Main CPU | NVRAM / EEPROM / EAROM | Serialized into `battery()` (`CABS\x01`) alongside optional high-score RAM |
 | Host input | Board I/O ports | Latched once at frame start before stepping any CPU |
+
+## ROM sets: what an archive is, and where its ROMs are
+
+Names are unreliable: MAME renames sets and revisions between versions, forks repack them, and
+players mix split, merged and non-merged archives. A ROM's CRC-32 and size are not, and a zip
+lists them in its central directory, so nothing is decompressed to compare them.
+
+`cab_rom::rank_sets` takes the archive, its name, a `Catalog` and a `RomSource`. The catalog
+holds every set (`all_rom_sets`), the clones and revisions MAME lists that are not sets of
+their own (`Revision`: a base set with some ROMs swapped, played on the base set's board), and
+the CRC-32s MAME lists where a manifest entry has none (`ListedCrc`).
+
+Each set that the archive is named for, or that has one of its ROMs in the archive, gets a
+`Plan`: for each of its ROMs, the first of
+
+1. a copy with its CRC-32 and size in the archive itself, in the set's own sub-folder first (as
+   merged archives keep clones), then in its parent's and its BIOS's archive;
+2. a copy with its name in those archives: of its size, or longer, when older sets have the
+   chip dumped whole where MAME now lists its first part. Its first part is checked against the
+   listed CRC-32 when it is read, and a copy that differs is loaded with a warning;
+3. a copy with its CRC-32 and size in any other archive the source reaches.
+
+Plans with every required ROM come first; among those, the ones that need no other archive (3),
+then the one the archive is named for, then the fewest other dumps and other archives, then a
+parent before a clone. `Console::load` tries them in that order, ROMs, disks and board, and
+keeps the first that starts; when none does, the message names the best set's missing ROMs, or
+why each set that was tried failed. A set that would need ROMs from other archives is left out
+when the archive is not named for it and holds ROMs it does not use: the archive is then another
+game that shares some of its chips.
+
+The archives of step 3 are a `RomIndex`: every archive the source reaches, by its ROMs' CRC-32
+and size, built only when a set cannot be completed without it. `DirRomSource` (the lab, the
+developer tools) and the app (the standalone app, libretro's content folder) index a folder
+once per process and list it again when its files, their sizes or times change, rereading only
+the archives that changed. The files that a web page mounts are indexed the same way, so a page
+mounts every archive the player picks (or all of a folder), in any layout, and the game loads
+from them as it would on a desktop.
+
 
 ## Disks
 

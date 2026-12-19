@@ -5,7 +5,9 @@
 //! `pub fn rom_sets() -> Vec<&'static RomSetDesc>` in its own `mod.rs` and is
 //! aggregated here automatically with zero shared-file edits.
 
-use cab_rom::{DiskDesc, LoadedRomSet, RomSetDesc, SetDisks};
+use std::sync::OnceLock;
+
+use cab_rom::{Catalog, DiskDesc, LoadedRomSet, Revision, RomSetDesc, SetDisks};
 
 use crate::{
     ArcadeDriver, DriverConfig, capcom, classic, classic_ext, cps1, dataeast, golden, igs,
@@ -69,6 +71,25 @@ pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend(namco32::rom_sets());
     out.extend(v60_arcade::rom_sets());
     out
+}
+
+/// The revisions of supported games that MAME lists and that are not sets of their own: each plays
+/// on its base set's board with its own ROMs.
+#[must_use]
+pub fn all_revisions() -> &'static [Revision] {
+    crate::mame_listed::REVISIONS
+}
+
+/// What identification and loading choose from: every set, every revision, and the CRC-32s MAME
+/// lists for manifest entries that have none.
+#[must_use]
+pub fn catalog() -> Catalog<'static> {
+    static SETS: OnceLock<Vec<&'static RomSetDesc>> = OnceLock::new();
+    Catalog {
+        sets: SETS.get_or_init(all_rom_sets),
+        revisions: crate::mame_listed::REVISIONS,
+        listed: crate::mame_listed::LISTED_CRCS,
+    }
 }
 
 /// The disks of every set that has them (CHDs), from the families whose boards have drives.

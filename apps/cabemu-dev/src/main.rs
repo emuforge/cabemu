@@ -97,7 +97,7 @@ fn print_usage() {
          Commands:\n\
          \x20 drivers\n\
          \x20 catalog [--json]\n\
-         \x20 identify <rom.zip|disk.chd>\n\
+         \x20 identify [--all] <rom.zip|disk.chd>  (--all: every set it may be, in the order tried)\n\
          \x20 loadcheck [--jobs N] [--only NAME,...] <dir>  (identify and load every zip, no frames run)\n\
          \x20 rom-find <a.zip> <region> <b.zip> <region> [--min N]  (shared runs, offsets only)\n\
          \x20 disk [--sectors N] <hard-disk.chd>\n\
@@ -1020,7 +1020,14 @@ fn cmd_rom_find(args: &[String]) -> Result<(), DevErr> {
 }
 
 fn cmd_identify(args: &[String]) -> Result<(), DevErr> {
-    let path = args.first().ok_or("identify requires <rom.zip> or <disk.chd>")?;
+    let all = args.iter().any(|a| a == "--all");
+    let path = args
+        .iter()
+        .find(|a| !a.starts_with("--"))
+        .ok_or("identify [--all] requires <rom.zip> or <disk.chd>")?;
+    if all {
+        return print_plans(Path::new(path));
+    }
     if Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("chd")) {
         return disk::identify_chd(Path::new(path)).map_err(DevErr::Refused);
     }
@@ -1030,6 +1037,37 @@ fn cmd_identify(args: &[String]) -> Result<(), DevErr> {
         info.id, info.shortname, info.parent, info.driver_id, info.description
     );
     disk::print_set_disks(desc, Path::new(path));
+    Ok(())
+}
+
+/// Every set the zip may be loaded as, in the order they are tried, and where their ROMs are.
+fn print_plans(path: &Path) -> Result<(), DevErr> {
+    let zip = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let label = path.file_name().and_then(|n| n.to_str());
+    let source = cabemu_core::DirRomSource::new(dir);
+    let plans = cabemu_core::rank_sets(&zip, label, &source).map_err(DevErr::Refused)?;
+    for plan in plans {
+        let [own, family, folder, near] = plan.counts();
+        println!(
+            "{} ({}): {} own={own} family={family} other={folder} near={near} missing={}{}",
+            plan.name(),
+            plan.identity().description,
+            if plan.is_complete() { "complete" } else { "incomplete" },
+            plan.missing().len(),
+            if plan.borrowed().is_empty() {
+                String::new()
+            } else {
+                format!(" from {}", plan.borrowed().join(","))
+            },
+        );
+        for missing in plan.missing().iter().take(4) {
+            println!("  missing {missing}");
+        }
+        for warning in plan.warnings() {
+            println!("  {warning}");
+        }
+    }
     Ok(())
 }
 

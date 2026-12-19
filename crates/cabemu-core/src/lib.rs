@@ -15,13 +15,16 @@ pub use cab_drivers::{
     ArcadeDriver, ArcadePad, COIN_START_HINTS, ControlHint, DYN_BUS, Difficulty, DriverConfig,
     FrameInput, PointerInput, Region, VideoFrame, standard_hints,
 };
+pub use cab_rom::{
+    Catalog, DiskCheck, DiskDesc, DiskFlags, DiskSource, EmptyRomSource, FnRomSource, LoadedDisk,
+    LoadedRomSet, MemoryRomSource, Orientation, Plan, RomIdentity, RomIndex, RomSetDesc, RomSource,
+    ScreenSpec, SetDisks, Sha1, ZipEntry, build_stored_zip, canonical_parent_id, disk_paths, hex20,
+    identify_bytes, read_zip_directory_from, read_zip_entry_from,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use cab_rom::{DirRomSource, identify_path};
-pub use cab_rom::{
-    DiskCheck, DiskDesc, DiskFlags, DiskSource, EmptyRomSource, FnRomSource, LoadedDisk,
-    LoadedRomSet, MemoryRomSource, Orientation, RomIdentity, RomSetDesc, RomSource, ScreenSpec,
-    SetDisks, Sha1, build_stored_zip, canonical_parent_id, disk_paths, hex20, identify_bytes,
-};
+#[cfg(not(target_family = "wasm"))]
+pub use cab_rom::{folder_index, read_zip_directory};
 pub use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, RotationAngle, RotationMode, Rotator};
 pub use forge_extra_autofire::TurboRate;
 pub use forge_extra_speed::PercentOverclock;
@@ -61,7 +64,8 @@ pub struct RawInput {
     pub axes: [[i16; 4]; 4],
 }
 
-/// Identifies a `.zip` ROM archive against all registered `cab-drivers` ROM sets.
+/// Identifies a `.zip` ROM archive by its contents against every supported set and revision
+/// ([`cab_rom::rank_sets`]), its name breaking ties.
 ///
 /// # Errors
 /// Returns an error if `zip_bytes` is not a valid ZIP or matches no supported game.
@@ -69,8 +73,25 @@ pub fn identify_zip(
     zip_bytes: &[u8],
     filename_hint: Option<&str>,
 ) -> Result<(&'static RomSetDesc, RomIdentity), String> {
-    let catalog = cab_drivers::registry::all_rom_sets();
-    identify_bytes(zip_bytes, filename_hint, &catalog)
+    cab_rom::identify_in(zip_bytes, filename_hint, &catalog(), &EmptyRomSource)
+}
+
+/// Every supported set and revision ([`cab_drivers::registry::catalog`]).
+#[must_use]
+pub fn catalog() -> Catalog<'static> {
+    cab_drivers::registry::catalog()
+}
+
+/// Ranks what `zip_bytes` may be loaded as, best first, with the archives `source` reaches.
+///
+/// # Errors
+/// Returns an error if `zip_bytes` is not a valid ZIP or matches no supported game.
+pub fn rank_sets(
+    zip_bytes: &[u8],
+    filename_hint: Option<&str>,
+    source: &dyn RomSource,
+) -> Result<Vec<Plan>, String> {
+    cab_rom::rank_sets(zip_bytes, filename_hint, &catalog(), source)
 }
 
 /// Identifies a `.zip` ROM file on disk against all registered `cab-drivers` ROM sets.
@@ -79,8 +100,7 @@ pub fn identify_zip(
 /// Returns an error if the file cannot be read or matches no supported game.
 #[cfg(not(target_family = "wasm"))]
 pub fn identify_file(path: &std::path::Path) -> Result<(&'static RomSetDesc, RomIdentity), String> {
-    let catalog = cab_drivers::registry::all_rom_sets();
-    identify_path(path, &catalog)
+    identify_path(path, &catalog())
 }
 
 /// The disk lists of every set that has disks.
@@ -132,30 +152,60 @@ pub struct Console {
     right_stick_only: [bool; 4],
     /// The picture with the sights drawn on it.
     sight_buf: Vec<u8>,
+    /// The set or revision that was loaded.
+    identity: RomIdentity,
+    /// The ROMs whose copy differs from the dump the set lists.
+    load_warnings: Vec<String>,
+    /// The archives besides the set's own, its parent's and BIOS's that ROMs came from.
+    borrowed: Vec<String>,
 }
 
 impl Console {
-    /// Loads an arcade `.zip` ROM set using `source` for split parent/BIOS fallback and for the
-    /// set's disks, which `source` opens and the board reads in place.
+    /// Loads an arcade `.zip`: every set and revision it may hold is ranked by its contents and
+    /// the archives `source` reaches (its parent's, its BIOS's, and any other that holds one of
+    /// its ROMs), and the complete ones are tried in that order, ROMs, disks and board, until one
+    /// starts ([`cab_rom::rank_sets`]). `source` opens the set's disks too, which the board reads
+    /// in place.
     ///
     /// # Errors
-    /// Returns a player-facing error if the archive cannot be identified, any required
-    /// ROM is missing, or the board driver fails to initialize.
+    /// Returns a player-facing error if the archive matches no supported set, or none of the
+    /// sets it may hold can be loaded: which ROMs are missing from which set, or why each set
+    /// that was tried failed.
     pub fn load(
         zip_bytes: &[u8],
         filename_hint: Option<&str>,
         source: &dyn RomSource,
         settings: CoreSettings,
     ) -> Result<Self, String> {
-        let (desc, identity) = identify_zip(zip_bytes, filename_hint)?;
-        let mut loaded = cab_rom::load_rom_set(desc, zip_bytes, source)?;
+        let plans = rank_sets(zip_bytes, filename_hint, source)?;
+        let mut tried = Vec::new();
+        for plan in plans.iter().filter(|p| p.is_complete()) {
+            match Self::load_plan(plan, zip_bytes, source, settings) {
+                Ok(console) => return Ok(console),
+                Err(why) => tried.push((plan.name().to_owned(), why)),
+            }
+        }
+        Err(cab_rom::refusal(filename_hint, &plans, &tried))
+    }
+
+    fn load_plan(
+        plan: &Plan,
+        zip_bytes: &[u8],
+        source: &dyn RomSource,
+        settings: CoreSettings,
+    ) -> Result<Self, String> {
+        let desc = plan.desc();
+        let identity = plan.identity().clone();
+        let mut loaded = plan.load(zip_bytes, source)?;
         cab_rom::attach_disks(&mut loaded, disks_of(desc), source)?;
         let driver_cfg = settings.driver_config();
         let driver = cab_drivers::registry::create_driver(&loaded, &driver_cfg)?;
+        let load_warnings = loaded.warnings().to_vec();
+        let borrowed = loaded.borrowed().to_vec();
 
         let mut console = Self {
             driver,
-            canonical_id: identity.id,
+            canonical_id: identity.id.clone(),
             settings,
             frame_count: 0,
             start_hold_frames: 0,
@@ -175,6 +225,9 @@ impl Console {
             own_sights: false,
             right_stick_only: [false; 4],
             sight_buf: Vec::new(),
+            identity,
+            load_warnings,
+            borrowed,
         };
         console.guns = console.driver.light_guns().min(4);
         console.own_sights = console.driver.game_draws_sights();
@@ -206,6 +259,24 @@ impl Console {
     #[must_use]
     pub fn rom_set(&self) -> &'static RomSetDesc {
         self.driver.rom_set()
+    }
+
+    /// The set or revision that was loaded: MAME's name for it and its title.
+    #[must_use]
+    pub fn identity(&self) -> &RomIdentity {
+        &self.identity
+    }
+
+    /// The ROMs whose copy differs from the dump the set lists: the game was loaded with them.
+    #[must_use]
+    pub fn load_warnings(&self) -> &[String] {
+        &self.load_warnings
+    }
+
+    /// The archives besides the set's own, its parent's and BIOS's that ROMs were read from.
+    #[must_use]
+    pub fn borrowed_archives(&self) -> &[String] {
+        &self.borrowed
     }
 
     /// Returns the canonical 40-hex parent set ID matching `cabemu-lab` and `forge-c`.

@@ -5,9 +5,12 @@
 //! sibling archive and disk (CHD) resolution via `CompanionFiles`, and desktop metadata.
 #![deny(unsafe_code)]
 
+use std::sync::{Arc, OnceLock};
+
 use cabemu_core::{
     CPU_SPEED_CHOICES, Console as ArcadeConsole, CoreSettings, CpuMode, Difficulty, DiskSource,
-    RawInput, Region, RomSource, RotationMode, ServiceInputMode, TurboRate, cpu_speed_from_index,
+    RawInput, Region, RomIndex, RomSource, RotationMode, ServiceInputMode, TurboRate, ZipEntry,
+    cpu_speed_from_index, read_zip_directory_from, read_zip_entry_from,
 };
 use forge_app::screen::Screen;
 use forge_app::standalone::{
@@ -181,16 +184,53 @@ fn settings_from_start(start: &Start) -> CoreSettings {
     }
 }
 
-/// The files next to the game: sibling archives, read whole, and disks, opened in place.
-struct Companions<'a>(&'a CompanionFiles);
+/// The files next to the game: the game's folder on a native host and the files mounted in memory
+/// (a web page's, a `.zip`'s siblings). Archives are read a directory or an entry at a time, every
+/// archive is in the index that finds a ROM by checksum, and disks are opened in place.
+struct Companions<'a> {
+    files: &'a CompanionFiles,
+    index: OnceLock<Arc<RomIndex>>,
+}
 
 impl RomSource for Companions<'_> {
     fn read_archive(&self, filename: &str) -> Option<Vec<u8>> {
-        self.0.read(filename).map(|bytes| bytes.to_vec())
+        self.files.read(filename).map(|bytes| bytes.to_vec())
     }
 
     fn open_disk(&self, path: &str) -> Option<Box<dyn DiskSource>> {
-        self.0.open(path)
+        self.files.open(path)
+    }
+
+    fn archive_entries(&self, filename: &str) -> Option<Vec<ZipEntry>> {
+        read_zip_directory_from(&mut self.files.open(filename)?).ok()
+    }
+
+    fn read_entry(
+        &self,
+        filename: &str,
+        entry: &ZipEntry,
+        max: u64,
+    ) -> Option<Result<Vec<u8>, String>> {
+        Some(read_zip_entry_from(&mut self.files.open(filename)?, entry, max))
+    }
+
+    fn rom_index(&self) -> Option<Arc<RomIndex>> {
+        let index = self.index.get_or_init(|| {
+            let memory = RomIndex::from_memory(
+                self.files.in_memory().iter().map(|(name, bytes)| (name.as_str(), &bytes[..])),
+            );
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(dir) = self.files.dir() {
+                let folder = cabemu_core::folder_index(dir);
+                return if memory.archives() == 0 {
+                    folder
+                } else {
+                    Arc::new(folder.joined(&memory))
+                };
+            }
+            Arc::new(memory)
+        });
+        Some(Arc::clone(index))
     }
 }
 
@@ -203,7 +243,7 @@ struct Game {
 impl Game {
     fn load(bytes: &[u8], start: &Start) -> Result<Self, String> {
         let settings = settings_from_start(start);
-        let source = Companions(start.companions());
+        let source = Companions { files: start.companions(), index: OnceLock::new() };
         let mut console = ArcadeConsole::load(bytes, start.game_name(), &source, settings)?;
         let id_data = format!("cabemu:set:{}", console.rom_set().canonical_parent()).into_bytes();
 
@@ -239,7 +279,14 @@ impl Console for Game {
     }
 
     fn about(&self) -> (&'static str, String) {
-        ("Board", self.console.hardware_summary())
+        let mut board = self.console.hardware_summary();
+        // ROMs that differ from the dumps the set lists may change the game: the player is told.
+        let other_dumps = self.console.load_warnings().len();
+        if other_dumps > 0 {
+            let s = if other_dumps == 1 { "" } else { "s" };
+            board.push_str(&format!(", {other_dumps} ROM{s} from another dump"));
+        }
+        ("Board", board)
     }
 
     fn shows_setting(&self, setting: usize) -> bool {
@@ -418,6 +465,61 @@ mod tests {
 
     fn test_zip() -> Vec<u8> {
         build_stored_zip(&[("test.rom", b"CABEMU_TEST_ROM_V1\0\0\0\0\0\0\0\0\0\0\0\0\0\0")])
+    }
+
+    /// A parent and a clone that shares its graphics, with a program of its own.
+    fn parent_and_clone() -> [&'static cab_rom::RomSetDesc; 2] {
+        let rom = |name: &'static str, data: &[u8], offset| cab_rom::RomEntry {
+            name,
+            size: data.len(),
+            crc32: cab_rom::crc32(data),
+            offset,
+            flags: cab_rom::RomFlags::NONE,
+        };
+        let set = |shortname, parent, program| {
+            let entries: &'static [cab_rom::RomEntry] =
+                Box::leak(Box::new([program, rom("gfx.2", b"GFX2", 4)]));
+            let regions: &'static [cab_rom::RomRegionDesc] =
+                Box::leak(Box::new([cab_rom::RomRegionDesc {
+                    name: "maincpu",
+                    total_size: 8,
+                    fill_byte: 0,
+                    entries,
+                }]));
+            let base =
+                **cabemu_core::catalog().sets.iter().find(|d| d.shortname == "cabtest").unwrap();
+            &*Box::leak(Box::new(cab_rom::RomSetDesc { shortname, parent, regions, ..base }))
+        };
+        [
+            set("game", None, rom("prog.1", b"PAR1", 0)),
+            set("gamej", Some("game"), rom("progj.1", b"JAP1", 0)),
+        ]
+    }
+
+    #[test]
+    fn zips_that_a_web_page_mounts_give_a_split_clone_its_parents_roms() {
+        let sets = parent_and_clone();
+        let catalog = cab_rom::Catalog::of_sets(&sets);
+        let split = build_stored_zip(&[("progj.1", b"JAP1")]);
+        let parent = build_stored_zip(&[("prog.1", b"PAR1"), ("gfx.2", b"GFX2")]);
+        let merged = build_stored_zip(&[
+            ("prog.1", b"PAR1"),
+            ("gfx.2", b"GFX2"),
+            ("gamej/progj.1", b"JAP1"),
+        ]);
+        // The parent's archive under its own name, merged, or under another name.
+        for (name, bytes) in [("game.zip", &parent), ("game.zip", &merged), ("other.zip", &parent)]
+        {
+            let files =
+                CompanionFiles::from_memory(vec![(name.to_owned(), Arc::from(bytes.clone()))]);
+            let source = Companions { files: &files, index: OnceLock::new() };
+            let (set, id) =
+                cab_rom::load_best(&split, Some("gamej.zip"), &catalog, &source).unwrap();
+            assert_eq!(id.shortname, "gamej");
+            assert_eq!(set.region("maincpu").unwrap(), b"JAP1GFX2", "with {name}");
+            let index = source.rom_index().unwrap();
+            assert!(index.find(cab_rom::crc32(b"GFX2"), 4, None).is_some(), "every mounted file");
+        }
     }
 
     #[test]

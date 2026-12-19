@@ -51,7 +51,12 @@ impl Catalog {
             }
             required.push(seen.len());
         }
-        let names = sets.iter().map(|d| d.shortname.to_ascii_lowercase()).collect();
+        let names = sets
+            .iter()
+            .map(|d| d.shortname)
+            .chain(cab_drivers::registry::all_revisions().iter().map(|r| r.shortname))
+            .map(str::to_ascii_lowercase)
+            .collect();
         Self { names, by_rom, required }
     }
 
@@ -187,8 +192,13 @@ fn check(path: &Path, catalog: &Catalog) -> Row {
     }));
     match loaded {
         Ok(Ok(console)) => {
-            row.set = console.rom_set().shortname.to_owned();
-            row.outcome = "loaded";
+            row.set = console.identity().shortname.clone();
+            let mut notes: Vec<String> = console.load_warnings().to_vec();
+            row.outcome = if notes.is_empty() { "loaded" } else { "warned" };
+            if !console.borrowed_archives().is_empty() {
+                notes.push(format!("ROMs from {}", console.borrowed_archives().join(", ")));
+            }
+            row.detail = notes.join("; ");
         }
         Ok(Err(e)) => {
             row.outcome =

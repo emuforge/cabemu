@@ -5,22 +5,35 @@ cabemu across supported platforms.
 
 ## Starting a game
 
-cabemu loads 2D arcade ROM sets packaged as `.zip` archives:
+cabemu loads 2D arcade ROM sets packaged as `.zip` archives. It decides what an archive is by
+its ROMs (their CRC-32 and size), not by its name, and launches a game whenever the files it
+needs are in the folder, whatever MAME version or fork made or named them:
 
-- **Non-merged sets:** a single `.zip` containing all ROMs required by the board.
-- **Split sets:** a clone `.zip` placed alongside its parent `.zip` in the same
-  folder (for example `pacman.zip` alongside `puckman.zip`). Sibling archives
-  are resolved lazily through `CompanionFiles`, matching ROMs by CRC-32 and
-  size first across `[self.zip, parent.zip, bios.zip]` before falling back to
-  filename.
-- **Merged sets:** a parent `.zip` containing both parent and clone ROM entries.
-- **Sets from other MAME versions:** MAME sometimes renames a revision between versions (MAME
-  0.276's `aburner` is the game MAME 0.289 calls `aburner131`). When a `.zip` is named for one
-  revision but holds another revision of the same game completely, cabemu loads the revision the
-  `.zip` really holds.
-- **No separate BIOS archives needed for Wave 1 boards:** Neo Geo MVS uses
-  built-in open-source `forge-ng-bios`, CPS-1.5 QSound boards use built-in
-  QSound HLE, and Galaga uses built-in Namco 06xx/51xx/54xx HLE.
+- **Non-merged sets:** one `.zip` with every ROM the board needs.
+- **Split sets:** a clone's `.zip` next to its parent's (`pacman.zip` next to `puckman.zip`).
+- **Merged sets:** a parent's `.zip` that also holds its clones' ROMs, in folders or not.
+- **Any mix of them,** and sets whose parent has another name: a ROM missing from the archive,
+  its parent's and its BIOS's is looked for in every `.zip` of the folder by its CRC-32 and
+  size. Only the archives' directories are read for that, once, and again when the folder
+  changes.
+- **Sets from other MAME versions:** MAME renames sets and revisions between versions (MAME
+  0.276's `aburner` is the game MAME 0.289 calls `aburner131`). Every set the archive may hold
+  is checked against the folder. Among those that can be loaded whole, sets that need no
+  archive but this one and its parent's come first, then the one the archive is named for,
+  then a parent before a clone; they are tried in that order until one starts.
+- **Other dumps:** when no exact copy of a ROM is found in the set's own archives, a copy with
+  the same name that is another dump is used, and the menu's Board line says how many
+  (`cabemu-dev identify --all` lists them). A
+  copy that is longer than the listed ROM and starts with it is the listed ROM.
+- **Refused** only when a required ROM is in none of the folder's archives: the message names
+  the set that came closest and its missing files. An archive of a game cabemu does not
+  support says so.
+- **No BIOS archive is needed:** cabemu's own programs stand in for the shared ones, such as Neo
+  Geo's and PGM's; a BIOS archive that is in the folder is used.
+
+With libretro, the folder is the content folder. On WebAssembly, mount every `.zip` the player
+picks (all of a folder, for split or merged sets) with `emuforge_mount_file` before the game
+starts; every mounted archive is searched, in any of these layouts.
 
 ### Disks (CHDs)
 
