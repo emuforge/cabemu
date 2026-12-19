@@ -1,6 +1,7 @@
-//! Arcade ROM set descriptors, split/merged/non-merged `.zip` loader,
-//! byte-swap and interleave helpers, canonical set identification, and the set's disks
-//! (CHDs found next to the `.zip`, [`disks`]).
+//! Arcade ROM set descriptors, the loader of split, merged and non-merged `.zip` sets in any
+//! mix (sets found by their ROMs' checksums, whatever the archives are named), byte-swap and
+//! interleave helpers, canonical set identification, and the set's disks (CHDs found next to
+//! the `.zip`, [`disks`]).
 //!
 //! Built directly on `forge-zip` with zero host-import dependencies so it runs
 //! identically on native desktop/mobile targets and `wasm32-unknown-unknown`.
@@ -8,19 +9,31 @@
 
 pub mod disks;
 mod hash;
+mod index;
 mod loader;
+mod resolve;
 mod transform;
 
 pub use disks::{
     DiskCheck, DiskDesc, DiskFlags, DiskSource, LoadedDisk, SetDisks, attach_disks, check_disks,
     disk_paths, disks_for, missing_disk_message,
 };
+pub use forge_zip::{
+    Entry as ZipEntry, read_directory as read_zip_directory_from,
+    read_entry_from as read_zip_entry_from,
+};
 pub use hash::{Sha1, canonical_parent_id, crc32, hex20, sha1, sha1_hex};
+pub use index::RomIndex;
 #[cfg(not(target_family = "wasm"))]
-pub use loader::{DirRomSource, identify_path};
+pub use index::folder_index;
+#[cfg(not(target_family = "wasm"))]
+pub use loader::{DirRomSource, identify_path, read_zip_directory};
 pub use loader::{
     EmptyRomSource, FnRomSource, LoadedRomSet, MemoryRomSource, RomIdentity, RomSource,
-    build_stored_zip, identify_bytes, load_rom_set,
+    build_stored_zip, identify_bytes, identify_in, is_pld_region, load_rom_set,
+};
+pub use resolve::{
+    Catalog, ListedCrc, Plan, Revision, RomSwap, load_best, rank_entries, rank_sets, refusal,
 };
 pub use transform::{
     deinterleave_bytes, interleave_bytes, interleave_words_16, reverse_bytes, swap_bytes_16,

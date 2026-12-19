@@ -92,6 +92,20 @@ right_x, right_y]` with up above zero, and `pointer` is the mouse across and dow
 `rom-find A.zip REGION B.zip REGION [--min N]` prints the runs of at least `N` bytes (default 32)
 of one set's region that also appear in another's, as offsets and lengths only: for finding a
 board's data in a set's own files. Input scripts also take `btn4` to `btn6`.
+`loadcheck [--quick] [--jobs N] [--only NAME,...] DIR` identifies and loads every `.zip` in a folder as
+the app does, without running a frame, and prints one tab-separated line per zip (board,
+outcome, set, detail) and the totals. A zip counts as a set of a supported board when its
+name is a set's or a revision's, or when it holds at least half of one set's required ROMs by
+CRC-32 and size; the others are `other`. Outcomes are `loaded`, `warned` (loaded with a
+near-miss dump), `failed` (with the reason) and `unidentified`. Zips holding no ROM of a
+supported set are only listed, never read whole. `--quick` reads only the archives' directories (no
+ROM is decompressed and no board made) and is the check to use while working; the full one also
+finds missing disks and boards that do not start. `identify --all ZIP` prints every set a
+zip may be loaded as, in the order they are tried, with where its ROMs are and what is missing.
+`mame-listed --out crates/cab-drivers/src/mame_listed.rs MAME/src/mame` writes the tables of
+revisions and CRC-32s again from a copy of MAME's source (then `cargo fmt`). It adds a clone
+that MAME lists for a supported game when a supported set has the same ROM layout, machine and
+initialisation in MAME, and prints how many it left out and why.
 `run` prints each light gun's aim at the end (`gun1: x=0.500 y=0.500`). The light-gun sight
 is left out of the pictures and hashes of the developer commands unless `--crosshair` is
 given; `--png` writes the checkpoint pictures of `--screenshot-dir` as PNG.

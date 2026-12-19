@@ -1,23 +1,24 @@
-//! Split, merged, and non-merged `.zip` archive loading and ROM set identification.
+//! Split, merged, and non-merged `.zip` archive loading and ROM set identification: the sources
+//! of archives, the loaded set, and the entry points over [`crate::resolve`].
 
 use std::collections::BTreeMap;
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
-use forge_zip::Archive;
-
-use std::sync::Arc;
+use forge_zip::{Archive, Entry};
 
 use crate::disks::{DiskSource, LoadedDisk};
-use crate::hash::{canonical_parent_id, sha1_hex};
+use crate::index::RomIndex;
+use crate::resolve::{Catalog, plan_one, rank_sets};
 use crate::transform::{reverse_bytes, swap_bytes_16};
 use crate::{RomEntry, RomFlags, RomSetDesc};
 
 /// Upper bound enforced per decompressed ROM entry (128 MiB).
-const MAX_ROM_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_ROM_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
 
-/// Supplies sibling `.zip` archives (parent sets and BIOS archives) for split ROM sets, and the
-/// set's disks.
+/// Supplies the archives next to the one being loaded (its parent's, its BIOS's, and any other
+/// that holds one of its ROMs), and the set's disks.
 pub trait RomSource {
     /// Reads a sibling archive by filename (for example `"pacman.zip"` or `"neogeo.zip"`).
     fn read_archive(&self, filename: &str) -> Option<Vec<u8>>;
@@ -25,6 +26,32 @@ pub trait RomSource {
     /// Opens a disk image by its path under the folder of the set's `.zip`, such as
     /// `"kinst/kinst.chd"`, to be read in place. Each part of the path may match in any case.
     fn open_disk(&self, _path: &str) -> Option<Box<dyn DiskSource>> {
+        None
+    }
+
+    /// The entries of a sibling archive, from its central directory. By default the archive is
+    /// read whole; a source that can seek reads only its directory.
+    fn archive_entries(&self, filename: &str) -> Option<Vec<Entry>> {
+        let bytes = self.read_archive(filename)?;
+        Archive::open(&bytes).ok().map(|a| a.entries().to_vec())
+    }
+
+    /// Reads one entry of a sibling archive that [`Self::archive_entries`] or
+    /// [`Self::rom_index`] listed, or `None` when the source cannot read one entry alone (the
+    /// archive is then read whole with [`Self::read_archive`]).
+    fn read_entry(
+        &self,
+        _filename: &str,
+        _entry: &Entry,
+        _max: u64,
+    ) -> Option<Result<Vec<u8>, String>> {
+        None
+    }
+
+    /// Every archive the source can reach, by its ROMs' CRC-32 and size, so that a ROM is found
+    /// in whichever archive holds it; `None` (the default) when the source cannot look through
+    /// its files.
+    fn rom_index(&self) -> Option<Arc<RomIndex>> {
         None
     }
 }
@@ -39,24 +66,26 @@ impl RomSource for EmptyRomSource {
     }
 }
 
-/// An in-memory [`RomSource`] holding named `.zip` byte slices and disk images (useful on WASM
-/// and in tests).
+/// An in-memory [`RomSource`] holding named `.zip` byte slices and disk images (WebAssembly
+/// mounts, tests). Every archive it holds is in its [`RomSource::rom_index`].
 #[derive(Clone, Debug, Default)]
 pub struct MemoryRomSource {
     archives: Vec<(String, Vec<u8>)>,
     disks: Vec<(String, Arc<[u8]>)>,
+    index: OnceLock<Arc<RomIndex>>,
 }
 
 impl MemoryRomSource {
     /// Creates a new empty in-memory archive source.
     #[must_use]
     pub const fn new() -> Self {
-        Self { archives: Vec::new(), disks: Vec::new() }
+        Self { archives: Vec::new(), disks: Vec::new(), index: OnceLock::new() }
     }
 
     /// Inserts an archive under `filename` (matched case-insensitively).
     pub fn insert(&mut self, filename: impl Into<String>, bytes: Vec<u8>) {
         self.archives.push((filename.into(), bytes));
+        self.index = OnceLock::new();
     }
 
     /// Inserts a disk image under its path, such as `"kinst/kinst.chd"` (matched in any case).
@@ -81,9 +110,36 @@ impl RomSource for MemoryRomSource {
             .find(|(name, _)| name.replace('\\', "/").eq_ignore_ascii_case(&wanted))?;
         Some(Box::new(std::io::Cursor::new(Arc::clone(bytes))))
     }
+
+    fn archive_entries(&self, filename: &str) -> Option<Vec<Entry>> {
+        let (_, bytes) =
+            self.archives.iter().find(|(name, _)| name.eq_ignore_ascii_case(filename))?;
+        Archive::open(bytes).ok().map(|a| a.entries().to_vec())
+    }
+
+    fn read_entry(
+        &self,
+        filename: &str,
+        entry: &Entry,
+        max: u64,
+    ) -> Option<Result<Vec<u8>, String>> {
+        let (_, bytes) =
+            self.archives.iter().find(|(name, _)| name.eq_ignore_ascii_case(filename))?;
+        let mut file = std::io::Cursor::new(bytes.as_slice());
+        Some(forge_zip::read_entry_from(&mut file, entry, max))
+    }
+
+    fn rom_index(&self) -> Option<Arc<RomIndex>> {
+        let index = self.index.get_or_init(|| {
+            Arc::new(RomIndex::from_memory(
+                self.archives.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+            ))
+        });
+        Some(Arc::clone(index))
+    }
 }
 
-/// Adapts any lookup closure into a [`RomSource`] (used to bridge `CompanionFiles`).
+/// Adapts any lookup closure into a [`RomSource`].
 pub struct FnRomSource<F>(pub F);
 
 impl<F: Fn(&str) -> Option<Vec<u8>>> RomSource for FnRomSource<F> {
@@ -92,8 +148,9 @@ impl<F: Fn(&str) -> Option<Vec<u8>>> RomSource for FnRomSource<F> {
     }
 }
 
-/// Reads sibling `.zip` archives lazily from a directory on native filesystems, and opens disks
-/// in its folders.
+/// Reads the archives of a folder on a native filesystem, a directory or one entry at a time,
+/// finds any ROM in any of them through the folder's index ([`crate::folder_index`]), and opens
+/// disks in its sub-folders.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug)]
 pub struct DirRomSource {
@@ -107,29 +164,31 @@ impl DirRomSource {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
     }
+
+    /// The file `filename` in the folder, matched in any case.
+    fn find(&self, filename: &str) -> Option<PathBuf> {
+        if filename.is_empty() || filename.contains("..") || filename.contains(['/', '\\']) {
+            return None;
+        }
+        let direct = self.dir.join(filename);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        std::fs::read_dir(&self.dir)
+            .ok()?
+            .flatten()
+            .find(|entry| {
+                entry.file_name().to_string_lossy().eq_ignore_ascii_case(filename)
+                    && entry.path().is_file()
+            })
+            .map(|entry| entry.path())
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
 impl RomSource for DirRomSource {
     fn read_archive(&self, filename: &str) -> Option<Vec<u8>> {
-        if filename.is_empty() || filename.contains("..") || filename.contains(['/', '\\']) {
-            return None;
-        }
-        let direct = self.dir.join(filename);
-        if let Ok(bytes) = std::fs::read(&direct) {
-            return Some(bytes);
-        }
-        let entries = std::fs::read_dir(&self.dir).ok()?;
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            if name.to_string_lossy().eq_ignore_ascii_case(filename)
-                && entry.path().is_file()
-                && let Ok(bytes) = std::fs::read(entry.path())
-            {
-                return Some(bytes);
-            }
-        }
-        None
+        std::fs::read(self.find(filename)?).ok()
     }
 
     fn open_disk(&self, path: &str) -> Option<Box<dyn DiskSource>> {
@@ -156,6 +215,24 @@ impl RomSource for DirRomSource {
         let file = forge_disc::opened::open(&at).ok()?;
         Some(Box::new(std::io::BufReader::new(file)))
     }
+
+    fn archive_entries(&self, filename: &str) -> Option<Vec<Entry>> {
+        read_zip_directory(&self.find(filename)?).ok()
+    }
+
+    fn read_entry(
+        &self,
+        filename: &str,
+        entry: &Entry,
+        max: u64,
+    ) -> Option<Result<Vec<u8>, String>> {
+        let file = std::fs::File::open(self.find(filename)?).ok()?;
+        Some(forge_zip::read_entry_from(&mut std::io::BufReader::new(file), entry, max))
+    }
+
+    fn rom_index(&self) -> Option<Arc<RomIndex>> {
+        Some(crate::index::folder_index(&self.dir))
+    }
 }
 
 /// Loaded ROM regions for a validated arcade ROM set, and its disks.
@@ -167,9 +244,40 @@ pub struct LoadedRomSet {
     pub canonical_id: String,
     regions: BTreeMap<String, Vec<u8>>,
     pub(crate) disks: Vec<LoadedDisk>,
+    warnings: Vec<String>,
+    borrowed: Vec<String>,
+    pub(crate) modified: Option<String>,
 }
 
 impl LoadedRomSet {
+    pub(crate) fn new(
+        desc: &'static RomSetDesc,
+        canonical_id: String,
+        regions: BTreeMap<String, Vec<u8>>,
+        warnings: Vec<String>,
+        borrowed: Vec<String>,
+    ) -> Self {
+        Self { desc, canonical_id, regions, disks: Vec::new(), warnings, borrowed, modified: None }
+    }
+
+    /// The ROMs whose copy differs from the dump the set lists (the set still loaded).
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// What it is a modified version of, and how many ROMs differ, when it is one (a hack).
+    #[must_use]
+    pub fn modified(&self) -> Option<&str> {
+        self.modified.as_deref()
+    }
+
+    /// The archives, besides the set's own, its parent's and its BIOS's, that ROMs were read from.
+    #[must_use]
+    pub fn borrowed(&self) -> &[String] {
+        &self.borrowed
+    }
+
     /// Returns the loaded byte buffer for a named region (for example `"maincpu"`).
     #[must_use]
     pub fn region(&self, name: &str) -> Option<&[u8]> {
@@ -210,7 +318,7 @@ impl LoadedRomSet {
 pub struct RomIdentity {
     /// Canonical 40-hex SHA-1 ID for the parent set (compatibility DB key).
     pub id: String,
-    /// Matched archive shortname (clone or parent).
+    /// Matched archive shortname (clone, revision or parent).
     pub shortname: String,
     /// Canonical parent shortname.
     pub parent: String,
@@ -220,70 +328,9 @@ pub struct RomIdentity {
     pub driver_id: String,
 }
 
-fn stem_from_filename(name: &str) -> Option<String> {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let stem = base.strip_suffix(".zip").or_else(|| base.strip_suffix(".ZIP")).unwrap_or(base);
-    if stem.is_empty() { None } else { Some(stem.to_ascii_lowercase()) }
-}
-
-fn entry_basename(name: &str) -> &str {
-    name.rsplit(['/', '\\']).next().unwrap_or(name)
-}
-
-fn find_entry_by_crc(
-    archive: &Archive<'_>,
-    rom: &RomEntry,
-    clone_subdir: Option<&str>,
-) -> Option<usize> {
-    if rom.crc32 == 0 {
-        return None;
-    }
-    let entries = archive.entries();
-    if let Some(sub) = clone_subdir {
-        let prefix = format!("{sub}/");
-        if let Some(idx) = entries.iter().position(|e| {
-            !e.is_dir()
-                && e.crc32() == rom.crc32
-                && (rom.size == 0 || e.size() == rom.size as u64)
-                && e.name().to_ascii_lowercase().starts_with(&prefix)
-        }) {
-            return Some(idx);
-        }
-    }
-    entries.iter().position(|e| {
-        !e.is_dir() && e.crc32() == rom.crc32 && (rom.size == 0 || e.size() == rom.size as u64)
-    })
-}
-
-fn find_entry_by_name(
-    archive: &Archive<'_>,
-    rom: &RomEntry,
-    clone_subdir: Option<&str>,
-) -> Option<usize> {
-    let entries = archive.entries();
-    if let Some(sub) = clone_subdir {
-        let wanted_sub = format!("{sub}/{}", rom.name);
-        if let Some(idx) =
-            entries.iter().position(|e| !e.is_dir() && e.name().eq_ignore_ascii_case(&wanted_sub))
-        {
-            return Some(idx);
-        }
-    }
-    entries
-        .iter()
-        .position(|e| !e.is_dir() && entry_basename(e.name()).eq_ignore_ascii_case(rom.name))
-}
-
-fn find_entry_index(
-    archive: &Archive<'_>,
-    rom: &RomEntry,
-    clone_subdir: Option<&str>,
-) -> Option<usize> {
-    find_entry_by_crc(archive, rom, clone_subdir)
-        .or_else(|| find_entry_by_name(archive, rom, clone_subdir))
-}
-
-fn is_optional_pld_region(name: &str) -> bool {
+/// Whether a region holds PLDs (logic chips), which the boards do not read: a set loads without
+/// them.
+pub fn is_pld_region(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower == "plds"
         || lower == "pld"
@@ -293,7 +340,11 @@ fn is_optional_pld_region(name: &str) -> bool {
         || lower.ends_with("pals")
 }
 
-fn place_rom(region: &mut [u8], rom: &RomEntry, mut data: Vec<u8>) -> Result<(), String> {
+pub(crate) fn place_rom(
+    region: &mut [u8],
+    rom: &RomEntry,
+    mut data: Vec<u8>,
+) -> Result<(), String> {
     if rom.flags.contains(RomFlags::REVERSE) {
         reverse_bytes(&mut data);
     }
@@ -373,272 +424,77 @@ fn place_rom(region: &mut [u8], rom: &RomEntry, mut data: Vec<u8>) -> Result<(),
     Ok(())
 }
 
-/// Loads all ROM regions declared by `desc` from `primary_zip`, lazily falling back
-/// to parent and BIOS archives supplied by `source` for split sets.
+/// Loads the regions of the set `desc` from `primary_zip`, finding each ROM by CRC-32 and size,
+/// then by name, in the archive, its parent's and BIOS's archives through `source`, then in any
+/// archive `source` reaches.
 ///
 /// # Errors
-/// Returns a player-facing error if `primary_zip` is not a valid ZIP, any required
-/// ROM is missing across primary/parent/BIOS archives, or a ROM fails CRC-32 or
-/// region bounds checks.
+/// Returns a player-facing error if `primary_zip` is not a valid ZIP, a required ROM is found in
+/// no archive (all of them are named), or a ROM fails its CRC-32 or region bounds.
 pub fn load_rom_set(
     desc: &'static RomSetDesc,
     primary_zip: &[u8],
     source: &dyn RomSource,
 ) -> Result<LoadedRomSet, String> {
-    let primary = Archive::open(primary_zip)?;
-    let mut parent_bytes: Option<Vec<u8>> = None;
-    let mut parent_loaded = false;
-    let mut bios_bytes: Option<Vec<u8>> = None;
-    let mut bios_loaded = false;
-
-    let clone_sub = if desc.is_clone() { Some(desc.shortname) } else { None };
-    let mut regions = BTreeMap::new();
-
-    for reg_desc in desc.regions {
-        let optional_region = is_optional_pld_region(reg_desc.name);
-        let mut buf = vec![reg_desc.fill_byte; reg_desc.total_size];
-        for rom in reg_desc.entries {
-            if rom.flags.contains(RomFlags::FILL) {
-                let end = rom.offset.saturating_add(rom.size).min(buf.len());
-                if rom.offset < end {
-                    buf[rom.offset..end].fill(reg_desc.fill_byte);
-                }
-                continue;
-            }
-
-            let limit = if rom.size > 0 {
-                (rom.size as u64).max(MAX_ROM_ENTRY_BYTES)
-            } else {
-                MAX_ROM_ENTRY_BYTES
-            };
-
-            // Pass 1: exact CRC-32 + size match across [primary, parent, bios].
-            // Handles split clones whose parent ROMs have different filenames with identical CRCs.
-            if rom.crc32 != 0 {
-                if let Some(idx) = find_entry_by_crc(&primary, rom, clone_sub) {
-                    let data = primary.read_entry(idx, limit)?;
-                    place_rom(&mut buf, rom, data)?;
-                    continue;
-                }
-                if let Some(parent_name) = desc.parent {
-                    if !parent_loaded {
-                        parent_loaded = true;
-                        parent_bytes = source.read_archive(&format!("{parent_name}.zip"));
-                    }
-                    if let Some(ref pbytes) = parent_bytes {
-                        let parent_arch = Archive::open(pbytes)?;
-                        if let Some(idx) = find_entry_by_crc(&parent_arch, rom, None) {
-                            let data = parent_arch.read_entry(idx, limit)?;
-                            place_rom(&mut buf, rom, data)?;
-                            continue;
-                        }
-                    }
-                }
-                if let Some(bios_name) = desc.bios {
-                    if !bios_loaded {
-                        bios_loaded = true;
-                        bios_bytes = source.read_archive(&format!("{bios_name}.zip"));
-                    }
-                    if let Some(ref bbytes) = bios_bytes {
-                        let bios_arch = Archive::open(bbytes)?;
-                        if let Some(idx) = find_entry_by_crc(&bios_arch, rom, None) {
-                            let data = bios_arch.read_entry(idx, limit)?;
-                            place_rom(&mut buf, rom, data)?;
-                            continue;
-                        }
-                    }
-                }
-            }
-
-            // Pass 2: filename match across [primary, parent, bios].
-            if let Some(idx) = find_entry_by_name(&primary, rom, clone_sub) {
-                let data = primary.read_entry(idx, limit)?;
-                place_rom(&mut buf, rom, data)?;
-                continue;
-            }
-            if let Some(parent_name) = desc.parent {
-                if !parent_loaded {
-                    parent_loaded = true;
-                    parent_bytes = source.read_archive(&format!("{parent_name}.zip"));
-                }
-                if let Some(ref pbytes) = parent_bytes {
-                    let parent_arch = Archive::open(pbytes)?;
-                    if let Some(idx) = find_entry_by_name(&parent_arch, rom, None) {
-                        let data = parent_arch.read_entry(idx, limit)?;
-                        place_rom(&mut buf, rom, data)?;
-                        continue;
-                    }
-                }
-            }
-            if let Some(bios_name) = desc.bios {
-                if !bios_loaded {
-                    bios_loaded = true;
-                    bios_bytes = source.read_archive(&format!("{bios_name}.zip"));
-                }
-                if let Some(ref bbytes) = bios_bytes {
-                    let bios_arch = Archive::open(bbytes)?;
-                    if let Some(idx) = find_entry_by_name(&bios_arch, rom, None) {
-                        let data = bios_arch.read_entry(idx, limit)?;
-                        place_rom(&mut buf, rom, data)?;
-                        continue;
-                    }
-                }
-            }
-
-            if optional_region
-                || rom.flags.contains(RomFlags::OPTIONAL)
-                || rom.flags.contains(RomFlags::NO_DUMP)
-            {
-                continue;
-            }
-
-            let hint = match (desc.parent, desc.bios) {
-                (Some(p), _) => {
-                    format!(" (if this is a split clone, place '{p}.zip' in the same folder)")
-                }
-                (None, Some(b)) if rom.flags.contains(RomFlags::BIOS) => {
-                    format!(" (place '{b}.zip' in the same folder)")
-                }
-                _ => String::new(),
-            };
-            return Err(format!(
-                "missing ROM '{}' (CRC {:08x}) for '{}' in region '{}'{hint}",
-                rom.name, rom.crc32, desc.shortname, reg_desc.name
-            ));
-        }
-        regions.insert(reg_desc.name.to_owned(), buf);
-    }
-
-    Ok(LoadedRomSet {
-        desc,
-        canonical_id: canonical_parent_id(desc.canonical_parent()),
-        regions,
-        disks: Vec::new(),
-    })
+    plan_one(desc, primary_zip, source)?.load(primary_zip, source)
 }
 
-/// Identifies a `.zip` ROM archive against `catalog` by filename stem and/or CRC-32 overlap.
-///
-/// Known parent and clone sets return the parent set's canonical 40-hex ID so
-/// compatibility tracking stays grouped by parent set while preserving the exact
-/// matched clone shortname in [`RomIdentity::shortname`].
+/// Identifies a `.zip` ROM archive against `catalog` by its contents, its name breaking ties
+/// ([`crate::rank_sets`], with no other archives). Known parent and clone sets return the
+/// parent set's canonical 40-hex ID, so that compatibility stays grouped by parent set, and
+/// the matched set's own name in [`RomIdentity::shortname`].
 ///
 /// # Errors
-/// Returns an error if `zip_bytes` is not a valid ZIP archive or matches no
-/// supported ROM set in `catalog`.
+/// Returns an error if `zip_bytes` is not a valid ZIP archive or matches no supported ROM set.
 pub fn identify_bytes(
     zip_bytes: &[u8],
     filename_hint: Option<&str>,
     catalog: &[&'static RomSetDesc],
 ) -> Result<(&'static RomSetDesc, RomIdentity), String> {
-    let archive = Archive::open(zip_bytes)?;
-
-    // 1. Direct shortname match from filename stem (fast path for split/merged/non-merged zips).
-    //    MAME renames revisions between versions (0.276's `aburner` is 0.289's `aburner131`), so a
-    //    named set that lacks some of its own ROMs gives way to a set of the same game that the
-    //    archive holds completely.
-    if let Some(stem) = filename_hint.and_then(stem_from_filename)
-        && let Some(&desc) = catalog.iter().find(|d| d.shortname.eq_ignore_ascii_case(&stem))
-    {
-        if missing_required(&archive, desc) > 0
-            && let Some(&other) = catalog.iter().find(|d| {
-                d.shortname != desc.shortname
-                    && d.canonical_parent() == desc.canonical_parent()
-                    && missing_required(&archive, d) == 0
-            })
-        {
-            return Ok((other, identity_for(other)));
-        }
-        return Ok((desc, identity_for(desc)));
-    }
-
-    // 2. Content-based match by entry CRC-32 and entry filenames (handles renamed zips).
-    let mut best: Option<(&'static RomSetDesc, usize)> = None;
-    for &desc in catalog {
-        let mut matched = 0usize;
-        let mut required = 0usize;
-        for region in desc.regions {
-            for rom in region.entries {
-                if rom.flags.contains(RomFlags::FILL) || rom.flags.contains(RomFlags::OPTIONAL) {
-                    continue;
-                }
-                required += 1;
-                if find_entry_index(&archive, rom, None).is_some() {
-                    matched += 1;
-                }
-            }
-        }
-        if required > 0 && matched > 0 {
-            let better = match best {
-                None => true,
-                Some((prev, prev_hits)) => {
-                    matched > prev_hits
-                        || (matched == prev_hits && !desc.is_clone() && prev.is_clone())
-                }
-            };
-            if better {
-                best = Some((desc, matched));
-            }
-        }
-    }
-
-    if let Some((desc, _)) = best {
-        return Ok((desc, identity_for(desc)));
-    }
-
-    // Compute a deterministic manifest hash for clear diagnostics.
-    let mut manifest = String::new();
-    let mut rows: Vec<(String, u32, u64)> = archive
-        .entries()
-        .iter()
-        .filter(|e| !e.is_dir())
-        .map(|e| (e.name().to_ascii_lowercase(), e.crc32(), e.size()))
-        .collect();
-    rows.sort();
-    for (name, crc, size) in rows {
-        manifest.push_str(&format!("{name}:{crc:08x}:{size}\n"));
-    }
-    let sig = &sha1_hex(manifest.as_bytes())[..8];
-    let label = filename_hint.unwrap_or("archive");
-    Err(format!("unsupported arcade ROM set '{label}' (manifest {sig})"))
+    identify_in(zip_bytes, filename_hint, &Catalog::of_sets(catalog), &EmptyRomSource)
 }
 
-/// Identifies an arcade `.zip` file on disk against `catalog`.
+/// Identifies a `.zip` against `catalog`, reaching the archives of `source`: the best plan of
+/// [`crate::rank_sets`], complete or not.
+///
+/// # Errors
+/// Returns an error if `zip_bytes` is not a valid ZIP archive or matches no supported ROM set.
+pub fn identify_in(
+    zip_bytes: &[u8],
+    filename_hint: Option<&str>,
+    catalog: &Catalog<'_>,
+    source: &dyn RomSource,
+) -> Result<(&'static RomSetDesc, RomIdentity), String> {
+    let plans = rank_sets(zip_bytes, filename_hint, catalog, source)?;
+    let best = &plans[0];
+    Ok((best.desc(), best.identity().clone()))
+}
+
+/// Identifies an arcade `.zip` file on disk against `catalog`, with the archives of its folder.
 ///
 /// # Errors
 /// Returns an error if the file cannot be read or matches no supported ROM set.
 #[cfg(not(target_family = "wasm"))]
 pub fn identify_path(
     path: &Path,
-    catalog: &[&'static RomSetDesc],
+    catalog: &Catalog<'_>,
 ) -> Result<(&'static RomSetDesc, RomIdentity), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let hint = path.file_name().and_then(|n| n.to_str());
-    identify_bytes(&bytes, hint, catalog)
+    let source = DirRomSource::new(path.parent().unwrap_or_else(|| Path::new(".")));
+    identify_in(&bytes, hint, catalog, &source)
 }
 
-/// How many of `desc`'s required ROMs (not optional, not fill) `archive` lacks.
-fn missing_required(archive: &Archive<'_>, desc: &RomSetDesc) -> usize {
-    desc.regions
-        .iter()
-        .flat_map(|region| region.entries)
-        .filter(|rom| {
-            !rom.flags.contains(RomFlags::FILL)
-                && !rom.flags.contains(RomFlags::OPTIONAL)
-                && !rom.flags.contains(RomFlags::NO_DUMP)
-        })
-        .filter(|rom| find_entry_index(archive, rom, None).is_none())
-        .count()
-}
-
-fn identity_for(desc: &'static RomSetDesc) -> RomIdentity {
-    RomIdentity {
-        id: canonical_parent_id(desc.canonical_parent()),
-        shortname: desc.shortname.to_owned(),
-        parent: desc.canonical_parent().to_owned(),
-        description: desc.description.to_owned(),
-        driver_id: desc.driver_id.to_owned(),
-    }
+/// Lists the entries of a `.zip` on disk from its central directory alone, without reading or
+/// decompressing its contents.
+///
+/// # Errors
+/// Returns an error if the file cannot be opened or is not a valid ZIP archive.
+#[cfg(not(target_family = "wasm"))]
+pub fn read_zip_directory(path: &Path) -> Result<Vec<Entry>, String> {
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    forge_zip::read_directory(&mut std::io::BufReader::new(file))
 }
 
 /// Builds a valid uncompressed (method 0) ZIP archive from `(filename, bytes)` pairs.
@@ -709,7 +565,7 @@ pub fn build_stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Orientation, RomRegionDesc, ScreenSpec};
+    use crate::{Orientation, RomRegionDesc, ScreenSpec, canonical_parent_id};
 
     fn make_stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         build_stored_zip(files)

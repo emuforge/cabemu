@@ -8,7 +8,7 @@ emuforge.org, and never here.
 
 | Subsystem | State | Notes |
 |---|---|---|
-| ROM loader (`cab-rom`) | done | Split, merged, and non-merged `.zip` loader over `forge-zip`, CRC-32-first across `[self, parent, bios]` + filename fallback, optional PLD/BIOS skipping, canonical 40-hex parent ID |
+| ROM loader (`cab-rom`) | done | Sets ranked by the CRC-32 and size of their ROMs, split, merged and non-merged archives in any mix, each ROM found in any archive of the folder, other dumps used with a warning, optional PLD/BIOS skipping, canonical 40-hex parent ID |
 | Scheduler, video, audio (`cab-sched`) | done | Event-driven catch-up scheduler, priority blitter, 0/90/180/270 + TATE transform, stereo mixer and zero-cost-when-off low-pass filter |
 | Core (`cabemu-core`) | done | Stepped core, 15 flat settings, 4-player 6-button + pointer/analog inputs, DIP switches, NVRAM/EEPROM + high-score hooks, versioned `forge-state` savestates |
 | Space Invaders (`mw8080bw`) | done | Intel 8080, MB14241 shifter, cellophane color overlay, RST 1/2 interrupts, discrete SFX ([doc](hw/space-invaders.md)) |

@@ -27,4 +27,5 @@ pub use cab_shmup16::shmup16;
 pub use cab_taito::taito;
 pub use cab_v60::v60_arcade;
 
+mod mame_listed;
 pub mod registry;

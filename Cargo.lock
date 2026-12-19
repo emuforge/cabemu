@@ -678,6 +678,7 @@ dependencies = [
 name = "cabemu"
 version = "0.1.0"
 dependencies = [
+ "cab-rom",
  "cabemu-core",
  "forge-app",
 ]

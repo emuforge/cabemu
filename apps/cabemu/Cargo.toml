@@ -21,3 +21,6 @@ activity = []
 [dependencies]
 cabemu-core.workspace = true
 forge-app.workspace = true
+
+[dev-dependencies]
+cab-rom.workspace = true
