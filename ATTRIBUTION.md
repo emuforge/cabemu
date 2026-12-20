@@ -538,6 +538,15 @@ problems here, and not to them.
   - `src/mame/vsystem/pipedrm.cpp`, `tail2nos.cpp`, `src/mame/snk/mechatt.cpp`
     (`BSD-3-Clause`)
 - Wave 5 Gottlieb, Stern Berzerk and Punch-Out!! (`crates/cab-early80s/`):
+  - `src/mame/gottlieb/gottlieb.cpp` (`BSD-3-Clause`, Fabrice Frances, Nicola Salmoria
+    and Aaron Giles), `src/mame/shared/gottlieb_a.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/devices/sound/sp0250.cpp` (`BSD-3-Clause`, Olivier Galibert): the SP0250 speech chip
+  - `src/mame/nintendo/punchout.cpp` (`BSD-3-Clause`, Nicola Salmoria),
+    `src/devices/machine/rp5c01.cpp` (`BSD-3-Clause`, Curt Coder), `rp5h01.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria): Super Punch-Out!!'s security board
+  - `src/mame/stern/berzerk.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles, R. Belmont
+    and Jonathan Gevaryahu), `src/mame/shared/exidysound.cpp` (`BSD-3-Clause`, Aaron
+    Giles): the 6840 effects
 - Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
 - Wave 5 Atari raster games (`crates/cab-atari/`):
