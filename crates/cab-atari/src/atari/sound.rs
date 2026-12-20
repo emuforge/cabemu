@@ -49,6 +49,8 @@ pub struct Parts {
     pub speech: bool,
     /// The MSM6295's memory; empty: no MSM6295.
     pub samples: Vec<u8>,
+    /// The YM2151's two outputs go to the other sides.
+    pub swapped: bool,
     /// How loud the whole board is, 256 for the levels of its own mixer.
     pub level: i32,
 }
@@ -56,6 +58,7 @@ pub struct Parts {
 /// The chips that make sound, and what they have made this frame.
 struct Chips {
     kind: Kind,
+    swapped: bool,
     level: i32,
     ym: Ym2151,
     pokey: Option<Pokey>,
@@ -108,8 +111,7 @@ impl Chips {
         while self.ym_at <= now {
             self.ym_at += YM_CYCLES;
             let (a, b) = self.ym.step_sample();
-            // Gauntlet has the YM2151's outputs the other way round.
-            let (l, r) = if self.kind == Kind::Gauntlet { (b, a) } else { (a, b) };
+            let (l, r) = if self.swapped { (b, a) } else { (a, b) };
             let mut voice = 0;
             if let Some(tms) = &mut self.tms {
                 self.tms_rest += YM_CYCLES as u32 * 4;
@@ -504,6 +506,7 @@ impl SoundBoard {
         program.resize(0x1_0000, 0xFF);
         let chips = Chips {
             kind: parts.kind,
+            swapped: parts.swapped,
             level: parts.level,
             ym: Ym2151::new(),
             pokey: parts.pokey.then(Pokey::new),
@@ -745,6 +748,95 @@ impl Stateful for SoundBoard {
     }
 }
 
+/// Cycles of a 7.16 MHz 68000 in one sample of the YM2151, which [`Voice`] keeps to too.
+const VOICE_CYCLES: u64 = 128;
+
+/// An MSM6295 that a 68000 at half the 14.318181 MHz crystal plays itself.
+pub struct Voice {
+    oki: Oki6295,
+    samples: Vec<u8>,
+    /// 68000 cycles to one of the chip's clocks.
+    divider: u32,
+    level: i64,
+    /// The cycle of the next sample, and the chip's clocks left over.
+    at: u64,
+    rest: u32,
+    filter: LowPass,
+    out: Vec<i16>,
+}
+
+impl Voice {
+    /// The chip after power on with `samples` as its memory, its clock the 68000's by `divider`,
+    /// `level` loud (256 for all of it).
+    #[must_use]
+    pub fn new(mut samples: Vec<u8>, divider: u32, level: i64) -> Self {
+        samples.resize(samples.len().max(0x4_0000), 0);
+        let rate = 14_318_181.0 / 2.0 / f64::from(divider * 132);
+        Self {
+            oki: Oki6295::new(true),
+            samples,
+            divider,
+            level,
+            at: VOICE_CYCLES,
+            rest: 0,
+            filter: LowPass::new(rate * 0.46 / YM_RATE),
+            out: Vec::with_capacity(1024),
+        }
+    }
+
+    /// Silences the chip.
+    pub fn reset(&mut self) {
+        self.oki.reset();
+    }
+
+    fn run(&mut self, now: u64) {
+        while self.at <= now {
+            self.at += VOICE_CYCLES;
+            self.rest += VOICE_CYCLES as u32;
+            let sample = self.oki.clocks_per_sample() * self.divider;
+            if self.rest >= sample {
+                self.rest -= sample;
+                self.oki.step_sample(&self.samples);
+            }
+            let v = i64::from(self.filter.run(i32::from(self.oki.output()))) * self.level >> 8;
+            self.out.push(v.clamp(-32768, 32767) as i16);
+        }
+    }
+
+    /// The chip's status at cycle `at`.
+    pub fn status(&mut self, at: u64) -> u8 {
+        self.run(at);
+        self.oki.read_status()
+    }
+
+    /// Gives the chip a command at cycle `at`.
+    pub fn write(&mut self, v: u8, at: u64) {
+        self.run(at);
+        self.oki.write(v, &self.samples);
+    }
+
+    /// Ends a frame at cycle `at`: the frame's sound goes into `mixer`.
+    pub fn end_frame(&mut self, at: u64, mixer: &mut AudioMixer, render: bool) {
+        self.run(at);
+        if render {
+            mixer.mix_resampled_mono(&self.out, 256);
+        }
+        self.out.clear();
+    }
+}
+
+impl Stateful for Voice {
+    fn state(&mut self, io: &mut StateIo) {
+        self.oki.state(io);
+        self.at.state(io);
+        self.rest.state(io);
+        self.filter.state.state(io);
+        if io.loading() {
+            self.out.clear();
+        }
+    }
+}
+
 /// A fourth-order Butterworth low-pass for the speech chips: they hold each sample for an eighth
 /// of a millisecond, and a board's filter takes off what that puts above the sound.
 #[derive(Clone, Debug)]
@@ -811,6 +903,7 @@ mod tests {
             pokey: voice,
             speech: voice,
             samples: Vec::new(),
+            swapped: false,
             level: 256,
         })
     }

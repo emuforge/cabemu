@@ -68,6 +68,13 @@ impl Tiles {
         Self::decode(rom, rom.len() / 32, &layout)
     }
 
+    /// The four-plane 8x8 tiles that have two pixels to a byte.
+    #[must_use]
+    pub fn packed4(rom: &[u8]) -> Self {
+        let pixels = rom.iter().flat_map(|b| [b >> 4, b & 15]).collect();
+        Self::from_pixels(8, 8, 16, pixels)
+    }
+
     /// The two-plane 8x8 characters of most boards: 16 bytes each, four pixels a byte.
     #[must_use]
     pub fn alpha(rom: &[u8]) -> Self {

@@ -1,6 +1,6 @@
 //! How the ROM tables of these boards are written.
 
-use cab_rom::{LoadedRomSet, RomEntry, RomFlags, RomRegionDesc};
+use cab_rom::{LoadedRomSet, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec};
 
 /// One ROM: its name, size, CRC-32, place and flags.
 pub const fn rom(
@@ -37,4 +37,54 @@ pub fn program(set: &LoadedRomSet, swapped: &[usize]) -> Result<Vec<u16>, String
         a.swap_with_slice(b);
     }
     Ok(words)
+}
+
+/// Copies `len` bytes from one place of `data` to another, for each of `copies`
+/// (`(from, to, len)`): chips that are seen at more than one address.
+pub fn repeat(data: &mut [u8], copies: &[(usize, usize, usize)]) {
+    for &(from, to, len) in copies {
+        data.copy_within(from..from + len, to);
+    }
+}
+
+/// A set that is no clone and needs no BIOS, made by Atari Games.
+pub struct Title {
+    /// The set's name.
+    pub shortname: &'static str,
+    /// The game's.
+    pub description: &'static str,
+    /// The year.
+    pub year: &'static str,
+    /// Players.
+    pub players: u8,
+    /// Buttons for each.
+    pub buttons: u8,
+    /// Whether it reads the sticks themselves.
+    pub analog: bool,
+}
+
+impl Title {
+    /// The set's whole description.
+    pub const fn on(
+        self,
+        driver_id: &'static str,
+        screen: ScreenSpec,
+        regions: &'static [RomRegionDesc],
+    ) -> RomSetDesc {
+        RomSetDesc {
+            shortname: self.shortname,
+            parent: None,
+            bios: None,
+            description: self.description,
+            year: self.year,
+            manufacturer: "Atari Games",
+            driver_id,
+            screen,
+            players: self.players,
+            buttons: self.buttons,
+            uses_pointer: false,
+            uses_analog: self.analog,
+            regions,
+        }
+    }
 }
