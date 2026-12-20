@@ -15,6 +15,13 @@ pixels run at half of it, the sound computer's 6502 at an eighth.
 | `atari_foodf` | Food Fight | 68000 at 6.048 MHz | three POKEYs |
 | `atari_tetris` | Atari Tetris | 6502 | two POKEYs |
 | `atari_system2` | Paperboy, 720 Degrees, Super Sprint, Championship Sprint, APB | T-11 at 10 MHz, 6502 | YM2151, two POKEYs, TMS5220C |
+| `atari_eprom` | Escape from the Planet of the Robot Monsters, Guts n' Glory | two 68000s (one in Guts n' Glory), 6502 (JSA I, JSA II) | YM2151, TMS5220C or MSM6295 |
+| `atari_g1` | Pit-Fighter, Hydra | 68000 at 14.318 MHz, 6502 (JSA II) | YM2151, MSM6295 |
+| `atari_vad` | Batman, ThunderJaws, Off the Wall | 68000 at 14.318 MHz in Batman, at 7.159 in the others, two of them in ThunderJaws, 6502 (JSA III, JSA II) | YM2151, MSM6295 |
+| `atari_skullxbo` | Skull & Crossbones | 68000, 6502 (JSA II) | YM2151, MSM6295 |
+| `atari_badlands` | Bad Lands | 68000, 6502 | YM2151 |
+| `atari_cyberbal` | Cyberball, Tournament Cyberball 2072 | two 68000s, 6502 and 68000 (SAC) | YM2151, two 12-bit converters |
+| `atari_cyberbal2p` | Cyberball 2072 for two players | 68000, 6502 (JSA II) | YM2151, MSM6295 |
 
 ## What the 68000 boards have in common (`common.rs`)
 
@@ -32,7 +39,20 @@ Objects are four words each, linked into lists. A "slip" RAM gives the first obj
 every eight lines, so an object is drawn only on the bands whose lists hold it. The fields' places
 in the words differ from board to board (`Config`).
 
-### Slapstic (`slapstic.rs`)
+### Run-length coded objects (`rle.rs`)
+
+The G1's objects can have any size. Each line of one is stored as runs, and the board zooms it as it
+draws it into a frame buffer, while the other buffer is shown. A command register starts the
+drawing and the erasing, so a picture may stay for several frames.
+
+### VAD (`vad.rs`)
+
+The video controller of Atari's last tile boards keeps the scroll registers of two playfields and
+the motion objects. The characters' columns beyond the picture's edge set them line by line, and a
+copy in RAM sets them at the start of each picture. It also latches the colours of the tiles that
+are written next, and interrupts at a line.
+
+### Slapstic (`cab_board::slapstic`)
 
 A chip on the address bus chooses which of four 8 KiB banks of the protected ROM is seen. Address 0
 of that ROM wakes it. Then an access to one of four addresses chooses a bank, or one of three
@@ -105,6 +125,31 @@ Each POKEY is one side of the stereo sound. Resistors set the volumes of the thr
   gas. Here the pedal goes from `$3F` to 0. MAME's goes from `$FF` to `$C0`, so that the car there
   drives by itself until the pedal was pressed once.
 
+**Escape from the Planet of the Robot Monsters.** Two 68000s share 64 KiB. The first starts the second,
+and each can interrupt the other. A motion object's priority and its colour decide whether it is
+drawn, or shades the playfield. The stick is two potentiometers on an ADC0809. Guts n' Glory, a
+prototype on the same board, starts with its second button.
+
+**G1.** Hidden columns of the characters set the playfield's scroll and tile bank for the eight lines
+after them. Hydra's yoke and pedal are potentiometers: the left stick steers, R2 is the throttle.
+Pit-Fighter takes a third player, whose coins go into the second slot. Their slapstics are a 137412-114 and, in Hydra, a 137412-116.
+
+**VAD boards.** Batman and ThunderJaws have two playfields; a tile's colour decides which one is in
+front. Off the Wall has one, a paddle for each of its players, and a chip that answers in a part
+of the program's addresses: cabemu answers as MAME does.
+
+**Skull & Crossbones.** Playfield and characters have pixels of double width. Pen 1 of a motion
+object is a shadow.
+
+**Bad Lands.** The playfield does not scroll. 32 motion objects stand in a fixed RAM, two words each
+apart from their tile. The YM2151 is the only sound chip, and the pedals are switches that count.
+
+**Cyberball.** The first board plays on two monitors, two players at each, and cabemu shows them side
+by side. Two 68000s share the RAM; each may write all of it but one part. The SAC is its sound
+board: a 6502 as on the JSA boards, and a 68000 that writes a sample to the converters 10,000 times
+a second. Tournament Cyberball 2072 adds a slapstic (137412-116). The board for two players has one
+68000, one monitor and a JSA II.
+
 ## Against MAME 0.289
 
 With MAME's instruction times put into forge's 68010, Gauntlet's RAM is the same as MAME's in every
@@ -123,6 +168,11 @@ frame with three players in the game. What differs with the real times:
 - **Two processors.** MAME runs the T-11 until a timer ends and then the 6502, so an answer that
   takes 50 microseconds on the board may take 2.5 milliseconds there, and System 2's games start
   some frames later. With `cabemu-dev reference --mame-slice 20` the two keep time.
+- **Random numbers and two 68000s.** Robot Monsters, ThunderJaws and Cyberball stir theirs while one
+  68000 waits for the other, and Batman chooses its demonstration with one.
+- **When a read sees the bus.** MAME's 68000 reads some 12 cycles after its instruction starts, here
+  the read has the time of its instruction's start. A loop that waits for the edge of the vertical
+  blank may turn once more, and Cyberball's field is then one step of the camera apart.
 - **System 2's timed interrupt** comes 244.14 times a second, counted from the 6502's start as in
   MAME. The board's counter runs on by itself, and its phase at the start is not known.
 - **720 Degrees** chooses notes with the POKEY's random number, which is another one on every cycle.
