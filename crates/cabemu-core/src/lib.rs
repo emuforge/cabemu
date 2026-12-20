@@ -187,12 +187,12 @@ const AIMS: [(&str, &str); 28] = [
     ("downtown", "fires;b1=fire;b2"),
     ("firetrap", "b1=fire"),
     ("gondo", "fires;b1=fire;b2"),
-    ("gundhara", "fires;b1=fire;b2"),
+    ("gundhara", "fires;b1=fire;b2;b3"),
     ("gwar", "fires;b1=fire;b2"),
     ("hbarrel", "fires;b1=fire;b2"),
     ("idsoccer", "b1;b2"),
     ("ikari", "fires;b1=fire;b2"),
-    ("ikari3", "fires;b1=fire;b2"),
+    ("ikari3", "fires;b1=fire;b2;b3"),
     ("kroozr", "b1;b2"),
     ("metlhawk", "b1;b2"),
     ("midres", "fires;b1=fire;b2"),
@@ -205,18 +205,39 @@ const AIMS: [(&str, &str); 28] = [
     ("tutankhm", "b3=flash"),
     ("victroad", "fires;b1=fire;b2"),
     ("wizwarz", "r1=electrify"),
-    ("worldwar", "b1;b2"),
+    ("worldwar", "fires;b1=fire;b2"),
     ("zwackery", "b1;b2;b3;b4"),
 ];
 
+/// The sets of those games for a cabinet with a plain joystick, where the player faces the way he walks:
+/// two of Ikari III's, *Midnight Resistance*'s that turns him with a third button, and bootlegs.
+const PLAIN_JOYSTICKS: [&str; 10] = [
+    "btlfieldb",
+    "dogosokb",
+    "downtownj",
+    "gwarb",
+    "ikari3",
+    "ikari3k",
+    "ikarijpb",
+    "ikariram",
+    "midres2",
+    "tnk3b",
+];
+
+/// The game whose board shoots with the right stick by itself, with the joystick and fire button that the
+/// cabinet has.
+const SHOOTS_WITH_STICK: &str = "gundhara";
+
 /// What touch controls show beside the right stick of this game, if its board reads one ([`AIMS`]).
-fn aims_with(parent: &str) -> Option<&'static str> {
-    AIMS.iter().find(|(name, _)| *name == parent).map(|(_, with)| *with)
+fn aims_with(set: &RomSetDesc) -> Option<&'static str> {
+    let parent = set.canonical_parent();
+    let with = AIMS.iter().find(|(name, _)| *name == parent).map(|(_, with)| *with);
+    with.filter(|_| !PLAIN_JOYSTICKS.contains(&set.shortname))
 }
 
 /// The buttons that R2 and L2 press in this game, and what each does: the first two of [`AIMS`].
-fn triggers_of(parent: &str) -> [Option<(u32, &'static str)>; 2] {
-    let parts = aims_with(parent).unwrap_or("").split(';');
+fn triggers_of(set: &RomSetDesc) -> [Option<(u32, &'static str)>; 2] {
+    let parts = aims_with(set).unwrap_or("").split(';');
     let mut buttons = parts.filter_map(|part| {
         let (id, does) = part.split_once('=').unwrap_or((part, ""));
         let (bit, name) = match id {
@@ -331,7 +352,7 @@ impl Console {
         console.own_sights = console.driver.game_draws_sights();
         console.right_stick_only = std::array::from_fn(|p| console.driver.gun_right_stick_only(p));
         console.trigger_buttons =
-            triggers_of(console.rom_set().canonical_parent()).map(|b| b.map_or(0, |(bit, _)| bit));
+            triggers_of(console.rom_set()).map(|b| b.map_or(0, |(bit, _)| bit));
         // Where the app gives the sticks only for the right one, the left one is the joystick.
         console.left_is_pad = console.driver.left_stick_is_pad()
             || !console.rom_set().uses_analog && console.guns == 0 && console.reads_right_stick();
@@ -696,15 +717,16 @@ impl Console {
                 standard_hints(buttons)
             };
             if self.guns == 0 && self.reads_right_stick() {
-                let twin = TWIN_STICKS.contains(&self.rom_set().canonical_parent());
+                let parent = self.rom_set().canonical_parent();
+                let twin = TWIN_STICKS.contains(&parent);
                 let does = if twin {
                     "second joystick"
-                } else if twin_aim::has(self.rom_set()) {
+                } else if twin_aim::has(self.rom_set()) || SHOOTS_WITH_STICK == parent {
                     "shoot that way"
                 } else {
                     "aim"
                 };
-                let pulls = triggers_of(self.rom_set().canonical_parent());
+                let pulls = triggers_of(self.rom_set());
                 let pulls = ["R2", "L2"].into_iter().zip(pulls);
                 let pulls = pulls.filter_map(|(name, does)| Some((name, does?.1)));
                 let more = std::iter::once(("Right stick", does)).chain(pulls);
@@ -732,7 +754,7 @@ impl Console {
         if TWIN_STICKS.contains(&set.canonical_parent()) {
             return "twin".into();
         }
-        if let Some(with) = aims_with(set.canonical_parent()) {
+        if let Some(with) = aims_with(set) {
             return format!("aim;{with}");
         }
         let analog = set.uses_pointer || set.uses_analog;
@@ -747,8 +769,8 @@ impl Console {
     }
 
     fn reads_right_stick(&self) -> bool {
-        let parent = self.rom_set().canonical_parent();
-        TWIN_STICKS.contains(&parent) || aims_with(parent).is_some()
+        let set = self.rom_set();
+        TWIN_STICKS.contains(&set.canonical_parent()) || aims_with(set).is_some()
     }
 
     /// Whether the loaded game plays on the driving layout (its hints start with steering).
@@ -1038,9 +1060,17 @@ mod tests {
             parts(Shifter::UpDown, false, &["guns", "missiles", "oil", "smoke"]),
             "gear_up=up;gear_down=down;x1=guns;x2=missiles;x3=oil;x4=smoke"
         );
-        assert_eq!(triggers_of("hbarrel"), [Some((1 << 4, "fire")), Some((1 << 5, "button 2"))]);
-        assert_eq!(triggers_of("tutankhm"), [Some((1 << 6, "flash")), None]);
-        assert_eq!(triggers_of("pacman"), [None, None]);
+        let find =
+            |name| cab_drivers::registry::find_rom_set(name).unwrap_or_else(|| panic!("{name}"));
+        let fire_and_second = [Some((1 << 4, "fire")), Some((1 << 5, "button 2"))];
+        assert_eq!(triggers_of(find("hbarrel")), fire_and_second);
+        assert_eq!(triggers_of(find("tutankhm")), [Some((1 << 6, "flash")), None]);
+        assert_eq!(triggers_of(find("pacman")), [None, None]);
+        assert_eq!(triggers_of(find("ikari3u")), fire_and_second);
+        for set in PLAIN_JOYSTICKS {
+            assert!(AIMS.iter().any(|(game, _)| *game == find(set).canonical_parent()), "{set}");
+            assert_eq!(aims_with(find(set)), None, "{set}");
+        }
         for set in TWIN_STICKS.into_iter().chain(AIMS.map(|(set, _)| set)) {
             assert!(cab_drivers::registry::find_rom_set(set).is_some(), "{set}");
         }
