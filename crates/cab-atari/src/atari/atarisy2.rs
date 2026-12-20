@@ -18,11 +18,11 @@ use super::dial::{Dial, Feel};
 use super::motion::{Config, EMPTY, Field, MotionObjects, PRIORITY_SHIFT};
 use super::roms::{Title, repeat, scatter};
 use super::skate::Skate;
-use super::slapstic::Slapstic;
 use super::sticks;
 use super::sy2sound::SoundBoard;
 use super::tiles::{Cell, Layout, Tiles, alpha_row, playfield_row};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
+use cab_board::slapstic::Slapstic;
 
 /// Unique driver identifier of the board.
 pub const DRIVER_ID: &str = "atari_system2";

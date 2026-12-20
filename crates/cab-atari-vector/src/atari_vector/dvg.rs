@@ -31,8 +31,6 @@ pub struct Dvg {
     time: u64,
     /// When the halt flag shows ([`u64::MAX`] while it draws).
     halted: u64,
-    /// Both deflections inverted (a cocktail table's second player).
-    flip: bool,
     /// What it has drawn.
     pub strokes: Strokes,
 }
@@ -59,7 +57,6 @@ impl Dvg {
             y: 0,
             time: u64::MAX,
             halted: 0,
-            flip: false,
             strokes: Strokes::new(),
         }
     }
@@ -84,11 +81,6 @@ impl Dvg {
     #[inline(always)]
     pub fn busy(&self) -> bool {
         self.time != u64::MAX
-    }
-
-    /// Inverts both deflections.
-    pub fn set_flip(&mut self, flip: bool) {
-        self.flip = flip;
     }
 
     /// Starts it at `now`. Run it up to `now` first.
@@ -187,11 +179,7 @@ impl Dvg {
         self.intensity = self.data >> 4;
     }
 
-    fn point(&mut self, mut x: i32, mut y: i32, level: u8, dwell: u8) {
-        if self.flip {
-            x = 1024 - x;
-            y = 1024 - y;
-        }
+    fn point(&mut self, x: i32, y: i32, level: u8, dwell: u8) {
         if (x | y) & 0x400 == 0 {
             self.strokes.to((x << 16, (1024 - y) << 16), [255; 3], level, dwell);
         }
@@ -296,7 +284,6 @@ impl Stateful for Dvg {
             self.y.state(io);
             self.time.state(io);
             self.halted.state(io);
-            self.flip.state(io);
             self.strokes.state(io);
         });
     }

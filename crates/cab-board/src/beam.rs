@@ -319,12 +319,12 @@ impl BeamScreen {
         }
     }
 
-    /// Draws a dot: a spot as wide as a line, and up to twice as wide and brighter the longer the
-    /// beam rests there.
+    /// Draws a dot: a spot as wide as a line, and up to half as wide again and three times as much light
+    /// the longer the beam rests there.
     fn dot(&mut self, x: i32, y: i32, colour: u32, dwell: u8) {
         let dwell = i32::from(dwell);
         self.set_shades(colour);
-        let size = ONE + dwell;
+        let size = ONE + dwell / 2;
         // Light past full brightness widens the spot's core, as it does on the tube.
         let gain = 256 + dwell * 2;
         let reach = (REACH * size) >> FRAC;

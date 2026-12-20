@@ -2693,7 +2693,7 @@ impl TaitoF2Board {
     }
 
     fn update_paddles(&mut self, input: &FrameInput) {
-        let mut d0 = (input.pointer.dx * 2.0) as i32;
+        let mut d0 = (input.pointer.dx * 2.0) as i32 + input.axis_turn(0, 0, 6);
         if input.pads[0].has(ArcadePad::LEFT) {
             d0 -= 4;
         }
@@ -2701,7 +2701,7 @@ impl TaitoF2Board {
             d0 += 4;
         }
         self.state.paddle[0] = self.state.paddle[0].wrapping_add(d0 as u16) & 0x0FFF;
-        let mut d1 = 0i32;
+        let mut d1 = input.axis_turn(1, 0, 6);
         if input.pads[1].has(ArcadePad::LEFT) {
             d1 -= 4;
         }
@@ -2734,6 +2734,11 @@ impl TaitoF2Board {
 }
 
 impl ArcadeDriver for TaitoF2Board {
+    /// Drift Out steers with a joystick.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.rom_set().canonical_parent(), "driftout")
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

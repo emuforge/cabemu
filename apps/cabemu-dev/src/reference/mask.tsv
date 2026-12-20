@@ -3,3 +3,15 @@
 # Fields: game	addresses (hex, ranges with -, separated by ,)	why
 dkong	6018-6019	random numbers: main-loop passes per frame, which MAME's 8257 DMA hold (released on its 60 kHz quantum) decides
 dkongjr	6018-6019	random numbers, as on dkong: MAME holds the Z80 3,121 cycles for a 385-byte 8257 transfer (3,080 at 8 a byte) and resumes it 3,553 cycles into the frame
+rdft	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
+rdft2	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
+rfjet	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
+viprp1	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
+batlball	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
+senkyu	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
+rdftua	3ff00-3ffff	the 386's stack, as on rdft
+rdfts	3ff00-3ffff	the 386's stack, as on rdft
+rdft2us	3ff00-3ffff	the 386's stack, as on rdft
+rfjets	3ff00-3ffff	the 386's stack, as on rdft
+rdft22kc	3ff00-3ffff	the 386's stack, as on rdft
+rfjet2kc	3ff00-3ffff	the 386's stack, as on rdft

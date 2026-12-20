@@ -1,0 +1,6 @@
+# Games whose main CPU MAME tags otherwise than `maincpu`.
+# game	tag
+route16	cpu1
+route16a	cpu1
+speakres	cpu1
+stratvox	cpu1

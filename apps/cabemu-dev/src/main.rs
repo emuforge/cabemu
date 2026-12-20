@@ -868,7 +868,7 @@ fn write_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), Str
         .map_err(|e| format!("failed to write {path}: {e}"))
 }
 
-pub(crate) fn write_wav(path: &str, samples: &[i16], sample_rate: u32) -> Result<(), String> {
+fn write_wav(path: &str, samples: &[i16], sample_rate: u32) -> Result<(), String> {
     let data_bytes = (samples.len() * 2) as u32;
     let riff_size = 36u32.saturating_add(data_bytes);
     let byte_rate = sample_rate * 4;
@@ -946,13 +946,14 @@ fn cmd_catalog(args: &[String]) -> Result<(), DevErr> {
             let name = d.description.replace('\\', "\\\\").replace('"', "\\\"");
             let pub_name = d.manufacturer.replace('\\', "\\\\").replace('"', "\\\"");
             let comma = if i + 1 < parents.len() { "," } else { "" };
+            let analog = if d.uses_analog { ", \"analog\": true" } else { "" };
             if pub_name.is_empty() {
                 println!(
-                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\"}}{comma}"
+                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\"{analog}}}{comma}"
                 );
             } else {
                 println!(
-                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\", \"publisher\": \"{pub_name}\"}}{comma}"
+                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\", \"publisher\": \"{pub_name}\"{analog}}}{comma}"
                 );
             }
         }

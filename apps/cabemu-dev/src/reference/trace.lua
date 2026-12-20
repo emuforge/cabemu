@@ -1,5 +1,5 @@
 -- Traces one of MAME's CPUs for `cabemu-dev reference trace`: frames @FROM@ to @TO@ from power
--- on, in the layout `cab_drivers::trace` writes (Z80, 68000 or 6809), into mame.tr. A V60/V70 line holds
+-- on, in the layout `cab_drivers::trace` writes (Z80, 68000, 6809 or uPD7810), into mame.tr. A V60/V70 line holds
 -- R0..R28, AP, FP, SP and PSW before the disassembly; cabemu has no V60 trace to compare it with.
 local from, to = @FROM@, @TO@
 local file = "@ROOT@/mame.tr"
@@ -29,6 +29,18 @@ elseif cpu[2].state["R0"] and cpu[2].state["PSW"] then
   for i = 0, 28 do regs[#regs + 1] = "r" .. i end
   for _, r in ipairs({ "ap", "fp", "sp", "psw" }) do regs[#regs + 1] = r end
   fmt = 'tracelog "' .. string.rep("%08X ", #regs) .. '",' .. table.concat(regs, ",")
+elseif cpu[2].state["FR8"] and cpu[2].state["SR13"] then
+  -- ARM2/ARM3: R0..R14 of the current mode (R15 bits 1..0: user, FIQ, IRQ, supervisor) and R15
+  -- with the address of the instruction and the status bits.
+  local regs = {}
+  for i = 0, 12 do regs[#regs + 1] = "r" .. i end
+  for i = 13, 14 do
+    regs[#regs + 1] = string.format(
+      "((r15&3)==0)*r%d+((r15&3)==1)*fr%d+((r15&3)==2)*ir%d+((r15&3)==3)*sr%d", i, i, i, i)
+  end
+  regs[#regs + 1] = "r15"
+  fmt = 'tracelog "' .. string.rep("%08X ", #regs) .. '%d ",' .. table.concat(regs, ",")
+    .. ",totalcycles"
 elseif cpu[2].state["IR"] and cpu[2].state["P"] and cpu[2].state["SP"] then
   -- 6502 family: PC, A, X, Y, P, S.
   fmt = 'tracelog "%04X %02X %02X %02X %02X %02X %d ",pc,a,x,y,p,sp & 0xff,totalcycles'
@@ -41,6 +53,10 @@ elseif cpu[2].state["D0"] then
     .. '%08X %08X %08X %d ",pc,sr,d0,d1,d2,d3,d4,d5,d6,d7,a0,a1,a2,a3,a4,a5,a6,'
     -- A7 is the active stack pointer: MAME's SP is the supervisor one, USP the user one.
     .. '((sr & 0x2000) != 0) * sp + ((sr & 0x2000) == 0) * usp,totalcycles'
+elseif cpu[2].state["EA"] and cpu[2].state["TMM"] then
+  -- uPD7810 family: PC, V and A, BC, DE, HL, EA, SP, PSW.
+  fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %02X %d ",'
+    .. 'pc,v,a,bc,de,hl,ea,sp,psw,totalcycles'
 else
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %04X %d ",'
     .. 'pc,a,f,bc,de,hl,ix,iy,sp,totalcycles'

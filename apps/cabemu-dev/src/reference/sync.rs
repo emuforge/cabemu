@@ -153,14 +153,18 @@ pub fn map_columns(cab: &Rows, mame: &Rows, ranges: &[(u32, u32)]) -> Option<Map
         }
     }
     // The whole, never equal: a range start where most bytes agree with a MAME frame near by. The
-    // pages win when most of them lie where it puts them (the bytes always apart left out).
+    // pages win when most of them lie where it puts them (the bytes always apart left out), unless
+    // they are only a few.
     let near = near_whole(cab, mame, &starts);
     if let Some((cc, mc, swap)) = best {
         let placed = |(p, s): (usize, bool)| {
             s == swap && cc.iter().zip(&mc).filter(|(c, m)| p + **c == **m).count() * 2 > cc.len()
         };
-        if near.is_none_or(placed) {
-            return Some(Map { cab: cc, mame: mc, swap, how: "pages" });
+        if near.is_none_or(|at| placed(at) && cc.len() * 4 >= n) {
+            // A page that most others disagree with was found by contents that two places share.
+            let (cab, mame) =
+                cc.iter().zip(&mc).filter(|&(&c, &m)| near.is_none_or(|(p, _)| p + c == m)).unzip();
+            return Some(Map { cab, mame, swap, how: "pages" });
         }
     }
     if let Some((p, swap)) = near {

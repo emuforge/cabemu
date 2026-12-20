@@ -106,6 +106,7 @@ const SETTING_GUN_EDGE: usize = 17;
 const SETTING_STEER_DEAD_ZONE: usize = 18;
 const SETTING_STEER_RANGE: usize = 19;
 const SETTING_PEDAL_DEAD_ZONE: usize = 20;
+const SETTING_RIGHT_STICK_SHOOTS: usize = 21;
 
 const fn setting(
     name: &'static str,
@@ -118,7 +119,7 @@ const fn setting(
     Setting { name, label, values, default, at_reset, on_controls: false, excludes: "", per_game }
 }
 
-static SETTINGS: [Setting; 21] = [
+static SETTINGS: [Setting; 22] = [
     setting("rotation", "Screen rotation", Values::Choice(&RotationMode::CHOICES), 0, false, true),
     setting(
         "service_input",
@@ -161,6 +162,7 @@ static SETTINGS: [Setting; 21] = [
     setting("steer_dead_zone", "Steering dead zone", Values::Range(0, 20, 1, "%"), 3, false, false),
     setting("steer_range", "Steering range", Values::Range(50, 100, 5, "%"), 100, false, false),
     setting("pedal_dead_zone", "Pedal dead zone", Values::Range(0, 20, 1, "%"), 4, false, false),
+    setting("right_stick_shoots", "Right stick shoots", Values::Toggle, 1, false, true),
 ];
 
 /// What `forge-app` runs.
@@ -206,6 +208,7 @@ fn settings_from_start(start: &Start) -> CoreSettings {
         steer_dead_zone_pct: at(SETTING_STEER_DEAD_ZONE, 3).clamp(0, 20) as u8,
         steer_range_pct: at(SETTING_STEER_RANGE, 100).clamp(50, 100) as u8,
         pedal_dead_zone_pct: at(SETTING_PEDAL_DEAD_ZONE, 4).clamp(0, 20) as u8,
+        right_stick_shoots: at(SETTING_RIGHT_STICK_SHOOTS, 1) != 0,
         cpu: CpuMode::Fast,
     }
 }
@@ -287,7 +290,7 @@ impl Game {
 impl Game {
     /// Sticks and analog triggers for analog boards and for light guns, which the sticks aim.
     fn analog_controls(&self) -> bool {
-        self.console.rom_set().uses_analog || self.console.light_guns() > 0
+        self.console.uses_sticks()
     }
 }
 
@@ -435,6 +438,7 @@ impl Console for Game {
             SETTING_STEER_DEAD_ZONE => s.steer_dead_zone_pct = value.clamp(0, 20) as u8,
             SETTING_STEER_RANGE => s.steer_range_pct = value.clamp(50, 100) as u8,
             SETTING_PEDAL_DEAD_ZONE => s.pedal_dead_zone_pct = value.clamp(0, 20) as u8,
+            SETTING_RIGHT_STICK_SHOOTS => s.right_stick_shoots = value != 0,
             _ => return,
         }
         self.console.set_settings(s);

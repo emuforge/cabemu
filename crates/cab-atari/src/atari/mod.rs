@@ -37,7 +37,6 @@ pub mod sac;
 pub mod skate;
 pub mod skullxbo;
 mod skullxbo_roms;
-pub mod slapstic;
 pub mod sound;
 pub mod sticks;
 pub mod sy2sound;

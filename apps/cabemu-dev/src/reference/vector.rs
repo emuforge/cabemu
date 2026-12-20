@@ -20,6 +20,9 @@ pub struct Screen {
     pub h: usize,
     /// MAME's tag of the main CPU.
     cpu: &'static str,
+    /// MAME's snapshot, and where cabemu's picture starts in it, when MAME shows more.
+    snap: (usize, usize),
+    at: (usize, usize),
 }
 
 /// The vector screen of the game in `zip`, for a run that keeps `pictures` pictures; `None` for
@@ -35,13 +38,32 @@ pub fn screen(zip: &Path, pictures: usize) -> Option<Screen> {
     let (w, h) = (set.screen.width as usize, set.screen.height as usize);
     let (w, h) = if set.screen.orientation.is_vertical() { (h, w) } else { (w, h) };
     let part = if pictures > MANY { 2 } else { 1 };
-    Some(Screen { w: w / part, h: h / part, cpu })
+    let (w, h) = (w / part, h / part);
+    let name = format!("set {}", set.canonical_parent());
+    let cut: Option<Vec<usize>> = include_str!("vector.tsv")
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v.split(' ').filter_map(|v| v.parse().ok()).collect());
+    let (snap, at) = match cut.as_deref() {
+        Some(&[x, y, uw, uh, of_w, of_h]) => {
+            let near = |v: usize, pixels: usize, units: usize| (v * pixels + units / 2) / units;
+            ((near(of_w, w, uw), near(of_h, h, uh)), (near(x, w, uw), near(y, h, uh)))
+        }
+        _ => ((w, h), (0, 0)),
+    };
+    Some(Screen { w, h, cpu, snap, at })
 }
 
 impl Screen {
     /// MAME's arguments for a snapshot of this size, with the game's coloured overlay.
     pub fn args(&self) -> [String; 4] {
-        ["-snapsize".into(), format!("{}x{}", self.w, self.h), "-snapview".into(), "auto".into()]
+        [
+            "-snapsize".into(),
+            format!("{}x{}", self.snap.0, self.snap.1),
+            "-snapview".into(),
+            "auto".into(),
+        ]
     }
 
     /// `mame.lua` for this game: its snapshots as pictures, and its main CPU.
@@ -51,7 +73,19 @@ impl Screen {
             "local w, h = manager.machine.video:snapshot_size()\n  \
              local px = manager.machine.video:snapshot_pixels()",
         )
+        // A snapshot is of the list as it is now, not of the frame before.
+        .replace("\"<I4I2I2\", f - 1, w, h", "\"<I4I2I2\", f, w, h")
         .replace("tag:match(\":maincpu$\")", &format!("tag:match(\":{}$\")", self.cpu))
+    }
+
+    /// The part of MAME's snapshot that cabemu shows.
+    pub fn cut(&self, f: Frame) -> Frame {
+        if (f.w, f.h) != self.snap || self.snap == (self.w, self.h) {
+            return f;
+        }
+        let (x, y) = self.at;
+        let rows = (y..y + self.h).flat_map(|y| &f.rgb[(y * f.w + x) * 3..][..self.w * 3]);
+        Frame { w: self.w, h: self.h, rgb: rows.copied().collect() }
     }
 
     /// cabemu's picture at this size.
@@ -72,6 +106,23 @@ impl Screen {
         }
         Frame { w: self.w, h: self.h, rgb }
     }
+}
+
+/// The Lua that gives the game in `zip` the same random numbers as cabemu, when `numbers.tsv`
+/// lists it.
+pub fn numbers(zip: &Path) -> Option<String> {
+    let (set, _) = cabemu_core::identify_file(zip).ok()?;
+    let line = include_str!("numbers.tsv")
+        .lines()
+        .find(|l| l.split('\t').next() == Some(set.canonical_parent()))?;
+    let mut fields = line.split('\t').skip(1);
+    let cpu = fields.next()?;
+    let addresses: Vec<String> = fields.next()?.split(' ').map(|a| format!("0x{a}")).collect();
+    Some(
+        include_str!("numbers.lua")
+            .replace("@CPU@", cpu)
+            .replace("@ADDRESSES@", &addresses.join(", ")),
+    )
 }
 
 /// Light that has to be found in the other picture, of 255.
@@ -147,29 +198,38 @@ const SAME: f64 = 0.004;
 /// Up to this share they are near: a small thing that moved.
 const NEAR: f64 = 0.04;
 
-/// Compares the pictures at each of MAME's frames with cabemu's at the same frame (`cab`) and
-/// at the one before (`earlier`): MAME shows a list when the next one starts, cabemu when it ends.
+/// Frames before MAME's that cabemu's pictures are looked at too: MAME shows a list when the next
+/// one starts, cabemu when it ends.
+pub const BEFORE: i64 = 3;
+
+/// Compares each of MAME's pictures with the one most like it of cabemu's at the same frame and the
+/// [`BEFORE`] frames before it (`cab`, by cabemu's frame, `offset` after MAME's).
 /// Keeps up to six pairs as PNG in `out`, the worst of each part of the run.
 pub fn compare(
     cab: &BTreeMap<i64, Frame>,
-    earlier: &BTreeMap<i64, Frame>,
+    offset: i64,
     mame: &BTreeMap<i64, Frame>,
     attract: i64,
     out: &Path,
 ) -> Value {
-    let rows = |from: &BTreeMap<i64, Frame>| -> Vec<(i64, f64, f64)> {
-        mame.iter()
-            .filter_map(|(f, m)| from.get(f).map(|c| (*f, distance(c, m))))
-            .map(|(f, (gone, off))| (f, gone, off))
-            .collect()
-    };
-    let total = |r: &[(i64, f64, f64)]| r.iter().map(|r| (r.1 + r.2).min(0.2)).sum::<f64>();
-    let (now, before) = (rows(cab), rows(earlier));
-    let ahead = total(&before) < total(&now);
-    let (rows, from) = if ahead { (before, earlier) } else { (now, cab) };
+    let mut from = BTreeMap::new();
+    let mut ahead = 0;
+    let mut rows = Vec::new();
+    for (f, m) in mame {
+        let best = (0..=BEFORE)
+            .filter_map(|back| Some((back, cab.get(&(f + offset - back))?)))
+            .map(|(back, c)| (distance(c, m), back, c))
+            .min_by(|a, b| (a.0.0 + a.0.1).total_cmp(&(b.0.0 + b.0.1)));
+        if let Some(((gone, off), back, c)) = best {
+            rows.push((*f, gone, off));
+            from.insert(*f, c);
+            ahead += back;
+        }
+    }
     if rows.is_empty() {
         return json!({"verdict": "CABEMU_FAILED"});
     }
+    let ahead = (ahead as f64 / rows.len() as f64 * 100.0).round() / 100.0;
     let state = |r: &(i64, f64, f64)| {
         if r.1 + r.2 <= SAME {
             "same"
@@ -189,7 +249,7 @@ pub fn compare(
     let matches = |r: &(i64, f64, f64)| matches!(state(r), "same" | "near");
     let all = |_: i64| true;
     let dark = |f: &Frame| f.rgb.iter().all(|&v| v < LIT);
-    let blank = rows.iter().filter(|r| dark(&from[&r.0]) && !dark(&mame[&r.0])).count();
+    let blank = rows.iter().filter(|r| dark(from[&r.0]) && !dark(&mame[&r.0])).count();
     let (same, strictly) = (share(&matches, &all), share(&|r| state(r) == "same", &all));
     let palette = share(&|r| state(r) == "palette", &all);
     let verdict = if blank >= rows.len().div_ceil(2) {
@@ -211,12 +271,12 @@ pub fn compare(
             continue;
         };
         let path = out.join(format!("cabemu_vs_mame_{:04}.png", worst.0));
-        let _ = super::side_by_side(&from[&worst.0], &mame[&worst.0], &path);
+        let _ = super::side_by_side(from[&worst.0], &mame[&worst.0], &path);
     }
     json!({
         "verdict": verdict,
         "how": "vector",
-        "frames_ahead": i64::from(ahead),
+        "frames_ahead": ahead,
         "palette_off": palette > 0.2,
         "same": same,
         "strictly_same": strictly,

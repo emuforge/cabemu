@@ -149,6 +149,20 @@ impl Deco16Layer {
         }
     }
 
+    /// The row scroll word that applies at tilemap line `src_y`: each stands for `2^style` lines,
+    /// and styles past 8 have one for the whole map.
+    #[inline]
+    fn row_scroll_index(&self, src_y: usize) -> usize {
+        src_y >> ((self.control0 >> 3) & 15)
+    }
+
+    /// The column scroll word that applies at tilemap column `src_x`: each stands for
+    /// `8 * 2^style` pixels of the first 512.
+    #[inline]
+    fn column_scroll_index(&self, src_x: usize) -> usize {
+        0x200 + ((src_x & 0x1FF) >> (3 + (self.control0 & 7)))
+    }
+
     /// Resolves tile pixels, palette bank, and flip flags for tile cell `(col, row)`.
     #[inline]
     #[allow(clippy::too_many_arguments)]
@@ -639,6 +653,197 @@ impl Deco16Ic {
             }
         }
     }
+}
+
+/// Where a playfield's pixels go on one line, for [`Deco16Ic::draw_line`]: palette indices and, per
+/// pixel, the bits of the layers drawn there.
+pub struct DecoLine<'a> {
+    /// Palette index of each pixel.
+    pub pens: &'a mut [u16],
+    /// Priority bits of each pixel.
+    pub pri: &'a mut [u8],
+}
+
+/// How a playfield draws a line, beside what its registers say.
+#[derive(Clone, Copy)]
+pub struct DecoLineStyle<'a> {
+    /// The 8x8 tiles.
+    pub gfx_8x8: &'a DecodedGfx,
+    /// The 16x16 tiles.
+    pub gfx_16x16: &'a DecodedGfx,
+    /// Row scroll words, then from `0x200` column scroll words.
+    pub scroll: &'a [u16],
+    /// Added to each tile number.
+    pub bank: u32,
+    /// Bits of a pixel below the colour number (4, or 8 for 8bpp tiles).
+    pub depth: u32,
+    /// Added to each palette index of the 8x8 tiles and of the 16x16 tiles.
+    pub base: (u16, u16),
+    /// Or-ed into the priority of each pixel drawn.
+    pub priority: u8,
+    /// Draw pen 0 too.
+    pub opaque: bool,
+}
+
+impl Deco16Ic {
+    /// Draws line `y` of playfield `which` (a raster line, unflipped), skipping pen 0 unless the
+    /// style is opaque, as
+    /// `tilemap_1_draw` and `tilemap_2_draw` do. `tile_cb` changes a tile's number and colour.
+    pub fn draw_line<F>(
+        &self,
+        which: usize,
+        y: i32,
+        style: &DecoLineStyle<'_>,
+        out: DecoLine<'_>,
+        mut tile_cb: F,
+    ) where
+        F: FnMut(&mut u32, &mut u32),
+    {
+        let layer = &self.layers[which & 1];
+        let small = layer.is_8x8();
+        let (gfx, shift, base) = if small {
+            (style.gfx_8x8, 3usize, style.base.0)
+        } else {
+            (style.gfx_16x16, 4, style.base.1)
+        };
+        if !layer.enabled() || gfx.count == 0 {
+            return;
+        }
+        let size = 1usize << shift;
+        let w_mask = (layer.size.cols() << shift) - 1;
+        let h_mask = (layer.size.rows() << shift) - 1;
+        let src_y = (i32::from(layer.scrolly) + y) as usize & h_mask;
+        let mut src_x = usize::from(layer.scrollx);
+        if layer.control1 & 0x40 != 0 {
+            src_x += usize::from(style.scroll[layer.row_scroll_index(src_y)]);
+        }
+        let columns = layer.control1 & 0x20 != 0;
+        let span = if columns { 8 } else { size };
+        let flips = layer.control1 & 3;
+        let width = out.pens.len().min(out.pri.len());
+        let (pens, pri) = (&mut out.pens[..width], &mut out.pri[..width]);
+        let mut x = 0;
+        while x < width {
+            src_x &= w_mask;
+            let run = (span - (src_x & (span - 1))).min(width - x);
+            let row = if columns {
+                src_y + usize::from(style.scroll[layer.column_scroll_index(src_x)])
+            } else {
+                src_y
+            } & h_mask;
+            let raw = layer.vram[layer.vram_index(src_x >> shift, row >> shift, small) & 0x1FFF];
+            let mut colour = u32::from(raw >> 12);
+            let (mut fx, mut fy) = (0, 0);
+            if raw & 0x8000 != 0 && flips != 0 {
+                colour &= 7;
+                fx = if flips & 1 != 0 { size - 1 } else { 0 };
+                fy = if flips & 2 != 0 { size - 1 } else { 0 };
+            }
+            let mut tile = u32::from(raw & 0x0FFF);
+            tile_cb(&mut tile, &mut colour);
+            let pixels = gfx.tile((tile + style.bank) as usize);
+            let line = ((row & (size - 1)) ^ fy) << shift;
+            let pixels = &pixels[line..line + size];
+            if style.opaque || !row_is_empty(pixels) {
+                let hi = base
+                    + (((colour & layer.colour_mask) + layer.colour_bank) << style.depth) as u16;
+                let (pens, pri) = (&mut pens[x..x + run], &mut pri[x..x + run]);
+                let first = src_x & (size - 1);
+                if fx == 0 {
+                    let pixels = &pixels[first..first + run];
+                    for ((d, p), &pen) in pens.iter_mut().zip(pri).zip(pixels) {
+                        let on = pen != 0 || style.opaque;
+                        *d = if on { hi + u16::from(pen) } else { *d };
+                        *p |= if on { style.priority } else { 0 };
+                    }
+                } else {
+                    let pixels = &pixels[size - first - run..size - first];
+                    for ((d, p), &pen) in pens.iter_mut().zip(pri).zip(pixels.iter().rev()) {
+                        let on = pen != 0 || style.opaque;
+                        *d = if on { hi + u16::from(pen) } else { *d };
+                        *p |= if on { style.priority } else { 0 };
+                    }
+                }
+            }
+            x += run;
+            src_x += run;
+        }
+    }
+
+    /// Draws line `y` of both playfields joined as one of 8 bits a pixel, scrolled as playfield 0, as
+    /// `tilemap_12_combine_draw` does. `mix` makes the palette index of the two playfields'
+    /// own; a pixel is drawn where either has a pen other than 0.
+    pub fn draw_joined_line<M>(
+        &self,
+        y: i32,
+        style: &DecoLineStyle<'_>,
+        banks: (u32, u32),
+        out: DecoLine<'_>,
+        mix: M,
+    ) where
+        M: Fn(u16, u16) -> u16,
+    {
+        let layer = &self.layers[0];
+        let gfx = style.gfx_16x16;
+        if !layer.enabled() || gfx.count == 0 {
+            return;
+        }
+        let w_mask = layer.size.cols() * 16 - 1;
+        let h_mask = layer.size.rows() * 16 - 1;
+        let src_y = (i32::from(layer.scrolly) + y) as usize & h_mask;
+        let mut src_x = usize::from(layer.scrollx);
+        if layer.control1 & 0x40 != 0 {
+            src_x += usize::from(style.scroll[layer.row_scroll_index(src_y)]);
+        }
+        let columns = layer.control1 & 0x20 != 0;
+        let span = if columns { 8 } else { 16 };
+        let width = out.pens.len().min(out.pri.len());
+        let mut x = 0;
+        while x < width {
+            src_x &= w_mask;
+            let run = (span - (src_x & (span - 1))).min(width - x);
+            let row = if columns {
+                src_y + usize::from(style.scroll[layer.column_scroll_index(src_x)])
+            } else {
+                src_y
+            } & h_mask;
+            let resolve = |l: &Deco16Layer, bank: u32| {
+                let at = l.vram_index(src_x >> 4, (row >> 4) & (l.size.rows() - 1), false);
+                let raw = l.vram[at & 0x1FFF];
+                let mut colour = u32::from(raw >> 12);
+                let (mut fx, mut fy) = (0, 0);
+                if raw & 0x8000 != 0 && l.control1 & 3 != 0 {
+                    colour &= 7;
+                    fx = if l.control1 & 1 != 0 { 15 } else { 0 };
+                    fy = if l.control1 & 2 != 0 { 15 } else { 0 };
+                }
+                let pixels = gfx.tile((u32::from(raw & 0x0FFF) + bank) as usize);
+                let line = ((row & 15) ^ fy) * 16;
+                let hi = style.base.1 + (((colour & l.colour_mask) + l.colour_bank) << 4) as u16;
+                (&pixels[line..line + 16], fx, hi)
+            };
+            let (a, a_flip, a_hi) = resolve(layer, banks.0);
+            let (b, b_flip, b_hi) = resolve(&self.layers[1], banks.1);
+            if !(row_is_empty(a) && row_is_empty(b)) {
+                let first = src_x & 15;
+                for k in 0..run {
+                    let (p, q) = (a[(first + k) ^ a_flip], b[(first + k) ^ b_flip]);
+                    if p | q != 0 {
+                        out.pens[x + k] = mix(a_hi + u16::from(p), b_hi + u16::from(q));
+                        out.pri[x + k] |= style.priority;
+                    }
+                }
+            }
+            x += run;
+            src_x += run;
+        }
+    }
+}
+
+/// Whether every pixel of a tile's row (8 or 16 bytes) is pen 0.
+#[inline(always)]
+fn row_is_empty(row: &[u8]) -> bool {
+    row.as_chunks::<8>().0.iter().all(|c| u64::from_ne_bytes(*c) == 0)
 }
 
 impl Stateful for Deco16Ic {

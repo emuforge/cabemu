@@ -538,8 +538,50 @@ problems here, and not to them.
   - `src/mame/vsystem/pipedrm.cpp`, `tail2nos.cpp`, `src/mame/snk/mechatt.cpp`
     (`BSD-3-Clause`)
 - Wave 5 Gottlieb, Stern Berzerk and Punch-Out!! (`crates/cab-early80s/`):
+  - `src/mame/gottlieb/gottlieb.cpp` (`BSD-3-Clause`, Fabrice Frances, Nicola Salmoria
+    and Aaron Giles), `src/mame/shared/gottlieb_a.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/devices/sound/sp0250.cpp` (`BSD-3-Clause`, Olivier Galibert): the SP0250 speech chip
+  - `src/mame/nintendo/punchout.cpp` (`BSD-3-Clause`, Nicola Salmoria),
+    `src/devices/machine/rp5c01.cpp` (`BSD-3-Clause`, Curt Coder), `rp5h01.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria): Super Punch-Out!!'s security board
+  - `src/mame/stern/berzerk.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles, R. Belmont
+    and Jonathan Gevaryahu), `src/mame/shared/exidysound.cpp` (`BSD-3-Clause`, Aaron
+    Giles): the 6840 effects
 - Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
+  - `src/mame/universal/mrdo.cpp`, `mrdo_v.cpp`, `ladybug.cpp`, `ladybug_video.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria), `docastle.cpp` (`BSD-3-Clause`, Brad Oliver)
+  - `src/mame/snk/snk6502.cpp`, `snk6502_v.cpp`, `snk6502_a.cpp` (`BSD-3-Clause`, Nicola Salmoria,
+    Dan Boris; the circuit of the bomb by Derrick Renaud)
+  - `src/mame/upl/ninjakd2.cpp` (`BSD-3-Clause`, Roberto Ventura, Leandro Dardini, Yochizo, Nicola
+    Salmoria), `nova2001.cpp`, `nova2001_v.cpp` (`BSD-3-Clause`, Howie Cohen, Frank Palazzolo, Alex
+    Pasadyn, David Haywood, Phil Stroffolino, Uki, Stephane Humbert), `xxmissio.cpp`
+    (`BSD-3-Clause`, Uki)
+  - `src/mame/orca/kyugo.cpp` (`BSD-3-Clause`, Ernesto Corvi)
+  - `src/mame/sunelectronics/route16.cpp` (`BSD-3-Clause`, Zsolt Vasvari)
+  - `src/mame/misc/freekick.cpp` (`BSD-3-Clause`, Tomasz Slanina, David Haywood)
+  - `src/mame/cinematronics/jack.cpp` (`BSD-3-Clause`, Brad Oliver)
+  - `src/mame/valadon/bagman.cpp`, `bagman.h`, `bagman_v.cpp` (`BSD-3-Clause`, Nicola Salmoria),
+    `bagman_m.cpp` (`GPL-2.0+`, Jarek Burczynski): the board, and the equations of its PAL
+  - `src/devices/video/mc6845.cpp` (`BSD-3-Clause`, Wilbert Pol, Nigel Barnes): when the CRTC's
+    signals change
+  - `src/devices/sound/sn76477.cpp` (`BSD-3-Clause`, Zsolt Vasvari, with thanks to Derrick Renaud):
+    the SN76477
+  - `src/devices/sound/disc_flt.hxx` (`BSD-3-Clause`, K.Wilkins): the filters of an explosion
+  - `src/emu/video/resnet.cpp` (`BSD-3-Clause`, Couriersud): colours from resistors
+  - The AY-3-8910's 16 levels are the table in Peter Sovietov's `ayumi`
+    (<https://github.com/true-grue/ayumi>, MIT)
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
+  - `src/devices/video/avgdvg.cpp` (`BSD-3-Clause`, Mathis Rosenhauer): the two generators
+  - `src/mame/atari/asteroid.cpp`, `asteroid_m.cpp`, `tempest.cpp`, `bwidow.cpp` (`BSD-3-Clause`,
+    Brad Oliver, Bernd Wiebelt, Allard van der Bas), `bzone.cpp`, `redbaron.cpp` (`BSD-3-Clause`,
+    Brad Oliver, Nicola Salmoria), `mhavoc.cpp` (`BSD-3-Clause`, Mike Appolo), `starwars.cpp`,
+    `starwars_m.cpp` (`BSD-3-Clause`, Steve Baines, Frank Palazzolo), `mathbox.cpp`
+    (`BSD-3-Clause`, Eric Smith)
+  - `src/mame/atari/asteroid_a.cpp` and `src/devices/sound/disc_*.hxx` (`BSD-3-Clause`,
+    K.Wilkins, Derrick Renaud), `bzone_a.cpp`, `bwidow_a.cpp` (`BSD-3-Clause`, Couriersud): the
+    discrete sound circuits
+  - `src/devices/machine/er2055.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/layout/astdelux.lay`, `bzone.lay`, `redbaron.lay` (`CC0-1.0`): the coloured sheets
 - Wave 5 Atari raster games (`crates/cab-atari/`):
   - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
     `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`,
@@ -553,11 +595,67 @@ problems here, and not to them.
   - `src/devices/machine/eeprompar.cpp` (`BSD-3-Clause`, Aaron Giles) and `x2212.cpp`
     (`BSD-3-Clause`, smf, Barry Rodewald): the
     parallel EEPROMs and the X2212
-- Wave 5 Cave CV1000 (`crates/cab-cv1k/`):
+- Wave 5 Cave CV1000 (`crates/cab-cv1k/`): the board (`src/mame/cave/cv1k.cpp`) and its
+  blitter (`src/mame/cave/cv1k_v.cpp`, `cv1k_v.h`, `cv1k_v_in.ipp`, `cv1k_v_pixel.ipp`), BSD-3-Clause,
+  David Haywood, Luca Elia and MetalliC; the YMZ770 (`src/devices/sound/ymz770.cpp`, `ymz770.h`),
+  BSD-3-Clause, Olivier Galibert, R. Belmont and MetalliC; its AMM decoder
+  (`src/devices/sound/mpeg_audio.cpp`, `mpeg_audio.h`), BSD-3-Clause, Olivier Galibert; the NAND
+  flash (`src/devices/machine/nandflash.cpp`, `nandflash.h`), BSD-3-Clause, Raphael Nabet; the
+  RTC-9701 (`src/devices/machine/rtc9701.cpp`, `rtc9701.h`), BSD-3-Clause, Angelo Salese and David
+  Haywood. The blitter's timing in those files rests on buffi's measurements of the board
+  (<https://buffis.com/docs/CV1000_Blitter_Research_by_buffi.pdf>).
 - Wave 5 Seibu SPI (`crates/cab-spi/`):
+  - `src/mame/seibu/seibuspi.cpp`, `seibuspi.h`, `seibuspi_v.cpp`, `seibuspi_m.cpp`
+    (`BSD-3-Clause`; Ville Linde, hap, Nicola Salmoria): the boards' maps, inputs, video, the list of
+    pens that blend, and the tile and sprite ciphers
+  - `src/mame/seibu/seibu_helper.cpp`, `seibu_helper.h`: the ciphers' partial sums
+  - `src/mame/seibu/sei25x_rise1x_spr.cpp` (`BSD-3-Clause`; Olivier Galibert, Angelo Salese, David
+    Haywood, Tomasz Slanina, Nicola Salmoria, Ville Linde, hap): the sprite lists
+  - `src/mame/seibu/seibu_crtc.cpp` (`LGPL-2.1+`, Angelo Salese): the CRTC's registers
+  - `src/devices/machine/ds2404.cpp` (`BSD-3-Clause`, Aaron Giles): the clock chip's registers
+  - `src/devices/machine/7200fifo.cpp` (`BSD-3-Clause`, hap): the FIFOs' flags
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
+  - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
+    `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,
+    `dragngun.cpp` (`BSD-3-Clause`, Bryan McPhail)
+  - `src/mame/dataeast/simpl156.cpp`, `backfire.cpp`, `deco104.cpp` (`BSD-3-Clause`,
+    David Haywood)
+  - `src/mame/dataeast/deco146.cpp` (`BSD-3-Clause`, David Haywood, Charles MacDonald)
+  - `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
+  - `src/mame/dataeast/decocrpt.cpp` (`BSD-3-Clause`, Nicola Salmoria)
+  - `src/mame/dataeast/deco_irq.cpp`, `src/devices/sound/lc7535.cpp`,
+    `src/devices/machine/adc0808.cpp` (`BSD-3-Clause`, Dirk Best)
+  - `src/mame/shared/namco_c355spr.cpp` (`BSD-3-Clause`, David Haywood, Phil Stroffolino,
+    Bryan McPhail)
+  - `src/mame/shared/decobsmt.cpp` (`BSD-3-Clause`, R. Belmont): Tattoo Assassins' sound
+    board; `src/devices/sound/bsmt2000.cpp` (`BSD-3-Clause`, Aaron Giles): the BSMT2000's
+    pins. Its program is not used, and was not read
 - Wave 5 Metro and Imagetek (`crates/cab-metro/`):
+  - `src/mame/metro/metro.cpp`, `metro.h`, `metro_v.cpp` (`BSD-3-Clause`, Luca Elia and
+    David Haywood): the boards, their ports and DIP switches, ROM sets and sound
+  - `src/mame/metro/hyprduel.cpp` (`BSD-3-Clause`, Luca Elia and Hau): Technosoft's two boards
+  - `src/devices/video/imagetek_i4100.cpp` (`BSD-3-Clause`, Luca Elia, David Haywood and
+    Angelo Salese): the Imagetek I4100, I4220 and I4300
+  - `src/devices/sound/es8712.cpp` (`BSD-3-Clause`, Quench, David Graves and R. Belmont)
 - Wave 5 Gaelco and ESD 16-bit (`crates/cab-gaelco/`):
+  - `src/mame/gaelco/gaelco.cpp`, `gaelco.h`, `gaelco_v.cpp`, `gaelcrpt.cpp`,
+    `xorworld.cpp` (`BSD-3-Clause`, Manuel Abadia)
+  - `src/mame/gaelco/wrally.cpp`, `gaelco_wrally_sprites.cpp` (`BSD-3-Clause`, Manuel Abadia,
+    Mike Coates, Nicola Salmoria, Miguel Angel Horna, Luca Elia, David Haywood)
+  - `src/mame/gaelco/gaelco_ds5002fp.cpp` (`BSD-3-Clause`, David Haywood): the DS5002FP's wiring. The
+    chip itself is forge's
+  - `src/mame/gaelco/glass.cpp`, `targeth.cpp`, `gaelco2.cpp`, `gaelco2.h`, `gaelco2_m.cpp`,
+    `gaelco2_v.cpp`, `src/devices/sound/gaelco.cpp`, `gaelco.h` (`BSD-3-Clause`, Manuel
+    Abadia, David Haywood)
+  - `src/mame/gaelco/thoop2.cpp` (`BSD-3-Clause`, Manuel Abadia, Peter Ferrie, David Haywood)
+  - `src/mame/gaelco/blmbycar.cpp` (`BSD-3-Clause`, Luca Elia)
+  - `src/mame/misc/esd16.cpp` (`BSD-3-Clause`, Luca Elia, David Haywood),
+    `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
+- Wave 5 Sega G80, Cinematronics and other vector boards (`crates/cab-vector/`):
+- Wave 5 Racing and sports boards (`crates/cab-racers/`):
+- Wave 5 More golden-age boards (`crates/cab-golden2/`):
+- Wave 5 More 1980s boards (`crates/cab-eighties/`):
+- Wave 5 More 1990s boards (`crates/cab-nineties/`):
 
 ## Others
 

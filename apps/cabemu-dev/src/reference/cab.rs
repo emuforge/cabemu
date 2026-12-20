@@ -47,6 +47,7 @@ pub fn run(
         console.load_battery(bytes);
     }
     let driver = console.rom_set().driver_id;
+    let same = super::vector::numbers(zip).is_some();
     let size = console.work_ram().map_or(0, |r| r.len());
     let mut ram = Vec::with_capacity(size * total as usize);
     let mut frames = BTreeMap::new();
@@ -55,6 +56,7 @@ pub fn run(
         let input =
             RawInput { buttons: schedule::bits_at(spans, f), axes: schedule::axes_at(spans, f) };
         let picture = pictures.contains(&f);
+        cab_drivers::trace::same_numbers(same.then_some(f as u32));
         console.step_frame_opts(&input, picture, true);
         audio.extend_from_slice(console.audio_samples());
         if let Some(r) = console.work_ram() {
@@ -71,13 +73,21 @@ pub fn run(
                 .insert(f, vector.as_ref().map_or_else(|| frame.clone(), |v| v.fit(frame.clone())));
         }
     }
+    cab_drivers::trace::same_numbers(None);
     let rate = console.audio_sample_rate();
     Ok(Run { driver, size, ram, frames, audio, rate })
 }
 
-/// Runs `zip` with nothing pressed to frame `to`, the CPU MAME tags `cpu` traced into `path` in frames
+/// Runs `zip` with `spans` to frame `to`, the CPU MAME tags `cpu` traced into `path` in frames
 /// `from..=to` (`cab_drivers::trace`).
-pub fn trace(zip: &Path, path: &Path, cpu: &str, from: i64, to: i64) -> Result<(), String> {
+pub fn trace(
+    zip: &Path,
+    path: &Path,
+    cpu: &str,
+    from: i64,
+    to: i64,
+    spans: &[Span],
+) -> Result<(), String> {
     let settings = CoreSettings {
         save_nvram: false,
         rotation: RotationMode::Rot0,
@@ -88,11 +98,15 @@ pub fn trace(zip: &Path, path: &Path, cpu: &str, from: i64, to: i64) -> Result<(
     cab_drivers::trace::select(cpu);
     cab_drivers::trace::start(&path.display().to_string(), from as u64, to as u64)
         .map_err(|e| e.to_string())?;
-    let input = RawInput { buttons: [0; 4], axes: [[0; 4]; 4] };
+    let same = super::vector::numbers(zip).is_some();
     for f in 0..=to {
+        cab_drivers::trace::same_numbers(same.then_some(f as u32));
+        let input =
+            RawInput { buttons: schedule::bits_at(spans, f), axes: schedule::axes_at(spans, f) };
         cab_drivers::trace::set_frame(f as u64);
         console.step_frame_opts(&input, false, false);
     }
+    cab_drivers::trace::same_numbers(None);
     cab_drivers::trace::finish();
     cab_drivers::trace::select(cab_drivers::trace::MAIN);
     Ok(())
@@ -110,7 +124,9 @@ pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     }
     let settings = CoreSettings { save_nvram: true, crosshair: false, ..CoreSettings::default() };
     let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
-        for _ in 0..super::WARM {
+        let same = super::vector::numbers(zip).is_some();
+        for f in 0..super::WARM {
+            cab_drivers::trace::same_numbers(same.then_some(f as u32));
             console.step_frame_opts(&RawInput::default(), false, false);
         }
         console.battery().map(<[u8]>::to_vec)

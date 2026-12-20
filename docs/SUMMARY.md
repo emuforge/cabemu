@@ -60,3 +60,8 @@
 - [Data East ARM boards](hw/wave5-deco32.md)
 - [Metro and Imagetek](hw/wave5-metro.md)
 - [Gaelco and ESD 16-bit](hw/wave5-gaelco.md)
+- [Sega G80, Cinematronics and other vector boards](hw/wave5-vector.md)
+- [Racing and sports boards](hw/wave5-racers.md)
+- [More golden-age boards](hw/wave5-golden2.md)
+- [More 1980s boards](hw/wave5-eighties.md)
+- [More 1990s boards](hw/wave5-nineties.md)

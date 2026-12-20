@@ -37,6 +37,7 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Region selection (`Auto`, `World`, `USA`, `Japan`, `Europe`), Free Play, Difficulty, and Hardware DIP Switches | done |
 | Save NVRAM / EEPROM (`On`, `Off`) and Save High Scores (`Off`, `On`) | done |
 | Analog, trackball, spinner, and light-gun sensitivity via `Console::set_pointer` and `Console::axes` | done |
+| The right stick shoots in Out Zone, whose cabinet shot the way the player walked: the stick's direction is set in the game's memory while it is pushed, and nothing is touched at rest (Right Stick Shoots, `On` by default) | done |
 | Light guns aimed by stick position (circle-to-square, whole screen) or mouse, shared by every gun board (`cab-board` `gun`), with a per-player sight drawn over the output picture (Light-Gun Crosshair, `On` by default) | done |
 | One gamepad layout for every driving game: wheel on Left Stick X, gas and brake on `R2`/`L2` (analog) and `A`/`B`, gears on `R1`/`L1`, a Low/High lever kept in savestates, extras on `X` then `Y` (`cab-board` `drive`) | done |
 | Steering Dead Zone, Steering Range and Pedal Dead Zone settings for the driving layout, shown only for driving games and kept in savestates | done |

@@ -34,7 +34,12 @@ pub struct Rc {
 impl Rc {
     /// For a resistance of `r` ohms and `c` farads.
     pub fn new(r: f64, c: f64) -> Self {
-        Self { share: charge(r * c, STEP), v: 0.0 }
+        Self::at(r, c, STEP)
+    }
+
+    /// The same for samples of `step` seconds.
+    pub fn at(r: f64, c: f64, step: f64) -> Self {
+        Self { share: charge(r * c, step), v: 0.0 }
     }
 
     /// The low-passed input.
@@ -55,6 +60,34 @@ impl Rc {
 impl Stateful for Rc {
     fn state(&mut self, io: &mut StateIo) {
         self.v.state(io);
+    }
+}
+
+/// The capacitor between a POKEY's output and the amplifier, which takes its resting level out of
+/// the sound: 10 Hz, as low as keeps every note whole.
+#[derive(Clone, Debug, Default)]
+pub struct Coupling {
+    rest: f64,
+    out: Vec<i16>,
+}
+
+impl Coupling {
+    /// `sound`, of `rate` samples a second, without its resting level.
+    pub fn pass(&mut self, sound: &[i16], rate: f64) -> &[i16] {
+        let share = std::f64::consts::TAU * 10.0 / rate;
+        self.out.clear();
+        self.out.extend(sound.iter().map(|&s| {
+            let s = f64::from(s);
+            self.rest += (s - self.rest) * share;
+            (s - self.rest) as i16
+        }));
+        &self.out
+    }
+}
+
+impl Stateful for Coupling {
+    fn state(&mut self, io: &mut StateIo) {
+        self.rest.state(io);
     }
 }
 
@@ -262,7 +295,7 @@ mod tests {
         };
         assert!((level(Filter::band2(89.5, 1.0 / 7.6), 89.5) - 1.0).abs() < 0.01);
         assert!(level(Filter::band2(89.5, 1.0 / 7.6), 400.0) < 0.05);
-        assert!((level(Filter::low1(160.0), 160.0) - 0.7071).abs() < 0.01);
+        assert!((level(Filter::low1(160.0), 160.0) - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.01);
     }
 
     #[test]

@@ -16,9 +16,9 @@ use super::cyberbal::{self, Graphics, Screen};
 use super::cyberbal_roms::{CYBERBAL, CYBERBALT};
 use super::roms::{self, Title};
 use super::sac::Sac;
-use super::slapstic::Slapstic;
 use super::tiles::{Tiles, irgb1555};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput};
+use cab_board::slapstic::Slapstic;
 
 /// Unique driver identifier of the board.
 pub const DRIVER_ID: &str = "atari_cyberbal";

@@ -83,7 +83,7 @@ impl Parts {
             let (l, r) = self.ym.step_sample();
             let [left, right] = self.levels;
             let mix = |v: i16, sample: i16| {
-                let v = (i64::from(v) * gain >> 16) + i64::from(sample);
+                let v = ((i64::from(v) * gain) >> 16) + i64::from(sample);
                 v.clamp(-32768, 32767) as i16
             };
             self.out.extend([mix(l, left), mix(r, right)]);

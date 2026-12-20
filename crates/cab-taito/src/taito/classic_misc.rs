@@ -2122,7 +2122,7 @@ impl SuperQixHw {
             }
             self.pb_buttons = btns;
 
-            let mut dx = input.pointer.dx as i32;
+            let mut dx = input.pointer.dx as i32 + input.axis_turn(0, 0, 5);
             if pad1.has(ArcadePad::LEFT) {
                 dx -= 3;
             }

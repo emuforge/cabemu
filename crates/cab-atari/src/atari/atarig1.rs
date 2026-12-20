@@ -13,11 +13,11 @@ use super::atarig1_roms::{HYDRA, PITFIGHT};
 use super::common::{Cabinet, Colors, Common, Machine, Raster, Timing, bus, merge, press};
 use super::rle::{self, Field, RleObjects};
 use super::roms::{self, Title};
-use super::slapstic::Slapstic;
 use super::sound::{Kind, Parts, SoundBoard};
 use super::sticks::{self, Converter};
 use super::tiles::{Cell, Layout, Tiles, alpha_row, playfield_row};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput};
+use cab_board::slapstic::Slapstic;
 
 /// Unique driver identifier of the board.
 pub const DRIVER_ID: &str = "atari_g1";

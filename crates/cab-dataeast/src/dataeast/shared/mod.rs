@@ -23,7 +23,7 @@ pub use deco_crypt::{
 };
 pub use deco_irq::DecoIrq;
 pub use deco_prot::{DecoProtChip, DecoProtVariant};
-pub use deco16ic::{Deco16Ic, Deco16Layer, Deco16Size, DrawFlags};
+pub use deco16ic::{Deco16Ic, Deco16Layer, Deco16Size, DecoLine, DecoLineStyle, DrawFlags};
 pub use decospr::DecoSpr;
 pub use gfx::{
     DecoScreen, DecodedGfx, RotaryStick, TrackballState, alpha_blend_rgba, deco_rmc3_channel,
