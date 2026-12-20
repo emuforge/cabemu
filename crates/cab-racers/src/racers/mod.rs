@@ -16,6 +16,8 @@ pub mod lockon;
 mod lockon_roms;
 mod machine;
 mod namco_io;
+pub mod namcofl;
+mod namcofl_roms;
 pub mod polepos;
 mod polepos_roms;
 mod polepos_sound;
@@ -36,6 +38,7 @@ static DRIVERS: &[DriverFactory] = &[
     cyclwarr::DRIVER,
     leland::DRIVER,
     lockon::DRIVER,
+    namcofl::DRIVER,
     polepos::DRIVER,
     taito020::DRIVER,
     topspeed::DRIVER,
@@ -55,6 +58,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         cyclwarr::SETS,
         leland::SETS,
         lockon::SETS,
+        namcofl::SETS,
         polepos::SETS,
         taito020::SETS,
         topspeed::SETS,

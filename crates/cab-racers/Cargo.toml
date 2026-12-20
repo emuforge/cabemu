@@ -16,10 +16,12 @@ workspace = true
 cab-board.workspace = true
 cab-golden.workspace = true
 cab-m68020.workspace = true
+cab-namco32.workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
 cab-taito.workspace = true
 forge-eeprom.workspace = true
+forge-i960.workspace = true
 forge-m68000.workspace = true
 forge-m68020.workspace = true
 forge-msm5205.workspace = true
@@ -35,4 +37,4 @@ forge-z8000.workspace = true
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = ["cab-board/dyn-bus", "cab-golden/dyn-bus", "cab-m68020/dyn-bus", "cab-taito/dyn-bus", "forge-m68000/dyn-bus", "forge-m68020/dyn-bus", "forge-v30/dyn-bus", "forge-z80/dyn-bus"]
+dyn-bus = ["cab-board/dyn-bus", "cab-golden/dyn-bus", "cab-m68020/dyn-bus", "cab-namco32/dyn-bus", "forge-i960/dyn-bus", "cab-taito/dyn-bus", "forge-m68000/dyn-bus", "forge-m68020/dyn-bus", "forge-v30/dyn-bus", "forge-z80/dyn-bus"]

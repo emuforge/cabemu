@@ -53,6 +53,9 @@ pub struct NamcoC169 {
     pub control: [u16; 16],
     /// Base palette pen offset configured by the host board.
     pub color_base: u16,
+    /// Namco System FL's wiring: eight colour banks, the per-line registers on the first layer,
+    /// and the whole 4096-pixel map, which wraps or not by the layer's bit.
+    pub namcofl: bool,
 }
 
 impl Default for NamcoC169 {
@@ -66,7 +69,7 @@ impl NamcoC169 {
     #[must_use]
     pub fn new(ram_words: usize, color_base: u16) -> Self {
         let len = ram_words.next_power_of_two().max(0x8000);
-        Self { vram: vec![0; len], control: [0; 16], color_base }
+        Self { vram: vec![0; len], control: [0; 16], color_base, namcofl: false }
     }
 
     /// Resets VRAM and control registers to power-on state.
@@ -190,7 +193,8 @@ impl NamcoC169 {
             if (attrs & 0x8000) != 0 {
                 continue;
             }
-            if which == 1 && mode == 0x8000 {
+            let lines = if self.namcofl { 0 } else { 1 };
+            if which == lines && mode == 0x8000 {
                 for line in clip.min_y..=clip.max_y {
                     let row = (line >> 3) as usize;
                     let word_off = ((row * 0x100 + ((line & 7) as usize) * 0x10 + 0xE080) >> 1)
@@ -254,6 +258,13 @@ impl NamcoC169 {
         let tile_mask = tile_count.wrapping_sub(1);
         let mask_mask = mask_count.wrapping_sub(1);
         let vram_mask = self.vram.len() - 1;
+        let fl = self.namcofl;
+        let mut params = *params;
+        if fl {
+            params.color &= 0x700;
+            (params.size, params.left, params.top) = (0x1000, 0, 0);
+        }
+        let params = &params;
         let size_mask = params.size - 1;
         let pal_base = params.color.wrapping_add(self.color_base);
 
@@ -274,7 +285,7 @@ impl NamcoC169 {
         let max_x_excl = (clip.max_x + 1) as usize;
 
         // Fast path: 1:1 axis-aligned horizontal spans (tile-span decoding).
-        if params.incxy == 0 && params.incxx == 0x0001_0000 {
+        if params.incxy == 0 && params.incxx == 0x0001_0000 && !(fl && !params.wrap) {
             for y in (clip.min_y as usize)..=(clip.max_y as usize) {
                 let ypos = (((row_sy >> 16) & size_mask).wrapping_add(params.top)) & 0x0FFF;
                 let tile_row = ypos >> 4;
@@ -340,6 +351,11 @@ impl NamcoC169 {
             let dst_row = y * width;
 
             for x in min_x..max_x_excl {
+                if fl && !params.wrap && ((cx as i32) >> 16 | (cy as i32) >> 16) as u32 > 0x0FFF {
+                    cx = cx.wrapping_add(incxx);
+                    cy = cy.wrapping_add(incxy);
+                    continue;
+                }
                 let xpos = (((cx >> 16) & size_mask).wrapping_add(params.left)) & 0x0FFF;
                 let ypos = (((cy >> 16) & size_mask).wrapping_add(params.top)) & 0x0FFF;
                 let tile_col = xpos >> 4;
