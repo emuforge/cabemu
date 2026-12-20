@@ -18,6 +18,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
@@ -593,7 +594,9 @@ impl ThedeepState {
         if n > 0 {
             if render_audio {
                 for _ in 0..n {
-                    self.ym_buf.push(self.ym.step_sample());
+                    self.ym_buf.push(half(
+                        self.ym.step_sample_mixed(route(1.0, YM2203_FM), route(1.0, YM2203_SSG)),
+                    ));
                 }
             } else {
                 self.ym.step_timers_only(n as u32);
@@ -1048,7 +1051,7 @@ impl ArcadeDriver for ThedeepBoard {
         self.audio_sample_frac = total % REFRESH_HZ_INT;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.state.ym_buf, 220);
+            self.mixer.mix_resampled_mono(&self.state.ym_buf, DOUBLE);
         }
         let _ = self.mixer.finish_frame(false);
     }

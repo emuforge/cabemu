@@ -4,7 +4,22 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
-static DRIVERS: &[DriverFactory] = &[];
+mod machine;
+mod namco54;
+mod namco_io;
+pub mod polepos;
+mod polepos_roms;
+mod polepos_sound;
+mod polepos_video;
+mod roms;
+mod trace;
+pub mod tx1;
+mod tx1_math;
+mod tx1_roms;
+mod tx1_sound;
+mod tx1_video;
+
+static DRIVERS: &[DriverFactory] = &[polepos::DRIVER, tx1::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -15,5 +30,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    Vec::new()
+    [polepos::SETS, tx1::SETS].concat()
 }

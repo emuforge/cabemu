@@ -10,6 +10,7 @@
 //! `kenseim.cpp`, `src/devices/cpu/z80/tmpz84c011.cpp`, BSD-3-Clause).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -1412,8 +1413,16 @@ impl ArcadeDriver for Cps1ExtraBoard {
                     256,
                 );
             } else {
-                super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym_buf, 190);
-                super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.oki_buf, 180);
+                super::gfx::mix_resampled_mono_safe(
+                    &mut self.mixer,
+                    &mut self.state.ym_buf,
+                    route(0.35 * 2.0, YM2151),
+                );
+                super::gfx::mix_resampled_mono_safe(
+                    &mut self.mixer,
+                    &mut self.state.oki_buf,
+                    route(0.30, MSM6295),
+                );
             }
         }
         self.mixer.finish_frame(false);

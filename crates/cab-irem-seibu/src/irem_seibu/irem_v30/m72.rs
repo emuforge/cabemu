@@ -11,6 +11,7 @@
 //! - M85 (`poundfor` + clones, with dual uPD4701A trackballs + modern gamepad/pointer support)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
 use forge_state::{StateIo, Stateful};
@@ -19,7 +20,7 @@ use forge_ym2151::Ym2151;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::irem_seibu::irem_v30::common::{
-    M72Audio, Mb8421Dpram, Pic8259, RstNegBuffer, SoundLatch8, Upd4701, decode_8x8_planar4,
+    DAC, M72Audio, Mb8421Dpram, Pic8259, RstNegBuffer, SoundLatch8, Upd4701, decode_8x8_planar4,
     decode_16x16_planar4_split, pal5bit, run_v30,
 };
 use crate::irem_seibu::irem_v30::irem_cpu::GUNFORCE_DECRYPT;
@@ -2081,9 +2082,9 @@ impl ArcadeDriver for M72Driver {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 220);
+            self.mixer.mix_resampled_sum(&self.ym_buf, route(0.33, YM2151));
             if self.state.profile.variant != BoardVariant::Rtype {
-                self.mixer.mix_resampled_mono(&self.dac_buf, 160);
+                self.mixer.mix_resampled_mono(&self.dac_buf, route(0.33, DAC));
             }
         }
         let _ = self.mixer.finish_frame(false);

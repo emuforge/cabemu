@@ -5,6 +5,9 @@
 //! `src/mame/seibu/sei80bu.cpp`, `src/mame/seibu/sei80bu.h` [BSD-3-Clause]).
 
 use cab_sched::AudioMixer;
+use cab_sched::levels::{
+    DOUBLE, MSM5205, MSM6295, OPL, YM2151, YM2203_FM, YM2203_SSG, half, route,
+};
 use forge_msm5205::Msm5205;
 use forge_oki6295::Oki6295;
 use forge_opl::Opl;
@@ -255,6 +258,9 @@ impl Stateful for SeibuAdpcm {
     }
 }
 
+/// The route that two YM2203s' samples are made for.
+const DUAL_OPN: f64 = 0.25;
+
 /// FM synthesizer configuration for [`SeibuSound`].
 #[derive(Clone, Debug)]
 pub enum SeibuFm {
@@ -384,9 +390,9 @@ impl SeibuFm {
             }
             Self::Ym2151 { chip, .. } => chip.step_sample(),
             Self::DualYm2203 { chip0, chip1, .. } => {
-                let s0 = i32::from(chip0.step_sample());
-                let s1 = i32::from(chip1.step_sample());
-                let mixed = ((s0 + s1) >> 1).clamp(-32768, 32767) as i16;
+                let (fm, ssg) = (route(DUAL_OPN, YM2203_FM), route(DUAL_OPN, YM2203_SSG));
+                let mixed =
+                    half(chip0.step_sample_mixed(fm, ssg) + chip1.step_sample_mixed(fm, ssg));
                 (mixed, mixed)
             }
         }
@@ -743,12 +749,28 @@ impl SeibuSound {
     }
 
     /// Mixes the current frame's FM and sample audio into `mixer` with balanced gains.
-    pub fn mix_into(&self, mixer: &mut AudioMixer, fm_gain_q8: i32, sample_gain_q8: i32) {
+    pub fn mix_into(&self, mixer: &mut AudioMixer, fm_route: f64, sample_route: f64) {
         if !self.fm_buf.is_empty() {
-            mixer.mix_resampled_stereo(&self.fm_buf, fm_gain_q8);
+            match self.fm {
+                SeibuFm::Ym3812 { .. } => {
+                    mixer.mix_resampled_stereo(&self.fm_buf, route(fm_route, OPL));
+                }
+                SeibuFm::Ym2151 { .. } => {
+                    mixer.mix_resampled_sum(&self.fm_buf, route(fm_route, YM2151));
+                }
+                SeibuFm::DualYm2203 { .. } => {
+                    let gain = route(fm_route / DUAL_OPN, f64::from(DOUBLE) / 256.0);
+                    mixer.mix_resampled_stereo(&self.fm_buf, gain);
+                }
+            }
         }
         if !self.smp_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.smp_buf, sample_gain_q8);
+            let scale = match self.sample {
+                SeibuSample::None | SeibuSample::Oki6295 { .. } => MSM6295,
+                // The two channels' mean.
+                SeibuSample::DualAdpcm { .. } => MSM5205 * 2.0,
+            };
+            mixer.mix_resampled_mono(&self.smp_buf, route(sample_route, scale));
         }
     }
 

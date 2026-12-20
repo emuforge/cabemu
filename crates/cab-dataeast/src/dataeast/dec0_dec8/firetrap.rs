@@ -16,6 +16,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{MSM5205, OPL, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Variant6502};
 use forge_mcs51::{Bus as BusMcs51, Cpu as CpuMcs51, Model as ModelMcs51};
@@ -1761,8 +1762,8 @@ impl ArcadeDriver for FiretrapDriver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             // YM3526 weight 1.0, MSM5205 weight 0.30 (matching MAME route gains with headroom).
-            self.mixer.mix_resampled_mono(&self.hw.opl_buf, 200);
-            self.mixer.mix_resampled_mono(&self.hw.msm_buf, 60);
+            self.mixer.mix_resampled_mono(&self.hw.opl_buf, route(1.0, OPL));
+            self.mixer.mix_resampled_mono(&self.hw.msm_buf, route(0.30, MSM5205));
         }
         let _ = self.mixer.finish_frame(false);
 

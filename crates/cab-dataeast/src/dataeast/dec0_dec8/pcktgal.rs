@@ -18,6 +18,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, MSM5205, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_deco16::{Bus as Deco16Bus, Config as Deco16Config, Cpu as Deco16Cpu, DecryptorConfig};
@@ -924,7 +925,9 @@ impl PcktgalHw {
             }
             self.ym1_clk_acc -= cps;
             if render_audio {
-                self.ym1_buf.push(self.ym1.step_sample());
+                self.ym1_buf.push(half(
+                    self.ym1.step_sample_mixed(route(0.60, YM2203_FM), route(0.60, YM2203_SSG)),
+                ));
             } else {
                 self.ym1.step_timers_only(1);
             }
@@ -1300,9 +1303,9 @@ impl ArcadeDriver for PcktgalDriver {
             frame_audio_samples(self.hw.mixer.sample_rate(), REFRESH_HZ, &mut self.hw.audio_frac);
         self.hw.mixer.begin_frame(out_frames);
         if render_audio {
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym1_buf, 110);
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym2_buf, 180);
-            self.hw.mixer.mix_resampled_mono(&self.hw.msm_buf, 125);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym1_buf, DOUBLE);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym2_buf, route(1.0, OPL));
+            self.hw.mixer.mix_resampled_mono(&self.hw.msm_buf, route(0.70, MSM5205));
         }
         self.hw.mixer.finish_frame(false);
     }

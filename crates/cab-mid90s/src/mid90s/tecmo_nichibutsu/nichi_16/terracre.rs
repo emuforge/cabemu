@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{OPL, YM2203_FM, YM2203_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_opl::Opl;
@@ -32,6 +33,9 @@ use super::common::{
 };
 use super::nb1412m2::Nb1412m2;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
+
+/// One step of each 8-bit DAC, at MAME's routes.
+const DAC_STEPS: [i32; 2] = [route(0.2326, 1.0), route(0.5116, 1.0)];
 
 /// Board driver identifier for Nichibutsu Terra Cresta / Amazon / Horekid hardware.
 pub const DRIVER_ID: &str = "terracre";
@@ -300,12 +304,14 @@ impl TerracreState {
         for _ in 0..samples {
             let ym_s = if self.variant.uses_ym2203() {
                 let (fm, ssg) = self.ym2203.step_sample_parts();
-                ((i32::from(fm) * 200) >> 8) + ((i32::from(ssg) * 180) >> 8)
+                // The SSG's amplifiers are in its route: 0.135 for A and B, 0.096 for C.
+                ((i32::from(fm) * route(0.2415, YM2203_FM)) >> 8)
+                    + ((i32::from(ssg) * route(0.12, YM2203_SSG)) >> 8)
             } else {
-                (i32::from(self.ym3526.step_sample()) * 210) >> 8
+                (i32::from(self.ym3526.step_sample()) * route(0.2558, OPL)) >> 8
             };
-            let d1 = i32::from(self.dac1_dc.process(i32::from(self.dac1) * 48));
-            let d2 = i32::from(self.dac2_dc.process(i32::from(self.dac2) * 96));
+            let d1 = i32::from(self.dac1_dc.process(i32::from(self.dac1) * DAC_STEPS[0]));
+            let d2 = i32::from(self.dac2_dc.process(i32::from(self.dac2) * DAC_STEPS[1]));
             self.audio_buf.push((ym_s + d1 + d2).clamp(-32768, 32767) as i16);
         }
     }

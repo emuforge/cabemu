@@ -26,6 +26,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{OPL, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, rgb444_to_rgba};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
@@ -38,6 +39,9 @@ use super::common::{
 };
 use super::nb1414m4::Nb1414m4;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
+
+/// One step of either 8-bit DAC, at MAME's route of 0.4.
+const DAC_STEP: i32 = route(0.4, 1.0);
 
 /// Board driver identifier for Nichibutsu Armed F / Terra Force / Legion hardware.
 pub const DRIVER_ID: &str = "armedf";
@@ -466,9 +470,9 @@ impl ArmedfState {
             return;
         }
         for _ in 0..samples {
-            let ym_s = (i32::from(self.opl.step_sample()) * 190) >> 8;
-            let d1 = i32::from(self.dac1_dc.process(i32::from(self.dac1) * 72));
-            let d2 = i32::from(self.dac2_dc.process(i32::from(self.dac2) * 72));
+            let ym_s = (i32::from(self.opl.step_sample()) * route(0.2, OPL)) >> 8;
+            let d1 = i32::from(self.dac1_dc.process(i32::from(self.dac1) * DAC_STEP));
+            let d2 = i32::from(self.dac2_dc.process(i32::from(self.dac2) * DAC_STEP));
             self.audio_buf.push((ym_s + d1 + d2).clamp(-32768, 32767) as i16);
         }
     }

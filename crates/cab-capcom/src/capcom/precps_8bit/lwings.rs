@@ -14,6 +14,7 @@
 //!   96 buffered 16x16 4bpp sprites, 1024-entry `RGBx_444` palette RAM.
 
 use cab_rom::{LoadedRomSet, Orientation, RomSetDesc};
+use cab_sched::levels::{MSM5205, MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
 use forge_msm5205::Msm5205;
@@ -602,7 +603,8 @@ impl LwingsDriver {
                 irq_mode: OpnIrqMode::Periodic(4),
                 ym_readable: false,
                 avengers_ack: variant == LwingsVariant::Avengers,
-                gain_q8: 256,
+                fm_route: 0.10,
+                ssg_route: 0.20,
             },
         );
 
@@ -1033,7 +1035,7 @@ impl ArcadeDriver for LwingsDriver {
                 }
             }
             if render_audio && !self.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 256);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
             }
         } else {
             let opn_stereo = self.sound.step_frame(render_audio).to_vec();
@@ -1068,7 +1070,7 @@ impl ArcadeDriver for LwingsDriver {
                     self.adpcm_cpu = acpu;
                 }
                 if render_audio && !self.msm_buf.is_empty() {
-                    self.mixer.mix_resampled_mono(&self.msm_buf, 128);
+                    self.mixer.mix_resampled_mono(&self.msm_buf, route(0.50, MSM5205));
                 }
             }
         }

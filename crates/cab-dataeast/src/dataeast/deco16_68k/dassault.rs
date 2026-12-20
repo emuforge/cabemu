@@ -19,6 +19,7 @@
 //! `src/devices/machine/mb8421.h`, `BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_huc6280::{Bus as HucBus, Huc6280, irq as huc_irq};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -27,6 +28,7 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 
+use crate::dataeast::shared::deco_audio::{Commands, SLICES, deco_oki};
 use crate::dataeast::shared::{
     Deco16Ic, Deco16Size, DecoScreen, DecoSpr, DecodedGfx, DrawFlags, alpha_blend_rgba,
     deco_audio::oki_bank_slice,
@@ -136,6 +138,8 @@ struct DassaultSound {
     oki2_bank: usize,
     soundlatch: u8,
     soundlatch_pending: bool,
+    /// Commands sent while one was unread.
+    waiting: Commands,
     ym2151_frac: u64,
     ym2203_frac: u64,
     oki1_frac: u64,
@@ -156,13 +160,14 @@ impl DassaultSound {
             ram: vec![0u8; 0x2000],
             ym2203: Ym2203::new(),
             ym2151: Ym2151::new(),
-            oki1: Oki6295::new(true),
-            oki2: Oki6295::new(true),
+            oki1: deco_oki(true),
+            oki2: deco_oki(true),
             oki1_rom,
             oki2_rom,
             oki2_bank: 0,
             soundlatch: 0,
             soundlatch_pending: false,
+            waiting: Commands::default(),
             ym2151_frac: 0,
             ym2203_frac: 0,
             oki1_frac: 0,
@@ -196,12 +201,11 @@ impl DassaultSound {
     }
 
     fn write_soundlatch(&mut self, data: u8) {
-        self.soundlatch = data;
-        self.soundlatch_pending = true;
+        self.waiting.send(data, &mut self.soundlatch, &mut self.soundlatch_pending);
     }
 
     fn step_frame(&mut self, render_audio: bool, mixer: &mut AudioMixer) {
-        let slices = 8u32;
+        let slices = SLICES;
         let master_per_frame = ((f64::from(HUC_CLOCK_HZ) * 3.0) / REFRESH_HZ).round() as u32;
         let master_per_slice = (master_per_frame / slices).max(1);
 
@@ -224,6 +228,7 @@ impl DassaultSound {
         self.oki2_buf.clear();
 
         for _ in 0..slices {
+            self.waiting.deliver(&mut self.soundlatch, &mut self.soundlatch_pending);
             let mut cpu = core::mem::take(&mut self.cpu);
             cpu.run_budget(self, master_per_slice);
             self.cpu = cpu;
@@ -246,7 +251,10 @@ impl DassaultSound {
             self.ym2203_frac &= 0xFFFF;
             if render_audio {
                 for _ in 0..n_opn {
-                    self.ym2203_buf.push(self.ym2203.step_sample());
+                    self.ym2203_buf.push(half(
+                        self.ym2203
+                            .step_sample_mixed(route(0.40, YM2203_FM), route(0.40, YM2203_SSG)),
+                    ));
                 }
             } else {
                 self.ym2203.step_timers_only(n_opn);
@@ -275,18 +283,20 @@ impl DassaultSound {
             }
         }
 
+        self.waiting.finish(&mut self.soundlatch, &mut self.soundlatch_pending);
+
         if render_audio {
             if !self.ym2151_buf.is_empty() {
-                mixer.mix_resampled_stereo(&self.ym2151_buf, 200);
+                mixer.mix_resampled_stereo(&self.ym2151_buf, route(0.45, YM2151));
             }
             if !self.ym2203_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.ym2203_buf, 170);
+                mixer.mix_resampled_mono(&self.ym2203_buf, DOUBLE);
             }
             if !self.oki1_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.oki1_buf, 200);
+                mixer.mix_resampled_mono(&self.oki1_buf, route(0.50, MSM6295));
             }
             if !self.oki2_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.oki2_buf, 140);
+                mixer.mix_resampled_mono(&self.oki2_buf, route(0.25, MSM6295));
             }
         }
     }

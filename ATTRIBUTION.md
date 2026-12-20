@@ -614,6 +614,12 @@ problems here, and not to them.
   - `src/mame/seibu/seibu_crtc.cpp` (`LGPL-2.1+`, Angelo Salese): the CRTC's registers
   - `src/devices/machine/ds2404.cpp` (`BSD-3-Clause`, Aaron Giles): the clock chip's registers
   - `src/devices/machine/7200fifo.cpp` (`BSD-3-Clause`, hap): the FIFOs' flags
+- Wave 5 1990s boards (`crates/cab-nineties/`):
+  - `src/mame/rare/btoads.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/fuuki/fuukifg2.cpp` (`BSD-3-Clause`, Luca Elia, Paul Priest), `fuukifg3.cpp`
+    (`BSD-3-Clause`, Paul Priest, David Haywood, Luca Elia), `fuukitmap.cpp` and `fuukispr.cpp`
+    (`BSD-3-Clause`, Luca Elia, David Haywood)
+  - `src/mame/konami/rungun.cpp` (`BSD-3-Clause`, R. Belmont)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,
@@ -652,7 +658,17 @@ problems here, and not to them.
   - `src/mame/misc/esd16.cpp` (`BSD-3-Clause`, Luca Elia, David Haywood),
     `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
 - Wave 5 Sega G80, Cinematronics and other vector boards (`crates/cab-vector/`):
-- Wave 5 Racing and sports boards (`crates/cab-racers/`):
+- Wave 5 racing and sports boards (`crates/cab-racers/`):
+  - `src/mame/namco/polepos.cpp`, `polepos_v.cpp` (`BSD-3-Clause`, Ernesto Corvi, Juergen
+    Buchmueller, Alex Pasadyn, Aaron Giles, Nicola Salmoria), `polepos_a.cpp` (`BSD-3-Clause`,
+    Derrick Renaud), `namco06.cpp`, `namco51.cpp` (`BSD-3-Clause`, Mike Harris, Aaron Giles),
+    `namco52.cpp`, `namco53.cpp`, `namco54.cpp` (`BSD-3-Clause`, Aaron Giles): Pole Position's
+    boards and what their custom chips are told
+  - `src/devices/sound/namco.cpp` (`BSD-3-Clause`, Nicola Salmoria, Aaron Giles): its voices;
+    `src/devices/machine/adc0804.cpp` (`BSD-3-Clause`, AJR): its pedals
+  - `src/mame/tatsumi/tx1.cpp`, `tx1.h`, `tx1_a.cpp`, `tx1_m.cpp` and `tx1_v.cpp` (`BSD-3-Clause`,
+    Philip Bennett): TX-1, Buggy Boy and their arithmetic units; `src/emu/video/resnet.cpp`
+    (`BSD-3-Clause`, Couriersud): what a TTL output gives into a resistor
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
   - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
     `arabian.cpp` (`BSD-3-Clause`, Dan Boris)

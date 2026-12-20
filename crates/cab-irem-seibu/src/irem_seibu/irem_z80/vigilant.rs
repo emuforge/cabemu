@@ -12,6 +12,7 @@
 //!   4bpp 512x256 multi-page parallax rear background bitmap, and KNA91H014 RGB555 palette RAM.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
 use forge_state::{StateIo, Stateful, state_enum};
@@ -993,23 +994,25 @@ impl VigilantDriver {
             }
             self.dac_dc_prev_in = dac_raw;
             self.dac_dc_prev_out = dac_hp;
-            let dac_i32 = (dac_hp * 11_000.0) as i32;
+            let dac_route = if uses_ym2203 { 0.35 } else { 0.50 };
+            let dac_i32 = (dac_hp * 32_768.0 * dac_route) as i32;
 
             if uses_ym2203 {
-                let s1 = i32::from(self.ym2203_1.step_sample());
-                let s2 = i32::from(self.ym2203_2.step_sample());
+                let (fm, ssg) = (route(0.50, YM2203_FM), route(0.35, YM2203_SSG));
+                let s1 = self.ym2203_1.step_sample_mixed(fm, ssg);
+                let s2 = self.ym2203_2.step_sample_mixed(fm, ssg);
                 if render_audio {
-                    let mixed = (((s1 + s2) * 3) / 4 + dac_i32).clamp(-32768, 32767) as i16;
+                    let mixed = half(s1 + s2 + dac_i32);
                     self.stereo_buf.push(mixed);
                     self.stereo_buf.push(mixed);
                 }
             } else {
                 let (fl, fr) = self.ym2151.step_sample();
                 if render_audio {
-                    let l = ((i32::from(fl) * 3) / 4 + dac_i32).clamp(-32768, 32767) as i16;
-                    let r = ((i32::from(fr) * 3) / 4 + dac_i32).clamp(-32768, 32767) as i16;
-                    self.stereo_buf.push(l);
-                    self.stereo_buf.push(r);
+                    for side in [fl, fr] {
+                        let fm = (i32::from(side) * route(0.28, YM2151)) >> 8;
+                        self.stereo_buf.push(half(fm + dac_i32));
+                    }
                 }
             }
         }
@@ -1148,7 +1151,7 @@ impl ArcadeDriver for VigilantDriver {
 
         self.mixer.begin_frame(out_frames);
         if render_audio && !self.stereo_buf.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.stereo_buf, 256);
+            self.mixer.mix_resampled_stereo(&self.stereo_buf, DOUBLE);
         }
         let _ = self.mixer.finish_frame(render_audio);
     }

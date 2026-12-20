@@ -238,8 +238,8 @@ impl Bus for Chips {
         std::mem::take(&mut self.nmi_fell)
     }
 
-    fn next_nmi(&mut self, _at: u64) -> u64 {
-        u64::MAX
+    fn next_nmi(&mut self, at: u64) -> u64 {
+        if self.nmi_fell { at } else { u64::MAX }
     }
 }
 

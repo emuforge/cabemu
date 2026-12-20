@@ -12,6 +12,7 @@
 //! Derived from audited MAME `mame0289` (`src/mame/capcom/lastduel.cpp`, BSD-3-Clause).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2203_FM, YM2203_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -149,8 +150,12 @@ impl LastDuelState {
         }
         if self.render_audio_now {
             for _ in 0..samples {
-                self.ym1_buf.push(self.ym1.step_sample());
-                self.ym2_buf.push(self.ym2.step_sample());
+                self.ym1_buf.push(super::gfx::level(
+                    self.ym1.step_sample_mixed(route(0.40, YM2203_FM), route(0.40, YM2203_SSG)),
+                ));
+                self.ym2_buf.push(super::gfx::level(
+                    self.ym2.step_sample_mixed(route(0.40, YM2203_FM), route(0.40, YM2203_SSG)),
+                ));
             }
         } else {
             self.ym1.step_timers_only(samples as u32);
@@ -1146,9 +1151,13 @@ impl ArcadeDriver for LastDuelBoard {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym1_buf, 140);
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym2_buf, 140);
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.oki_buf, 220);
+            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym1_buf, 256);
+            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym2_buf, 256);
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.oki_buf,
+                route(0.98, MSM6295),
+            );
         }
         self.mixer.finish_frame(false);
         self.frame_count += 1;

@@ -211,6 +211,13 @@ pub fn write_u16_masked(slot: &mut u16, val: u16, mask: u16) {
     *slot = (*slot & !mask) | (val & mask);
 }
 
+/// A chip's sample at a board's level, within 16 bits.
+#[inline]
+#[must_use]
+pub fn level(sample: i32) -> i16 {
+    sample.clamp(-32_768, 32_767) as i16
+}
+
 /// Halves sample amplitude in place before calling `AudioMixer::mix_resampled_mono`,
 /// ensuring `|s1 - s0| <= 32767` so 16-bit fractional `i32` linear interpolation cannot overflow,
 /// while preserving output level by doubling `gain_q8`.

@@ -111,8 +111,8 @@ impl Bus for Main {
         self.irq
     }
 
-    fn next_interrupt(&mut self, _at: u64) -> u64 {
-        u64::MAX
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        if self.irq { at } else { u64::MAX }
     }
 
     fn acknowledge(&mut self, at: u64) -> u8 {
@@ -171,8 +171,8 @@ impl Bus for SoundBus<'_> {
         self.own.irq
     }
 
-    fn next_interrupt(&mut self, _at: u64) -> u64 {
-        u64::MAX
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        if self.own.irq { at } else { u64::MAX }
     }
 
     fn acknowledge(&mut self, _at: u64) -> u8 {
@@ -231,8 +231,8 @@ impl Bus for SubBus<'_> {
         *self.irq
     }
 
-    fn next_interrupt(&mut self, _at: u64) -> u64 {
-        u64::MAX
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        if *self.irq { at } else { u64::MAX }
     }
 
     fn acknowledge(&mut self, _at: u64) -> u8 {

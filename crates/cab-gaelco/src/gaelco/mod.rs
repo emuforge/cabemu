@@ -2,7 +2,7 @@
 
 pub mod abm;
 mod abm_roms;
-mod common;
+pub mod common;
 mod crypt;
 pub mod esd16;
 mod esd16_roms;

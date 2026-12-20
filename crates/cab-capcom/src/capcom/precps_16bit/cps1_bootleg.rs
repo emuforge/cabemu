@@ -9,6 +9,7 @@
 //! `fcrash.h`, `cps1_v.cpp`, BSD-3-Clause).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, MSM6295, YM2151, YM2203_FM, YM2203_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_msm5205::{BitWidth, Msm5205};
@@ -524,8 +525,14 @@ impl Cps1BootlegState {
         }
         if self.render_audio_now {
             for _ in 0..samples {
-                self.ym2203_buf[0].push(self.ym2203[0].step_sample());
-                self.ym2203_buf[1].push(self.ym2203[1].step_sample());
+                self.ym2203_buf[0].push(super::gfx::level(
+                    self.ym2203[0]
+                        .step_sample_mixed(route(1.0, YM2203_FM), route(0.10, YM2203_SSG)),
+                ));
+                self.ym2203_buf[1].push(super::gfx::level(
+                    self.ym2203[1]
+                        .step_sample_mixed(route(1.0, YM2203_FM), route(0.10, YM2203_SSG)),
+                ));
             }
         } else {
             self.ym2203[0].step_timers_only(samples as u32);
@@ -2208,20 +2215,36 @@ impl ArcadeDriver for Cps1BootlegBoard {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym2151_buf, 180);
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.ym2151_buf,
+                route(0.35 * 2.0, YM2151),
+            );
             super::gfx::mix_resampled_mono_safe(
                 &mut self.mixer,
                 &mut self.state.ym2203_buf[0],
-                140,
+                256,
             );
             super::gfx::mix_resampled_mono_safe(
                 &mut self.mixer,
                 &mut self.state.ym2203_buf[1],
-                140,
+                256,
             );
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.oki_buf, 180);
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.msm_buf[0], 130);
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.msm_buf[1], 130);
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.oki_buf,
+                route(0.30, MSM6295),
+            );
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.msm_buf[0],
+                route(0.25, MSM5205),
+            );
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.msm_buf[1],
+                route(0.25, MSM5205),
+            );
         }
         self.mixer.finish_frame(false);
         self.frame_count += 1;

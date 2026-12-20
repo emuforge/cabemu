@@ -12,6 +12,7 @@
 //!   char & sprite CLUT PROMs.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{SSG_8000, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6809::{Bus as Bus6809, Cpu as Cpu6809};
 use forge_state::{StateIo, Stateful};
@@ -688,7 +689,7 @@ impl ArcadeDriver for SonsonBoard {
         let _ = E_CLOCK_HZ;
 
         if render_audio && !self.audio_buf.is_empty() {
-            self.mixer.mix_resampled_mono(&self.audio_buf, 256);
+            self.mixer.mix_resampled_mono(&self.audio_buf, route(0.30, SSG_8000));
         }
         let _ = self.mixer.finish_frame(false);
 

@@ -18,6 +18,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
 use forge_opl::Opl;
@@ -1262,11 +1263,9 @@ impl BrkthruHw {
             }
             self.ym1_clk_acc -= cps;
             if render_audio {
-                let (fm, ssg) = self.ym1.step_sample_parts();
-                // Match MAME routing: SSG ~0.10 per channel (0.30 total), FM ~0.50
-                let mixed =
-                    ((i32::from(fm) * 180 + i32::from(ssg) * 110) >> 8).clamp(-32768, 32767) as i16;
-                self.ym1_buf.push(mixed);
+                self.ym1_buf.push(half(
+                    self.ym1.step_sample_mixed(route(0.50, YM2203_FM), route(0.10, YM2203_SSG)),
+                ));
             } else {
                 self.ym1.step_timers_only(1);
             }
@@ -1698,8 +1697,8 @@ impl ArcadeDriver for BrkthruDriver {
             frame_audio_samples(self.hw.mixer.sample_rate(), REFRESH_HZ, &mut self.hw.audio_frac);
         self.hw.mixer.begin_frame(out_frames);
         if render_audio {
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym1_buf, 128);
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym2_buf, 200);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym1_buf, DOUBLE);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym2_buf, route(1.0, OPL));
         }
         self.hw.mixer.finish_frame(false);
     }

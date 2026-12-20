@@ -12,6 +12,7 @@
 //!   `xRGBRRRRGGGGBBBB_bit4` palette RAM.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -657,7 +658,7 @@ impl ArcadeDriver for SupduckDriver {
             }
         }
         if render_audio && !self.oki_buf.is_empty() {
-            self.mixer.mix_resampled_mono(&self.oki_buf, 256);
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
         }
         let _ = self.mixer.finish_frame(false);
 

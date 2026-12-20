@@ -11,6 +11,7 @@
 //! Derived from audited MAME `mame0289` (`src/mame/capcom/sf.cpp`, BSD-3-Clause).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
@@ -1151,9 +1152,21 @@ impl ArcadeDriver for SfBoard {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            super::gfx::mix_resampled_stereo_safe(&mut self.mixer, &mut self.state.ym_buf, 180);
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.msm_buf[0], 160);
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.msm_buf[1], 160);
+            super::gfx::mix_resampled_stereo_safe(
+                &mut self.mixer,
+                &mut self.state.ym_buf,
+                route(0.60, YM2151),
+            );
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.msm_buf[0],
+                route(1.0, MSM5205),
+            );
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.msm_buf[1],
+                route(1.0, MSM5205),
+            );
         }
         self.mixer.finish_frame(false);
         self.frame_count += 1;
