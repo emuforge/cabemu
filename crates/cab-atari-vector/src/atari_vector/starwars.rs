@@ -350,9 +350,9 @@ impl Main {
     fn guard(&mut self, a: u16) {
         if let Some((_, chip)) = &mut self.guarded {
             self.next = None;
-            let inside = a & 0xE000 == 0x8000;
-            if inside || chip.listens() {
-                chip.access(u32::from(a & 0x1FFF), inside);
+            // At rest, it only wakes on the first address of its ROM.
+            if chip.listens() || a == 0x8000 {
+                chip.access(u32::from(a & 0x1FFF), a & 0xE000 == 0x8000);
             }
         }
     }

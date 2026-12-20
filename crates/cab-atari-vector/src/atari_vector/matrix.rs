@@ -19,6 +19,37 @@ const LOAD_C: u16 = 0x2000;
 const LOAD_B: u16 = 0x4000;
 const LOAD_A: u16 = 0x8000;
 
+/// What each bit of the random register, all bits turned over, has become after 1, 2, 4 ... shifts.
+/// Turned over, the register is linear: the new bit is bits 22 and 4 added without a carry.
+const JUMPS: [[u32; 23]; 23] = {
+    let mut t = [[0; 23]; 23];
+    let mut bit = 0;
+    while bit < 23 {
+        let s = 1u32 << bit;
+        t[0][bit] = (s << 1 | (s >> 22 ^ s >> 4) & 1) & 0x7F_FFFF;
+        bit += 1;
+    }
+    let mut step = 1;
+    while step < 23 {
+        let mut bit = 0;
+        while bit < 23 {
+            t[step][bit] = jump(&t[step - 1], t[step - 1][bit]);
+            bit += 1;
+        }
+        step += 1;
+    }
+    t
+};
+
+const fn jump(table: &[u32; 23], mut s: u32) -> u32 {
+    let mut to = 0;
+    while s != 0 {
+        to ^= table[s.trailing_zeros() as usize];
+        s &= s - 1;
+    }
+    to
+}
+
 /// The processor, the divider and the generator.
 #[derive(Clone, Debug)]
 pub struct Matrix {
@@ -163,6 +194,16 @@ impl Matrix {
     pub fn random(&mut self, cycle: u64) -> u8 {
         let mut shifts = (cycle - self.random_at) * 2 % 0x7F_FFFF;
         self.random_at = cycle;
+        if shifts >= 512 {
+            let mut turned = !self.random & 0x7F_FFFF;
+            for (step, table) in JUMPS.iter().enumerate().skip(9) {
+                if shifts >> step & 1 != 0 {
+                    turned = jump(table, turned);
+                }
+            }
+            self.random = !turned & 0x7F_FFFF;
+            shifts &= 511;
+        }
         // Bits 22 and 4 feed it, so five new bits never depend on each other.
         while shifts >= 5 {
             self.random =
@@ -244,5 +285,20 @@ mod tests {
         }
         assert_eq!(a.random(1000), b.random(1000));
         assert_ne!(a.random(1100), a.random(1200));
+    }
+
+    #[test]
+    fn the_random_register_jumps_to_where_single_shifts_lead() {
+        let mut far = Matrix::new(&[]);
+        let mut near = Matrix::new(&[]);
+        let mut cycle = 0;
+        for gap in [1, 255, 256, 257, 700, 4_096, 36_864, 100_003] {
+            for step in cycle..cycle + gap {
+                near.random(step + 1);
+            }
+            cycle += gap;
+            far.random(cycle);
+            assert_eq!(far.random, near.random, "{gap}");
+        }
     }
 }
