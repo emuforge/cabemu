@@ -2815,7 +2815,7 @@ static HUNCHBKS_REGIONS: &[RomRegionDesc] = &[
 /// ROM set descriptor for `hunchbks`.
 pub static HUNCHBKS_DESC: RomSetDesc = RomSetDesc {
     shortname: "hunchbks",
-    parent: Some("hunchbak"),
+    parent: None,
     bios: None,
     description: "Hunchback (Scramble hardware)",
     year: "1983",

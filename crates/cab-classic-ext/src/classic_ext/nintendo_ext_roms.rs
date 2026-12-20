@@ -4569,7 +4569,7 @@ static ROM_HERBIEDK: RomSetDesc = RomSetDesc {
 
 static ROM_HUNCHBKD: RomSetDesc = RomSetDesc {
     shortname: "hunchbkd",
-    parent: Some("hunchbak"),
+    parent: None,
     bios: None,
     description: "Hunchback (DK conversion)",
     year: "1983",
@@ -4755,7 +4755,7 @@ static ROM_HUNCHBKD: RomSetDesc = RomSetDesc {
 
 static ROM_SBDK: RomSetDesc = RomSetDesc {
     shortname: "sbdk",
-    parent: Some("superbik"),
+    parent: None,
     bios: None,
     description: "Super Bike (DK conversion)",
     year: "1984",

@@ -12402,7 +12402,7 @@ static THEGLOBP_REGIONS: &[RomRegionDesc] = &[
 /// ROM set descriptor for `theglobp`.
 pub static THEGLOBP_DESC: RomSetDesc = RomSetDesc {
     shortname: "theglobp",
-    parent: Some("suprglob"),
+    parent: None,
     bios: None,
     description: "The Glob (Pac-Man hardware, set 1)",
     year: "1983",

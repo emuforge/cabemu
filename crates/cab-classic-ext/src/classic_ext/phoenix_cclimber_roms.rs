@@ -13869,7 +13869,7 @@ static ROM_CKONGPT2B2: RomSetDesc = RomSetDesc {
 
 static ROM_BAGMANF: RomSetDesc = RomSetDesc {
     shortname: "bagmanf",
-    parent: Some("bagman"),
+    parent: None,
     bios: None,
     description: "Le Bagnard (bootleg on Crazy Kong hardware)",
     year: "1982",
@@ -14732,7 +14732,7 @@ static ROM_TANGRAMQ: RomSetDesc = RomSetDesc {
 
 static ROM_CANNONB: RomSetDesc = RomSetDesc {
     shortname: "cannonb",
-    parent: Some("cannonbp"),
+    parent: None,
     bios: None,
     description: "Cannon Ball (bootleg on Crazy Kong hardware) (set 1, buggy)",
     year: "1985",
@@ -14901,7 +14901,7 @@ static ROM_CANNONB: RomSetDesc = RomSetDesc {
 
 static ROM_CANNONB2: RomSetDesc = RomSetDesc {
     shortname: "cannonb2",
-    parent: Some("cannonbp"),
+    parent: None,
     bios: None,
     description: "Cannon Ball (bootleg on Crazy Kong hardware) (set 2, buggy)",
     year: "1985",
@@ -15049,7 +15049,7 @@ static ROM_CANNONB2: RomSetDesc = RomSetDesc {
 
 static ROM_CANNONB3: RomSetDesc = RomSetDesc {
     shortname: "cannonb3",
-    parent: Some("cannonbp"),
+    parent: None,
     bios: None,
     description: "Cannon Ball (bootleg on Crazy Kong hardware) (set 3, no bonus game)",
     year: "1985",
