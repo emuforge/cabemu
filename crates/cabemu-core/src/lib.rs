@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod settings;
+mod twin_aim;
 
 pub use cab_drivers::CpuMode;
 pub use cab_drivers::drive::DriveTuning;
@@ -177,7 +178,7 @@ const TWIN_STICKS: [&str; 14] = [
 /// second joystick), by their parent sets, with what forge's touch controls show beside it: the
 /// buttons that the game has, and `fires` where pushing the stick all the way is the first one too.
 /// The thumb that aims cannot press them, so the first is on R2 as well, and the second on L2.
-const AIMS: [(&str, &str); 27] = [
+const AIMS: [(&str, &str); 28] = [
     ("assault", "b1=fire"),
     ("bermudat", "fires;b1=fire;b2"),
     ("calibr50", "fires;b1=fire;b2"),
@@ -196,6 +197,7 @@ const AIMS: [(&str, &str); 27] = [
     ("metlhawk", "b1;b2"),
     ("midres", "fires;b1=fire;b2"),
     ("mplanets", "b1;b2"),
+    ("outzone", "b1=fire;b2=bomb"),
     ("searchar", "fires;b1=fire;b2"),
     ("timesold", "fires;b1=fire;b2"),
     ("tnk3", "fires;b1=fire;b2"),
@@ -562,6 +564,14 @@ impl Console {
                 frame_input.pads[p].0 |= frame_input.left_stick_as_pad(p).0;
             }
         }
+        if self.settings.right_stick_shoots {
+            let set = self.driver.rom_set();
+            if twin_aim::has(set)
+                && let Some(ram) = self.driver.system_ram()
+            {
+                twin_aim::apply(set, ram, &mut frame_input);
+            }
+        }
         self.driver.step_frame(&frame_input, render_video, render_audio);
         self.frame_count = self.frame_count.wrapping_add(1);
         // Clear one-frame pointer delta after delivery.
@@ -687,7 +697,13 @@ impl Console {
             };
             if self.guns == 0 && self.reads_right_stick() {
                 let twin = TWIN_STICKS.contains(&self.rom_set().canonical_parent());
-                let does = if twin { "second joystick" } else { "aim" };
+                let does = if twin {
+                    "second joystick"
+                } else if twin_aim::has(self.rom_set()) {
+                    "shoot that way"
+                } else {
+                    "aim"
+                };
                 let pulls = triggers_of(self.rom_set().canonical_parent());
                 let pulls = ["R2", "L2"].into_iter().zip(pulls);
                 let pulls = pulls.filter_map(|(name, does)| Some((name, does?.1)));
