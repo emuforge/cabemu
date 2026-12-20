@@ -154,3 +154,5 @@ flip of the picture is not emulated.
 - MAME lets the DS5002FP's `MOVX` reach the shared RAM as the instruction starts. Here the 68000 first
   finishes the instruction it is in.
 - MAME's World Rally sprites leave out the last column and line of the picture.
+- MAME lets through mirror images above half of a sample chip's rate (3.8 kHz for an MSM6295 at 1 MHz),
+  which cabemu's mixer filters out. Below it the sounds are as loud in every octave.
