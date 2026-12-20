@@ -268,6 +268,17 @@ impl forge_m68000::Bus for Wires<'_> {
         self.1.irq[self.0] = false;
         None
     }
+
+    /// The interrupts come only at the start of a frame.
+    fn write_may_affect_ipl(&self, _addr: u32) -> bool {
+        false
+    }
+
+    /// Each 68000 runs alone in its turn and the switches hold for a frame, so nothing that it
+    /// reads changes in a run unless it writes it.
+    fn read_is_pure(&self, _addr: u32) -> bool {
+        true
+    }
 }
 
 /// The video's ROMs, decoded.
