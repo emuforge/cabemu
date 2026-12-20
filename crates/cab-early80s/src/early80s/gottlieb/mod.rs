@@ -198,7 +198,7 @@ fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDri
     let audio = region("audiocpu")?;
     let sound = match game.sound {
         SoundBoard::Two => Sound::Two(Box::new(Sound2::new(
-            audio.get(0xE000..0x10000).unwrap_or_default(),
+            audio.get(0xC000..0xE000).unwrap_or_default(),
             region("speechcpu")?.get(0xC000..0x10000).unwrap_or_default(),
         ))),
         kind => Sound::One(Box::new(Sound1::new(

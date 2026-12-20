@@ -359,13 +359,17 @@ pub static GAMES: &[Game] = &[
             high(4, 0x02, By::Second(2)),
             high(4, 0x04, By::Second(1)),
             high(4, 0x08, By::Second(0)),
+            // The start button is the supercharge in play.
             pad(4, 0x20, 0, START),
+            pad(4, 0x20, 0, ArcadePad::BTN5),
+            pad(4, 0x20, 0, ArcadePad::BTN6),
             pad(4, 0x10, 1, START),
         ],
         special: Special::None,
         hints: &[
             ("Left stick, D-pad", "move"),
             ("Right stick, or Y, A, X, B", "throw up, down, left, right"),
+            ("L1, R1, Start", "supercharge"),
         ],
         ..QBERT
     },

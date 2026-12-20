@@ -13,7 +13,7 @@ use super::sp0250::{CLOCKS_PER_SAMPLE, Sp0250};
 /// Both 6502s' clock.
 pub const CLOCK: u64 = 1_000_000;
 /// The 6502's clocks for one speech sample: the chip runs at 3.12 MHz.
-const SPEECH_SAMPLE: u32 = (CLOCKS_PER_SAMPLE as u64 * CLOCK / 3_120_000) as u32;
+const SPEECH_SAMPLE: u64 = CLOCKS_PER_SAMPLE as u64 * CLOCK / 3_120_000;
 /// Clocks for which the timer holds its interrupt line.
 const NMI_WIDTH: u64 = 4;
 /// Clocks between two of an AY's steps, at twice the 6502's clock.
@@ -108,10 +108,9 @@ struct PsgSide {
     psg_out: Bins,
     speech: Sp0250,
     speech_latch: u8,
-    speech_level: i32,
-    speech_left: u32,
     speech_at: u64,
-    speech_out: Bins,
+    /// The speech at its own 10 kHz: the mixer filters it, as the board's amplifier does.
+    speech_out: Vec<i16>,
 }
 
 impl PsgSide {
@@ -131,7 +130,7 @@ impl PsgSide {
     fn flush_psg(&mut self) {
         while self.psg_at + u64::from(PSG_STEP) <= self.now {
             let [a, b] = &mut self.psg;
-            let level = ((a.output() + b.output()) * PSG_LEVEL) as i32;
+            let level = ((psg_level(a) + psg_level(b)) * PSG_LEVEL) as i32;
             self.psg_out.hold(level, PSG_STEP);
             a.clock_many(2 * PSG_STEP);
             b.clock_many(2 * PSG_STEP);
@@ -140,15 +139,9 @@ impl PsgSide {
     }
 
     fn flush_speech(&mut self) {
-        while self.speech_at < self.now {
-            let n = u64::from(self.speech_left).min(self.now - self.speech_at) as u32;
-            self.speech_out.hold(self.speech_level, n);
-            self.speech_at += u64::from(n);
-            self.speech_left -= n;
-            if self.speech_left == 0 {
-                self.speech_left = SPEECH_SAMPLE;
-                self.speech_level = self.speech.sample() * 256;
-            }
+        while self.speech_at + SPEECH_SAMPLE <= self.now {
+            self.speech_at += SPEECH_SAMPLE;
+            self.speech_out.push((self.speech.sample() * 256) as i16);
         }
     }
 
@@ -183,8 +176,19 @@ impl PsgSide {
     }
 }
 
-/// What the two AYs give at full level on one channel.
-const PSG_LEVEL: f32 = 10_900.0;
+/// What a channel of the AYs gives at each of its sixteen levels, of the loudest: voltages that
+/// Matthew Westcott measured on an AY-3-8910 and published in 2001.
+const PSG_CURVE: [f32; 16] = [
+    0.0, 0.0137, 0.0205, 0.0291, 0.0423, 0.0618, 0.0847, 0.1369, 0.1691, 0.2647, 0.3527, 0.4499,
+    0.5704, 0.6873, 0.8482, 1.0,
+];
+/// The loudest level of one channel.
+const PSG_LEVEL: f32 = 6_900.0;
+
+/// The three channels of `chip` together.
+fn psg_level(chip: &Ym2149) -> f32 {
+    (0..3).map(|ch| PSG_CURVE[usize::from(chip.channel(ch) & 15)]).sum()
+}
 
 impl Bus for PsgSide {
     fn read(&mut self, address: u16) -> u8 {
@@ -247,7 +251,7 @@ fn boxed<const N: usize>(bytes: &[u8]) -> Box<[u8; N]> {
 }
 
 impl Sound2 {
-    /// The board with the DAC side's 8 KiB at 0xE000 and the other side's 16 KiB at 0xC000.
+    /// The board with the DAC side's 8 KiB at 0xC000 and the other side's 16 KiB at 0xC000.
     #[must_use]
     pub fn new(dac_rom: &[u8], psg_rom: &[u8]) -> Self {
         Self {
@@ -283,10 +287,8 @@ impl Sound2 {
                 psg_out: Bins::default(),
                 speech: Sp0250::new(),
                 speech_latch: 0,
-                speech_level: 0,
-                speech_left: SPEECH_SAMPLE,
                 speech_at: 0,
-                speech_out: Bins::default(),
+                speech_out: Vec::with_capacity(256),
             },
             last_command: 0,
         }
@@ -302,7 +304,7 @@ impl Sound2 {
     pub fn begin_frame(&mut self) {
         self.dac.out.begin_frame();
         self.psg.psg_out.begin_frame();
-        self.psg.speech_out.begin_frame();
+        self.psg.speech_out.clear();
     }
 
     /// A command from the main board at the clock `at`: 0xFF is none, and a command after it
@@ -361,7 +363,7 @@ impl Sound2 {
     /// The frame's samples: the DAC's, the two AYs' together, and the speech's.
     #[must_use]
     pub fn outputs(&self) -> [&[i16]; 3] {
-        [self.dac.out.samples(), self.psg.psg_out.samples(), self.psg.speech_out.samples()]
+        [self.dac.out.samples(), self.psg.psg_out.samples(), &self.psg.speech_out]
     }
 }
 
@@ -399,10 +401,7 @@ impl Stateful for Sound2 {
             p.psg_out.state(io);
             p.speech.state(io);
             p.speech_latch.state(io);
-            p.speech_level.state(io);
-            p.speech_left.state(io);
             p.speech_at.state(io);
-            p.speech_out.state(io);
         });
     }
 }
