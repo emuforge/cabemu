@@ -114,9 +114,9 @@ const LAYOUTS: &[(&str, u32)] = &[
     ("btoads", 0x693B_502B),
     ("asurabld", 0x4B0D_0818),
     ("gogomile", 0x3F2C_8A35),
-    ("rungun", 0x0788_E1F9),
-    ("prmrsocr", 0x7F5F_E850),
-    ("rungund", 0x803F_AF6E),
+    ("rungun", 0xF3A1_E881),
+    ("prmrsocr", 0x4F0E_49C8),
+    ("rungund", 0xB0E3_B496),
 ];
 
 #[test]
