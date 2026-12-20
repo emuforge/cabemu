@@ -385,7 +385,8 @@ impl CentipedBoard {
         let stick_x = i32::from(self.input.axes[0][0]);
         let stick_y = i32::from(self.input.axes[0][1]);
         let analog_dx_fp = if stick_x.abs() > 3000 { (stick_x * 6) >> 7 } else { 0 };
-        let analog_dy_fp = if stick_y.abs() > 3000 { (stick_y * 6) >> 7 } else { 0 };
+        // The ball counts up when it rolls down, and an axis is above zero when the stick is up.
+        let analog_dy_fp = if stick_y.abs() > 3000 { -((stick_y * 6) >> 7) } else { 0 };
 
         // Centipede X trackball is reversed relative to vertical screen coordinates.
         self.track_frac_x = self.track_frac_x.saturating_sub(ptr_dx_fp + analog_dx_fp);

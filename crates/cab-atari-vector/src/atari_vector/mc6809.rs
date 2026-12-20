@@ -13,6 +13,8 @@ pub trait Side: Bus {
     fn irq(&mut self) -> bool;
     /// The cycle, up to `until`, before which the line does not change by itself.
     fn quiet_until(&self, until: u64) -> u64;
+    /// Counts `cycles` that the processor waited through.
+    fn pass(&mut self, cycles: u64);
 }
 
 /// Runs `cpu`, which MAME tags `tag`, until its side has counted `until` cycles.
@@ -26,8 +28,13 @@ pub fn run<S: Side>(tag: &str, cpu: &mut Cpu, side: &mut S, until: u64) {
         let from = cpu.pc;
         cpu.step(side);
         if cpu.branched_back(from) && side.now() < until {
-            let left = side.quiet_until(until).saturating_sub(side.now());
-            cpu.pass_wait(side, left as u32);
+            // The branch may have ended past the interrupt's cycle.
+            cpu.set_irq(side.irq());
+            let before = side.now();
+            let left = side.quiet_until(until).saturating_sub(before);
+            let ran = u64::from(cpu.pass_wait(side, left as u32));
+            // The iteration it watched went over the bus, which counted it.
+            side.pass(before + ran - side.now());
         }
     }
 }

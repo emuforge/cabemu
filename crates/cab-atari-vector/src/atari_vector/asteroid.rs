@@ -164,7 +164,11 @@ impl Hw {
                 self.pokey_now().map_or(0, |p| p.read_pins(switches))
             }
             (0x2C00..=0x2C0F, Game::Deluxe) => {
-                let random = if a == 0x2C0A { cab_board::trace::number() } else { None };
+                let random = if a == 0x2C0A {
+                    cab_board::trace::number(self.cycle, NMI_EVERY * 4)
+                } else {
+                    None
+                };
                 random.unwrap_or_else(|| self.pokey_now().map_or(0, |p| p.read(a)))
             }
             (0x2C40..=0x2C7F, Game::Deluxe) => self.earom.read(),

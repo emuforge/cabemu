@@ -2,9 +2,11 @@
 //! read, and gives the samples it made to the mixer at the end of the frame.
 
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Stream};
+use forge_msm5205::Msm5205;
 use forge_msm5232::{CLOCKS_PER_SAMPLE, Msm5232};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
+use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 
 /// A stream of a chip on a `clock` Hz clock with a sample every `clocks`.
@@ -24,6 +26,13 @@ const PSG_LEVEL: f32 = 32_767.0 / 3.0;
 /// How far a PSG channel at full volume swings in MAME, of the full scale that its route names.
 const PSG_SWING: f32 = 0.5;
 
+/// The level of each of the AY-3-8910's 16 volumes, as measured on one (the table of Peter
+/// Sovietov's `ayumi`): its steps are not the even 3 dB that the data manual draws.
+const AY_LEVELS: [f32; 16] = [
+    0.0, 0.009_995, 0.014_450, 0.021_057, 0.030_701, 0.045_548, 0.064_500, 0.107_362, 0.126_589,
+    0.204_990, 0.292_210, 0.372_839, 0.492_531, 0.635_325, 0.805_585, 1.0,
+];
+
 /// An AY-3-8910 or YM2149.
 #[derive(Clone, Debug)]
 pub struct Psg {
@@ -33,6 +42,8 @@ pub struct Psg {
     pub gain: f32,
     /// The chip's clocks for half a sample.
     half: u32,
+    /// Whether it is an AY-3-8910.
+    ay: bool,
     /// The latched register.
     address: u8,
     done: u64,
@@ -43,29 +54,43 @@ impl Psg {
     /// An AY-3-8910 at `clock` Hz.
     #[must_use]
     pub fn ay(clock: u64) -> Self {
-        Self::with(Ym2149::ay38910(), PSG_SAMPLE as u32 / 2, clock)
+        Self::with(Ym2149::ay38910(), PSG_SAMPLE as u32 / 2, clock, true)
     }
 
     /// A YM2149 whose SEL pin is high: the same tones from the same clock.
     #[must_use]
     pub fn ym2149(clock: u64) -> Self {
-        Self::with(Ym2149::new(), PSG_SAMPLE as u32, clock)
+        Self::with(Ym2149::new(), PSG_SAMPLE as u32, clock, false)
     }
 
-    fn with(chip: Ym2149, half: u32, clock: u64) -> Self {
-        Self { chip, gain: 1.0, half, address: 0, done: 0, out: stream(clock, PSG_SAMPLE) }
+    fn with(chip: Ym2149, half: u32, clock: u64, ay: bool) -> Self {
+        Self { chip, gain: 1.0, half, ay, address: 0, done: 0, out: stream(clock, PSG_SAMPLE) }
     }
 
     /// Runs it to clock `at`.
     #[inline]
     pub fn run_to(&mut self, at: u64) {
         while self.done + PSG_SAMPLE <= at {
-            self.chip.clock_many(self.half);
-            let a = self.chip.output();
-            self.chip.clock_many(self.half);
-            let level = (a + self.chip.output()) * (0.5 * PSG_LEVEL) * self.gain;
+            let mut level = 0.0;
+            for _ in 0..2 {
+                self.chip.clock_many(self.half);
+                level += if self.ay {
+                    (0..3).map(|c| AY_LEVELS[usize::from(self.chip.channel(c) & 15)]).sum()
+                } else {
+                    self.chip.output()
+                };
+            }
+            level *= 0.5 * PSG_LEVEL * self.gain;
             self.out.push([level as i16]);
             self.done += PSG_SAMPLE;
+        }
+    }
+
+    /// The reset line at clock `at`: every register 0.
+    pub fn reset(&mut self, at: u64) {
+        for register in 0..14 {
+            self.address(register);
+            self.write(0, at);
         }
     }
 
@@ -225,6 +250,132 @@ impl Stateful for Opn {
     }
 }
 
+/// An SN76489 of either kind.
+#[derive(Clone, Debug)]
+pub struct Sn {
+    /// The chip.
+    pub chip: forge_sn76489::Psg,
+    out: Stream,
+}
+
+/// What MAME's chip gives for one channel at its loudest over [`forge_sn76489::SWING`].
+const SN_LEVEL: f32 = 1.0;
+
+impl Sn {
+    /// TI's chip at `clock` Hz.
+    #[must_use]
+    pub fn new(clock: u64) -> Self {
+        Self {
+            chip: forge_sn76489::Psg::new(forge_sn76489::Kind::Ti),
+            out: stream(clock, forge_sn76489::DIVIDER),
+        }
+    }
+
+    /// Writes a byte at clock `at`.
+    pub fn write(&mut self, value: u8, at: u64) {
+        self.run_to(at);
+        self.chip.write(value, at);
+    }
+
+    /// Runs it to clock `at`.
+    pub fn run_to(&mut self, at: u64) {
+        self.chip.run_to(at);
+        self.out.push(self.chip.samples().iter().step_by(2).copied());
+        self.chip.clear();
+    }
+
+    /// Adds the samples.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        mix(mixer, &mut self.out, gain * SN_LEVEL);
+    }
+}
+
+impl Stateful for Sn {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.out.state(io);
+    }
+}
+
+/// A YM2151.
+#[derive(Clone, Debug)]
+pub struct Opm {
+    /// The chip.
+    pub chip: Ym2151,
+    done: u64,
+    sides: [Stream; 2],
+}
+
+/// The clocks of one of its samples, and what its samples are of MAME's at a route of 1.0.
+const OPM_SAMPLE: u64 = 64;
+const OPM_LEVEL: f32 = 4.0;
+
+impl Opm {
+    /// A chip at `clock` Hz.
+    #[must_use]
+    pub fn new(clock: u64) -> Self {
+        let side = || stream(clock, OPM_SAMPLE);
+        Self { chip: Ym2151::new(), done: 0, sides: [side(), side()] }
+    }
+
+    /// Runs it to clock `at`.
+    #[inline]
+    pub fn run_to(&mut self, at: u64) {
+        while self.done + OPM_SAMPLE <= at {
+            self.done += OPM_SAMPLE;
+            let (l, r) = self.chip.step_sample();
+            self.sides[0].push([l]);
+            self.sides[1].push([r]);
+        }
+    }
+
+    /// Its status at clock `at`.
+    pub fn status(&mut self, at: u64) -> u8 {
+        self.run_to(at);
+        self.chip.read_status()
+    }
+
+    /// Writes its port 0 (address) or 1 (data) at clock `at`.
+    pub fn write(&mut self, port: u8, value: u8, at: u64) {
+        self.run_to(at);
+        self.chip.write_port(port, value);
+    }
+
+    /// Its interrupt line at clock `at`.
+    pub fn irq(&mut self, at: u64) -> bool {
+        self.run_to(at);
+        self.chip.irq()
+    }
+
+    /// The clock at which the line may next change by itself.
+    #[must_use]
+    pub const fn next(&self) -> u64 {
+        self.done + OPM_SAMPLE
+    }
+
+    /// Adds the samples, each side to its own.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        mixer.mix_stereo_streams(&mut self.sides, (gain * OPM_LEVEL * 65_536.0) as i32);
+    }
+
+    /// Adds both sides to both, as a board with one loudspeaker does.
+    pub fn mix_mono(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        for s in &mut self.sides {
+            mix(mixer, s, gain * OPM_LEVEL);
+        }
+    }
+}
+
+impl Stateful for Opm {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.done.state(io);
+        for s in &mut self.sides {
+            s.state(io);
+        }
+    }
+}
+
 /// An MSM5232 with a volume on each output.
 #[derive(Clone, Debug)]
 pub struct Tones {
@@ -337,6 +488,49 @@ impl Stateful for Level {
         self.done.state(io);
         self.sum.state(io);
         self.out.state(io);
+    }
+}
+
+/// An MSM5205 whose samples a processor hands it one by one: bits 0 to 3 of what it writes are the
+/// sample, bit 4 the strobe, at whose fall the chip takes it, and bit 5 the reset.
+#[derive(Clone, Debug)]
+pub struct Speech {
+    msm: Msm5205,
+    strobe: bool,
+    /// Its level on the processor's clock.
+    pub level: Level,
+}
+
+impl Speech {
+    /// A chip written to by a processor at `clock` Hz.
+    #[must_use]
+    pub fn new(clock: u64) -> Self {
+        Self { msm: Msm5205::new(), strobe: false, level: Level::new(clock, clock / 47_000) }
+    }
+
+    /// The processor's write at its cycle `at`.
+    pub fn write(&mut self, value: u8, at: u64) {
+        self.msm.write_data(value & 15);
+        self.msm.set_reset(value & 0x20 != 0);
+        let strobe = value & 0x10 != 0;
+        if self.strobe && !strobe {
+            self.msm.step_vck();
+        }
+        self.strobe = strobe;
+        self.level.set(i32::from(self.msm.output()), at);
+    }
+
+    /// Adds the samples; `gain` is MAME's for its route.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        self.level.mix(mixer, gain * 0.5);
+    }
+}
+
+impl Stateful for Speech {
+    fn state(&mut self, io: &mut StateIo) {
+        self.msm.state(io);
+        self.strobe.state(io);
+        self.level.state(io);
     }
 }
 

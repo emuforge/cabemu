@@ -4,8 +4,12 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+pub mod leland;
+mod leland_inputs;
+mod leland_roms;
+mod leland_sound;
+mod leland_video;
 mod machine;
-mod namco54;
 mod namco_io;
 pub mod polepos;
 mod polepos_roms;
@@ -19,7 +23,7 @@ mod tx1_roms;
 mod tx1_sound;
 mod tx1_video;
 
-static DRIVERS: &[DriverFactory] = &[polepos::DRIVER, tx1::DRIVER];
+static DRIVERS: &[DriverFactory] = &[leland::DRIVER, polepos::DRIVER, tx1::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -30,5 +34,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [polepos::SETS, tx1::SETS].concat()
+    [leland::SETS, polepos::SETS, tx1::SETS].concat()
 }

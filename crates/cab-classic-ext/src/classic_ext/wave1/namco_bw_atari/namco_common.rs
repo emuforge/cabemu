@@ -5,6 +5,7 @@
 //! `src/mame/namco/galaga.cpp`, `galaga_a.cpp`, `namco06.cpp`, `namco50.cpp`,
 //! `namco52.cpp`, `namco53.cpp`, and `starfield_05xx.cpp`.
 
+use crate::golden::namco52::Namco52xx;
 use cab_sched::DEFAULT_SAMPLE_RATE;
 use forge_state::{StateIo, Stateful};
 
@@ -696,13 +697,6 @@ impl BiquadFilter {
         Self { b0, b1, b2, a1, a2, x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 }
     }
 
-    fn reset(&mut self) {
-        self.x1 = 0.0;
-        self.x2 = 0.0;
-        self.y1 = 0.0;
-        self.y2 = 0.0;
-    }
-
     #[inline]
     fn step(&mut self, x: f64) -> f64 {
         let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2
@@ -725,112 +719,63 @@ impl Stateful for BiquadFilter {
     }
 }
 
-/// High-level emulation of the Namco 52xx 4-bit sample player used on Bosconian.
-///
-/// Plays 4-bit packed ROM samples triggered by command nibbles `1..=15` and filters
-/// the 4-bit R1 ladder DAC (`100k/47k/22k/10k`) through Bosconian's SPICE-modeled
-/// 80 Hz highpass + 2400 Hz lowpass stage (`galaga_a.cpp`).
+/// The first byte of the 52XX in a savestate.
+const LAYOUT: u8 = 0x80;
+
+/// The [52XX](Namco52xx) with Bosconian's 4-bit DAC (100k, 47k, 22k, 10k) and the 80 Hz high-pass and
+/// 2400 Hz low-pass filters that stand for its amplifier (`galaga_a.cpp`).
 #[derive(Clone, Debug)]
 pub struct Namco52xxHle {
-    rom: Vec<u8>,
-    playing: bool,
-    nibble_pos: u32,
-    nibble_end: u32,
-    phase_accum: f64,
-    sample_rate_hz: f64,
+    chip: Namco52xx,
     hpf: BiquadFilter,
     lpf: BiquadFilter,
 }
 
 impl Namco52xxHle {
-    /// Bosconian 555 external clock (`R1=33k, R2=10k, C=0.0047uF` -> ~5766 Hz).
-    const DEFAULT_RATE_HZ: f64 = 5_766.0;
-
-    /// Creates a new Namco 52xx HLE backed by the `52xx` sample ROM bytes.
+    /// The chip with its sample ROMs.
     #[must_use]
     pub fn new(rom: &[u8]) -> Self {
-        Self {
-            rom: rom.to_vec(),
-            playing: false,
-            nibble_pos: 0,
-            nibble_end: 0,
-            phase_accum: 0.0,
-            sample_rate_hz: Self::DEFAULT_RATE_HZ,
+        let mut n = Self {
+            chip: Namco52xx::new(rom.to_vec()),
             hpf: BiquadFilter::new(80.0, 1.0 / 0.3, true),
             lpf: BiquadFilter::new(2400.0, 1.0 / 0.9, false),
-        }
+        };
+        n.hpf.x1 = Self::dac_r1_voltage(8);
+        n.hpf.x2 = n.hpf.x1;
+        n
     }
 
-    /// Resets playback and filter memory.
+    /// Resets the chip and the filters.
     pub fn reset(&mut self) {
-        self.playing = false;
-        self.nibble_pos = 0;
-        self.nibble_end = 0;
-        self.phase_accum = 0.0;
-        self.hpf.reset();
-        self.lpf.reset();
+        *self = Self::new(self.chip.rom());
     }
 
-    /// Triggers a sample command (`0` stops playback; `1..=15` selects a sample bank).
+    /// A command that came through the 06XX.
     pub fn write(&mut self, data: u8) {
-        let cmd = data & 0x0F;
-        if cmd == 0 || self.rom.is_empty() {
-            self.playing = false;
-            return;
-        }
-        // Bosconian 52xx ROMs store 3 speech clips across the 3x4 KiB ROMs:
-        // Blast Off, Alert Alert, Battle Stations / Spy Ship Sighted / Condition Red.
-        let total_nibbles = (self.rom.len() * 2) as u32;
-        let bank = u32::from(cmd - 1) % 3;
-        let bank_len = (total_nibbles / 3).max(1);
-        self.nibble_pos = (bank * bank_len).min(total_nibbles);
-        self.nibble_end = ((bank + 1) * bank_len).min(total_nibbles);
-        self.phase_accum = 0.0;
-        self.playing = self.nibble_pos < self.nibble_end;
+        self.chip.write(data);
     }
 
     #[inline]
     fn dac_r1_voltage(val: u8) -> f64 {
         const RES: [f64; 4] = [100_000.0, 47_000.0, 22_000.0, 10_000.0];
-        let mut g_tot = 0.0;
-        let mut g_on = 0.0;
-        for (bit, &r) in RES.iter().enumerate() {
-            let g = 1.0 / r;
-            g_tot += g;
-            if ((val >> bit) & 1) != 0 {
-                g_on += g;
-            }
-        }
-        4.0 * (g_on / g_tot)
+        let total: f64 = RES.iter().map(|r| 1.0 / r).sum();
+        let on: f64 = RES
+            .iter()
+            .enumerate()
+            .map(|(bit, r)| if val >> bit & 1 != 0 { 1.0 / r } else { 0.0 })
+            .sum();
+        4.0 * on / total
     }
 
-    /// Mixes filtered 52xx speech samples into `dst` at `44,100 Hz`.
+    /// Adds the speech to `dst`.
     pub fn mix_mono(&mut self, dst: &mut [i16]) {
-        if !self.playing && self.hpf.y1.abs() < 1e-9 && self.lpf.y1.abs() < 1e-9 {
+        if self.chip.silent() && self.hpf.y1.abs() < 1e-6 && self.lpf.y1.abs() < 1e-6 {
             return;
         }
-        let step = self.sample_rate_hz / f64::from(DEFAULT_SAMPLE_RATE);
         for slot in dst.iter_mut() {
-            let nibble = if self.playing && self.nibble_pos < self.nibble_end {
-                let byte = self.rom[(self.nibble_pos >> 1) as usize];
-                let n = if (self.nibble_pos & 1) == 0 { byte & 0x0F } else { byte >> 4 };
-                self.phase_accum += step;
-                if self.phase_accum >= 1.0 {
-                    let adv = self.phase_accum as u32;
-                    self.phase_accum -= f64::from(adv);
-                    self.nibble_pos = self.nibble_pos.saturating_add(adv);
-                    if self.nibble_pos >= self.nibble_end {
-                        self.playing = false;
-                    }
-                }
-                n
-            } else {
-                0x08
-            };
-            let v_dac = Self::dac_r1_voltage(nibble);
-            let v_hp = self.hpf.step(v_dac);
+            let v_hp = self.hpf.step(Self::dac_r1_voltage(self.chip.sample(DEFAULT_SAMPLE_RATE)));
             let v_lp = self.lpf.step(v_hp) * 0.25;
-            let sample = (v_lp * 18_000.0).round().clamp(-32_768.0, 32_767.0) as i32;
+            let sample = (v_lp * 18_000.0).round() as i32;
             *slot = (i32::from(*slot) + sample).clamp(-32_768, 32_767) as i16;
         }
     }
@@ -838,10 +783,15 @@ impl Namco52xxHle {
 
 impl Stateful for Namco52xxHle {
     fn state(&mut self, io: &mut StateIo) {
-        self.playing.state(io);
-        self.nibble_pos.state(io);
-        self.nibble_end.state(io);
-        self.phase_accum.state(io);
+        // A state from before the chip was its own type starts with 0 or 1 and has 16 bytes more.
+        let mut layout = LAYOUT;
+        layout.state(io);
+        if layout == LAYOUT {
+            self.chip.state(io);
+        } else {
+            [0u8; 16].state(io);
+            self.chip = Namco52xx::new(self.chip.rom().to_vec());
+        }
         self.hpf.state(io);
         self.lpf.state(io);
     }

@@ -15,7 +15,9 @@ pub fn volts(input: &FrameInput, p: usize) -> (u8, u8) {
         _ => (0x80 + i32::from(axis) * 0x70 / 32767) as u8,
     };
     let [x, y, ..] = input.axes[p];
-    (way(ArcadePad::LEFT, ArcadePad::RIGHT, x), way(ArcadePad::UP, ArcadePad::DOWN, y))
+    // An axis is above zero when the stick is pushed up.
+    let down = y.saturating_neg();
+    (way(ArcadePad::LEFT, ArcadePad::RIGHT, x), way(ArcadePad::UP, ArcadePad::DOWN, down))
 }
 
 /// The converter: a read takes the last result, and starts the conversion of an input.
@@ -83,10 +85,13 @@ mod tests {
     fn a_stick_rests_in_the_middle_and_the_d_pad_pushes_it_fully() {
         let mut input = FrameInput::default();
         assert_eq!(volts(&input, 0), (0x80, 0x80));
-        input.axes[0] = [2_000, -32767, 0, 0];
+        input.axes[0] = [2_000, 32767, 0, 0];
         assert_eq!(volts(&input, 0), (0x80, 0x10));
         input.pads[0] = ArcadePad(ArcadePad::RIGHT);
         assert_eq!(volts(&input, 0), (0xF0, 0x10));
+        input.axes[0] = [0; 4];
+        input.pads[0] = ArcadePad(ArcadePad::UP);
+        assert_eq!(volts(&input, 0), (0x80, 0x10), "the D-pad goes the same way");
     }
 
     #[test]

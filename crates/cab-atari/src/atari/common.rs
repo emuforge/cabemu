@@ -285,6 +285,12 @@ impl Raster {
         self.render.then_some((first, last))
     }
 
+    /// Line `y` of the picture, to draw in.
+    pub fn line(&mut self, y: i32) -> &mut [[u8; 4]] {
+        let out = &mut self.rgba[y as usize * self.width * 4..][..self.width * 4];
+        out.as_chunks_mut::<4>().0
+    }
+
     /// Puts line `y` into the picture: each entry of `line` through `colors`, whose length is a
     /// power of two.
     #[inline]

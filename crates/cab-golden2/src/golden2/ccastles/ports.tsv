@@ -1,0 +1,4 @@
+# MAME 0.289's input ports: the values with nothing pressed (DIP switch defaults), each input as
+# PORT/MASK/IDLE/TOKEN, then the switches for free play (F) and difficulty, easiest first (D), as PORT/MASK/VALUES.
+# game	IN0	IN1
+ccastles	ff	1f	IN0/40/40/P1_BUTTON1 IN0/80/80/P2_BUTTON1 IN0/80/80/P1_BUTTON2 IN0/1/1/COIN2 IN0/8/8/TILT IN0/2/2/COIN1 IN0/40/40/P1_BUTTON1 IN0/4/4/SERVICE1 IN0/10/10/DIPSWITCH IN1/20/0/DIPSWITCH IN1/10/10/START2 IN1/4/4/DIPSWITCH IN1/8/8/START1	

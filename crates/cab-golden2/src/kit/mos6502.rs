@@ -22,6 +22,8 @@ pub trait Side: Bus {
     fn peek(&self, address: u16) -> Option<u8>;
     /// Counts `cycles` that the processor waited through.
     fn pass(&mut self, cycles: u64);
+    /// The processor is about to fetch an opcode or to start on an interrupt, with `SYNC` high.
+    fn sync(&mut self) {}
     /// Sets the cycles counted, after a stretch at another speed than the board's.
     fn set_now(&mut self, _at: u64) {}
 }
@@ -53,6 +55,7 @@ pub fn run<S: Side>(tag: &str, cpu: &mut Cpu, side: &mut S, until: u64) {
     }
     while side.now() < until {
         let from = cpu.pc;
+        side.sync();
         cpu.step(side);
         if cpu.branched_back(from) && side.now() < until {
             let left = side.quiet_until(until).saturating_sub(side.now());
@@ -77,9 +80,10 @@ fn run_traced<S: Side>(cpu: &mut Cpu, side: &mut S, until: u64) {
             cpu.y,
             cpu.p,
             cpu.s,
-            cpu.cycles()
+            side.now()
         );
         let (pc, s) = (cpu.pc, cpu.s);
+        side.sync();
         cpu.step(side);
         // An interrupt entry pushes three bytes and moves on in 7 cycles.
         let entry = s.wrapping_sub(cpu.s) == 3 && cpu.pc != pc.wrapping_add(1);

@@ -88,6 +88,10 @@ pub trait Board: Send {
     fn load_nvram(&mut self, _data: &[u8]) {}
     /// The controls.
     fn hints(&self) -> Vec<ControlHint>;
+    /// Whether the left stick is the cabinet's joystick, like the D-pad.
+    fn left_stick_is_pad(&self) -> bool {
+        false
+    }
     /// How many monitors the picture shows, side by side and one above another.
     fn monitors(&self) -> (u32, u32) {
         (1, 1)
@@ -217,6 +221,10 @@ impl<B: Board> ArcadeDriver for Machine<B> {
 
     fn load_nvram(&mut self, data: &[u8]) {
         self.board.load_nvram(data);
+    }
+
+    fn left_stick_is_pad(&self) -> bool {
+        self.board.left_stick_is_pad()
     }
 
     fn monitors(&self) -> (u32, u32) {

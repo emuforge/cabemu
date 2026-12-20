@@ -29,7 +29,8 @@ use forge_tms34010::{Bus as TmsBus, Tms34010};
 
 use super::dcs::{DCS_CLOCK_HZ, DcsBoard, DcsVariant};
 use super::dma2::{
-    Dma2Variant, MidwayDma2, tms_begin_scanline, tms_display_params, tms_end_scanline,
+    Dma2Variant, LineTime, MidwayDma2, tms_begin_scanline, tms_display_params, tms_end_scanline,
+    tms_run,
 };
 pub use super::midtunit_manifest::{DRIVER_ID, FAMILY_NAME, ROM_SETS};
 use super::midtunit_manifest::{REFRESH_HZ, SCREEN_H, SCREEN_W};
@@ -43,7 +44,7 @@ const TOTAL_LINES: u16 = 289;
 
 const TMS_CLOCK_HZ: u32 = 50_000_000;
 const TMS_STATE_HZ: u32 = TMS_CLOCK_HZ / 8; // TMS34010 divides master clock by 8
-const TMS_CYCLES_PER_LINE: u32 = ((TMS_STATE_HZ as f64) / (REFRESH_HZ * TOTAL_LINES as f64)) as u32;
+const TMS_PER_LINE: u32 = LineTime::per_line(TMS_STATE_HZ, REFRESH_HZ * TOTAL_LINES as f64);
 const DCS_CYCLES_PER_LINE: u32 = ((DCS_CLOCK_HZ as f64) / (REFRESH_HZ * TOTAL_LINES as f64)) as u32;
 const ADPCM_CYCLES_PER_LINE: u32 =
     ((SOUND_CPU_HZ as f64) / (REFRESH_HZ * TOTAL_LINES as f64)) as u32;
@@ -826,6 +827,7 @@ pub struct MidTUnitDriver {
     mixer: AudioMixer,
     config: DriverConfig,
     audio_phase: f64,
+    time: LineTime,
 }
 
 /// Factory function for creating a [`MidTUnitDriver`] instance.
@@ -863,6 +865,7 @@ pub fn create_driver(
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         config: *config,
         audio_phase: 0.0,
+        time: LineTime::default(),
     };
     drv.reset();
     Ok(Box::new(drv))
@@ -1016,13 +1019,13 @@ impl ArcadeDriver for MidTUnitDriver {
         self.fb.clear([0, 0, 0, 0xFF]);
         self.mixer.reset();
         self.audio_phase = 0.0;
+        self.time = LineTime::default();
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.update_inputs(input);
 
         let speed_pct = self.config.cpu_speed_percent.clamp(25, 400);
-        let tms_per_line = (u64::from(TMS_CYCLES_PER_LINE) * u64::from(speed_pct) / 100) as u32;
 
         let sample_rate = self.mixer.sample_rate();
         let exact_samples = f64::from(sample_rate) / REFRESH_HZ + self.audio_phase;
@@ -1051,15 +1054,15 @@ impl ArcadeDriver for MidTUnitDriver {
 
             self.hw.dcs_line_rem = DCS_CYCLES_PER_LINE;
             self.hw.dcs_collect_audio = render_audio;
-            let tms_total = tms_per_line.max(1);
+            self.time.begin(TMS_PER_LINE, speed_pct);
+            let tms_total = self.time.next(u32::MAX).max(1);
             let mut tms_done = 0u32;
-            let mut rem = tms_per_line as i32;
-            while rem > 0 {
+            while self.time.next(1) > 0 {
                 let dcs_busy =
                     matches!(&self.hw.sound, TunitSound::Dcs(dcs) if dcs.is_input_full());
-                let chunk = rem.min(if dcs_busy { 8 } else { 64 }) as u32;
-                let used = self.cpu.run(&mut self.hw, chunk);
-                rem -= used as i32;
+                let chunk = self.time.next(if dcs_busy { 8 } else { 64 });
+                let used = tms_run("maincpu", &mut self.cpu, &mut self.hw, chunk);
+                self.time.spend(used);
                 tms_done = tms_done.saturating_add(used);
 
                 if self.hw.video.step_cycles(used) || self.hw.dma_irq_dirty {
@@ -1137,7 +1140,7 @@ impl ArcadeDriver for MidTUnitDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"MTUN", 1, |io, _v| {
+        io.section(*b"MTUN", 2, |io, version| {
             self.hw.variant.state(io);
             self.cpu.state(io);
             self.hw.dram.state(io);
@@ -1158,6 +1161,9 @@ impl ArcadeDriver for MidTUnitDriver {
             self.hw.jdredd_prot_index.state(io);
             self.mixer.state(io);
             self.audio_phase.state(io);
+            if version >= 2 {
+                self.time.state(io);
+            }
             if io.loading() {
                 self.hw.dram.resize(DRAM_WORDS, 0);
                 self.hw.cmos.resize(CMOS_BYTES, 0);

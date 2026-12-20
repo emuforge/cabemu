@@ -19,13 +19,27 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2203::Ym2203;
 
 use super::chips::{
-    ClipRect, CoinImpulse, Rotary12State, Rotary24State, TileSet, TrackballState, Upd4701, X1001,
-    X1001Config, X1010Wrap, X1012, decode_seta_16x16_4bpp_split, decode_seta_tilemap_4bpp,
-    decode_seta_tilemap_6bpp, interleave_24bit_three_bytes, xrgb555_to_rgba,
+    ClipRect, CoinImpulse, TileSet, TrackballState, Upd4701, X1001, X1001Config, X1010Wrap, X1012,
+    decode_seta_16x16_4bpp_split, decode_seta_tilemap_4bpp, decode_seta_tilemap_6bpp,
+    interleave_24bit_three_bytes, xrgb555_to_rgba,
 };
 use super::downtown_roms;
 use crate::registry::DriverFactory;
+use crate::rotary::{Facing, Rotary};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, Region, VideoFrame};
+
+/// The buttons that turn a rotary joystick by a notch: L1 or X, and R1 or Y.
+const TURN_BUTTONS: [u16; 2] =
+    [ArcadePad::BTN5 | ArcadePad::BTN3, ArcadePad::BTN6 | ArcadePad::BTN4];
+
+/// Where DownTown keeps the way each player faces, in the main RAM.
+const DOWNTOWN_FACING: Facing = Facing::new([0xF_EF90, 0xF_EFD0], 0);
+
+/// Where Caliber 50 does: in sixteenths of a turn.
+const CALIBR50_FACING: Facing = Facing { ways: 16, ..Facing::new([0x2503, 0x2527], 0) };
+
+/// What Caliber 50's optical encoders count for a sixteenth of a turn.
+const CALIBR50_COUNTS: i16 = 4;
 
 /// Driver identifier matching [`downtown_roms::DRIVER_ID`].
 pub const DRIVER_ID: &str = downtown_roms::DRIVER_ID;
@@ -186,8 +200,7 @@ struct DowntownHw {
     in_p2: u8,
     in_coins: u8,
     in_dsw: u16,
-    rot12: [Rotary12State; 2],
-    rot24: [Rotary24State; 2],
+    rotary: [Rotary; 2],
     trackball: [TrackballState; 2],
     usclssic_btns: [u8; 2],
 
@@ -263,8 +276,7 @@ impl DowntownHw {
             in_p2: 0xFF,
             in_coins: 0xFF,
             in_dsw: variant.default_dsw(),
-            rot12: [Rotary12State::default(), Rotary12State::default()],
-            rot24: [Rotary24State::default(), Rotary24State::default()],
+            rotary: [Rotary::default(); 2],
             trackball: [TrackballState::default(), TrackballState::default()],
             usclssic_btns: [0xFF; 2],
             x1_buf: Vec::with_capacity(1200),
@@ -420,8 +432,7 @@ impl DowntownHw {
     }
 
     fn downtown_ip_r(&self, offset: usize) -> u8 {
-        let dir1 = self.rot12[0].downtown_mask();
-        let dir2 = self.rot12[1].downtown_mask();
+        let [dir1, dir2] = self.rotary.map(|grip| !(0x800u16 >> grip.clockwise()) & 0x0FFF);
         match offset & 7 {
             0 => (self.in_coins & 0xF0) | ((dir1 >> 8) as u8 & 0x0F),
             1 => (dir1 & 0xFF) as u8,
@@ -1001,10 +1012,14 @@ impl Stateful for DowntownHw {
         self.downtown_prot.state(io);
         self.usclssic_port_select.state(io);
         self.usclssic_tiles_offset.state(io);
-        self.rot12[0].state(io);
-        self.rot12[1].state(io);
-        self.rot24[0].state(io);
-        self.rot24[1].state(io);
+        // Twelve bytes, with each grip's notch where it has always been.
+        for grip in &mut self.rotary {
+            grip.grip_state(io);
+        }
+        for grip in &mut self.rotary {
+            grip.answer_state(io);
+        }
+        [0u8; 2].state(io);
         self.trackball[0].state(io);
         self.trackball[1].state(io);
         self.audio_frac_x1.state(io);
@@ -1204,11 +1219,16 @@ impl DowntownDriver {
 
         // Rotary controls
         if v == Variant::Downtown {
-            self.hw.rot12[0].update(input, 0, true);
-            self.hw.rot12[1].update(input, 1, true);
+            for p in 0..2 {
+                let facing = DOWNTOWN_FACING.in_bytes(&self.hw.main_ram, p);
+                self.hw.rotary[p].turn(input, p, TURN_BUTTONS, 8, facing);
+            }
         } else if v == Variant::Calibr50 {
-            let d1 = self.hw.rot24[0].update_delta(input, 0);
-            let d2 = self.hw.rot24[1].update_delta(input, 1);
+            let [d1, d2] = [0, 1].map(|p| {
+                let facing = CALIBR50_FACING.in_bytes(&self.hw.main_ram, p);
+                let step = self.hw.rotary[p].turn(input, p, TURN_BUTTONS, 16, facing);
+                i16::from(step) * CALIBR50_COUNTS
+            });
             self.hw.upd4701.x_add(d1);
             self.hw.upd4701.y_add(d2);
         }

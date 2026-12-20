@@ -22,6 +22,9 @@ problems here, and not to them.
    MAME 2003 / MAME 2003-Plus / MAME 2010, and Raine carry non-commercial
    restrictions incompatible with open source and emuforge's porting rules.
    Their source code is never read, referenced, or ported.
+   Some MAME files thank the Raine team, or say that the driver began from Raine's (among
+   them `exzisus.cpp`, `taito_h.cpp`, `volfied.cpp` and `raizing.cpp`). cabemu uses those
+   MAME files under the license that MAME publishes them with, and never Raine itself.
 3. **Clean-room shared chips (`MPL-2.0` in `emuforge/forge`):** Standard CPUs
    (`forge-z80` including Z180/HD64180 mode, `forge-6502`, `forge-i8080`,
    `forge-s2650`, `forge-mcs48`, `forge-mcs51`, `forge-m6800`, `forge-m6805`,
@@ -34,7 +37,7 @@ problems here, and not to them.
    `forge-ym2151`, `forge-oki6295`, `forge-ym2203`, `forge-ym2610`,
    `forge-ym2612`, `forge-opl`, `forge-qsound`, `forge-msm5205`,
    `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-ymz280b`,
-   `forge-namco-wsg`, `forge-hc55516`, `forge-vlm5030`, `forge-ics2115`,
+   `forge-namco-wsg`, `forge-hc55516`, `forge-hd38880`, `forge-vlm5030`, `forge-ics2115`,
    `forge-irem-ga20`, `forge-konami-snd`, `forge-x1-010`, `forge-es5505`,
    `forge-multipcm`, `forge-namco-c140`, `forge-namco-c352`, `forge-ymf278b`,
    `forge-ymf271`, `forge-ym2608`, `forge-eeprom`,
@@ -584,14 +587,17 @@ problems here, and not to them.
   - `src/mame/layout/astdelux.lay`, `bzone.lay`, `redbaron.lay` (`CC0-1.0`): the coloured sheets
 - Wave 5 Atari raster games (`crates/cab-atari/`):
   - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
-    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`,
-    `eprom.cpp`, `atarig1.cpp`, `atarig1_v.cpp`, `batman.cpp`, `thunderj.cpp`, `offtwall.cpp`,
+    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy1.cpp`, `atarisy1_v.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`,
+    `eprom.cpp`, `atarig1.cpp`, `atarig1_v.cpp`, `atarig42.cpp`, `atarig42_v.cpp`, `asic65.cpp`, `atarigt.cpp`, `atarigt_v.cpp`, `batman.cpp`, `thunderj.cpp`, `offtwall.cpp`,
     `skullxbo.cpp`, `badlands.cpp`, `badlands_v.cpp`, `badlands_m.cpp`, `cyberbal.cpp`
     (`BSD-3-Clause`, Aaron Giles),
-    `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles)
+    `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles),
+    `jedi.cpp` (`BSD-3-Clause`, Dan Boris, Aaron Giles),
+    `cloak.cpp` (`BSD-3-Clause`, Dan Boris, Mirko Buffoni)
   - `src/mame/atari/atarimo.cpp`, `atarirle.cpp`, `atarivad.cpp`, `slapstic.cpp`, `atarijsa.cpp`,
     `atarisac.cpp`, `atariscom.cpp` (`BSD-3-Clause`, Aaron Giles): the motion objects, the VAD, the
     slapstic and the sound boards
+  - `src/mame/shared/cage.cpp` (`BSD-3-Clause`, Aaron Giles): the CAGE sound board
   - `src/devices/machine/eeprompar.cpp` (`BSD-3-Clause`, Aaron Giles) and `x2212.cpp`
     (`BSD-3-Clause`, smf, Barry Rodewald): the
     parallel EEPROMs and the X2212
@@ -619,7 +625,8 @@ problems here, and not to them.
   - `src/mame/fuuki/fuukifg2.cpp` (`BSD-3-Clause`, Luca Elia, Paul Priest), `fuukifg3.cpp`
     (`BSD-3-Clause`, Paul Priest, David Haywood, Luca Elia), `fuukitmap.cpp` and `fuukispr.cpp`
     (`BSD-3-Clause`, Luca Elia, David Haywood)
-  - `src/mame/konami/rungun.cpp` (`BSD-3-Clause`, R. Belmont)
+  - `src/mame/konami/rungun.cpp` (`BSD-3-Clause`, R. Belmont), `tmnt2.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,
@@ -669,6 +676,10 @@ problems here, and not to them.
   - `src/mame/tatsumi/tx1.cpp`, `tx1.h`, `tx1_a.cpp`, `tx1_m.cpp` and `tx1_v.cpp` (`BSD-3-Clause`,
     Philip Bennett): TX-1, Buggy Boy and their arithmetic units; `src/emu/video/resnet.cpp`
     (`BSD-3-Clause`, Couriersud): what a TTL output gives into a resistor
+  - `src/mame/cinematronics/leland.cpp`, `leland.h`, `leland_m.cpp`, `leland_a.cpp`, `leland_a.h`
+    (`BSD-3-Clause`, Aaron Giles, Paul Leaman) and `leland_v.cpp` (`BSD-3-Clause`, Aaron Giles):
+    Cinematronics' and Leland's boards; `src/devices/sound/ay8910.cpp` (`BSD-3-Clause`, Couriersud): what an
+    AY-3-8910's output conducts; `src/devices/sound/dac.cpp` (`BSD-3-Clause`, smf): the DACs' levels
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
   - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
     `arabian.cpp` (`BSD-3-Clause`, Dan Boris)
@@ -690,14 +701,43 @@ problems here, and not to them.
   - `src/devices/sound/disc_wav`, `disc_flt`, `disc_mth` and `disc_dev` (`.hxx` and `.h`,
     `BSD-3-Clause`, K. Wilkins, Derrick Renaud, Frank Palazzolo, Couriersud): the parts of the analog
     sounds
+  - `src/mame/atari/missile.cpp` and `ccastles.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/atari/sbrkout.cpp` and `nitedrvr.cpp` (`BSD-3-Clause`, Mike Balfour), `nitedrvr_a.cpp`
+    (`BSD-3-Clause`, Derrick Renaud), `firetrk.cpp` (`BSD-3-Clause`, Phil Stroffolino) and
+    `firetrk_a.cpp` (`BSD-3-Clause`, K. Wilkins, Derrick Renaud), with the coloured sheets of
+    `src/mame/layout/sbrkout.lay` and `superbug.lay` (`CC0-1.0`)
+  - `src/mame/misc/cvs.cpp` (`BSD-3-Clause`, Mike Coates, Couriersud), `src/devices/machine/s2636.cpp`
+    (`BSD-3-Clause`, Vas Crabb) and the TMS5100's tables of `src/devices/sound/tms5110r.hxx`
+    (`BSD-3-Clause`, Frank Palazzolo, Couriersud, Jonathan Gevaryahu)
+  - `src/mame/misc/epos.cpp` (`BSD-3-Clause`, Zsolt Vasvari)
+  - `src/mame/misc/beezer.cpp` (`BSD-3-Clause`, Mathis Rosenhauer, Dirk Best),
+    `src/devices/sound/mm5837` and `dac76` (`BSD-3-Clause`, Dirk Best)
+  - `src/mame/irem/redalert.cpp`, `redalert_v.cpp` and `redalert_a.cpp` (`BSD-3-Clause`, Mike Balfour)
+  - `src/mame/dataeast/astrof.cpp` and `astrof_a.cpp` (`BSD-3-Clause`, Lee Taylor)
+  - `src/mame/taito/crbaloon.cpp`, `crbaloon_v.cpp` (`BSD-3-Clause`, Nicola Salmoria) and
+    `crbaloon_a.cpp` (`BSD-3-Clause`, Nicola Salmoria, Derrick Renaud)
+  - `src/mame/namco/tankbatt.cpp` (`BSD-3-Clause`, Brad Oliver) and `nl_tankbatt.cpp`
+    (`BSD-3-Clause`, Ryan Holtz)
+  - `src/mame/alliedleisure/killcom.cpp` (`BSD-3-Clause`, Chris Moore)
+  - `src/mame/sega/blockade.cpp` (`BSD-3-Clause`, Frank Palazzolo, Dirk Best), with the green of
+    `src/mame/layout/blockade.lay` (`CC0-1.0`)
 - Wave 5 More 1980s boards (`crates/cab-eighties/`):
   - `src/mame/taito/kikikai.cpp` (`BSD-3-Clause`, Ernesto Corvi), `src/mame/taito/flstory.cpp`
     (`BSD-3-Clause`, Nicola Salmoria), `src/mame/taito/chaknpop.cpp` (`BSD-3-Clause`, BUT)
   - `src/mame/shared/taito68705.cpp` (`BSD-3-Clause`, David Haywood, Vas Crabb): Taito's 68705
     interface; `src/devices/sound/ta7630.cpp` (`BSD-3-Clause`, Angelo Salese): the volume control
   - `src/mame/taito/nycaptor.cpp` (`BSD-3-Clause`, Tomasz Slanina), `buggychl.cpp` (`BSD-3-Clause`,
-    Ernesto Corvi, Nicola Salmoria), `msisaac.cpp` and `40love.cpp` (`GPL-2.0+`, Jarek Burczynski):
-    the maps of their sound halves
+    Ernesto Corvi, Nicola Salmoria), `msisaac.cpp`, `40love.cpp`, `40love.h` and `40love_v.cpp`
+    (`GPL-2.0+`, Jarek Burczynski)
+  - `src/mame/taito/retofinv.cpp`, `retofinv_v.cpp` (`BSD-3-Clause`, Jarek Parchanski, Andrea
+    Mazzoleni), `exzisus.cpp` (`BSD-3-Clause`, Yochizo; with thanks there to Richard Bush), `lsasquad.cpp` (`BSD-3-Clause`, Nicola
+    Salmoria), `pitnrun.cpp` (`BSD-3-Clause`, Tomasz Slanina, Pierpaolo Prazzoli), `jollyjgr.cpp`
+    (`BSD-3-Clause`, Pierpaolo Prazzoli), `halleys.cpp` (`BSD-3-Clause`, Phil Stroffolino, Acho A.
+    Tang)
+  - `src/mame/taito/gladiatr.cpp`, `gladiatr.h`, `gladiatr_v.cpp` (`BSD-3-Clause`, Victor Trucco,
+    Steve Ellenoff, Phil Stroffolino, Tatsuyuki Satoh, Tomasz Slanina, Nicola Salmoria, Vas Crabb),
+    `gsword.cpp`, `gsword.h`, `gsword_v.cpp` (`BSD-3-Clause`, Steve Ellenoff, Jarek Parchanski, Vas
+    Crabb)
   - `src/mame/namco/toypop.cpp` (`BSD-3-Clause`, Angelo Salese): Libble Rabble; `namcoio.cpp`
     (`BSD-3-Clause`, Nicola Salmoria): the 56XX and 58XX input chips
   - `src/mame/namco/tceptor.cpp`, `tceptor_v.cpp` (`BSD-3-Clause`, BUT), `namco_c45road.cpp`

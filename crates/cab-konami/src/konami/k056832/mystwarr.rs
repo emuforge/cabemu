@@ -31,7 +31,7 @@ use crate::konami::chips::misc::k55;
 use crate::konami::chips::{
     GfxBank, K053247, K053252, K053936, K053936DrawParams, K054000, K054321, K054338, K055555,
     K055673Layout, K056832, KonamiPalFormat, KonamiPalette, KonamiSurface, alpha_blend,
-    state_u16_slice,
+    state_u16_slice, zoomed,
 };
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
@@ -2482,9 +2482,7 @@ impl MystwarrBoard {
                         }
                     } else {
                         for (k, slot) in tx_lut[..span_w].iter_mut().enumerate() {
-                            let dx = x0 + (k as i32);
-                            let tx = ((dx * 16) / zw).clamp(0, 15) as u8;
-                            *slot = if fx { 15 - tx } else { tx };
+                            *slot = zoomed(x0 + (k as i32), zw, fx) as u8;
                         }
                     }
                 }
@@ -2494,12 +2492,7 @@ impl MystwarrBoard {
                     let p_fy = if pass == 0 { fy } else { !fy };
                     for dy in y0..y1 {
                         let py = (dst_y + dy) as usize;
-                        let ty = if zh == 16 {
-                            dy as usize
-                        } else {
-                            ((dy * 16) / zh).clamp(0, 15) as usize
-                        };
-                        let src_row = if p_fy { 15 - ty } else { ty };
+                        let src_row = zoomed(dy, zh, p_fy);
                         let tile_row = &tile[src_row * 16..src_row * 16 + 16];
                         let row_off = py * surf_wu + dst_x0;
                         let dst_rgba = &mut fb_pixels[row_off..row_off + span_w];
@@ -2510,13 +2503,7 @@ impl MystwarrBoard {
                                 let src_x = if use_lut {
                                     usize::from(tx_lut[k])
                                 } else {
-                                    let dx = x0 + (k as i32);
-                                    let tx = if zw == 16 {
-                                        dx as usize
-                                    } else {
-                                        ((dx * 16) / zw).clamp(0, 15) as usize
-                                    };
-                                    if fx { 15 - tx } else { tx }
+                                    zoomed(x0 + (k as i32), zw, fx)
                                 };
                                 let pen = tile_row[src_x];
                                 if pen < shdpen {
@@ -2555,13 +2542,7 @@ impl MystwarrBoard {
                                     let src_x = if use_lut {
                                         usize::from(tx_lut[k])
                                     } else {
-                                        let dx = x0 + (k as i32);
-                                        let tx = if zw == 16 {
-                                            dx as usize
-                                        } else {
-                                            ((dx * 16) / zw).clamp(0, 15) as usize
-                                        };
-                                        if fx { 15 - tx } else { tx }
+                                        zoomed(x0 + (k as i32), zw, fx)
                                     };
                                     let pen = tile_row[src_x];
                                     if pen == 0 || (skip_shadow_pen && pen >= shdpen) {

@@ -82,7 +82,8 @@ pub trait Board: Send {
     fn boot_frames(&self) -> usize {
         0
     }
-    /// How many players aim: the core then gives their [`crate::gun::GunInput`]s.
+    /// How many players aim at a sight that the game draws: the core then gives their
+    /// [`crate::gun::GunInput`]s.
     fn aims(&self) -> usize {
         0
     }
@@ -228,6 +229,10 @@ impl<B: Board> ArcadeDriver for Shell<B> {
 
     fn light_guns(&self) -> usize {
         self.board.aims()
+    }
+
+    fn game_draws_sights(&self) -> bool {
+        true
     }
 
     fn control_hints(&self) -> Vec<ControlHint> {

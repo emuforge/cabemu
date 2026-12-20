@@ -17,9 +17,12 @@
 //! - Every 16 turns are a tick. A and B play at the fourth parameter's high nibble for `p0 + 1` ticks, are silent for `p1 + 1`, then play from its low nibble on, and lose a quarter of
 //!   the level (rounded up) every `p2 + 1` ticks. The first three parameters have their low
 //!   nibble first: `40` is 4 ticks and `04` 64.
-//! - Type C adds its first parameter (the low nibble first) to a phase of 8 bits each turn, and puts
-//!   the phase's top bit on pins 17 to 20 at its volume. What `5x` and the other four parameters do
-//!   was not looked at: Pole Position sends zeros and only sets the volume.
+//! - Type C adds its first parameter to a phase of 8 bits each turn, and its second one too when type
+//!   A's bit is 1, and puts the phase's top bit on pins 17 to 20 at its level. `5x` plays it at the
+//!   last parameter's high nibble for a count of turns (its low nibble, then the fourth's high and low
+//!   ones; 0 stands for 256), then for the third parameter's ticks, and loses a quarter at a time as
+//!   the others do. `7x` ends that and holds its own level. Parameters have their low nibble first.
+//!   Which of the two bits it takes cannot be told from its sound.
 
 /// Cycles a second of the program.
 const HZ: u32 = 256_000;
@@ -111,6 +114,8 @@ pub struct Namco54xx {
     b: Noise,
     tone: [u8; 5],
     volume: u8,
+    /// Turns of the loop until type C's level falls, 0 for never.
+    fall: u16,
     /// The command whose parameters come, and how many came.
     command: u8,
     got: u8,
@@ -128,6 +133,7 @@ forge_state::state_struct!(Namco54xx {
     b,
     tone,
     volume,
+    fall,
     command,
     got,
     turns,
@@ -152,6 +158,7 @@ impl Namco54xx {
             b: Noise::new(0x2AA5),
             tone: [0; 5],
             volume: 0,
+            fall: 0,
             command: 0,
             got: 0,
             turns: 0,
@@ -183,7 +190,15 @@ impl Namco54xx {
                     1 => self.a.play(),
                     2 => self.b.play(),
                     command @ (3 | 4 | 6) => (self.command, self.got) = (command, 0),
-                    7 => self.volume = data & 15,
+                    5 => {
+                        let [_, _, decay, hold, level] = self.tone;
+                        let hold = u16::from(hold.rotate_left(4) & 0xF0 | hold >> 4) << 4
+                            | u16::from(level & 15);
+                        self.volume = level >> 4;
+                        self.fall = if hold & 0xFFF == 0 { 256 } else { hold & 0xFFF }
+                            + u16::from(decay.rotate_left(4)) * u16::from(TICK);
+                    }
+                    7 => (self.volume, self.fall) = (data & 15, 0),
                     _ => {}
                 }
                 return;
@@ -231,6 +246,18 @@ impl Namco54xx {
                 _ => 0,
             };
             self.phase = self.phase.wrapping_add(self.tone[0].rotate_left(4));
+            if self.bit_a {
+                self.phase = self.phase.wrapping_add(self.tone[1].rotate_left(4));
+            }
+            if self.fall > 0 {
+                self.turn += 9;
+                self.fall -= 1;
+                if self.fall == 0 {
+                    let decay = u16::from(self.tone[2].rotate_left(4));
+                    self.volume -= if decay == 0 { self.volume } else { self.volume.div_ceil(4) };
+                    self.fall = if self.volume == 0 { 0 } else { decay * u16::from(TICK) };
+                }
+            }
         }
         [
             if self.bit_a { self.a.level } else { 0 },
@@ -271,6 +298,25 @@ mod tests {
             n.write(b);
         }
         assert!((0..4000).all(|_| n.sample(32_000) == [0; 3]));
+    }
+
+    #[test]
+    fn type_c_played_holds_and_loses_a_quarter_at_a_time() {
+        let mut n = Namco54xx::new();
+        for b in [0x60, 0x08, 0x04, 0x21, 0x00, 0xF1, 0x50] {
+            n.write(b);
+        }
+        // One turn and 18 ticks for the first level, 18 ticks for each other one: 118 ms.
+        let mut seen: Vec<(usize, u8)> = Vec::new();
+        for ms in 0..1000 {
+            let level = (0..32).map(|_| n.sample(32_000)[2]).max().unwrap();
+            if level > 0 && seen.last().is_none_or(|l| l.1 != level) {
+                seen.push((ms, level));
+            }
+        }
+        assert_eq!(seen.iter().map(|s| s.1).collect::<Vec<_>>(), [15, 11, 8, 6, 4, 3, 2, 1]);
+        assert!(seen.windows(2).all(|w| (115..122).contains(&(w[1].0 - w[0].0))), "{seen:?}");
+        assert!(n.silent());
     }
 
     #[test]

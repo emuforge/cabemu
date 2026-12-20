@@ -85,9 +85,7 @@ impl Dvg {
 
     /// Starts it at `now`. Run it up to `now` first.
     pub fn go(&mut self, now: u64) {
-        if !self.done(now) {
-            self.strokes.flush();
-        }
+        self.strokes.start(!self.done(now));
         self.dvy = 0;
         self.op = 0;
         self.halt = false;

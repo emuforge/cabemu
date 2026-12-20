@@ -126,11 +126,6 @@ impl AudioMixer {
         sides[0].mix_sides(self.accum_mut(), [gain_q16, 0]);
         sides[1].mix_sides(self.accum_mut(), [0, gain_q16]);
     }
-
-    /// As [`Self::mix_stream`], with a gain for the left and one for the right side.
-    pub fn mix_stream_sides(&mut self, stream: &mut Stream, gain_q16: [i32; 2]) {
-        stream.mix_sides(self.accum_mut(), gain_q16);
-    }
 }
 
 #[cfg(test)]

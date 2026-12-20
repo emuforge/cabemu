@@ -11,6 +11,8 @@ pub mod fuukifg3;
 mod fuukifg3_roms;
 mod kit;
 mod konami_pcm;
+pub mod prmrsocr;
+mod prmrsocr_roms;
 pub mod rungun;
 mod rungun_roms;
 #[cfg(test)]
@@ -41,6 +43,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Konami Run and Gun",
         create: rungun::create_driver,
     },
+    DriverFactory {
+        driver_id: prmrsocr::DRIVER_ID,
+        family_name: "Konami Premier Soccer",
+        create: prmrsocr::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -52,6 +59,12 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [btoads_roms::ROM_SETS, fuukifg3_roms::ROM_SETS, fuukifg2_roms::ROM_SETS, rungun_roms::ROM_SETS]
-        .concat()
+    [
+        btoads_roms::ROM_SETS,
+        fuukifg3_roms::ROM_SETS,
+        fuukifg2_roms::ROM_SETS,
+        rungun_roms::ROM_SETS,
+        prmrsocr_roms::ROM_SETS,
+    ]
+    .concat()
 }

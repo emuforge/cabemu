@@ -17,7 +17,12 @@ pub fn z8002(cpu: &forge_z8000::Cpu, lines: &mut String) {
 
 /// Runs an 8086 until `until` or until its bus stops it, and while the CPU that MAME tags `tag` is
 /// traced writes `PC AX CX DX BX SP BP SI DI ES SS DS cycles` before each instruction.
-pub fn run_8086<B: forge_v30::Bus>(tag: &str, cpu: &mut forge_v30::I8086, bus: &mut B, until: u64) {
+pub fn run_8086<B: forge_v30::Bus, const X186: bool>(
+    tag: &str,
+    cpu: &mut forge_v30::I808x<true, X186>,
+    bus: &mut B,
+    until: u64,
+) {
     if !cab_board::trace::active_for(tag) {
         cpu.run(bus, until);
         return;

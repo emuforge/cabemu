@@ -15,6 +15,20 @@ The boards of `crates/cab-golden2/`.
 | `mmagic` | Monkey Magic | 8085A at 3 MHz | analog effects |
 | `cosmic` | Space Panic, Cosmic Alien, Magical Spot, Devil Zone, No Man's Land | Z80 at 1.8 or 2.7 MHz | analog effects, or one bit |
 | `cheekyms` | Cheeky Mouse | Z80 at 2.5 MHz | analog |
+| `missile` | Missile Command | 6502 at 1.25 MHz | POKEY |
+| `ccastles` | Crystal Castles | 6502 at 1.25 MHz | two POKEYs |
+| `cvs` | Hunchback, Logger, Dazzler, Gold Bug, Superbike | S2650 at 1.8 MHz | two S2650s, two DACs, three beepers, TMS5100 |
+| `epos` | Super Glob, Megadon, IGMO | Z80 at 2.75 MHz | AY-3-8912 |
+| `redalert` | Red Alert | 6502 at 781 kHz | 6502, AY-3-8910, a CVSD voice on an 8085A |
+| `astrof` | Astro Fighter, Tomahawk 777 | 6502 at 662 kHz | analog effects, SN76477 (Tomahawk 777) |
+| `crbaloon` | Crazy Balloon | Z80 at 2.5 MHz | a tone, SN76477 |
+| `tankbatt` | Tank Battalion | 6502 at 768 kHz | analog |
+| `killcom` | Killer Comet, Megatack, Kaos | 6502 at 895 kHz | 6502, AY-3-8910 |
+| `beezer` | Beezer | 6809 at 1 MHz | 6809, a 6840 and noise, with a DAC that four voices share |
+| `sbrkout` | Super Breakout | 6502 at 756 kHz | a tone from the line counter |
+| `nitedrvr` | Night Driver | 6502 at 1 MHz | analog |
+| `superbug` | Super Bug | 6800 at 1 MHz | analog |
+| `blockade` | Blockade | 8080 at 2 MHz | a tone, an analog crash |
 
 ## What they share (`kit/`)
 
@@ -33,7 +47,7 @@ The boards of `crates/cab-golden2/`.
   tone that glides or wobbles, with noise, a low pass and an envelope. Cues are approximations by
   description; a circuit should replace each one when somebody publishes it. They are the effects of
   Targ, Spectar, Side Trak, Circus, Robot Bowl, Crash, Rip Cord, Lunar Rescue, Lupin III, Space Panic,
-  Cosmic Alien and Monkey Magic.
+  Cosmic Alien, Monkey Magic, Astro Fighter and Blockade.
 
 ## Sun Electronics
 
@@ -89,11 +103,62 @@ Cheeky Mouse's interrupt comes at both ends of the vertical blank. Its sounds ar
 amplifiers that run into their rails; a capacitor fades the hammer and the pest, and a transistor makes
 the noise.
 
+## Atari's trackball games
+
+Missile Command has no characters and no sprites. Its bitmap has two bits a dot, and a third one in the
+lowest 32 lines, where the processor runs at half its speed. The instructions that have their address
+at `(zero page,X)` reach the bitmap a dot at a time, and the board knows them by the SYNC pin: it
+counts cycles from the fetch of the opcode. SYNC also clocks the flip-flop that the interrupt comes
+through, so the program takes an interrupt after the instruction whose fetch found the line low.
+
+The program keeps the sight in RAM and moves it by the ball's counts, which 4-bit counters carry. A
+stick, a mouse or a finger gives a place, and the board turns the ball, at most 7 counts between two
+reads, until the sight is there. The sight's place is read and never written.
+
+Crystal Castles walks its bitmap through a pair of addresses that count by themselves, and a PROM decides
+which of a byte's dots a write changes. The bear takes up to 8 counts a frame. The set with a joystick is
+Atari's own.
+
+## Century, Epos and the others
+
+Century's board puts three 2636s, which draw four objects each, over characters in ROM or RAM. The
+chips and the board note what touched what, and the program reads it. Eight bullets are a line
+apart. One of its two sound processors speaks through a TMS5100.
+
+Epos's board has a bitmap of four bits a dot and nothing else to draw.
+
+Red Alert and Astro Fighter have a bit a dot, and latch a colour for each group of bytes. Crazy
+Balloon's board notes the character that the balloon touches. Tank Battalion's sounds are noise
+through two filters, two tones, and an oscillator with a counter for the engine.
+
+Allied Leisure's board cannot read its bitmap: the program gives a 6522 places and dots, and a
+command that clears the screen to a colour.
+
+Beezer's companding DAC serves four voices in turns of 16 cycles. The sound processor gives each a
+level, and the 6522's timer and the 6840's three give the signs.
+
+Its sound program takes its clock from the 6522's shift register under timer 2. The data sheet's timing
+figure (WDC W65C22, 2-10) gives each half of the shift clock N+2 cycles. MAME's byte takes about half as
+long, so its effects are over in about half the time.
+
+## Atari's black and white games
+
+Super Breakout, Night Driver and Super Bug have a few rows of characters or a map, and objects that
+counters place. The boards' gates and resistors make the sounds, and they follow the schematics as
+MAME has them. Super Breakout's coloured strips, Super Bug's green strips and yellow disc, and
+Blockade's green are sheets over the screen. Night Driver's car was painted on it and is not drawn.
+
+Super Breakout times its paddle by a capacitor's charge, which ends in an interrupt. Super Bug notes
+whether the car touches a lit dot of the map that stands for a crash or for the roadside.
+
+Blockade's processor stops when it writes to the characters while they are shown, until the vertical
+blank. A coin resets it.
+
 ## Controls
 
 | Game | Controls |
 |---|---|
-| Sheriff | left stick walks, right stick aims, A, R1 or R2 fires; without the right stick the shot goes where you walk |
+| Sheriff | the left stick walks, the right stick shoots the way it points; A, R1 or R2 shoots where you walk |
 | Mouse Trap | B, X and Y turn the yellow, red and blue doors, A turns the mouse into a dog |
 | Victory | the stick, the D-pad or the mouse turns the ship; A fires, B thrusts, X is the shield, Y the doomsday device |
 | Star Fire | the left stick steers, A fires, R2 and L2 or the right stick change the speed |
@@ -102,3 +167,10 @@ the noise.
 | Crash | the stick or the D-pad changes lanes, A speeds up |
 | Space Fever, Hi-Splitter | B, X and Y choose a game before the start |
 | Space Panic | A digs, B fills |
+| Missile Command | either stick, the mouse or a finger aims, the D-pad moves the sight; X or L2, A or R1, and B or R2 fire from the left, middle and right base; a click or a tap aims and fires from the nearest base |
+| Crystal Castles | the stick, the D-pad, the mouse or a finger rolls the ball; A, B or a second click jumps |
+| Beezer | the stick, the D-pad, the mouse or a finger flies |
+| Super Breakout | the stick, the D-pad or the mouse moves the paddle, A or a click serves; B, X and a second click choose a game |
+| Night Driver | the stick, the D-pad or the mouse steers, A or R2 is the gas, R1 and L1 shift; X, Y and B choose the track |
+| Super Bug | as Night Driver; X chooses the track |
+| Blockade | each player has a stick or a D-pad |

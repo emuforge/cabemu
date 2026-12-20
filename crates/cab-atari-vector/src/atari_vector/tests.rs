@@ -1,7 +1,7 @@
 //! Tests of whole boards. They need no game's files: their ROMs are all no-operations.
 
 use cab_board::{ArcadeDriver, DriverConfig, FrameInput};
-use cab_rom::{EmptyRomSource, RomEntry, RomFlags, RomRegionDesc, RomSetDesc};
+use cab_rom::{EmptyRomSource, LoadedRomSet, RomEntry, RomFlags, RomRegionDesc, RomSetDesc};
 use cab_rom::{build_stored_zip, load_rom_set};
 use forge_state::StateIo;
 
@@ -19,11 +19,12 @@ const BOARDS: [(&str, u64); 12] = [
     ("gravitar", 0xB6A7_73A1_6F7A_3DA0),
     ("spacduel", 0xB6A7_73A1_6F7A_3DA0),
     ("mhavoc", 0x928C_0819_A48C_F91F),
-    ("starwars", 0xB6F7_6A1E_1DD6_63A3),
-    ("esb", 0x5A7E_1E25_C5CF_5DB0),
+    ("starwars", 0x5024_484C_2E91_5F91),
+    ("esb", 0xDB81_D26B_2DEC_9048),
 ];
 
-fn board(name: &str) -> Box<dyn ArcadeDriver> {
+/// A set whose ROMs are all no-operations.
+pub(super) fn empty_set(name: &str) -> LoadedRomSet {
     let desc = roms::SETS.iter().copied().find(|s| s.shortname == name).expect("a set");
     let nop = if desc.driver_id == super::starwars::DRIVER_ID { 0x12 } else { 0xEA };
     let mut files = Vec::new();
@@ -39,8 +40,12 @@ fn board(name: &str) -> Box<dyn ArcadeDriver> {
         .collect();
     let desc = Box::leak(Box::new(RomSetDesc { regions: regions.leak(), ..*desc }));
     let files: Vec<_> = files.iter().map(|(n, d)| (*n, d.as_slice())).collect();
-    let set = load_rom_set(desc, &build_stored_zip(&files), &EmptyRomSource).expect("the set");
-    let driver = DRIVERS.iter().find(|d| d.driver_id == desc.driver_id).expect("a driver");
+    load_rom_set(desc, &build_stored_zip(&files), &EmptyRomSource).expect("the set")
+}
+
+fn board(name: &str) -> Box<dyn ArcadeDriver> {
+    let set = empty_set(name);
+    let driver = DRIVERS.iter().find(|d| d.driver_id == set.desc.driver_id).expect("a driver");
     (driver.create)(&set, &DriverConfig::default()).expect("a board")
 }
 
