@@ -291,8 +291,8 @@ impl Board for Squad {
         &["DSWA", "DSWB", "DSWC", "MCU", "P1", "P2", "START", "SERVICE"];
 
     fn new(set: &LoadedRomSet) -> Result<Self, String> {
-        let [chars, _] = taito_sheets(region(set, "gfx1")?);
-        let [_, sprites] = taito_sheets(region(set, "gfx2")?);
+        let [chars, _] = taito_sheets(region(set, "gfx1")?, true);
+        let [_, sprites] = taito_sheets(region(set, "gfx2")?, true);
         Ok(Self {
             cpu: crate::z80::power_on(),
             main: Main {

@@ -27,10 +27,11 @@ pub const fn steps<const N: usize>(from: u32, by: u32) -> [u32; N] {
 }
 
 /// The tiles of 8 and of 16 dots square of Taito's boards of the mid 1980s: two bit planes in each
-/// half of `rom`, whose outputs are inverted.
+/// half of `rom`, whose outputs are `inverted` on most of them.
 #[must_use]
-pub fn taito_sheets(rom: &[u8]) -> [Sheet; 2] {
-    let rom: Vec<u8> = rom.iter().map(|b| !b).collect();
+pub fn taito_sheets(rom: &[u8], inverted: bool) -> [Sheet; 2] {
+    let turn = if inverted { 0xFF } else { 0 };
+    let rom: Vec<u8> = rom.iter().map(|b| b ^ turn).collect();
     let half = rom.len() as u32 * 4;
     let planes = [half, half + 4, 0, 4];
     let x: [u32; 16] = std::array::from_fn(|i| {

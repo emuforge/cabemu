@@ -252,7 +252,7 @@ impl Board for Captor {
     const PORTS: &'static [&'static str] = &["DSWA", "DSWB", "DSWC", "IN0", "IN1"];
 
     fn new(set: &LoadedRomSet) -> Result<Self, String> {
-        let [chars, sprites] = taito_sheets(region(set, "gfx")?);
+        let [chars, sprites] = taito_sheets(region(set, "gfx")?, true);
         let sound = TaitoSound::new(
             taito_sound::Map::Captor,
             region(set, "audiocpu")?,
