@@ -10,6 +10,7 @@ mod buggychl;
 mod chaknpop;
 #[expect(dead_code, reason = "some parts are for boards that are not here yet")]
 mod common;
+mod dynamski;
 mod exzisus;
 mod flstory;
 mod fortylove;
@@ -23,6 +24,7 @@ mod msisaac;
 mod nycaptor;
 mod pitnrun;
 mod retofinv;
+mod shangkid;
 mod suprloco;
 mod tceptor;
 mod toypop;
@@ -35,6 +37,7 @@ static DRIVERS: &[DriverFactory] = &[
     bankp::DRIVER,
     buggychl::DRIVER,
     chaknpop::DRIVER,
+    dynamski::DRIVER,
     exzisus::DRIVER,
     flstory::DRIVER,
     fortylove::DRIVER,
@@ -48,6 +51,7 @@ static DRIVERS: &[DriverFactory] = &[
     nycaptor::DRIVER,
     pitnrun::DRIVER,
     retofinv::DRIVER,
+    shangkid::DRIVER,
     suprloco::DRIVER,
     tceptor::DRIVER,
     toypop::DRIVER,
@@ -67,6 +71,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         bankp::ROM_SETS,
         buggychl::ROM_SETS,
         chaknpop::ROM_SETS,
+        dynamski::ROM_SETS,
         exzisus::ROM_SETS,
         flstory::ROM_SETS,
         fortylove::ROM_SETS,
@@ -80,6 +85,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         nycaptor::ROM_SETS,
         pitnrun::ROM_SETS,
         retofinv::ROM_SETS,
+        shangkid::ROM_SETS,
         suprloco::ROM_SETS,
         tceptor::ROM_SETS,
         toypop::ROM_SETS,

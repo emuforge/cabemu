@@ -45,6 +45,20 @@ pub fn taito_sheets(rom: &[u8], inverted: bool) -> [Sheet; 2] {
     })
 }
 
+/// The tiles of 8 dots square, or with `big` of 16, of boards that keep four dots of two planes in a
+/// byte: `planes` are the offsets, and `turn` is what the ROMs' outputs are turned with.
+#[must_use]
+pub fn packed_sheet(rom: &[u8], planes: &[u32], big: bool, count: usize, turn: u8) -> Sheet {
+    let rom: Vec<u8> = rom.iter().map(|b| b ^ turn).collect();
+    let x: [u32; 16] = std::array::from_fn(|i| {
+        let i = i as u32;
+        (i & 3) + (i >> 2 & 1) * 8 + (i >> 3) * 128
+    });
+    let y: [u32; 16] = std::array::from_fn(|i| (i as u32 & 7) * 16 + (i as u32 >> 3) * 256);
+    let (n, step) = if big { (16, 512) } else { (8, 128) };
+    Sheet::decode(&rom, count, &Layout { planes, x: &x[..n], y: &y[..n], step })
+}
+
 /// Decoded tiles of one size.
 #[derive(Clone, Debug, Default)]
 pub struct Sheet {
