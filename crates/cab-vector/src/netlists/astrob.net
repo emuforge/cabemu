@@ -1,5 +1,7 @@
 # The sound board of Astro Blaster, from MAME 0.289's
 # src/mame/sega/nl_astrob.cpp (CC0-1.0, Aaron Giles), a part or a connection a line.
+# The sonar oscillators' amplifiers have a gain-bandwidth of 300 kHz, at which their pitch is near that of
+# ideal ones; MAME runs them at 10 kHz. The noise source has its own clock, not a quarter of it.
 logic I_LO_D0 0
 net I_LO_D0 U31.1
 alias I_INVADER_1 U31.2
@@ -342,14 +344,14 @@ net U1.11 I_VM12
 chip U2 TL084
 net U2.4 I_V12
 net U2.11 I_VM12
-param U1.A.MODEL TL084(TYPE=3 UGF=10k)
-param U1.B.MODEL TL084(TYPE=3 UGF=10k)
-param U1.C.MODEL TL084(TYPE=3 UGF=10k)
-param U1.D.MODEL TL084(TYPE=3 UGF=10k)
-param U2.A.MODEL TL084(TYPE=3 UGF=10k)
-param U2.B.MODEL TL084(TYPE=3 UGF=10k)
-param U2.C.MODEL TL084(TYPE=3 UGF=10k)
-param U2.D.MODEL TL084(TYPE=3 UGF=10k)
+param U1.A.MODEL TL084(TYPE=3 UGF=300k)
+param U1.B.MODEL TL084(TYPE=3 UGF=300k)
+param U1.C.MODEL TL084(TYPE=3 UGF=300k)
+param U1.D.MODEL TL084(TYPE=3 UGF=300k)
+param U2.A.MODEL TL084(TYPE=3 UGF=300k)
+param U2.B.MODEL TL084(TYPE=3 UGF=300k)
+param U2.C.MODEL TL084(TYPE=3 UGF=300k)
+param U2.D.MODEL TL084(TYPE=3 UGF=300k)
 chip U3 CD4017
 net U3.8 GND
 net U3.16 I_V12
@@ -360,7 +362,6 @@ chip U7 TL084
 net U7.4 I_V12
 net U7.11 I_VM12
 chip U8 MM5837
-param U8.FREQ 12000
 chip U9 CD4011
 net U9.7 GND
 net U9.14 I_V12

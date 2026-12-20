@@ -66,6 +66,8 @@ struct AmpPins {
     out: usize,
     supply: usize,
     ground: usize,
+    /// Which one of which chip.
+    name: String,
 }
 
 struct OtaPins {
@@ -441,13 +443,14 @@ impl Netlist {
                     "TL082" => (&[[3, 2, 1], [5, 6, 7]], (8, 4)),
                     _ => (&[[3, 2, 1], [5, 6, 7], [10, 9, 8], [12, 13, 14]], (4, 11)),
                 };
-                for [plus, minus, out] in parts {
+                for ([plus, minus, out], part) in parts.iter().zip('A'..) {
                     self.amps.push(AmpPins {
                         plus: p[*plus],
                         minus: p[*minus],
                         out: p[*out],
                         supply: p[supply.0],
                         ground: p[supply.1],
+                        name: format!("{name}.{part}"),
                     });
                 }
             }
@@ -470,7 +473,15 @@ impl Netlist {
                     self.bends.push(Bend { law, on: (plus, p[7]), into });
                     self.bends.push(Bend { law, on: (minus, p[7]), into: vec![(minus, -1.0)] });
                     let (supply, ground) = (p[14], p[7]);
-                    self.amps.push(AmpPins { plus: middle, minus, out: p[out], supply, ground });
+                    let name = name.to_string();
+                    self.amps.push(AmpPins {
+                        plus: middle,
+                        minus,
+                        out: p[out],
+                        supply,
+                        ground,
+                        name,
+                    });
                 }
             }
             "DARLINGTON" => {
@@ -867,7 +878,14 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         .map(|a| {
             let (low, high) = power(&fixed, (a.supply, a.ground));
             let (plus, minus, out) = (net(a.plus), net(a.minus), net(a.out));
-            OpAmp { plus, minus, out, range: (low + 0.75, high - 0.75) }
+            // An oscillator that its amplifiers' speed starts names their gain-bandwidth, in Hz.
+            let model = n.params.get(&format!("{}.MODEL", a.name));
+            let pace = model.and_then(|m| m.split_once("UGF=")).map_or(0.0, |(_, v)| {
+                let v = v.trim_end_matches(')');
+                let (digits, scale) = v.strip_suffix('k').map_or((v, 1.0), |d| (d, 1e3));
+                digits.parse::<f64>().unwrap_or(0.0) * scale * std::f64::consts::TAU
+            });
+            OpAmp { plus, minus, out, range: (low + 0.75, high - 0.75), pace }
         })
         .collect();
     let mut bends: Vec<Bend> = n

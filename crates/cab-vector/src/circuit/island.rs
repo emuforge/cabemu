@@ -79,6 +79,8 @@ pub struct OpAmp {
     pub out: usize,
     /// How low and how high the output goes.
     pub range: (f64, f64),
+    /// How fast the output moves for a volt between the inputs, in volts a second; 0 for at once.
+    pub pace: f64,
 }
 
 /// The parts of an island.
@@ -195,6 +197,10 @@ pub struct Island {
     work: Vec<f64>,
 }
 
+/// From here on, the nets outside are the last outputs of the island's own op amps that take their
+/// time.
+const LAST: usize = usize::MAX / 2;
+
 /// What the rows of the matrix are, in order.
 struct Rows {
     bends: usize,
@@ -250,7 +256,8 @@ impl Island {
                 Law::Ota(_) => f64::NEG_INFINITY,
             })
             .collect();
-        let mut outs = Vec::new();
+        let slow = parts.amps.iter().enumerate().filter(|a| a.1.pace > 0.0);
+        let mut outs: Vec<usize> = slow.map(|(k, _)| LAST + k).collect();
         {
             let mut see = |n: usize| {
                 if fixed(n).is_none() && !parts.nets.contains(&n) && !outs.contains(&n) {
@@ -410,6 +417,11 @@ impl Island {
                     continue;
                 }
                 a[i * n + i] = -1.0 / GAIN;
+                if let Some(last) = self.outs.iter().position(|o| *o == LAST + k) {
+                    let by = -1.0 / (o.pace * self.dt);
+                    a[i * n + i] += by;
+                    b[i * m + out + last] += by;
+                }
                 for (net, sign) in [(o.plus, 1.0), (o.minus, -1.0)] {
                     match loc(net) {
                         Loc::Own(j) => a[i * n + j] += sign,
@@ -575,8 +587,9 @@ impl Island {
         bias: &[f64],
     ) {
         let mut moved = !self.still;
+        let amps = self.rows().amps;
         for (d, net) in self.drive[1..].iter_mut().zip(&self.outs) {
-            let v = volts[*net];
+            let v = if *net >= LAST { self.rows[amps + 2 * (*net - LAST)] } else { volts[*net] };
             moved |= *d != v;
             *d = v;
         }
@@ -631,7 +644,8 @@ impl Island {
                 }
             }
             // An op amp past its limit is held there; one held there is let go when its inputs
-            // turn, and goes all the way when its feedback pushes it on.
+            // turn, or goes all the way when its feedback pushes it on. Feedback through junctions
+            // is not seen in `loops`: an op amp that neither limit suits is held by it.
             let mut again = false;
             for (k, (o, at)) in self.parts.amps.iter().zip(&mut self.at).enumerate() {
                 let (v, d) = (self.rows[rows.amps + 2 * k], self.rows[rows.amps + 2 * k + 1]);
@@ -639,17 +653,17 @@ impl Island {
                     At::Free if v > o.range.1 => At::High,
                     At::Free if v < o.range.0 => At::Low,
                     At::High if d < 0.0 => {
-                        if s.loops[k] < -1e-6 {
-                            At::Free
-                        } else {
+                        if s.loops[k] > 1e-6 && tries < 2 {
                             At::Low
+                        } else {
+                            At::Free
                         }
                     }
                     At::Low if d > 0.0 => {
-                        if s.loops[k] < -1e-6 {
-                            At::Free
-                        } else {
+                        if s.loops[k] > 1e-6 && tries < 2 {
                             At::High
+                        } else {
+                            At::Free
                         }
                     }
                     same => same,
