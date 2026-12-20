@@ -78,7 +78,7 @@ impl Canvas {
 }
 
 /// The eight pixels of a byte, its highest bit first, as bytes of 0 or 1.
-const SPREAD: [[u8; 8]; 256] = {
+pub const SPREAD: [[u8; 8]; 256] = {
     let mut out = [[0; 8]; 256];
     let mut i = 0;
     while i < 2048 {
@@ -87,6 +87,15 @@ const SPREAD: [[u8; 8]; 256] = {
     }
     out
 };
+
+/// Eight pixels from a byte of each of three planes, the lowest plane first and the highest bit
+/// leftmost, a byte each.
+#[inline]
+#[must_use]
+pub fn planes3(p: [u8; 3]) -> [u8; 8] {
+    let spread = |b: u8| u64::from_le_bytes(SPREAD[usize::from(b)]);
+    (spread(p[0]) | spread(p[1]) << 1 | spread(p[2]) << 2).to_le_bytes()
+}
 
 /// Sixteen pixels from one word of each plane, the lowest bit's first.
 #[inline]

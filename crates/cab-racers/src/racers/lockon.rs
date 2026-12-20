@@ -13,6 +13,7 @@ use forge_state::{StateIo, Stateful};
 use forge_v30::{Model, V30};
 use forge_ym2203::Ym2203;
 
+use super::chunks::planes3;
 pub use super::lockon_roms::ROM_SETS as SETS;
 use super::machine::{Board, Frame, Machine};
 use super::roms::take;
@@ -340,6 +341,11 @@ impl forge_v30::Bus for Wires<'_> {
     fn test_pin(&mut self) -> bool {
         self.0 != 2 || self.1.ready
     }
+
+    fn read_is_pure(&self, addr: u32) -> bool {
+        // Each V30 runs alone between the moments that change the others' inputs.
+        self.1.memory(self.0, addr).is_some()
+    }
 }
 
 struct LockOn {
@@ -614,12 +620,10 @@ fn scenery(gfx: &Gfx, s: &Shared, y: usize, line: &mut [u16]) {
         let tile = word(&s.scene[..], (((row & !7) << 3) + (column >> 3)) & mask);
         let color = u16::from(gfx.scene[0x3_0000 + usize::from(tile & 0x7FFF)] & 0x3F) << 3;
         let at = usize::from(tile & 0xFFF) << 3 | row & 7;
-        let planes = [gfx.scene[at], gfx.scene[0x1_0000 + at], gfx.scene[0x2_0000 + at]];
+        let pens = planes3([gfx.scene[at], gfx.scene[0x1_0000 + at], gfx.scene[0x2_0000 + at]]);
         let from = column & 7;
         let n = (8 - from).min(line.len() - x);
-        for (i, px) in line[x..x + n].iter_mut().enumerate() {
-            let bit = 7 - (from + i);
-            let pen = (0..3).fold(0, |v, p| v | (planes[p] >> bit & 1) << p);
+        for (px, &pen) in line[x..x + n].iter_mut().zip(&pens[from..]) {
             *px = 0xA00 + color + u16::from(pen);
         }
         x += n;
@@ -658,8 +662,8 @@ fn ground(gfx: &Gfx, s: &Shared, y: usize, line: &mut [u16]) {
             tile = of(column);
         }
         before = bit;
-        let pen = (0..3).fold(0, |v, p| v | (tile.1[p] >> bit & 1) << p);
-        *px = 0x800 + tile.0 + u16::from(pen);
+        let [a, b, c] = tile.1.map(|plane| u16::from(plane >> bit & 1));
+        *px = 0x800 + tile.0 + (a | b << 1 | c << 2);
         sum += pace & 0xFF;
         if sum > 0xFF || pace & 0x100 != 0 {
             column = (column + 1) & 0xFF;
