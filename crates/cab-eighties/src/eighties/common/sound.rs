@@ -10,12 +10,12 @@ use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 
 /// A stream of a chip on a `clock` Hz clock with a sample every `clocks`.
-fn stream(clock: u64, clocks: u64) -> Stream {
+pub fn stream(clock: u64, clocks: u64) -> Stream {
     Stream::new(clock / clocks, DEFAULT_SAMPLE_RATE)
 }
 
 /// Adds a stream's part of the frame at `gain` (1.0 = unity).
-fn mix(mixer: &mut AudioMixer, out: &mut Stream, gain: f32) {
+pub fn mix(mixer: &mut AudioMixer, out: &mut Stream, gain: f32) {
     mixer.mix_stream(out, (gain * 65_536.0) as i32);
 }
 

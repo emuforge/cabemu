@@ -12,6 +12,7 @@ mod chaknpop;
 mod common;
 mod dynamski;
 mod exzisus;
+mod flower;
 mod flstory;
 mod fortylove;
 mod gladiatr;
@@ -40,6 +41,7 @@ static DRIVERS: &[DriverFactory] = &[
     chaknpop::DRIVER,
     dynamski::DRIVER,
     exzisus::DRIVER,
+    flower::DRIVER,
     flstory::DRIVER,
     fortylove::DRIVER,
     gladiatr::DRIVER,
@@ -75,6 +77,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         chaknpop::ROM_SETS,
         dynamski::ROM_SETS,
         exzisus::ROM_SETS,
+        flower::ROM_SETS,
         flstory::ROM_SETS,
         fortylove::ROM_SETS,
         gladiatr::ROM_SETS,
