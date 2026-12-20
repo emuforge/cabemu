@@ -1,5 +1,5 @@
 //! The sets of the Atari vector boards, from MAME 0.289's `src/mame/atari/asteroid.cpp`,
-//! `tempest.cpp`, `bzone.cpp`, `bwidow.cpp` and `mhavoc.cpp` (`BSD-3-Clause`).
+//! `tempest.cpp`, `bzone.cpp`, `bwidow.cpp`, `mhavoc.cpp` and `starwars.cpp` (`BSD-3-Clause`).
 //!
 //! The mathbox's PROMs (`mathbox`) are its microprogram, which `mathbox.rs` does not run.
 
@@ -657,8 +657,118 @@ pub static MHAVOC: RomSetDesc = RomSetDesc {
     regions: MHAVOC_REGIONS,
 };
 
+const fn star_wars(
+    shortname: &'static str,
+    description: &'static str,
+    year: &'static str,
+    driver_regions: &'static [RomRegionDesc],
+) -> RomSetDesc {
+    RomSetDesc {
+        shortname,
+        parent: None,
+        bios: None,
+        description,
+        year,
+        manufacturer: "Atari",
+        driver_id: "atari_starwars",
+        screen: wide(GRID / 6.0),
+        players: 1,
+        buttons: 4,
+        uses_pointer: true,
+        uses_analog: true,
+        regions: driver_regions,
+    }
+}
+
+/// `starwars`.
+pub static STARWARS: RomSetDesc = star_wars(
+    "starwars",
+    "Star Wars (set 1)",
+    "1983",
+    &[
+        region("paged", 0x4000, &[rom("136021.214.1f", 0x4000, 0x04F1_876E, 0x0)]),
+        region(
+            "maincpu",
+            0x8000,
+            &[
+                rom("136021.102.1hj", 0x2000, 0xF725_E344, 0x0),
+                rom("136021.203.1jk", 0x2000, 0xF6DA_0A00, 0x2000),
+                rom("136021.104.1kl", 0x2000, 0x7E40_6703, 0x4000),
+                rom("136021.206.1m", 0x2000, 0xC7E5_1237, 0x6000),
+            ],
+        ),
+        region("vectorrom", 0x1000, &[rom("136021-105.1l", 0x1000, 0x538E_7D2F, 0x0)]),
+        region(
+            "audiocpu",
+            0x4000,
+            &[
+                rom("136021-107.1jk", 0x2000, 0xDBF3_AEA2, 0x0),
+                rom("136021-208.1h", 0x2000, 0xE380_70A8, 0x2000),
+            ],
+        ),
+        region("avg_prom", 0x100, &[rom("136021-109.4b", 0x100, 0x82FC_3EB2, 0x0)]),
+        region(
+            "matrix",
+            0x1000,
+            &[
+                rom("136021-110.7h", 0x400, 0x810E_040E, 0x0),
+                rom("136021-111.7j", 0x400, 0xAE69_881C, 0x400),
+                rom("136021-112.7k", 0x400, 0xECF2_2628, 0x800),
+                rom("136021-113.7l", 0x400, 0x83FE_BFDE, 0xC00),
+            ],
+        ),
+    ],
+);
+
+/// `esb`.
+pub static ESB: RomSetDesc = star_wars(
+    "esb",
+    "The Empire Strikes Back",
+    "1985",
+    &[
+        region("paged", 0x4000, &[rom("136031-101.1f", 0x4000, 0xEF1E_3AE5, 0x0)]),
+        region(
+            "maincpu",
+            0xC000,
+            &[
+                rom("136031-102.1jk", 0x4000, 0x62CE_5C12, 0x0),
+                rom("136031-203.1kl", 0x4000, 0x27B0_889B, 0x4000),
+                rom("136031-104.1m", 0x4000, 0xFD5C_725E, 0x8000),
+            ],
+        ),
+        region(
+            "slapstic",
+            0x8000,
+            &[
+                rom("136031-105.3u", 0x4000, 0xEA9E_4DCE, 0x0),
+                rom("136031-106.2u", 0x4000, 0x76D0_7F59, 0x4000),
+            ],
+        ),
+        region("vectorrom", 0x1000, &[rom("136031-111.1l", 0x1000, 0xB1F9_BD12, 0x0)]),
+        region(
+            "audiocpu",
+            0x8000,
+            &[
+                rom("136031-113.1jk", 0x4000, 0x24AE_3815, 0x0),
+                rom("136031-112.1h", 0x4000, 0xCA72_D341, 0x4000),
+            ],
+        ),
+        region("avg_prom", 0x100, &[rom("136021-109.4b", 0x100, 0x82FC_3EB2, 0x0)]),
+        region(
+            "matrix",
+            0x1000,
+            &[
+                rom("136031-110.7h", 0x400, 0xB8D0_F69D, 0x0),
+                rom("136031-109.7j", 0x400, 0x6A2A_4D98, 0x400),
+                rom("136031-108.7k", 0x400, 0x6A76_138F, 0x800),
+                rom("136031-107.7l", 0x400, 0xAFBF_6E01, 0xC00),
+            ],
+        ),
+    ],
+);
+
 /// Every set.
 pub static SETS: &[&RomSetDesc] = &[
     &ASTEROID, &ASTDELUX, &LLANDER, &TEMPEST, &TEMPEST3, &TEMPTUBE, &BZONE, &BRADLEY, &REDBARON,
-    &REDBARONA, &BWIDOW, &GRAVITAR, &SPACDUEL, &MHAVOC,
+    &REDBARONA, &BWIDOW, &GRAVITAR, &SPACDUEL, &MHAVOC, &STARWARS, &ESB,
 ];

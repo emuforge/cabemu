@@ -1,10 +1,12 @@
 -- Put in front of mame.lua for a game numbers.tsv lists: each read of a random number gives the
 -- next one of the frame's sequence that `cab_board::trace::number` has.
 local number = 1
-local number_frame = 0
 emu.register_frame_done(function()
-  number_frame = number_frame + 1
-  number = (number_frame * 0x9E3779B1) & 0xFFFFFFFF | 1
+  -- By the time, as some screens end a frame at power on.
+  local period = nil
+  for _, s in pairs(manager.machine.screens) do period = period or s.frame_period end
+  local frame = math.floor(manager.machine.time:as_double() / period + 0.5)
+  number = (frame * 0x9E3779B1) & 0xFFFFFFFF | 1
 end)
 -- Global, as a tap nothing holds is taken away.
 number_taps = {}

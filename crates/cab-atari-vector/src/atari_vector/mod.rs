@@ -1,6 +1,6 @@
 //! Atari's vector boards: the Digital Vector Generator (Asteroids, Asteroids Deluxe, Lunar
 //! Lander) and the Analog Vector Generator (Tempest, Battlezone, Red Baron, Black Widow,
-//! Gravitar, Space Duel, Major Havoc).
+//! Gravitar, Space Duel, Major Havoc, Star Wars, The Empire Strikes Back).
 
 use cab_board::beam;
 use cab_rom::RomSetDesc;
@@ -17,10 +17,13 @@ mod discrete;
 mod dvg;
 mod er2055;
 mod mathbox;
+mod matrix;
+mod mc6809;
 pub mod mhavoc;
 mod mos6502;
 mod pad;
 mod roms;
+pub mod starwars;
 mod strokes;
 mod tempest;
 
@@ -60,6 +63,11 @@ static DRIVERS: &[DriverFactory] = &[
         driver_id: mhavoc::DRIVER_ID,
         family_name: "Atari Major Havoc",
         create: mhavoc::create_driver,
+    },
+    DriverFactory {
+        driver_id: starwars::DRIVER_ID,
+        family_name: "Atari Star Wars",
+        create: starwars::create_driver,
     },
 ];
 

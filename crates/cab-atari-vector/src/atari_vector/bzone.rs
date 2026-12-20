@@ -12,7 +12,7 @@ use forge_state::{StateIo, Stateful};
 
 use super::avg_board::{Game, Hw, Sound};
 use super::discrete::{Noise, NoiseTaps, RATE, Rc, STEP, parallel};
-use super::pad::{bit, held, ways};
+use super::pad::{bit, follow, held, ways};
 
 /// Battlezone's sheets, red above and green below, as in MAME's `src/mame/layout/bzone.lay`
 /// (`CC0-1.0`).
@@ -156,20 +156,6 @@ fn treads(input: &FrameInput, twin: &mut bool) -> [i8; 2] {
         )
     };
     [(drive + turn).signum(), (drive - turn).signum()]
-}
-
-/// A potentiometer where the stick is, or at rest. The D-pad moves it at a hand's speed.
-fn follow(at: u8, stick: i16, pad: i32, rest: i32, reach: i32) -> u8 {
-    let dead = i32::from(stick.unsigned_abs()) < 2_500;
-    if !dead {
-        let push = (i32::from(stick).abs() - 2_500) * reach / (32_767 - 2_500);
-        return (rest + push * i32::from(stick.signum())) as u8;
-    }
-    if pad == 0 {
-        return rest as u8;
-    }
-    let goal = rest + pad * reach;
-    (i32::from(at) + (goal - i32::from(at)).clamp(-10, 10)) as u8
 }
 
 /// Red Baron's stick as its operator would move it after power on. The program learns how far the

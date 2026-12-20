@@ -21,6 +21,8 @@ pub enum Model {
     Boxed,
     /// Major Havoc: 16 colours from a RAM, sparkling lines, paged vector ROM, and a lower edge.
     Havoc,
+    /// Star Wars: a colour bit for each gun, and 256 intensities.
+    StarWars,
 }
 
 /// Where [`Avg::run`]'s `read` finds Major Havoc's paged vector ROM.
@@ -173,7 +175,7 @@ impl Avg {
         self.latch = (self.latch & 0x10) | (self.prom[usize::from(at)] & 0xF);
         let mut cycles = 0;
         if self.latch & 8 != 0 {
-            let pc = u32::from(self.pc ^ 1);
+            let pc = u32::from(self.pc ^ u16::from(self.model != Model::StarWars));
             self.data = read(if self.model == Model::Havoc && pc & 0x2000 != 0 {
                 PAGED | u32::from(self.page) << 13 | (pc & 0x1FFF)
             } else {
@@ -316,6 +318,10 @@ impl Avg {
                     self.intensity = intensity;
                 }
             }
+            Model::StarWars => {
+                self.colour = (self.dvy >> 8) as u8 & 0xF;
+                self.intensity = self.dvy as u8;
+            }
             Model::Boxed => {
                 self.intensity = intensity;
                 if self.dvy & 0x400 == 0 {
@@ -365,8 +371,11 @@ impl Avg {
         let size = i32::from(self.scale ^ 0xFF);
         let dx = (i32::from((self.dvx >> 3) ^ self.x_xor) - 0x200) * size;
         let dy = (i32::from((self.dvy >> 3) ^ 0x200) - 0x200) * size;
-        let level = if self.int_latch >> 1 == 1 { self.intensity } else { self.int_latch & 0xE };
-        let level = level << 4;
+        let level = match (self.model, self.int_latch >> 1) {
+            (Model::StarWars, share) => ((u16::from(share) * u16::from(self.intensity)) >> 3) as u8,
+            (_, 1) => self.intensity << 4,
+            (_, own) => own << 5,
+        };
         if self.model == Model::Havoc && self.sparkle {
             for _ in 0..cycles / 8 {
                 self.x = self.x.wrapping_add(dx / 2);
@@ -383,7 +392,9 @@ impl Avg {
             self.y = self.y.wrapping_sub(dy.wrapping_mul(cycles) >> 4);
             let rgb = match self.model {
                 Model::Boxed => [255; 3],
-                Model::Colour => [4, 2, 1].map(|gun| if self.colour & gun != 0 { 255 } else { 0 }),
+                Model::Colour | Model::StarWars => {
+                    [4, 2, 1].map(|gun| if self.colour & gun != 0 { 255 } else { 0 })
+                }
                 Model::Tempest => tempest_colour(self.colours[usize::from(self.colour & 15)]),
                 Model::Havoc => havoc_colour(self.colours[usize::from(self.colour & 15)]),
             };

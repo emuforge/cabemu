@@ -11,11 +11,11 @@ use forge_state::{StateIo, Stateful};
 use super::common::{Cabinet, Colors, Common, Machine, Raster, Timing, bus, merge, press};
 use super::motion::{Config, EMPTY, Field, MotionObjects, PRIORITY_SHIFT};
 use super::roms::{self, Title};
-use super::slapstic::Slapstic;
 use super::sound::{Kind, Parts, SoundBoard};
 use super::tiles::{Cell, Tiles, alpha_row, irgb4444, playfield_row};
 use super::xybots_roms::XYBOTS;
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput};
+use cab_board::slapstic::Slapstic;
 
 /// Unique driver identifier of the board.
 pub const DRIVER_ID: &str = "atari_xybots";
