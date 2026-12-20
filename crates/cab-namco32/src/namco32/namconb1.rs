@@ -20,6 +20,7 @@
 //! - `src/mame/shared/namco_c355spr.cpp`
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{C352, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m37710::{Bus as M377Bus, IrqSource, M37710, Variant as M377Variant};
 use forge_m68020::{Bus as M68020Bus, Cpu as M68020Cpu, Model as M68020Model};
@@ -1224,7 +1225,7 @@ impl ArcadeDriver for NamcoNb1Driver {
             }
 
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_stereo(&self.c352_buf, 256);
+            self.mixer.mix_resampled_stereo(&self.c352_buf, route(1.0, C352));
             self.mixer.finish_frame(false);
         }
     }

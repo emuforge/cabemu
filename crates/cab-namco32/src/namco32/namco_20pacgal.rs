@@ -1138,7 +1138,7 @@ impl ArcadeDriver for Namco20PacGalDriver {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_mono(&self.wsg_buf, 144);
+            self.mixer.mix_resampled_mono(&self.wsg_buf, 164);
             self.mixer.mix_resampled_mono(&self.dac_buf, 128);
             self.mixer.finish_frame(false);
         }
