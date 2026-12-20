@@ -382,7 +382,6 @@ impl CentipedExtDriver {
                 }
 
                 self.paddle_pos[p] = (self.paddle_pos[p] + delta).clamp(29.0, 203.0);
-                self.pokey1.set_pot(p, self.paddle_pos[p].round() as u8);
             }
             return;
         }
@@ -1172,7 +1171,15 @@ impl CentipedExtDriver {
                     0x0000..=0x03FF => self.work_ram[usize::from(a)] = val,
                     0x0400..=0x07BF => self.video_ram[usize::from(a - 0x0400)] = val,
                     0x07C0..=0x07FF => self.sprite_ram[usize::from(a - 0x07C0)] = val,
-                    0x1000..=0x100F => self.pokey1.write(a & 0x0F, val),
+                    0x1000..=0x100F => {
+                        // A scan takes the paddles where they are as it starts, as MAME's does.
+                        if a & 0x0F == 0x0B {
+                            for (n, at) in self.paddle_pos.iter().enumerate() {
+                                self.pokey1.set_pot(n, at.round() as u8);
+                            }
+                        }
+                        self.pokey1.write(a & 0x0F, val);
+                    }
                     0x1800 => self.beam.acknowledge(),
                     0x1C00..=0x1C07 => {
                         let bit = (a & 7) as u8;
