@@ -4,7 +4,10 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
-static DRIVERS: &[DriverFactory] = &[];
+mod common;
+mod kikikai;
+
+static DRIVERS: &[DriverFactory] = &[kikikai::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -15,5 +18,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    Vec::new()
+    [kikikai::ROM_SETS].concat()
 }

@@ -1,0 +1,375 @@
+//! What these boards share: the shell that makes an [`ArcadeDriver`] of a [`Board`], its clock
+//! grid, input ports, tiles and sprites, sound streams and the Taito 68705 interface.
+
+pub mod gfx;
+pub mod mcu;
+pub mod ports;
+pub mod roms;
+pub mod sound;
+
+use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
+use forge_state::{StateIo, Stateful};
+use ports::Ports;
+
+use crate::{ArcadeDriver, ControlHint, DriverConfig, FrameInput, VideoFrame};
+
+/// The frame rate as a fraction, and where its frames and lines fall on a CPU's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grid {
+    /// Frames in `den` seconds.
+    pub num: u64,
+    /// Seconds of `num` frames.
+    pub den: u64,
+}
+
+impl Grid {
+    /// `pixel_clock` Hz with `pixels` a frame.
+    #[must_use]
+    pub const fn raw(pixel_clock: u64, pixels: u64) -> Self {
+        Self { num: pixel_clock, den: pixels }
+    }
+
+    /// A whole number of frames a second.
+    #[must_use]
+    pub const fn hz(rate: u64) -> Self {
+        Self { num: rate, den: 1 }
+    }
+
+    /// The last cycle before part `part` of `parts` of frame `frame` starts, on a `clock` Hz CPU, as
+    /// [`crate::frame::bounds_rate`] places frames.
+    #[must_use]
+    pub fn at(self, clock: u64, frame: u64, part: u64, parts: u64) -> u64 {
+        let n = u128::from(frame) * u128::from(parts) + u128::from(part);
+        let t = (n * u128::from(clock) * u128::from(self.den))
+            .div_ceil(u128::from(self.num) * u128::from(parts));
+        (t as u64).saturating_sub(1)
+    }
+
+    /// The output samples of frame `frame`.
+    fn samples(self, frame: u64) -> usize {
+        let upto = |k: u64| {
+            (u128::from(k) * u128::from(DEFAULT_SAMPLE_RATE) * u128::from(self.den)
+                / u128::from(self.num)) as u64
+        };
+        (upto(frame + 1) - upto(frame)) as usize
+    }
+}
+
+/// The cycle of a `to` Hz clock at cycle `at` of a `from` Hz one.
+#[inline]
+#[must_use]
+pub fn convert(at: u64, from: u64, to: u64) -> u64 {
+    (u128::from(at) * u128::from(to) / u128::from(from)) as u64
+}
+
+/// What a board gets for a frame.
+pub struct Frame<'a> {
+    /// The frame's number from power on.
+    pub index: u64,
+    /// The input ports, in the order of [`Board::PORTS`].
+    pub ports: &'a [u16],
+    /// The controls themselves, for dials, pedals and guns.
+    pub input: &'a FrameInput,
+    /// The main CPU's speed in percent.
+    pub percent: u64,
+}
+
+impl Frame<'_> {
+    /// Whether the frame starts with a vertical blank: each but the first, as power on is not one.
+    #[must_use]
+    pub const fn vblank(&self) -> bool {
+        self.index > 0
+    }
+
+    /// Runs the main CPU to `until`, at the speed the player chose.
+    pub fn run(&self, cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u64) {
+        if self.percent == 100 {
+            crate::trace::run_z80(cpu, bus, until);
+        } else {
+            let from = cpu.cycles();
+            cpu.run(bus, from + until.saturating_sub(from) * self.percent / 100);
+            cpu.set_cycles(until.max(from));
+        }
+    }
+}
+
+/// A Z80 beside the main one, with its reset line.
+#[derive(Clone, Copy, Debug)]
+pub struct Side {
+    /// The processor.
+    pub cpu: forge_z80::Cpu,
+    held: bool,
+}
+
+impl Default for Side {
+    fn default() -> Self {
+        Self { cpu: crate::z80::power_on(), held: false }
+    }
+}
+
+impl Side {
+    /// Runs it to its cycle `until`; `tag` is MAME's name for it, for traces.
+    #[inline]
+    pub fn run(&mut self, tag: &str, bus: &mut impl forge_z80::Bus, until: u64) {
+        if self.held {
+            self.cpu.set_cycles(until.max(self.cpu.cycles()));
+        } else {
+            crate::trace::run_z80_as(tag, &mut self.cpu, bus, until);
+        }
+    }
+
+    /// Its reset line.
+    pub fn hold(&mut self, on: bool) {
+        if on {
+            self.cpu.reset();
+        }
+        self.held = on;
+    }
+
+    /// Whether it is held in reset.
+    #[must_use]
+    pub const fn held(&self) -> bool {
+        self.held
+    }
+}
+
+impl Stateful for Side {
+    fn state(&mut self, io: &mut StateIo) {
+        self.cpu.state(io);
+        self.held.state(io);
+    }
+}
+
+/// Steps a 6800 family processor and writes its trace line, `PC A B X S CC cycles`; an interrupt's
+/// entry has none.
+pub fn trace_m6800(cpu: &mut forge_m6800::Cpu, bus: &mut impl forge_m6800::Bus) {
+    let line = format!(
+        "{:04X} {:02X} {:02X} {:04X} {:04X} {:02X} {}\n",
+        cpu.pc, cpu.a, cpu.b, cpu.x, cpu.sp, cpu.cc, cpu.cycles
+    );
+    let sp = cpu.sp;
+    cpu.step(bus);
+    if cpu.sp != sp.wrapping_sub(7) {
+        crate::trace::write_lines(&line);
+    }
+}
+
+/// A board: its processors, picture and sound. [`Shell`] does the rest.
+pub trait Board: Send + Sized {
+    /// The tags of the input ports the board reads, in the order it gets them.
+    const PORTS: &'static [&'static str];
+
+    /// The board of `set` at power on.
+    ///
+    /// # Errors
+    /// When a ROM region is missing.
+    fn new(set: &LoadedRomSet) -> Result<Self, String>;
+
+    /// Its frame rate.
+    fn grid(&self) -> Grid;
+
+    /// What it is made of, for the menu.
+    fn summary(&self) -> &'static str;
+
+    /// The reset line.
+    fn reset(&mut self);
+
+    /// Runs a frame, which starts at vertical blank.
+    fn frame(&mut self, io: &Frame<'_>);
+
+    /// Draws the picture.
+    fn draw(&mut self, rgba: &mut [u8]);
+
+    /// Adds the frame's sound.
+    fn mix(&mut self, mixer: &mut AudioMixer);
+
+    /// The work RAM.
+    fn ram(&mut self) -> &mut [u8];
+
+    /// Saves or restores the board.
+    fn state(&mut self, io: &mut StateIo);
+
+    /// Battery-backed RAM.
+    fn saved(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+
+    /// The controls, when they are not the standard layout's.
+    fn hints(&self) -> Vec<ControlHint> {
+        Vec::new()
+    }
+
+    /// The light guns.
+    fn guns(&self) -> usize {
+        0
+    }
+}
+
+/// An [`ArcadeDriver`] of a [`Board`].
+pub struct Shell<B: Board> {
+    desc: &'static RomSetDesc,
+    board: B,
+    ports: Ports,
+    config: DriverConfig,
+    frames: u64,
+    rgba: Vec<u8>,
+    mixer: AudioMixer,
+    saved: Vec<u8>,
+}
+
+/// Makes the driver of a board; `create` of a [`crate::registry::DriverFactory`].
+///
+/// # Errors
+/// When the set misses a region, or the table of input ports the set.
+pub fn create<B: Board + 'static>(
+    set: &LoadedRomSet,
+    config: &DriverConfig,
+) -> Result<Box<dyn ArcadeDriver>, String> {
+    Ok(Box::new(Shell::<B>::new(set.desc, B::new(set)?, *config)?))
+}
+
+/// The region `name` of `set`.
+///
+/// # Errors
+/// When there is none.
+pub fn region<'a>(set: &'a LoadedRomSet, name: &str) -> Result<&'a [u8], String> {
+    set.region(name).ok_or_else(|| format!("{}: no region {name}", set.desc.shortname))
+}
+
+impl<B: Board> Shell<B> {
+    /// The driver of `board`.
+    ///
+    /// # Errors
+    /// When the table of input ports has no line for the set.
+    pub fn new(desc: &'static RomSetDesc, board: B, config: DriverConfig) -> Result<Self, String> {
+        let ports = Ports::find(desc.shortname, B::PORTS)
+            .or_else(|| Ports::find(desc.canonical_parent(), B::PORTS))
+            .ok_or_else(|| format!("{}: no input ports", desc.shortname))?;
+        let size = (desc.screen.width * desc.screen.height * 4) as usize;
+        Ok(Self {
+            desc,
+            board,
+            ports,
+            config,
+            frames: 0,
+            rgba: vec![0; size],
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            saved: Vec::new(),
+        })
+    }
+
+    fn keep_saved(&mut self) {
+        self.saved.clear();
+        if let Some(s) = self.board.saved() {
+            self.saved.extend_from_slice(s);
+        }
+    }
+}
+
+impl<B: Board> ArcadeDriver for Shell<B> {
+    fn rom_set(&self) -> &'static RomSetDesc {
+        self.desc
+    }
+
+    fn hardware_summary(&self) -> String {
+        self.board.summary().to_owned()
+    }
+
+    fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
+        let ports = self.ports.read(input, &self.config);
+        self.mixer.begin_frame(self.board.grid().samples(self.frames));
+        self.board.frame(&Frame {
+            index: self.frames,
+            ports,
+            input,
+            percent: u64::from(self.config.cpu_speed_percent.clamp(25, 400)),
+        });
+        self.frames += 1;
+        if render_video {
+            self.board.draw(&mut self.rgba);
+        }
+        if render_audio {
+            self.board.mix(&mut self.mixer);
+        }
+        let _ = self.mixer.finish_frame(false);
+        self.keep_saved();
+    }
+
+    fn reset(&mut self) {
+        self.board.reset();
+    }
+
+    fn video_frame(&self) -> VideoFrame<'_> {
+        let s = &self.desc.screen;
+        VideoFrame { width: s.width, height: s.height, rgba: &self.rgba }
+    }
+
+    fn audio_samples(&self) -> &[i16] {
+        self.mixer.samples()
+    }
+
+    fn apply_config(&mut self, config: &DriverConfig) {
+        self.config = *config;
+    }
+
+    fn state(&mut self, io: &mut StateIo) {
+        io.section(*b"SH80", 1, |io, _| {
+            self.frames.state(io);
+            self.ports.state(io);
+        });
+        self.board.state(io);
+        self.mixer.state(io);
+    }
+
+    fn nvram(&self) -> Option<&[u8]> {
+        (!self.saved.is_empty()).then_some(&self.saved[..])
+    }
+
+    fn load_nvram(&mut self, data: &[u8]) {
+        if let Some(s) = self.board.saved() {
+            let n = s.len().min(data.len());
+            s[..n].copy_from_slice(&data[..n]);
+        }
+        self.keep_saved();
+    }
+
+    fn system_ram(&mut self) -> Option<&mut [u8]> {
+        Some(self.board.ram())
+    }
+
+    fn light_guns(&self) -> usize {
+        self.board.guns()
+    }
+
+    fn control_hints(&self) -> Vec<ControlHint> {
+        self.board.hints()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_grid_is_the_frame_modules() {
+        let g = Grid::raw(6_000_000, 384 * 264);
+        for k in [0u64, 1, 2, 59, 1000] {
+            let (_, end) = crate::frame::bounds_rate(
+                if k == 0 { 0 } else { g.at(4_000_000, k, 0, 1) },
+                4_000_000,
+                g.num,
+                g.den,
+            );
+            assert_eq!(end, g.at(4_000_000, k + 1, 0, 1));
+        }
+        assert_eq!(g.at(4_000_000, 7, 132, 264), g.at(4_000_000, 7, 1, 2));
+    }
+
+    #[test]
+    fn a_second_of_frames_has_a_second_of_samples() {
+        let g = Grid::raw(6_000_000, 384 * 264);
+        let n: usize = (0..59_186).map(|k| g.samples(k)).sum();
+        assert_eq!(n as u64, 59_186 * 44_100 * g.den / g.num);
+    }
+}
