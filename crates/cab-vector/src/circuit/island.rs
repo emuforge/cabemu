@@ -880,6 +880,21 @@ impl Newton<'_> {
                     let into: f64 = (0..m).map(|k| 1.0 / (-by[k][k]).max(1e-3)).sum();
                     d = d.min((vt[k] * ln(1.0 + most * into / is[k]) - v[k]).max(vt[k]));
                 }
+                // Coming down a junction's curve, Newton's method takes a step of about its `vt` a
+                // round. The current that the rest would carry at this voltage gives a voltage near
+                // the answer at once.
+                if ota[k].is_nan() && d < -0.5 * vt[k] && by[k][k] != 0.0 {
+                    let mut rest = v[k] - b[k];
+                    for j in 0..m {
+                        if j != k {
+                            rest -= by[k][j] * (i[j] + s[j] * f[j]);
+                        }
+                    }
+                    let current = rest / by[k][k];
+                    if current > 0.0 {
+                        d = d.min(vt[k] * ln(1.0 + current / is[k]) - v[k]);
+                    }
+                }
                 v[k] += d;
                 most = most.max(d.abs());
             }
