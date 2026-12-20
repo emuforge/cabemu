@@ -14,6 +14,7 @@ pub mod dvg;
 pub mod frame;
 pub mod gun;
 pub mod m68k;
+pub mod mos6502;
 pub mod ports;
 pub mod registry;
 pub mod resnet;

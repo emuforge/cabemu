@@ -15,9 +15,13 @@ use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::levels::{POKEY_CENTIPEDE, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
-use forge_pokey::Pokey;
+use forge_pokey::{Load, Pokey};
 use forge_state::{StateIo, Stateful};
 
+use super::centiped_kit::{
+    Balls, Beam, Object, PARTS, Planes, START, Tile, chosen, draw_object, draw_tiles, object_clip,
+};
+use crate::mos6502::{self, Side};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Atari Centipede hardware.
@@ -27,12 +31,6 @@ pub const DRIVER_ID: &str = "centiped";
 pub const SCREEN_WIDTH: usize = 256;
 /// Native unrotated framebuffer height in pixels (30 visible tile rows).
 pub const SCREEN_HEIGHT: usize = 240;
-/// Total scanlines per frame (32 * 8 = 256).
-const TOTAL_SCANLINES: u16 = 256;
-/// The first line of vertical blank, where a frame starts (240 lines shown).
-const VBLANK_START: u16 = 240;
-/// Exact 6502 CPU cycles per 60 Hz frame (`1_512_000 / 60 = 25_200`).
-const CYCLES_PER_FRAME: u32 = 25_200;
 /// Exact stereo PCM sample pairs per 60 Hz frame (`44_100 / 60 = 735`).
 const SAMPLES_PER_FRAME: usize = 735;
 /// Size of ER2055 EAROM in bytes.
@@ -41,6 +39,12 @@ const EAROM_SIZE: usize = 64;
 const PRG_ROM_SIZE: usize = 0x2000;
 /// Graphics ROM size (4 KiB, two 2 KiB bitplanes).
 const GFX_ROM_SIZE: usize = 0x1000;
+/// The POKEY's clock and its cycles in a sample.
+const POKEY_CLOCK: u32 = 1_512_000;
+const POKEY_STEP: u32 = 28;
+/// The amplifier at the POKEY's output: 3.3k with 0.01 uF beside it. Its level is fitted to MAME
+/// 0.289's.
+const AMPLIFIER: Load = Load::OpAmp { ohms: 3_300, picofarads: 10_000, full: 4_200 };
 
 /// General Instrument ER2055 64x8 Electrically Alterable ROM (EAROM).
 ///
@@ -191,11 +195,13 @@ pub struct CentipedBoard {
 
     // Immutable ROM data
     prg_rom: Vec<u8>,
-    gfx_rom: Vec<u8>,
+    planes: Planes,
 
     // CPU and sound hardware
     cpu: Cpu6502,
     pokey: Pokey,
+    /// The cycle that the POKEY has run to.
+    pokey_at: u64,
 
     // Volatile RAM and video state
     work_ram: [u8; 0x0400],
@@ -210,24 +216,19 @@ pub struct CentipedBoard {
     // Persistent high-score EAROM
     earom: Er2055,
 
-    // Scanline and interrupt state
-    scanline: u16,
-    irq_line: bool,
-
-    // Trackball optical counter state (P1 X, P1 Y, P2 X, P2 Y)
-    track_pos: [u8; 4],
-    track_old: [u8; 4],
-    track_sign: [u8; 4],
-    track_frac_x: i32,
-    track_frac_y: i32,
-    pending_dx: i32,
-    pending_dy: i32,
+    /// The beam, with the interrupt and the watchdog.
+    beam: Beam,
+    /// The trackball's counters.
+    balls: Balls,
 
     // Cached per-frame input state
     input: FrameInput,
 
     // Video and audio output buffers
     framebuffer: Framebuffer,
+    /// Whether this frame is drawn, and how many of its lines are.
+    drawing: bool,
+    drawn: usize,
     audio_mixer: AudioMixer,
     frame_count: u64,
 }
@@ -253,13 +254,16 @@ impl CentipedBoard {
         let gfx_len = gfx_slice.len().min(GFX_ROM_SIZE);
         gfx_rom[..gfx_len].copy_from_slice(&gfx_slice[..gfx_len]);
 
+        let mut pokey = Pokey::new();
+        pokey.set_output(POKEY_CLOCK, POKEY_STEP, AMPLIFIER);
         let mut board = Self {
             rom_set: roms.desc,
             config: *config,
             prg_rom,
-            gfx_rom,
+            planes: Planes::halves(&gfx_rom),
             cpu: Cpu6502::new(Cpu6502Variant::Nmos),
-            pokey: Pokey::new(),
+            pokey,
+            pokey_at: START,
             work_ram: [0; 0x0400],
             video_ram: [0; 0x03C0],
             sprite_ram: [0; 0x0040],
@@ -269,17 +273,12 @@ impl CentipedBoard {
             out_latch: 0,
             flip_screen: false,
             earom: Er2055::new(),
-            scanline: 0,
-            irq_line: false,
-            track_pos: [0; 4],
-            track_old: [0; 4],
-            track_sign: [0; 4],
-            track_frac_x: 0,
-            track_frac_y: 0,
-            pending_dx: 0,
-            pending_dy: 0,
+            beam: Beam::default(),
+            balls: Balls::default(),
             input: FrameInput::default(),
             framebuffer: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
+            drawing: false,
+            drawn: 0,
             audio_mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             frame_count: 0,
         };
@@ -367,67 +366,19 @@ impl CentipedBoard {
 
     /// Reads one trackball axis (0 = X, 1 = Y) and blends with switch bits.
     fn read_trackball(&mut self, axis: usize, switch_bits: u8) -> u8 {
-        let idx = if self.flip_screen { axis + 2 } else { axis };
-        let newpos = self.track_pos[idx];
-        if newpos != self.track_old[idx] {
-            self.track_sign[idx] = newpos.wrapping_sub(self.track_old[idx]) & 0x80;
-            self.track_old[idx] = newpos;
-        }
-        (switch_bits & 0x70) | (self.track_old[idx] & 0x0F) | self.track_sign[idx]
-    }
-
-    /// Queues pointer and analog stick movement for smooth 240 Hz trackball stepping.
-    fn prepare_trackball_frame(&mut self) {
-        let sens = f32::from(self.config.analog_sensitivity_pct.clamp(25, 300)) / 100.0;
-        let ptr_dx_fp = (self.input.pointer.dx * 128.0 * sens).clamp(-32_768.0, 32_767.0) as i32;
-        let ptr_dy_fp = (self.input.pointer.dy * 128.0 * sens).clamp(-32_768.0, 32_767.0) as i32;
-
-        let stick_x = i32::from(self.input.axes[0][0]);
-        let stick_y = i32::from(self.input.axes[0][1]);
-        let analog_dx_fp = if stick_x.abs() > 3000 { (stick_x * 6) >> 7 } else { 0 };
-        // The ball counts up when it rolls down, and an axis is above zero when the stick is up.
-        let analog_dy_fp = if stick_y.abs() > 3000 { -((stick_y * 6) >> 7) } else { 0 };
-
-        // Centipede X trackball is reversed relative to vertical screen coordinates.
-        self.track_frac_x = self.track_frac_x.saturating_sub(ptr_dx_fp + analog_dx_fp);
-        self.track_frac_y = self.track_frac_y.saturating_add(ptr_dy_fp + analog_dy_fp);
-
-        let whole_x = self.track_frac_x / 256;
-        let whole_y = self.track_frac_y / 256;
-        self.track_frac_x -= whole_x * 256;
-        self.track_frac_y -= whole_y * 256;
-
-        self.pending_dx = whole_x.clamp(-28, 28);
-        self.pending_dy = whole_y.clamp(-28, 28);
-    }
-
-    /// Advances optical trackball counters by one quarter-frame slice (clamped to +/-7).
-    fn step_trackball_slice(&mut self, slices_remaining: i32) {
-        if slices_remaining <= 0 {
-            return;
-        }
-        let step_x = (self.pending_dx / slices_remaining).clamp(-7, 7);
-        let step_y = (self.pending_dy / slices_remaining).clamp(-7, 7);
-        self.pending_dx -= step_x;
-        self.pending_dy -= step_y;
-
-        if step_x != 0 {
-            self.track_pos[0] = self.track_pos[0].wrapping_add(step_x as u8);
-            self.track_pos[2] = self.track_pos[2].wrapping_sub(step_x as u8);
-        }
-        if step_y != 0 {
-            self.track_pos[1] = self.track_pos[1].wrapping_add(step_y as u8);
-            self.track_pos[3] = self.track_pos[3].wrapping_sub(step_y as u8);
-        }
+        let n = if self.flip_screen { axis + 2 } else { axis };
+        switch_bits & 0x70 | self.balls.read(n)
     }
 
     /// Reads `IN0` (`$0C00`): trackball X + cocktail + self-test + VBlank.
     fn read_in0(&mut self) -> u8 {
-        let mut sw = 0x20u8; // Bit 4 = 0 (Upright), Bit 5 = 1 (Self-Test off)
+        // Bit 4: upright. Revision 4 is for one player and has no switch there (MAME 0.289).
+        let one_player = self.rom_set.shortname == "centiped";
+        let mut sw = 0x20 | if one_player { 0x10 } else { 0 };
         if self.input.service_active || self.input.pads[0].has(ArcadePad::TEST) {
             sw &= !0x20;
         }
-        if self.scanline >= SCREEN_HEIGHT as u16 {
+        if self.beam.blank() {
             sw |= 0x40; // VBlank active high
         }
         self.read_trackball(0, sw)
@@ -501,89 +452,47 @@ impl CentipedBoard {
         v
     }
 
-    /// Renders the 32x30 playfield and 16 motion objects into the RGBA8888 framebuffer.
-    fn render_frame(&mut self) {
+    /// Draws the lines of the picture that the beam has passed, before something in it changes.
+    #[inline(always)]
+    fn catch_up(&mut self) {
+        if self.drawing {
+            let line = self.beam.line();
+            if line > self.drawn {
+                self.draw(line);
+            }
+        }
+    }
+
+    /// Draws on to `line`: the 32x30 playfield, and the 16 motion objects over it.
+    fn draw(&mut self, line: usize) {
+        let lines = std::mem::replace(&mut self.drawn, line)..line;
         let rgba = self.framebuffer.rgba_mut();
-
-        // 1. Draw 32x30 playfield tiles (8x8x2 planar).
-        for ty in 0..30usize {
-            for tx in 0..32usize {
-                let raw = self.video_ram[ty * 32 + tx];
-                let code = usize::from(raw & 0x3F) + 0x40;
-                let flip_x = (raw & 0x40) != 0;
-                let flip_y = (raw & 0x80) != 0;
-                let tile_base = code * 8;
-
-                for py in 0..8usize {
-                    let sy = if flip_y { 7 - py } else { py };
-                    let b0 = self.gfx_rom[(tile_base + sy) & 0x07FF];
-                    let b1 = self.gfx_rom[0x0800 + ((tile_base + sy) & 0x07FF)];
-                    let dst_row = ((ty * 8 + py) * SCREEN_WIDTH + tx * 8) * 4;
-
-                    for px in 0..8usize {
-                        let sx = if flip_x { 7 - px } else { px };
-                        let shift = 7 - sx;
-                        let pen = (((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1);
-                        let c = self.playfield_palette[usize::from(pen)];
-                        let off = dst_row + px * 4;
-                        rgba[off..off + 4].copy_from_slice(&c);
-                    }
-                }
-            }
+        let (ram, pens) = (&self.video_ram, self.playfield_palette);
+        draw_tiles(rgba, lines.clone(), &self.planes, |at| {
+            let raw = ram[at];
+            let (flip_x, flip_y) = (raw & 0x40 != 0, raw & 0x80 != 0);
+            Tile { code: usize::from(raw & 0x3F) + 0x40, flip_x, flip_y, pens }
+        });
+        let clip = object_clip(self.flip_screen);
+        for n in 0..16 {
+            let [picture, y, x, colours] = [0, 0x10, 0x20, 0x30].map(|o| self.sprite_ram[n + o]);
+            let object = Object {
+                at: usize::from((picture & 0x3E) >> 1 | (picture & 1) << 6) * 16,
+                height: 16,
+                x: i32::from(x),
+                y: 240 - i32::from(y),
+                flip_x: picture & 0x40 != 0,
+                flip_y: picture & 0x80 != 0,
+                pens: chosen(colours, &self.sprite_palette),
+            };
+            draw_object(rgba, &lines, &clip, &self.planes, &object);
         }
+    }
 
-        // 2. Draw 16 motion objects (8x16x2 planar) with 8-pixel edge clip and penmask.
-        let (clip_min_x, clip_max_x) = if self.flip_screen {
-            (8i32, SCREEN_WIDTH as i32)
-        } else {
-            (0i32, (SCREEN_WIDTH - 8) as i32)
-        };
-
-        for offs in 0..16usize {
-            let pic = self.sprite_ram[offs];
-            let code = usize::from(((pic & 0x3E) >> 1) | ((pic & 0x01) << 6));
-            let color = self.sprite_ram[offs + 0x30] & 0x3F;
-            let flip_x = (pic & 0x40) != 0;
-            let flip_y = (pic & 0x80) != 0;
-            let sx_base = i32::from(self.sprite_ram[offs + 0x20]);
-            let sy_base = 240 - i32::from(self.sprite_ram[offs + 0x10]);
-
-            // Per-pen color mapping from the 6-bit sprite color attribute.
-            // Any pen whose mapped 2-bit color index is 0 is transparent.
-            let pen_col = [0u8, color & 0x03, (color >> 2) & 0x03, (color >> 4) & 0x03];
-            let spr_base = code * 16;
-
-            for py in 0..16i32 {
-                let dy = sy_base + py;
-                if !(0..SCREEN_HEIGHT as i32).contains(&dy) {
-                    continue;
-                }
-                let src_y = if flip_y { 15 - py } else { py } as usize;
-                let b0 = self.gfx_rom[(spr_base + src_y) & 0x07FF];
-                let b1 = self.gfx_rom[0x0800 + ((spr_base + src_y) & 0x07FF)];
-                let row_off = (dy as usize) * SCREEN_WIDTH * 4;
-
-                for px in 0..8i32 {
-                    let dx = sx_base + px;
-                    if dx < clip_min_x || dx >= clip_max_x {
-                        continue;
-                    }
-                    let src_x = if flip_x { 7 - px } else { px } as usize;
-                    let shift = 7 - src_x;
-                    let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                    if pen == 0 {
-                        continue;
-                    }
-                    let cidx = pen_col[pen];
-                    if cidx == 0 {
-                        continue;
-                    }
-                    let c = self.sprite_palette[usize::from(cidx)];
-                    let off = row_off + (dx as usize) * 4;
-                    rgba[off..off + 4].copy_from_slice(&c);
-                }
-            }
-        }
+    /// Runs the POKEY up to now.
+    fn run_pokey(&mut self) {
+        self.pokey.tick(self.beam.cycle.saturating_sub(self.pokey_at) as u32);
+        self.pokey_at = self.pokey_at.max(self.beam.cycle);
     }
 
     fn cpu_read(&mut self, addr: u16) -> u8 {
@@ -598,7 +507,12 @@ impl CentipedBoard {
             0x0C01 => self.read_in1(),
             0x0C02 => self.read_in2(),
             0x0C03 => self.read_in3(),
-            0x1000..=0x100F => self.pokey.read(a & 0x0F),
+            0x1000..=0x100F => {
+                self.run_pokey();
+                let random = a == 0x100A && !self.pokey.init_mode();
+                let same = if random { self.beam.number() } else { None };
+                same.unwrap_or_else(|| self.pokey.read(a & 0x0F))
+            }
             0x1700..=0x173F => self.earom.read_data(),
             0x2000..=0x3FFF => self.prg_rom[usize::from(a - 0x2000)],
             _ => 0xFF,
@@ -609,13 +523,25 @@ impl CentipedBoard {
         let a = addr & 0x3FFF;
         match a {
             0x0000..=0x03FF => self.work_ram[usize::from(a)] = val,
-            0x0400..=0x07BF => self.video_ram[usize::from(a - 0x0400)] = val,
-            0x07C0..=0x07FF => self.sprite_ram[usize::from(a - 0x07C0)] = val,
-            0x1000..=0x100F => self.pokey.write(a & 0x0F, val),
-            0x1400..=0x140F => self.write_palette(usize::from(a & 0x0F), val),
+            0x0400..=0x07BF => {
+                self.catch_up();
+                self.video_ram[usize::from(a - 0x0400)] = val;
+            }
+            0x07C0..=0x07FF => {
+                self.catch_up();
+                self.sprite_ram[usize::from(a - 0x07C0)] = val;
+            }
+            0x1000..=0x100F => {
+                self.run_pokey();
+                self.pokey.write(a & 0x0F, val);
+            }
+            0x1400..=0x140F => {
+                self.catch_up();
+                self.write_palette(usize::from(a & 0x0F), val);
+            }
             0x1600..=0x163F => self.earom.write_addr_data((a & 0x3F) as u8, val),
             0x1680 => self.earom.write_control(val),
-            0x1800 => self.irq_line = false,
+            0x1800 => self.beam.acknowledge(),
             0x1C00..=0x1C07 => {
                 let bit = (a & 0x07) as u8;
                 if (val & 0x80) != 0 {
@@ -624,17 +550,12 @@ impl CentipedBoard {
                     self.out_latch &= !(1 << bit);
                 }
                 if bit == 7 {
+                    self.catch_up();
                     self.flip_screen = (val & 0x80) != 0;
                 }
             }
-            0x2000 => {
-                // Watchdog reset.
-            }
-            0x2400 => {
-                // Clear mini-trackball counters.
-                self.track_pos = [0; 4];
-                self.track_old = [0; 4];
-            }
+            0x2000 => self.beam.unwatched = 0,
+            // The counters' clear input is not wired to $2400, which the program writes (MAME 0.289).
             _ => {}
         }
     }
@@ -651,26 +572,50 @@ pub fn create_driver(
     Ok(Box::new(CentipedBoard::new(rom_set, config)?))
 }
 
-/// Borrowed bus view implementing `forge_6502::Bus` for `CentipedBoard`.
-struct CentipedBus<'a> {
-    board: &'a mut CentipedBoard,
+impl Bus6502 for CentipedBoard {
+    #[inline(always)]
+    fn read(&mut self, addr: u16) -> u8 {
+        let value = self.cpu_read(addr);
+        self.beam.cycle += 1;
+        value
+    }
+
+    #[inline(always)]
+    fn write(&mut self, addr: u16, val: u8) {
+        self.cpu_write(addr, val);
+        self.beam.cycle += 1;
+    }
+
+    #[inline(always)]
+    fn irq(&mut self) -> bool {
+        self.beam.irq()
+    }
 }
 
-impl Bus6502 for CentipedBus<'_> {
-    fn read(&mut self, addr: u16) -> u8 {
-        self.board.cpu_read(addr)
+impl Side for CentipedBoard {
+    fn now(&self) -> u64 {
+        self.beam.cycle
     }
 
-    fn write(&mut self, addr: u16, val: u8) {
-        self.board.cpu_write(addr, val);
+    fn quiet_until(&self, until: u64) -> u64 {
+        self.beam.quiet_until(until)
     }
 
-    fn nmi(&mut self) -> bool {
-        false
+    fn peek(&self, address: u16) -> Option<u8> {
+        let a = usize::from(address & 0x3FFF);
+        match a {
+            0x0000..=0x03FF => Some(self.work_ram[a]),
+            0x2000..=0x3FFF => Some(self.prg_rom[a - 0x2000]),
+            _ => None,
+        }
     }
 
-    fn irq(&mut self) -> bool {
-        self.board.irq_line
+    fn pass(&mut self, cycles: u64) {
+        self.beam.cycle += cycles;
+    }
+
+    fn set_now(&mut self, at: u64) {
+        self.beam.cycle = at;
     }
 }
 
@@ -694,15 +639,13 @@ impl ArcadeDriver for CentipedBoard {
         self.flip_screen = false;
         self.earom.reset_control();
         self.earom.write_control(0);
-        self.scanline = 0;
-        self.irq_line = false;
-        self.track_pos = [0; 4];
-        self.track_old = [0; 4];
-        self.track_sign = [0; 4];
-        self.track_frac_x = 0;
-        self.track_frac_y = 0;
-        self.pending_dx = 0;
-        self.pending_dy = 0;
+        (self.beam, self.pokey_at) = (Beam::default(), START);
+        self.balls = Balls::default();
+        self.balls.at = if self.rom_set.shortname == "centiped" {
+            super::centiped_kit::BALLS_AT_POWER_ON
+        } else {
+            super::centiped_kit::BALLS_AT_POWER_ON_TWO_BALLS
+        };
         self.pokey.reset();
         self.cpu.reset();
         self.framebuffer.clear([0, 0, 0, 0xFF]);
@@ -712,60 +655,29 @@ impl ArcadeDriver for CentipedBoard {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.input = *input;
-        self.prepare_trackball_frame();
+        let sensitivity = self.config.analog_sensitivity_pct;
+        self.balls.roll(input, [0; 2], sensitivity);
         self.pokey.clear_audio();
-
-        let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
-        let frame_cycles = ((u64::from(CYCLES_PER_FRAME) * speed_pct) / 100) as u32;
-        // The frame starts as VBLANK starts, at line 240 (`centiped.cpp`: 256 lines, 240
-        // shown), on the clock's grid; the 32V timer fires as the beam reaches its lines.
-        let (fstart, fend) = crate::frame::bounds(self.cpu.cycles(), u64::from(frame_cycles));
-        let mut remaining_track_slices = 4i32;
-
-        for i in 0..TOTAL_SCANLINES {
-            let line = (VBLANK_START + i) % TOTAL_SCANLINES;
-            self.scanline = line;
-
-            // Step optical trackball smoothly at 240 Hz (every 64 scanlines).
-            if (i & 63) == 0 {
-                self.step_trackball_slice(remaining_track_slices);
-                remaining_track_slices -= 1;
-            }
-
-            // 32V IRQ generator: clocked every 16 scanlines; on rising edge of 16V,
-            // IRQ latch takes the previous value of 32V.
-            if (line & 15) == 0 && (line & 16) != 0 {
-                let prev = line.wrapping_sub(1);
-                self.irq_line = (prev & 32) != 0;
-            }
-
-            let desired = if i + 1 == TOTAL_SCANLINES {
-                fend
-            } else {
-                crate::frame::at(
-                    fstart,
-                    u64::from(i + 1) * u64::from(frame_cycles) / u64::from(TOTAL_SCANLINES),
-                )
-            };
-
-            let mut cpu = std::mem::replace(&mut self.cpu, Cpu6502::new(Cpu6502Variant::Nmos));
-            let slice_start = cpu.cycles();
-            {
-                let mut bus = CentipedBus { board: self };
-                while cpu.cycles() < desired {
-                    cpu.step(&mut bus);
-                }
-            }
-            let ran = (cpu.cycles() - slice_start) as u32;
-            self.cpu = cpu;
-
-            if ran > 0 {
-                self.pokey.tick(ran);
-            }
+        (self.drawing, self.drawn) = (render_video, 0);
+        let (end, watchdog) = self.beam.frame();
+        if watchdog {
+            (self.out_latch, self.flip_screen) = (0, false);
+            self.cpu.reset();
         }
 
+        let mut cpu = std::mem::replace(&mut self.cpu, Cpu6502::new(Cpu6502Variant::Nmos));
+        let speed = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
+        for part in 0..PARTS {
+            if part % 4 == 0 {
+                self.balls.turn(4 - part as i32 / 4);
+            }
+            mos6502::run_at("maincpu", &mut cpu, self, self.beam.part_end(part).min(end), speed);
+        }
+        self.cpu = cpu;
+        self.run_pokey();
+
         if render_video {
-            self.render_frame();
+            self.draw(SCREEN_HEIGHT);
         }
         if render_audio {
             self.audio_mixer.begin_frame(SAMPLES_PER_FRAME);
@@ -808,7 +720,7 @@ impl ArcadeDriver for CentipedBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CNTP", 1, |io, _| {
+        io.section(*b"CNTP", 2, |io, version| {
             self.cpu.state(io);
             self.pokey.state(io);
             self.work_ram.state(io);
@@ -818,21 +730,22 @@ impl ArcadeDriver for CentipedBoard {
             self.out_latch.state(io);
             self.flip_screen.state(io);
             self.earom.state(io);
-            self.scanline.state(io);
-            self.irq_line.state(io);
-            self.track_pos.state(io);
-            self.track_old.state(io);
-            self.track_sign.state(io);
-            self.track_frac_x.state(io);
-            self.track_frac_y.state(io);
-            self.pending_dx.state(io);
-            self.pending_dy.state(io);
+            if version >= 2 {
+                self.beam.state(io);
+                self.pokey_at.state(io);
+                self.balls.state(io);
+            } else {
+                self.beam.old_state(io, self.cpu.cycles());
+                self.pokey_at = self.beam.cycle;
+                self.balls.old_state(io);
+            }
             self.audio_mixer.state(io);
             self.frame_count.state(io);
         });
         if io.loading() {
             self.rebuild_palette();
-            self.render_frame();
+            self.drawn = 0;
+            self.draw(SCREEN_HEIGHT);
         }
     }
 }

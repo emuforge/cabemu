@@ -118,9 +118,11 @@ pub fn numbers(zip: &Path) -> Option<String> {
     let mut fields = line.split('\t').skip(1);
     let cpu = fields.next()?;
     let addresses: Vec<String> = fields.next()?.split(' ').map(|a| format!("0x{a}")).collect();
+    let pokey = fields.next() == Some("pokey");
     let mut script = include_str!("numbers.lua")
         .replace("@CPU@", cpu)
-        .replace("@ADDRESSES@", &addresses.join(", "));
+        .replace("@ADDRESSES@", &addresses.join(", "))
+        .replace("@POKEY@", if pokey { "true" } else { "false" });
     if set.driver_id == "atari_starwars" {
         script += include_str!("matrix.lua");
     }

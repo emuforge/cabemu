@@ -9,11 +9,21 @@ quadrature optical trackball inputs alongside digital joystick ports.
 
 - **Master oscillator**: 12.096 MHz.
 - **Main CPU**: MOS 6502 NMOS (`forge-6502`) at 1.512 MHz (`12.096 MHz / 8`),
-  executing 25,200 cycles per 60 Hz frame across 256 total scanlines (240
-  visible). Frames lie on the clock's grid and start as VBLANK starts, at line 240.
-- **32V IRQ generator**: Hardware clocks an IRQ latch every 16 scanlines on the
-  rising edge of `16V`, latching the prior state of `32V` (four IRQs per frame,
-  240 Hz). Any write to `$1800` acknowledges and clears the IRQ line.
+  25,200 cycles per 60 Hz frame of 256 lines, 240 of them shown. A frame starts as
+  the vertical blank starts. Millipede, Warlords and Maze Invaders have the same board
+  timing (`centiped_kit::Beam`).
+- **32V IRQ generator**: an IRQ latch is clocked every 16 lines on the rising edge of
+  `16V` and takes the value `32V` had, so four interrupts come in a frame. Any write
+  to `$1800` (`$2600` on Millipede and Maze Invaders) clears it. The 6502 looks at
+  the line a cycle before an instruction ends, MAME's as the next one starts: the line
+  is seen a cycle before it changes, so the two take the same interrupts.
+- **Watchdog**: eight frames without a write to `$2000` (`$2680`, `$4000` on Warlords)
+  reset the processor.
+- **POKEY**: runs to the cycle of each access, so its timers, sound and random numbers
+  fall on the processor's cycles.
+- **Pictures**: the lines that the beam has passed are drawn before the program changes
+  the characters, the objects, the colours or the flip, so a change in the middle of a
+  frame shows from that line on.
 
 ## Memory map
 
@@ -38,7 +48,7 @@ mirroring `$2000-$3FFF` ROM into `$E000-$FFFF` for hardware vectors.
 | `$1800` | W | IRQ acknowledge |
 | `$1C00-$1C07` | W | 74LS259 output latch (bit 7 of data sets coin counters, start LEDs, and bit 7 screen flip) |
 | `$2000` | W | Watchdog reset |
-| `$2400` | W | Clear mini-trackball counters |
+| `$2400` | W | Written by the program; the counters' clear input is not wired there (MAME 0.289) |
 | `$2000-$3FFF` | R | Program ROM (8 KiB) |
 
 ## Video hardware
@@ -58,34 +68,46 @@ mirroring `$2000-$3FFF` ROM into `$E000-$FFFF` for hardware vectors.
 
 ## Audio hardware
 
-An Atari POKEY (`forge-pokey`) clocked at 1.512 MHz generates all four-channel
-polynomial music, laser, spider, flea, and centipede sound effects as well as
-hardware random numbers (`$100A`). Mono POKEY output is linearly resampled into
-735 stereo PCM frames per 60 Hz frame at 44.1 kHz via `AudioMixer`.
+An Atari POKEY (`forge-pokey`) clocked at 1.512 MHz makes the music and the effects and gives
+the random numbers (`$100A`). Its output goes into an op-amp with 3.3k and 0.01 uF in its
+feedback, a low pass at about 4.8 kHz; the level is fitted to MAME 0.289's.
 
 ## Controls, EAROM persistence, and savestates
 
-- **Dual trackball and joystick support**: Centipede's ROM natively polls both
-  `IN3` (8-way digital joystick) and `IN0`/`IN2` (4-bit optical mini-trackball
-  counters with latched direction sign bit). The driver maps the digital D-pad
-  directly to `IN3` while feeding pointer deltas (`pointer.dx`/`pointer.dy`) and
-  left analog stick deflection (`axes[0][0..2]`) into a deterministic fixed-point
-  trackball accumulator stepped at 240 Hz (clamped to +/-7 counts per 64
-  scanlines to prevent counter wraparound). Primary fire responds to both `BTN1`
-  and `pointer.left`.
-- **ER2055 EAROM**: All 64 bytes of the GI ER2055 (default `$FF`, with authentic
-  erase-before-write bitwise AND semantics) are exposed through `nvram()` and
-  `load_nvram()` for high-score persistence.
-- **Savestates**: Complete `forge-state` section (`CNTP` v1) covering 6502,
-  POKEY, ER2055, RAM, palette, scanline IRQ state, fixed-point trackball state,
-  and `AudioMixer`.
+- **Trackball**: the stick, the mouse or a finger roll the ball: up and right move the
+  shooter up and right. The two 4-bit counters, with the direction latched as they move, are
+  read four times a frame, and a frame's counts are given in four turns, at most 28 a frame.
+  On a cocktail table the second player's counters turn the other way, so that the same stick
+  moves the second player's shooter the way it is pushed on the turned picture.
+- **Joystick**: the D-pad is the 8-way joystick (`IN3`) that the program reads too.
+- **Revision 4** (`centiped`) is for one player: `IN0` bit 4 reads 1 and there is no second ball.
+- **Warlords**: each pot scan takes the paddles where they are as it starts.
+- **Maze Invaders**: the four analog stick channels, the second player's turned round.
+- **ER2055 EAROM**: all 64 bytes (default `$FF`, written by clearing bits after an
+  erase) are exposed through `nvram()` and `load_nvram()`.
+- **Savestates**: `CNTP` and `CNTX` version 2 add the beam, the balls and the cycle the
+  sound chips have run to. Version 1 states load.
+
+## Against MAME 0.289
+
+With the same random numbers, the memory of Centipede, Centipede revision 3 (two players, and
+again as a cocktail table with the second player's picture turned), Millipede, Warlords and Maze
+Invaders is the same as MAME's in every frame of games of 4,000 to 9,000 frames, with the
+trackball, the paddle, the stick and the D-pad, and every picture compared is the same. What
+differs:
+
+- **A taken branch.** A 6502 takes an interrupt that comes in the last cycle of a taken branch one
+  instruction later. MAME takes it at once. Millipede parts from MAME there after 6,082 frames;
+  with MAME's rule put in for a test it stays in step.
+- **Random numbers.** MAME brings a POKEY up to date when its scheduler runs, so what `RANDOM` reads
+  depends on where a timeslice ends. The comparison gives both emulators the same numbers, but
+  for `$FF` in init mode, which the programs test.
 
 ## Sources and simplifications
 
 - Hardware behavior and ROM layouts are derived from Atari Centipede schematics
   and audited BSD-3-Clause MAME `mame0289` sources (`src/mame/atari/centiped.h`,
   `centiped.cpp`, `centiped_v.cpp`, `src/devices/machine/er2055.cpp`).
-- **Simplifications**: The hardware 6502 clock halving during playfield RAM bus
-  accesses (1.512 MHz to 0.756 MHz) is modeled at nominal 1.512 MHz; the POKEY
-  op-amp RC output low-pass is handled by the shared cabinet audio stage rather
-  than a discrete analog filter.
+- **Simplifications**: the 6502's clock is said to slow to 0.756 MHz while it reaches the
+  playfield RAM (MAME's comment). Neither MAME nor cabemu models that, and the comparisons above
+  run without it.

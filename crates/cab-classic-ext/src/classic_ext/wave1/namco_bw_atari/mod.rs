@@ -317,6 +317,16 @@ mod tests {
             &[("maincpu", 0x10000), ("gfx1", 0x1000)],
         );
         assert_savestate_roundtrip(&mp, centiped_ext::create_driver);
+        let mut board =
+            centiped_ext::create_driver(&mp, &DriverConfig::default()).expect("milliped");
+        let mut probe = forge_state::StateIo::probe();
+        board.state(&mut probe);
+        assert!(probe.shape().starts_with("CNTXv2{"), "{}", probe.shape());
+        assert_eq!(
+            probe.shape_hash(),
+            0x530F_D1E2_F11D_EA79,
+            "a changed layout needs a new version"
+        );
 
         let wl = make_synthetic_desc_and_zip(
             "warlords",

@@ -142,6 +142,19 @@ local function dump_ram()
         list:write(string.format("%x %x %s\n", e.address_start, e.address_end, e.share or "-"))
       end
     end
+    -- A board that reaches its RAM only through handlers (Missile Command's) has its shares.
+    if #ram_ranges == 0 then
+      local names = {}
+      for name, sh in pairs(shares) do
+        if sh.size <= 0x40000 then names[#names + 1] = name end
+      end
+      table.sort(names)
+      for _, name in ipairs(names) do
+        local sh = shares[name]
+        table.insert(ram_ranges, { 0, sh.size - 1, sh })
+        list:write(string.format("%x %x %s\n", 0, sh.size - 1, name:sub(2)))
+      end
+    end
     list:close()
     ram_out = io.open(root .. "/ram.bin", "wb")
   end
