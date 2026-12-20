@@ -27,7 +27,8 @@ them, and uses the set when the player has it. The board itself is on
 - **Guesses that the games confirmed**, marked below: the one was kept with which all five games behave.
 
 The original was not disassembled or read, its calls were not logged, and none of its bytes or characters are
-here. The boards' emulation was compared with MAME 0.289 running the games with the set: work RAM, pictures and
+here. An instruction trace of `maincpu` would show it when the set is there, so these games are traced only
+without it. The boards' emulation was compared with MAME 0.289 running the games with the set: work RAM, pictures and
 sound, frame by frame. So the games' pictures with the original's texts in them were seen before this program
 was written, and some addresses of the RAM that was compared may be the original's own. Those pictures
 told, beside the cartridges' code, that numbers have commas, which texts blink and which come letter by letter,
