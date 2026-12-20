@@ -11,6 +11,9 @@ pub mod samples;
 pub mod sound;
 pub mod video;
 
+#[cfg(test)]
+mod tests;
+
 use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
