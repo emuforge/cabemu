@@ -19,7 +19,13 @@ end
 
 local cpu = find_cpu()
 local fmt
-if cpu[2].state["R0"] and cpu[2].state["PSW"] and not cpu[2].state["AP"] then
+if cpu[2].state["FCW"] and cpu[2].state["R0"] then
+  -- Z8002: PC, FCW and R0 to R15.
+  local regs = { "pc", "fcw" }
+  for i = 0, 15 do regs[#regs + 1] = "r" .. i end
+  fmt = 'tracelog "' .. string.rep("%04X ", #regs) .. '%d ",' .. table.concat(regs, ",")
+    .. ",totalcycles"
+elseif cpu[2].state["R0"] and cpu[2].state["PSW"] and not cpu[2].state["AP"] then
   -- DEC T-11: PC, PSW, R0 to R5 and SP.
   fmt = 'tracelog "%04X %02X %04X %04X %04X %04X %04X %04X %04X %d ",'
     .. 'pc,psw,r0,r1,r2,r3,r4,r5,sp,totalcycles'

@@ -78,10 +78,15 @@ impl Stream {
 
     /// Adds the next `out.len() / 2` output samples to both sides of `out`, at `gain_q16`.
     fn mix_into(&mut self, out: &mut [i32], gain_q16: i32) {
+        self.mix_sides(out, [gain_q16; 2]);
+    }
+
+    /// As [`Self::mix_into`], with a gain for each side.
+    fn mix_sides(&mut self, out: &mut [i32], gain_q16: [i32; 2]) {
         let frames = out.len() / 2;
         let last = (self.pos + self.src_hz * (frames as u64).saturating_sub(1)) / self.dst_hz;
         self.hold_until(last as usize + self.taps);
-        if gain_q16 != 0 && self.buf.iter().any(|&s| s != 0) {
+        if gain_q16 != [0; 2] && self.buf.iter().any(|&s| s != 0) {
             let mut pos = self.pos;
             for pair in out.as_chunks_mut::<2>().0 {
                 let base = (pos / self.dst_hz) as usize;
@@ -92,9 +97,10 @@ impl Stream {
                 for (&c, &s) in k.iter().zip(window) {
                     sum = sum.wrapping_add(c.wrapping_mul(i32::from(s)));
                 }
-                let v = ((i64::from(sum >> 15) * i64::from(gain_q16)) >> 16) as i32;
-                pair[0] = pair[0].saturating_add(v);
-                pair[1] = pair[1].saturating_add(v);
+                for (side, gain) in pair.iter_mut().zip(gain_q16) {
+                    let v = ((i64::from(sum >> 15) * i64::from(gain)) >> 16) as i32;
+                    *side = side.saturating_add(v);
+                }
                 pos += self.src_hz;
             }
         }
@@ -113,6 +119,11 @@ impl AudioMixer {
     /// Mixes the frame's part of `stream` into both sides at `gain_q16` (`65536` = unity).
     pub fn mix_stream(&mut self, stream: &mut Stream, gain_q16: i32) {
         stream.mix_into(self.accum_mut(), gain_q16);
+    }
+
+    /// As [`Self::mix_stream`], with a gain for the left and one for the right side.
+    pub fn mix_stream_sides(&mut self, stream: &mut Stream, gain_q16: [i32; 2]) {
+        stream.mix_sides(self.accum_mut(), gain_q16);
     }
 }
 
