@@ -271,7 +271,13 @@ impl KikiKai {
                     ),
                     None => (low | (h & 0x1F) << 8, high >> 5, false),
                 };
-                let t = Tile { code, pen: u16::from(colour) * 16, clear: 1 << 15, fx, fy: false };
+                let t = Tile {
+                    code,
+                    pen: u16::from(colour) * 16,
+                    clear: 1 << 15,
+                    fx,
+                    ..Tile::default()
+                };
                 let (x, y) = ((x + half * 8) & 0xFF, (y + row * 8) & 0xFF);
                 self.picture.tile(clip, &self.tiles, t, x as i32, y as i32);
             }

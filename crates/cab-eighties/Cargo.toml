@@ -18,6 +18,7 @@ cab-rom.workspace = true
 cab-sched.workspace = true
 forge-m6800.workspace = true
 forge-m6805.workspace = true
+forge-msm5232.workspace = true
 forge-state.workspace = true
 forge-ym2149.workspace = true
 forge-ym2203.workspace = true

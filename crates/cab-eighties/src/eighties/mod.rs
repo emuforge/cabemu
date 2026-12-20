@@ -4,10 +4,12 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+mod chaknpop;
 mod common;
+mod flstory;
 mod kikikai;
 
-static DRIVERS: &[DriverFactory] = &[kikikai::DRIVER];
+static DRIVERS: &[DriverFactory] = &[chaknpop::DRIVER, flstory::DRIVER, kikikai::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -18,5 +20,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [kikikai::ROM_SETS].concat()
+    [chaknpop::ROM_SETS, flstory::ROM_SETS, kikikai::ROM_SETS].concat()
 }

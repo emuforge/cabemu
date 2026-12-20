@@ -126,6 +126,8 @@ pub struct Tile {
     pub pen: u16,
     /// The dot values that are not drawn, as bits.
     pub clear: u32,
+    /// Bits set in the priorities of the dots drawn.
+    pub mark: u8,
     /// Mirrored left to right.
     pub fx: bool,
     /// Mirrored top to bottom.
@@ -206,15 +208,14 @@ impl Picture {
 
     /// Draws a tile at `x`, `y`.
     pub fn tile(&mut self, clip: Clip, sheet: &Sheet, t: Tile, x: i32, y: i32) {
-        self.each(clip, sheet, t, x, y, |pen, _, new| *pen = new);
-    }
-
-    /// Draws a tile and marks its dots with the bits `mark` in the priorities.
-    pub fn marked(&mut self, clip: Clip, sheet: &Sheet, t: Tile, x: i32, y: i32, mark: u8) {
-        self.each(clip, sheet, t, x, y, |pen, over, new| {
-            *pen = new;
-            *over |= mark;
-        });
+        if t.mark == 0 {
+            self.each(clip, sheet, t, x, y, |pen, _, new| *pen = new);
+        } else {
+            self.each(clip, sheet, t, x, y, |pen, over, new| {
+                *pen = new;
+                *over |= t.mark;
+            });
+        }
     }
 
     /// Draws a sprite's dots where the bit numbered by the priority is not in `under`. A dot that a
@@ -231,8 +232,7 @@ impl Picture {
 
     /// Draws a map of `cols` by `rows` tiles that wraps round, moved left by `scroll_x` and up by
     /// `scroll_y`. Each has one value for the whole map, or one for each of an equal share of its
-    /// rows and columns (only one of the two may have several). `put` draws a tile.
-    #[allow(clippy::too_many_arguments)]
+    /// rows and columns (only one of the two may have several).
     pub fn map(
         &mut self,
         clip: Clip,
@@ -240,7 +240,6 @@ impl Picture {
         (cols, rows): (usize, usize),
         scroll_x: &[i32],
         scroll_y: &[i32],
-        mark: u8,
         tile: impl Fn(usize, usize) -> Tile,
     ) {
         let (w, h) = (sheet.w as i32, sheet.h as i32);
@@ -269,11 +268,7 @@ impl Picture {
                             for col in (c.x0 - x + mx) / w..=(c.x1 - 1 - x + mx) / w {
                                 let (tx, ty) = (x - mx + col * w, y - my + row * h);
                                 let t = tile(col as usize, row as usize);
-                                if mark == 0 {
-                                    self.tile(c, sheet, t, tx, ty);
-                                } else {
-                                    self.marked(c, sheet, t, tx, ty, mark);
-                                }
+                                self.tile(c, sheet, t, tx, ty);
                             }
                         }
                     }
@@ -347,11 +342,17 @@ pub const fn rgb555(r: u8, g: u8, b: u8) -> [u8; 4] {
     rgb(wide(r), wide(g), wide(b))
 }
 
-/// Colours of three PROMs of `n` nibbles each, red, green and blue, one after another.
+/// The level of a nibble on resistors of 2,200, 1,000, 470 and 220 ohms.
+#[must_use]
+pub const fn resistors4(v: u8) -> u8 {
+    0x0E * (v & 1) + 0x1F * (v >> 1 & 1) + 0x43 * (v >> 2 & 1) + 0x8F * (v >> 3 & 1)
+}
+
+/// Colours of three PROMs of `n` nibbles each, red, green and blue, one after another, on resistors.
 #[must_use]
 pub fn rgb444_proms(proms: &[u8], n: usize) -> Vec<[u8; 4]> {
-    let at = |i: usize| proms.get(i).copied().unwrap_or(0);
-    (0..n).map(|i| rgb444(at(i), at(i + n), at(i + 2 * n))).collect()
+    let at = |i: usize| resistors4(proms.get(i).copied().unwrap_or(0));
+    (0..n).map(|i| rgb(at(i), at(i + n), at(i + 2 * n))).collect()
 }
 
 #[cfg(test)]
@@ -390,7 +391,7 @@ mod tests {
         let mut p = Picture::new(16, 16);
         let clip = Clip::new(0, 16, 0, 16);
         let t = Tile { code: 1, pen: 4, clear: 1, ..Tile::default() };
-        p.marked(clip, &s, Tile { pen: 20, ..t }, 0, 0, 2);
+        p.tile(clip, &s, Tile { pen: 20, mark: 2, ..t }, 0, 0);
         p.sprite(clip, &s, t, 0, 0, 1 << 2);
         assert_eq!((p.pens[0], p.over[0]), (21, 31));
         p.sprite(clip, &s, t, 1, 0, 1 << 2);
@@ -407,9 +408,9 @@ mod tests {
             code: usize::from(col == 0 && row == 0),
             ..Tile::default()
         };
-        p.map(clip, &s, (2, 2), &[-5], &[-15], 0, one);
+        p.map(clip, &s, (2, 2), &[-5], &[-15], one);
         assert_eq!((p.pens[15 * 16 + 5], p.pens[6 * 16 + 5], p.pens[7 * 16 + 5]), (1, 1, 0));
-        p.map(clip, &s, (2, 2), &[0], &[8, 0], 0, one);
+        p.map(clip, &s, (2, 2), &[0], &[8, 0], one);
         assert_eq!((p.pens[0], p.pens[8 * 16]), (0, 1));
     }
 

@@ -2,6 +2,7 @@
 //! read, and gives the samples it made to the mixer at the end of the frame.
 
 use cab_sched::AudioMixer;
+use forge_msm5232::{CLOCKS_PER_SAMPLE, Msm5232};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 use forge_ym2203::Ym2203;
@@ -10,35 +11,50 @@ use forge_ym2203::Ym2203;
 const PSG_SAMPLE: u64 = 16;
 /// What one PSG channel at full volume gives, a third of full scale.
 const PSG_LEVEL: f32 = 32_767.0 / 3.0;
+/// How far a PSG channel at full volume swings in MAME, of the full scale that its route names.
+const PSG_SWING: f32 = 0.5;
 
 /// An AY-3-8910 or YM2149.
 #[derive(Clone, Debug)]
 pub struct Psg {
     /// The chip.
     pub chip: Ym2149,
+    /// What an amplifier after it makes of its level.
+    pub gain: f32,
+    /// The chip's clocks for half a sample.
+    half: u32,
     /// The latched register.
     address: u8,
     done: u64,
-    /// The level of the sample before, held when nothing changes.
     out: Vec<i16>,
 }
 
 impl Psg {
-    /// An AY-3-8910 family chip, whose clock is the AY's (a YM2149's is half its pin's when its
-    /// SEL is low).
+    /// An AY-3-8910.
     #[must_use]
-    pub fn new(chip: Ym2149) -> Self {
-        Self { chip, address: 0, done: 0, out: Vec::with_capacity(4096) }
+    pub fn ay() -> Self {
+        Self::with(Ym2149::ay38910(), PSG_SAMPLE as u32 / 2)
+    }
+
+    /// A YM2149 whose SEL pin is high: the same tones from the same clock.
+    #[must_use]
+    pub fn ym2149() -> Self {
+        Self::with(Ym2149::new(), PSG_SAMPLE as u32)
+    }
+
+    fn with(chip: Ym2149, half: u32) -> Self {
+        Self { chip, gain: 1.0, half, address: 0, done: 0, out: Vec::with_capacity(4096) }
     }
 
     /// Runs it to clock `at`.
     #[inline]
     pub fn run_to(&mut self, at: u64) {
         while self.done + PSG_SAMPLE <= at {
-            self.chip.clock_many(PSG_SAMPLE as u32 / 2);
+            self.chip.clock_many(self.half);
             let a = self.chip.output();
-            self.chip.clock_many(PSG_SAMPLE as u32 / 2);
-            self.out.push(((a + self.chip.output()) * 0.5 * PSG_LEVEL) as i16);
+            self.chip.clock_many(self.half);
+            let level = (a + self.chip.output()) * (0.5 * PSG_LEVEL) * self.gain;
+            self.out.push(level as i16);
             self.done += PSG_SAMPLE;
         }
     }
@@ -46,6 +62,12 @@ impl Psg {
     /// Latches a register's number.
     pub fn address(&mut self, value: u8) {
         self.address = value;
+    }
+
+    /// The latched register's number.
+    #[must_use]
+    pub const fn latched(&self) -> u8 {
+        self.address
     }
 
     /// Writes the latched register at clock `at`.
@@ -62,9 +84,9 @@ impl Psg {
         if self.address < 16 { self.chip.read(self.address) } else { 0xFF }
     }
 
-    /// Adds the samples up to clock `at`; `gain` is one channel's share of full scale.
+    /// Adds the samples; `gain` is MAME's for each channel's route.
     pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
-        mixer.mix_resampled_mono(&self.out, (gain * 768.0) as i32);
+        mixer.mix_resampled_mono(&self.out, (gain * PSG_SWING * 768.0) as i32);
         self.out.clear();
     }
 
@@ -78,6 +100,7 @@ impl Psg {
 impl Stateful for Psg {
     fn state(&mut self, io: &mut StateIo) {
         self.chip.state(io);
+        self.gain.state(io);
         self.address.state(io);
         self.done.state(io);
         if io.loading() {
@@ -164,7 +187,8 @@ impl Opn {
     /// the 16 bits), and one SSG channel's.
     pub fn mix(&mut self, mixer: &mut AudioMixer, fm: f32, ssg: f32) {
         mixer.mix_resampled_mono(&self.fm, (fm * 512.0) as i32);
-        mixer.mix_resampled_mono(&self.ssg, (ssg * 16_384.0 / SSG_LEVEL * 256.0) as i32);
+        mixer
+            .mix_resampled_mono(&self.ssg, (ssg * PSG_SWING * 32_768.0 / SSG_LEVEL * 256.0) as i32);
         self.fm.clear();
         self.ssg.clear();
     }
@@ -178,6 +202,72 @@ impl Stateful for Opn {
         if io.loading() {
             self.fm.clear();
             self.ssg.clear();
+        }
+    }
+}
+
+/// An MSM5232 with a volume on each output.
+#[derive(Clone, Debug)]
+pub struct Tones {
+    /// The chip.
+    pub chip: Msm5232,
+    /// The volumes of the 16, 8, 4 and 2 foot outputs of the first group, and of the second.
+    pub volumes: [f32; 8],
+    done: u64,
+    out: Vec<i16>,
+}
+
+/// One voice at full level on one output, of a 16-bit sample's 32,768.
+const VOICE_LEVEL: f32 = 1024.0;
+
+impl Tones {
+    /// A chip at `clock` Hz whose capacitors are all `farads`.
+    #[must_use]
+    pub fn new(clock: u32, farads: f32) -> Self {
+        Self {
+            chip: Msm5232::new(clock, [farads; 8]),
+            volumes: [1.0; 8],
+            done: 0,
+            out: Vec::with_capacity(2048),
+        }
+    }
+
+    /// Runs it to clock `at`.
+    pub fn run_to(&mut self, at: u64) {
+        while self.done + u64::from(CLOCKS_PER_SAMPLE) <= at {
+            self.done += u64::from(CLOCKS_PER_SAMPLE);
+            let s = self.chip.step();
+            let sum: f32 = s.iter().zip(&self.volumes).map(|(a, b)| a * b).sum();
+            self.out.push((sum * VOICE_LEVEL) as i16);
+        }
+    }
+
+    /// Writes a register at clock `at`.
+    pub fn write(&mut self, register: u8, value: u8, at: u64) {
+        self.run_to(at);
+        self.chip.write(register, value);
+    }
+
+    /// Sets the volume of group `group` at clock `at`.
+    pub fn volume(&mut self, group: usize, volume: f32, at: u64) {
+        self.run_to(at);
+        self.volumes[group * 4..group * 4 + 4].fill(volume);
+    }
+
+    /// Adds the samples.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        mixer.mix_resampled_mono(&self.out, (gain * 256.0) as i32);
+        self.out.clear();
+    }
+}
+
+impl Stateful for Tones {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.volumes.state(io);
+        self.done.state(io);
+        if io.loading() {
+            self.out.clear();
         }
     }
 }

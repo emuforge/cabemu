@@ -6,6 +6,7 @@ pub mod mcu;
 pub mod ports;
 pub mod roms;
 pub mod sound;
+pub mod taito_sound;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
