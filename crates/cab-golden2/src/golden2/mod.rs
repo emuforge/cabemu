@@ -4,6 +4,7 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+mod astrof;
 mod ccastles;
 mod cheekyms;
 mod circus;
@@ -21,6 +22,7 @@ mod taito8080;
 mod victory;
 
 static DRIVERS: &[DriverFactory] = &[
+    astrof::DRIVER,
     ccastles::DRIVER,
     cheekyms::DRIVER,
     circus::DRIVER,
@@ -49,6 +51,7 @@ pub fn drivers() -> &'static [DriverFactory] {
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
+        astrof::ROM_SETS,
         ccastles::ROM_SETS,
         cheekyms::ROM_SETS,
         circus::ROM_SETS,
