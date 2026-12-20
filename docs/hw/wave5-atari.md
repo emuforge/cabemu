@@ -189,7 +189,9 @@ words a second: 22,050 for each of four channels.
 The protection chips of both games answer only what the games ask for, as in MAME. In T-MEK, two
 instructions would cover the ground and the radar, and their writes are left out.
 
-T-MEK has a stick for each tread. Both pushed sideways slide the tank. The D-pad drives both treads.
+T-Mek's cabinet has a stick for each tread, and both pushed sideways slide the tank. A gamepad plays it as a
+game seen from the cockpit: the left stick drives forward, back and sideways, the right stick turns (the treads
+then go opposite ways), and the D-pad drives and turns.
 
 **VAD boards.** Batman and ThunderJaws have two playfields; a tile's colour decides which one is in
 front. Off the Wall has one, a paddle for each of its players, and a chip that answers in a part

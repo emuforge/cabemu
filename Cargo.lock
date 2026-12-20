@@ -196,12 +196,15 @@ dependencies = [
  "cab-sched",
  "forge-6502",
  "forge-m68000",
+ "forge-m68020",
+ "forge-mos6522",
  "forge-oki6295",
  "forge-opll-patches",
  "forge-pokey",
  "forge-state",
  "forge-t11",
  "forge-tms32010",
+ "forge-tms320c3x",
  "forge-tms5220",
  "forge-ym2151",
  "forge-ym2413",
@@ -444,13 +447,18 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "cab-sega16",
  "forge-6502",
  "forge-m6800",
  "forge-m68000",
  "forge-m6805",
  "forge-m6809",
+ "forge-mcs48",
+ "forge-msm5205",
  "forge-msm5232",
  "forge-namco-wsg",
+ "forge-opl",
+ "forge-sn76489",
  "forge-state",
  "forge-ym2149",
  "forge-ym2151",
@@ -502,12 +510,22 @@ dependencies = [
  "forge-6502",
  "forge-hc55516",
  "forge-i8080",
+ "forge-m6800",
+ "forge-m68000",
+ "forge-m6809",
  "forge-mb88xx",
  "forge-mcs48",
+ "forge-mos6522",
+ "forge-msm5232",
+ "forge-opl",
+ "forge-pokey",
  "forge-riot",
+ "forge-s2650",
  "forge-sn76477",
+ "forge-sn76489",
  "forge-state",
  "forge-tms5220",
+ "forge-tms9900",
  "forge-ym2149",
  "forge-z80",
 ]
@@ -763,16 +781,23 @@ dependencies = [
  "cab-board",
  "cab-gaelco",
  "cab-konami",
+ "cab-m68020",
  "cab-midway",
  "cab-rom",
  "cab-sched",
+ "cab-taito",
+ "forge-6502",
+ "forge-eeprom",
  "forge-m68000",
  "forge-m68020",
  "forge-opl",
+ "forge-pic16c5x",
  "forge-state",
  "forge-tms34010",
+ "forge-ym2149",
  "forge-ym2151",
  "forge-ym2203",
+ "forge-ym2610",
  "forge-ymf278b",
  "forge-z80",
 ]
@@ -782,11 +807,14 @@ name = "cab-racers"
 version = "0.1.0"
 dependencies = [
  "cab-board",
+ "cab-golden",
  "cab-rom",
  "cab-sched",
+ "forge-eeprom",
  "forge-state",
  "forge-v30",
  "forge-ym2149",
+ "forge-ym2151",
  "forge-z80",
  "forge-z8000",
 ]
@@ -940,7 +968,12 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "forge-m68000",
+ "forge-mcs48",
+ "forge-sn76489",
  "forge-state",
+ "forge-ym2149",
+ "forge-z80",
 ]
 
 [[package]]
@@ -1709,6 +1742,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-mos6522"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-msm5205"
 version = "0.1.0"
 dependencies = [
@@ -1936,6 +1976,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-tms320c3x"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-tms34010"
 version = "0.1.0"
 dependencies = [
@@ -1944,6 +1991,13 @@ dependencies = [
 
 [[package]]
 name = "forge-tms5220"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-tms9900"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -4548,6 +4602,10 @@ dependencies = [
 
 [[patch.unused]]
 name = "forge-bench"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "forge-chipbox"
 version = "0.1.0"
 
 [[patch.unused]]

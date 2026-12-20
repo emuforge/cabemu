@@ -17,7 +17,7 @@ use super::common::{Raster, Timing, merge, press};
 use super::eeprom::Eeprom;
 use super::rle::{self, Field, RleObjects};
 use super::roms::Title;
-use super::sticks::{self, Converter};
+use super::sticks::Converter;
 use super::tiles::{Cell, Tiles, playfield_row};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
@@ -758,8 +758,9 @@ impl ArcadeDriver for Driver {
             ];
         }
         vec![
-            ("Left stick, right stick", "the two treads; both sideways: slide"),
-            ("D-pad", "both treads: drive and turn"),
+            ("Left stick", "drive forward, back and sideways"),
+            ("Right stick", "turn"),
+            ("D-pad", "drive and turn"),
             ("R2, L2, A", "the triggers"),
             ("X, Y, B", "the other buttons"),
             ("Start", "start"),
@@ -812,26 +813,22 @@ impl Board {
     }
 }
 
-/// T-Mek's four potentiometers, `$80` at rest and low forward or to the left: the left stick's
-/// forward and sideways ones, then the right stick's. Each stick drives its tread, and both
-/// together slide the tank sideways. The D-pad drives and turns with both treads.
+/// T-Mek's four potentiometers, `$80` at rest and low forward or to the left: the left tread stick's
+/// forward and sideways ones, then the right one's. On the cabinet each stick drives its tread, and
+/// both pushed sideways slide the tank. A gamepad plays it as a game seen from the cockpit: the left
+/// stick drives forward, back and sideways, and the right stick turns, which sends the treads
+/// opposite ways. The D-pad drives and turns.
 fn treads(input: &FrameInput) -> [u8; 4] {
-    let [lx, ly, rx, ry] = input.axes[0];
-    let volts = |x, y| {
-        let mut one = FrameInput::default();
-        one.axes[0] = [x, y, 0, 0];
-        sticks::volts(&one, 0)
-    };
-    let ((lx, mut ly), (rx, mut ry)) = (volts(lx, ly), volts(rx, ry));
+    let [lx, ly, rx, _] = input.axes[0].map(i32::from);
+    let rest = |v: i32| if v.abs() < 2_500 { 0 } else { v };
     let pad = input.pads[0];
-    let way = |less, more| i32::from(pad.has(more)) - i32::from(pad.has(less));
-    let turn = way(ArcadePad::LEFT, ArcadePad::RIGHT);
-    let back = way(ArcadePad::UP, ArcadePad::DOWN);
-    if turn != 0 || back != 0 {
-        let volt = |v: i32| (0x80 + v.clamp(-1, 1) * 0x70) as u8;
-        (ly, ry) = (volt(back - turn), volt(back + turn));
-    }
-    [ly, lx, ry, rx]
+    let way = |less, more| (i32::from(pad.has(more)) - i32::from(pad.has(less))) * 32_767;
+    // Back and to the right are above zero here, as the potentiometers count.
+    let back = (rest(-ly) + way(ArcadePad::UP, ArcadePad::DOWN)).clamp(-32_767, 32_767);
+    let turn = (rest(rx) + way(ArcadePad::LEFT, ArcadePad::RIGHT)).clamp(-32_767, 32_767);
+    let slide = rest(lx);
+    let volt = |v: i32| (0x80 + v.clamp(-32_767, 32_767) * 0x70 / 32_767) as u8;
+    [volt(back - turn), volt(slide), volt(back + turn), volt(slide)]
 }
 
 impl Stateful for Board {
@@ -946,11 +943,15 @@ mod tests {
     }
 
     #[test]
-    fn the_d_pad_turns_with_the_treads_apart() {
+    fn the_left_stick_drives_and_the_right_one_turns() {
         let mut input = FrameInput::default();
         assert_eq!(treads(&input), [0x80; 4]);
-        input.axes[0] = [0, 0, 32767, 32767];
-        assert_eq!(treads(&input), [0x80, 0x80, 0x10, 0xF0]);
+        input.axes[0] = [0, 32_767, 0, 0];
+        assert_eq!(treads(&input), [0x10, 0x80, 0x10, 0x80], "forward: both treads forward");
+        input.axes[0] = [0, 0, 32_767, 0];
+        assert_eq!(treads(&input), [0x10, 0x80, 0xF0, 0x80], "right: the treads apart");
+        input.axes[0] = [-32_767, 0, 0, 0];
+        assert_eq!(treads(&input), [0x80, 0x10, 0x80, 0x10], "left: both sticks to the left");
         input.axes[0] = [0; 4];
         input.pads[0] = ArcadePad(ArcadePad::RIGHT);
         assert_eq!(treads(&input), [0x10, 0x80, 0xF0, 0x80]);
