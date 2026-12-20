@@ -63,6 +63,11 @@ impl AudioMixer {
         self.accum.resize(len, 0);
     }
 
+    /// The frame's accumulator, left and right in turn.
+    pub(crate) fn accum_mut(&mut self) -> &mut [i32] {
+        &mut self.accum
+    }
+
     /// Mixes a mono slice at the mixer's native sample rate into both channels with `gain_q8` (`256` = unity).
     pub fn mix_mono(&mut self, mono: &[i16], gain_q8: i32) {
         let frames = (self.accum.len() / 2).min(mono.len());
@@ -278,9 +283,9 @@ impl AudioMixer {
 /// Output samples the resampling filter spans, the most taps it may have, and the fractional
 /// positions its table holds.
 const TAPS: usize = 16;
-const HALF_TAPS: usize = TAPS / 2;
-const MAX_TAPS: usize = 1024;
-const PHASES: usize = 64;
+pub(crate) const HALF_TAPS: usize = TAPS / 2;
+pub(crate) const MAX_TAPS: usize = 1024;
+pub(crate) const PHASES: usize = 64;
 
 /// One resampled source's state: its last frames and its filter.
 #[derive(Clone, Debug, Default)]
@@ -295,7 +300,7 @@ struct Slot {
 
 /// A Blackman-windowed sinc low-pass at `cutoff` cycles per source sample, `PHASES` rows of
 /// `taps` Q15 taps (each row sums to 1.0); row `p` interpolates `p / PHASES` of a sample on.
-fn kernel(cutoff: f64, taps: usize) -> Vec<i32> {
+pub(crate) fn kernel(cutoff: f64, taps: usize) -> Vec<i32> {
     let half = (taps / 2) as f64;
     let mut out = Vec::with_capacity(PHASES * taps);
     for p in 0..PHASES {

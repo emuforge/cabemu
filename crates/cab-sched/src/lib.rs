@@ -11,10 +11,12 @@
 
 mod audio;
 mod scheduler;
+mod stream;
 mod video;
 
 pub use audio::{AudioMixer, DEFAULT_SAMPLE_RATE};
 pub use scheduler::{CpuSlot, MAX_CPUS, MAX_EVENTS, Scheduler, TimedEvent};
+pub use stream::Stream;
 pub use video::{
     Framebuffer, Palette, RotationAngle, RotationMode, Rotator, rgb444_to_rgba, rgb555_to_rgba,
 };

@@ -946,13 +946,14 @@ fn cmd_catalog(args: &[String]) -> Result<(), DevErr> {
             let name = d.description.replace('\\', "\\\\").replace('"', "\\\"");
             let pub_name = d.manufacturer.replace('\\', "\\\\").replace('"', "\\\"");
             let comma = if i + 1 < parents.len() { "," } else { "" };
+            let analog = if d.uses_analog { ", \"analog\": true" } else { "" };
             if pub_name.is_empty() {
                 println!(
-                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\"}}{comma}"
+                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\"{analog}}}{comma}"
                 );
             } else {
                 println!(
-                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\", \"publisher\": \"{pub_name}\"}}{comma}"
+                    "  {{\"id\": \"{id}\", \"shortname\": \"{short}\", \"driver\": \"{drv}\", \"name\": \"{name}\", \"publisher\": \"{pub_name}\"{analog}}}{comma}"
                 );
             }
         }
