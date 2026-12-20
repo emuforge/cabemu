@@ -210,7 +210,7 @@ impl Hw {
         if self.beam.in_vblank(now) {
             c |= 0x10;
         }
-        let b = u16::from(self.eeprom.output());
+        let b = u16::from(self.eeprom.output_at(now));
         u32::from(self.prot.read_data(prot_address(at), a, b, c).0)
     }
 
@@ -225,7 +225,7 @@ impl Hw {
                 match at & 3 {
                     0 => half(a),
                     1 => half(c),
-                    2 => 0xFFFF_FFFE | u32::from(self.eeprom.output()),
+                    2 => 0xFFFF_FFFE | u32::from(self.eeprom.output_at(now)),
                     _ => 0xFFFF_FFFF,
                 }
             }
@@ -261,7 +261,7 @@ impl Hw {
 
     /// The EEPROM's lines and the layer control.
     fn control_w(&mut self, data: u8, now: u64) {
-        self.eeprom.wire(data & 0x40 != 0, data & 0x20 != 0, data & 0x10 != 0);
+        self.eeprom.wire_at(data & 0x40 != 0, data & 0x20 != 0, data & 0x10 != 0, now);
         if self.priority != data & 7 {
             self.catch_up_picture(now);
             self.priority = data & 7;
@@ -570,7 +570,7 @@ impl Fghthist {
                 sprite_base: [0; 2],
                 vblank_irq: false,
                 prot,
-                eeprom: Eeprom93c46::new(),
+                eeprom: arm::eeprom(CLOCK),
                 sound,
                 beam: Beam::new(CLOCK, (CLOCK, 442 * 274), 274, VBLANK, 34),
                 ports: [0xFFFF, 0xFFEF],
@@ -658,6 +658,7 @@ impl ArcadeDriver for Fghthist {
         hw.scroll.iter_mut().for_each(ScrollRam::reset);
         (hw.priority, hw.sprite_base, hw.vblank_irq) = (0, [0; 2], false);
         hw.prot.reset();
+        hw.eeprom.power_on();
         hw.sound.reset();
         hw.beam.reset();
         self.cpu = arm::cpu();

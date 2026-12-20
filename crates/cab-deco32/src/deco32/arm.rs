@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use cab_board::trace;
 use forge_arm26::{Arm26, Bus, Timing, mode};
+use forge_eeprom::microwire16::Eeprom93c46;
 
 /// The boards' ARM at power on: a clock for each bus cycle.
 ///
@@ -14,6 +15,15 @@ use forge_arm26::{Arm26, Bus, Timing, mode};
 #[must_use]
 pub fn cpu() -> Arm26 {
     Arm26::new(Timing { interrupt: 0, multiply: 1, ..Timing::default() })
+}
+
+/// The boards' 93C45 EEPROM, on a `clock` Hz processor: a word takes 1.75 ms to program, as in MAME
+/// (the data sheet's limit is 2 ms).
+#[must_use]
+pub fn eeprom(clock: u64) -> Eeprom93c46 {
+    let mut chip = Eeprom93c46::new();
+    chip.set_write_time(clock * 7 / 4000);
+    chip
 }
 
 /// Runs `cpu` as [`Arm26::run`] does. While the main processor is traced, each instruction writes
