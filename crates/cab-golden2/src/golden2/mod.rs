@@ -13,6 +13,7 @@ mod crbaloon;
 mod cvs;
 mod epos;
 mod exidy;
+mod killcom;
 mod missile;
 mod mmagic;
 mod n8080;
@@ -33,6 +34,7 @@ static DRIVERS: &[DriverFactory] = &[
     cvs::DRIVER,
     epos::DRIVER,
     exidy::DRIVER,
+    killcom::DRIVER,
     missile::DRIVER,
     mmagic::DRIVER,
     n8080::DRIVER,
@@ -64,6 +66,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         cvs::ROM_SETS,
         epos::ROM_SETS,
         exidy::ROM_SETS,
+        killcom::ROM_SETS,
         missile::ROM_SETS,
         mmagic::ROM_SETS,
         n8080::ROM_SETS,

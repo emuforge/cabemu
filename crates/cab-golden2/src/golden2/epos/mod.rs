@@ -156,7 +156,7 @@ impl Board for Epos {
     }
 
     fn sound(&mut self, mixer: &mut AudioMixer) {
-        self.main.ay.mix(mixer, 256);
+        self.main.ay.mix(mixer, 512);
     }
 
     fn reset(&mut self) {
