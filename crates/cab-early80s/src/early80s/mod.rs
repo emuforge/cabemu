@@ -6,7 +6,7 @@ use crate::registry::DriverFactory;
 
 mod gottlieb;
 mod punchout;
-mod stern;
+pub mod stern;
 
 static DRIVERS: &[DriverFactory] = &[gottlieb::DRIVER, punchout::DRIVER, stern::DRIVER];
 
