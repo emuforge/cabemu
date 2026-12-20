@@ -23,6 +23,7 @@ forge-hc55516.workspace = true
 forge-i8080.workspace = true
 forge-mb88xx.workspace = true
 forge-mcs48.workspace = true
+forge-pokey.workspace = true
 forge-riot.workspace = true
 forge-sn76477.workspace = true
 forge-state.workspace = true
