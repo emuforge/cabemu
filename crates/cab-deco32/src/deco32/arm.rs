@@ -1,0 +1,85 @@
+//! Running the boards' ARM, and its developer trace.
+
+use std::fmt::Write as _;
+
+use cab_board::trace;
+use forge_arm26::{Arm26, Bus, Timing, mode};
+
+/// The boards' ARM at power on: a clock for each bus cycle.
+///
+/// How many clocks Data East's 101 and 156 take to enter an interrupt is not known. MAME counts
+/// none, where Acorn's data sheets have 3; here it is MAME's, as several games draw random numbers
+/// from the instructions they run while they wait and would otherwise play out differently.
+#[must_use]
+pub fn cpu() -> Arm26 {
+    Arm26::new(Timing { interrupt: 0, ..Timing::default() })
+}
+
+/// Runs `cpu` as [`Arm26::run`] does. While the main processor is traced, each instruction writes
+/// `R0..=R14 R15 cycles` before it runs, `R15` with its address and the status bits.
+pub fn run<B: Bus>(cpu: &mut Arm26, bus: &mut B, until: u64) {
+    if !trace::active() {
+        cpu.run(bus, until);
+        return;
+    }
+    let mut lines = String::new();
+    while cpu.cycles() < until && !bus.wants_stop() {
+        for r in cpu.r {
+            let _ = write!(lines, "{r:08X} ");
+        }
+        let _ = write!(lines, "{:08X} {}", cpu.r15(), cpu.cycles());
+        let masked = cpu.psr;
+        cpu.step(bus);
+        // An interrupt entry masks IRQ and changes to its mode, from the vector.
+        let entry = cpu.mode() == mode::IRQ && masked & 3 != mode::IRQ && cpu.pc == 0x18;
+        lines.push_str(if entry { " int\n" } else { "\n" });
+    }
+    trace::write_lines(&lines);
+}
+
+/// A block of `N` bytes of RAM on the 32-bit bus.
+pub type Ram<const N: usize> = Box<[u8; N]>;
+
+/// A zeroed block of RAM.
+#[must_use]
+pub fn ram<const N: usize>() -> Ram<N> {
+    vec![0; N].into_boxed_slice().try_into().expect("the length is N")
+}
+
+/// The little-endian word at `addr` of `mem`, whose size is a power of two.
+#[inline(always)]
+#[must_use]
+pub fn word<const N: usize>(mem: &[u8; N], addr: u32) -> u32 {
+    let at = addr as usize & (N - 1) & !3;
+    u32::from_le_bytes([mem[at], mem[at | 1], mem[at | 2], mem[at | 3]])
+}
+
+/// Writes the little-endian word at `addr` of `mem`, whose size is a power of two.
+#[inline(always)]
+pub fn set_word<const N: usize>(mem: &mut [u8; N], addr: u32, val: u32) {
+    let at = addr as usize & (N - 1) & !3;
+    let b = val.to_le_bytes();
+    (mem[at], mem[at | 1], mem[at | 2], mem[at | 3]) = (b[0], b[1], b[2], b[3]);
+}
+
+/// Merges `data` into `old` where `mask` has bits.
+#[inline(always)]
+#[must_use]
+pub const fn merge(old: u32, data: u32, mask: u32) -> u32 {
+    (old & !mask) | (data & mask)
+}
+
+/// As [`merge`] for 16-bit memory on the low half of the bus.
+#[inline(always)]
+pub const fn merge16(cell: &mut u16, data: u32, mask: u32) {
+    *cell = (*cell & !(mask as u16)) | (data as u16 & mask as u16);
+}
+
+/// The program ROM as words, filled up to `N` with zeros.
+#[must_use]
+pub fn program<const N: usize>(bytes: &[u8]) -> Box<[u32; N]> {
+    let mut words: Vec<u32> =
+        bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
+    words.resize(N, 0);
+    words.into_boxed_slice().try_into().expect("the length is N")
+}
