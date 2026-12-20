@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K007232, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu, cc as m6809_cc};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -2578,12 +2579,12 @@ impl ArcadeDriver for WeclemanDriver {
 
         if render_audio {
             if let Some(ref a) = self.z80_audio {
-                a.ym2151.mix_into(&mut self.mixer, 175);
-                a.k007232.mix_into(&mut self.mixer, 96);
+                a.ym2151.mix_into(&mut self.mixer, route(0.85, YM2151));
+                a.k007232.mix_sum_into(&mut self.mixer, route(0.20, K007232));
             }
             if let Some(ref a) = self.m6809_audio {
                 for chip in &a.k007232 {
-                    chip.mix_into(&mut self.mixer, 96);
+                    chip.mix_into(&mut self.mixer, route(0.20, K007232));
                 }
             }
             self.audio_out.clear();

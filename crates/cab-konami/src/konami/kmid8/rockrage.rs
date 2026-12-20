@@ -14,6 +14,7 @@
 //! - Screen: `256 x 224` visible (`384 x 264` raster, `59.185606 Hz`, `Horizontal`)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{VLM5030, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309Cpu, cc as hd6309_cc};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
@@ -433,8 +434,8 @@ impl ArcadeDriver for RockrageDriver {
             self.render_video();
         }
         if render_audio {
-            self.st.ym.mix_into(&mut self.mixer, 170);
-            self.st.vlm.mix_into(&mut self.mixer, 180);
+            self.st.ym.mix_into(&mut self.mixer, route(0.30, YM2151));
+            self.st.vlm.mix_into(&mut self.mixer, route(0.60, VLM5030));
         }
         self.mixer.finish_frame(false);
     }

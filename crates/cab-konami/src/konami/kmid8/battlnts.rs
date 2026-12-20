@@ -14,6 +14,7 @@
 //! - Screen: `256 x 224` visible (`384 x 264` raster, `59.185606 Hz`, `Rotate90`)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{OPL, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309Cpu, cc as hd6309_cc};
 use forge_state::{StateIo, Stateful};
@@ -406,8 +407,8 @@ impl ArcadeDriver for BattlntsDriver {
             self.render_video();
         }
         if render_audio {
-            self.st.ym1.mix_into(&mut self.mixer, 160);
-            self.st.ym2.mix_into(&mut self.mixer, 160);
+            self.st.ym1.mix_into(&mut self.mixer, route(1.0, OPL));
+            self.st.ym2.mix_into(&mut self.mixer, route(1.0, OPL));
         }
         self.mixer.finish_frame(false);
     }

@@ -12,6 +12,7 @@
 //! - Reusable Konami color PROM, tile/sprite blitting, and ROM region helpers.
 
 use cab_rom::LoadedRomSet;
+use cab_sched::levels::{DAC, DOUBLE, SN76489, SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6800::{Bus as M6800Bus, Cpu as M6800Cpu, Variant as M6800Variant};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
@@ -160,32 +161,11 @@ impl Stateful for Konami1Cpu {
 // Audio helpers: DC blocker, AY-3-8910 DAC table, RC filter, SN76489 stream
 // ---------------------------------------------------------------------------
 
-/// General Instrument AY-3-8910 4-bit logarithmic DAC table (3.0 dB/step, 0 = silent, 15 = 1.0).
-pub const AY8910_DAC_LEVELS: [f32; 16] = [
-    0.0,
-    0.007943282,
-    0.011220185,
-    0.015848932,
-    0.022_387_21,
-    0.031_622_78,
-    0.044_668_36,
-    0.063_095_73,
-    0.08912509,
-    0.12589254,
-    0.17782794,
-    0.25118864,
-    0.3548134,
-    0.5011872,
-    0.70794576,
-    1.0,
-];
-
 /// Returns the linear amplitude (`0.0..=1.0`) of one AY-3-8910 channel (`0..3`).
 #[inline]
 #[must_use]
 pub fn ay8910_channel_f32(ay: &Ym2149, ch: usize) -> f32 {
-    let idx = usize::from(ay.channel(ch)).min(15);
-    AY8910_DAC_LEVELS[idx]
+    ay.channel_output(ch)
 }
 
 /// First-order AC-coupling DC blocker to keep unipolar AY/DAC idle floors centered at zero.
@@ -241,7 +221,6 @@ impl Stateful for DcBlocker {
 pub struct RcFilter3R {
     cap_bits: u8,
     k: f32,
-    gain: f32,
     state: f32,
 }
 
@@ -255,7 +234,7 @@ impl RcFilter3R {
     /// Creates an unfiltered RC stage (`C = 0`).
     #[must_use]
     pub fn new() -> Self {
-        let mut f = Self { cap_bits: 0, k: 1.0, gain: 1.0, state: 0.0 };
+        let mut f = Self { cap_bits: 0, k: 1.0, state: 0.0 };
         f.set_konami_caps(0);
         f
     }
@@ -285,7 +264,6 @@ impl RcFilter3R {
         let r1 = 1000.0f64;
         let r2 = 5100.0f64;
         let r_eff = (r1 * r2) / (r1 + r2);
-        self.gain = (r2 / (r1 + r2)) as f32;
         if c_pf > 0.0 {
             let c_f = c_pf * 1e-12;
             let dt = 1.0 / sample_rate;
@@ -305,8 +283,7 @@ impl RcFilter3R {
     /// Processes one 44.1 kHz input sample.
     #[inline]
     pub fn step(&mut self, x: f32) -> f32 {
-        let target = x * self.gain;
-        self.state += self.k * (target - self.state);
+        self.state += self.k * (x - self.state);
         if self.state.abs() < 1e-12 {
             self.state = 0.0;
         }
@@ -621,7 +598,6 @@ impl TimepltAudio {
         &mut self,
         sample_count: usize,
         mixer: &mut AudioMixer,
-        gain_q8: i32,
         render_audio: bool,
     ) {
         if sample_count == 0 {
@@ -667,14 +643,13 @@ impl TimepltAudio {
                     }
                 }
                 let ac = self.dc.step(sum);
-                let sample =
-                    if self.muted { 0 } else { (ac * 6_500.0).clamp(-32767.0, 32767.0) as i16 };
+                let sample = if self.muted { 0 } else { half((ac * 0.60 * SSG as f32) as i32) };
                 self.sample_buf.push(sample);
             }
         }
 
         if render_audio {
-            mixer.mix_mono(&self.sample_buf, gain_q8);
+            mixer.mix_mono(&self.sample_buf, DOUBLE);
         }
     }
 }
@@ -1163,7 +1138,6 @@ impl TrackfldAudio {
         &mut self,
         sample_count: usize,
         mixer: &mut AudioMixer,
-        gain_q8: i32,
         render_audio: bool,
     ) {
         if sample_count == 0 {
@@ -1212,19 +1186,16 @@ impl TrackfldAudio {
             };
 
             if render_audio {
-                let dac_centered = (f32::from(self.dac_val) - 128.0) * 140.0;
+                let dac_centered = (f32::from(self.dac_val) - 128.0) * route(0.40, DAC) as f32;
                 let dac_ac = self.dac_dc.step(dac_centered);
-                let mixed = (dac_ac as i32)
-                    .saturating_add((i32::from(vlm_or_adpcm) * 3) >> 2)
-                    .clamp(-32767, 32767) as i16;
-                self.dac_vlm_buf.push(mixed);
+                self.dac_vlm_buf.push(half(dac_ac as i32 + i32::from(vlm_or_adpcm)));
             }
         }
 
         self.sn.run_to(self.sn_clock_pos);
         if render_audio {
-            mixer.mix_resampled_stereo(self.sn.samples(), (gain_q8 * 3) >> 2);
-            mixer.mix_mono(&self.dac_vlm_buf, gain_q8);
+            mixer.mix_resampled_stereo(self.sn.samples(), route(1.0, SN76489));
+            mixer.mix_mono(&self.dac_vlm_buf, DOUBLE);
         }
         self.sn.clear();
     }

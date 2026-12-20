@@ -15,6 +15,7 @@
 //! - Screen: `256 x 224` visible (`256 x 256` total, visarea `0..256, 16..240`, `60.0 Hz`, `Horizontal`)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{VLM5030, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu, cc as m6809_cc};
 use forge_state::{StateIo, Stateful};
@@ -365,7 +366,7 @@ impl DdribbleDriver {
             snd_shared_ram: [0; 0x800],
             k005885: [K005885::new(), K005885::new()],
             palette: KonamiPalette::new(64, KonamiPalFormat::Xbgr555Be),
-            ym: Ym2203Runner::new(SOUND_XTAL_HZ),
+            ym: Ym2203Runner::new(SOUND_XTAL_HZ, 0.25, 0.25),
             vlm: Vlm5030Runner::new(SOUND_XTAL_HZ),
             main_bank: 0,
             vlm_bank: 0,
@@ -654,8 +655,8 @@ impl ArcadeDriver for DdribbleDriver {
             self.render_video();
         }
         if render_audio {
-            self.st.ym.mix_into(&mut self.mixer, 175);
-            self.st.vlm.mix_into(&mut self.mixer, 190);
+            self.st.ym.mix_into(&mut self.mixer);
+            self.st.vlm.mix_into(&mut self.mixer, route(1.0, VLM5030));
         }
         self.mixer.finish_frame(false);
     }

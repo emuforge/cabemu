@@ -22,6 +22,7 @@
 //!   RAM-based 2bpp tilemap with custom column mapping, RGB332 PROM, 4-player inputs.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DAC, DOUBLE, SN76489, VLM5030, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6809::{Bus as M6809Bus, cc as m6809_cc};
 use forge_mcs48::{Bus as Mcs48Bus, Cpu as Mcs48Cpu, Model as Mcs48Model};
@@ -306,15 +307,18 @@ fn run_m6809_hold(
 #[derive(Clone)]
 struct Ym2203LocalRunner {
     chip: Ym2203,
+    /// The routes of the FM and of each SSG channel.
+    routes: (f64, f64),
     clock_frac: u64,
     dc: DcBlocker,
     buf: Vec<i16>,
 }
 
 impl Ym2203LocalRunner {
-    fn new() -> Self {
+    fn new(routes: (f64, f64)) -> Self {
         Self {
             chip: Ym2203::new(),
+            routes,
             clock_frac: 0,
             dc: DcBlocker::new(),
             buf: Vec::with_capacity(1024),
@@ -341,10 +345,10 @@ impl Ym2203LocalRunner {
         }
         self.clock_frac %= step;
         if render_audio {
+            let (fm, ssg) = (route(self.routes.0, YM2203_FM), route(self.routes.1, YM2203_SSG));
             for _ in 0..n {
-                let raw = self.chip.step_sample();
-                let ac = self.dc.step(f32::from(raw));
-                self.buf.push(ac.clamp(-32767.0, 32767.0) as i16);
+                let ac = self.dc.step(self.chip.step_sample_mixed(fm, ssg) as f32);
+                self.buf.push(half(ac as i32));
             }
         } else {
             self.chip.step_timers_only(n);
@@ -936,7 +940,12 @@ impl ArcadeDriver for GberetDriver {
             self.k005849.end_frame();
         }
 
-        self.sn.finish_frame_exact(frame_sn_clocks, &mut self.mixer, 210, render_audio);
+        self.sn.finish_frame_exact(
+            frame_sn_clocks,
+            &mut self.mixer,
+            route(1.0, SN76489),
+            render_audio,
+        );
         if render_audio {
             self.mixer.finish_frame(false);
         }
@@ -1338,9 +1347,9 @@ impl ArcadeDriver for JailbrekDriver {
         }
 
         self.k005849.end_frame();
-        self.sn.finish_frame_exact(25_344, &mut self.mixer, 192, render_audio);
+        self.sn.finish_frame_exact(25_344, &mut self.mixer, route(1.0, SN76489), render_audio);
         if render_audio {
-            self.mixer.mix_mono(&self.vlm_buf, 192);
+            self.mixer.mix_mono(&self.vlm_buf, route(1.0, VLM5030));
             self.mixer.finish_frame(false);
         }
 
@@ -2042,7 +2051,7 @@ impl ArcadeDriver for FinalizrDriver {
                     self.audio_cpu.run(&mut abus, target);
                 }
                 if render_audio {
-                    let centered = (f32::from(self.dac_val) - 128.0) * 90.0;
+                    let centered = (f32::from(self.dac_val) - 128.0) * route(0.325, DAC) as f32;
                     let ac = self.dac_dc.step(centered);
                     self.dac_buf.push(ac.clamp(-32767.0, 32767.0) as i16);
                 }
@@ -2050,9 +2059,9 @@ impl ArcadeDriver for FinalizrDriver {
             }
         }
 
-        self.sn.finish_frame_exact(25_344, &mut self.mixer, 192, render_audio);
+        self.sn.finish_frame_exact(25_344, &mut self.mixer, route(0.75, SN76489), render_audio);
         if render_audio {
-            self.mixer.mix_mono(&self.dac_buf, 160);
+            self.mixer.mix_mono(&self.dac_buf, 256);
             self.mixer.finish_frame(false);
         }
 
@@ -2464,7 +2473,8 @@ impl IronhorsDriver {
             sprite_lut,
             main_cpu: Konami1Cpu::new(false, 0x0000),
             sound_cpu: crate::z80::power_on(),
-            ym: Ym2203LocalRunner::new(),
+            // What the resistors of MAME's `ironhors.cpp` leave of the FM and the SSG, times its 5.
+            ym: Ym2203LocalRunner::new((1.25, 2.40)),
             ym_clock_pos: 0,
             low_ram: [0; 0x100],
             colorram: [0; 0x400],
@@ -2899,7 +2909,7 @@ impl ArcadeDriver for IronhorsDriver {
 
         self.frame_number = self.frame_number.wrapping_add(1);
         if render_audio {
-            self.ym.mix_into(&mut self.mixer, 224);
+            self.ym.mix_into(&mut self.mixer, DOUBLE);
             self.mixer.finish_frame(false);
         }
 
@@ -3211,7 +3221,7 @@ impl ScotrshtDriver {
             sprite_lut,
             main_cpu: Konami1Cpu::new(false, 0x0000),
             audio_cpu: crate::z80::power_on(),
-            ym: Ym2203LocalRunner::new(),
+            ym: Ym2203LocalRunner::new((0.40, 0.40)),
             ym_clock_pos: 0,
             colorram: [0; 0x800],
             videoram: [0; 0x800],
@@ -3406,7 +3416,7 @@ impl ArcadeDriver for ScotrshtDriver {
         }
 
         if render_audio {
-            self.ym.mix_into(&mut self.mixer, 210);
+            self.ym.mix_into(&mut self.mixer, DOUBLE);
             self.mixer.finish_frame(false);
         }
 
@@ -3764,8 +3774,18 @@ impl ArcadeDriver for KontestDriver {
             self.left_mixer.begin_frame(sample_count);
             self.right_mixer.begin_frame(sample_count);
         }
-        self.sn_left.finish_frame_exact(25_344, &mut self.left_mixer, 180, render_audio);
-        self.sn_right.finish_frame_exact(25_344, &mut self.right_mixer, 180, render_audio);
+        self.sn_left.finish_frame_exact(
+            25_344,
+            &mut self.left_mixer,
+            route(0.50, SN76489),
+            render_audio,
+        );
+        self.sn_right.finish_frame_exact(
+            25_344,
+            &mut self.right_mixer,
+            route(0.50, SN76489),
+            render_audio,
+        );
         if render_audio {
             let l_pcm = self.left_mixer.finish_frame(false);
             let r_pcm = self.right_mixer.finish_frame(false);
@@ -4092,8 +4112,8 @@ impl ArcadeDriver for MoguraDriver {
                     cur_r = self.dac_events[ev_idx].2;
                     ev_idx += 1;
                 }
-                let raw_l = (f32::from(cur_l) - 7.5) * 900.0;
-                let raw_r = (f32::from(cur_r) - 7.5) * 900.0;
+                let raw_l = (f32::from(cur_l) - 7.5) * 1024.0;
+                let raw_r = (f32::from(cur_r) - 7.5) * 1024.0;
                 let sl = self.dc_l.step(raw_l).clamp(-32767.0, 32767.0) as i16;
                 let sr = self.dc_r.step(raw_r).clamp(-32767.0, 32767.0) as i16;
                 self.stereo_buf.push(sl);

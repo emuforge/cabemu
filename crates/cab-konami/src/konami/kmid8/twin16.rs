@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K007232, UPD7759, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -1704,9 +1705,9 @@ impl ArcadeDriver for Twin16Driver {
         }
 
         if render_audio {
-            self.audio.ym2151.mix_into(&mut self.mixer, 180);
-            self.audio.k007232.mix_into(&mut self.mixer, 80);
-            self.audio.upd7759.mix_into(&mut self.mixer, 110);
+            self.audio.ym2151.mix_into(&mut self.mixer, route(1.0, YM2151));
+            self.audio.k007232.mix_sum_into(&mut self.mixer, route(0.12, K007232));
+            self.audio.upd7759.mix_into(&mut self.mixer, route(0.20, UPD7759));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

@@ -14,6 +14,7 @@
 //! - Screen: `240 x 224` visible (`256 x 256` total, visarea `8..248, 16..240`, `60.0 Hz`, `Rotate90`)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu, cc as m6809_cc};
 use forge_state::{StateIo, Stateful};
@@ -738,7 +739,7 @@ impl ArcadeDriver for JackalDriver {
             self.render_video();
         }
         if render_audio {
-            self.st.ym.mix_into(&mut self.mixer, 210);
+            self.st.ym.mix_into(&mut self.mixer, route(0.50, YM2151));
         }
         self.mixer.finish_frame(false);
     }

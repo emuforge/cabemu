@@ -15,6 +15,7 @@
 //! - Screen: `512 x 256` visible (`512 x 288` total, `60.0 Hz`, `Horizontal`)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K051649, MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
@@ -526,11 +527,11 @@ impl ArcadeDriver for HexionDriver {
             self.render_video();
         }
         if render_audio {
-            self.st.oki1.mix_into(&mut self.mixer, 175);
+            self.st.oki1.mix_into(&mut self.mixer, route(0.50, MSM6295));
             if self.st.is_bootleg {
-                self.st.oki2.mix_into(&mut self.mixer, 175);
+                self.st.oki2.mix_into(&mut self.mixer, route(0.50, MSM6295));
             } else {
-                self.st.scc.mix_into(&mut self.mixer, 175);
+                self.st.scc.mix_into(&mut self.mixer, route(0.50, K051649));
             }
         }
         self.mixer.finish_frame(false);

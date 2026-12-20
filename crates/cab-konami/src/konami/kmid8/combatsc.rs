@@ -12,6 +12,7 @@
 //! `combatsc_v.cpp` (`BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{UPD7759, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309};
 use forge_state::{StateIo, Stateful};
@@ -257,7 +258,7 @@ impl CombatscDriver {
             sound_ram: [0; 0x800],
             sound_latch: 0,
             irq_pending: false,
-            ym2203: Ym2203Runner::new(YM_CLOCK_HZ),
+            ym2203: Ym2203Runner::new(YM_CLOCK_HZ, 0.20, 0.20),
             upd: Upd7759Runner::new(Upd7759Mode::Standalone, UPD_CLOCK_HZ),
         };
 
@@ -635,8 +636,8 @@ impl ArcadeDriver for CombatscDriver {
             self.render_video();
         }
         if render_audio {
-            self.sound.ym2203.mix_into(&mut self.mixer, 128);
-            self.sound.upd.mix_into(&mut self.mixer, 192);
+            self.sound.ym2203.mix_into(&mut self.mixer);
+            self.sound.upd.mix_into(&mut self.mixer, route(0.70, UPD7759));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

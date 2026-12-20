@@ -12,6 +12,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K007232, route};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309, Variant};
 use forge_konami_snd::K007232;
 use forge_state::{StateIo, Stateful};
@@ -532,8 +533,8 @@ impl ArcadeDriver for Bottom9Driver {
         }
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_stereo(&self.pcm_buf[0], 160);
-            self.mixer.mix_resampled_stereo(&self.pcm_buf[1], 160);
+            self.mixer.mix_resampled_sum(&self.pcm_buf[0], route(0.40, K007232));
+            self.mixer.mix_resampled_sum(&self.pcm_buf[1], route(0.40, K007232));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

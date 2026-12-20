@@ -1,6 +1,7 @@
 //! Shared helpers, audio stream runners, DC blocker, input adapters, and
 //! `K007121` tilemap renderer for the mid-80s Konami (`kmid8`) board drivers.
 
+use cab_sched::levels::{DOUBLE, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_konami_snd::{K005289, K007232, K051649, SampleMemory};
 use forge_opl::Opl;
@@ -182,6 +183,8 @@ impl Stateful for Ym2151Runner {
 pub struct Ym2203Runner {
     /// Underlying YM2203 OPN core.
     pub chip: Ym2203,
+    /// MAME's routes of the FM and of each SSG channel.
+    routes: (f64, f64),
     /// Input clock frequency in Hz.
     pub clock_hz: u32,
     /// Fractional sample phase accumulator.
@@ -195,9 +198,10 @@ pub struct Ym2203Runner {
 impl Ym2203Runner {
     /// Creates a new YM2203 runner at `clock_hz`.
     #[must_use]
-    pub fn new(clock_hz: u32) -> Self {
+    pub fn new(clock_hz: u32, fm: f64, ssg: f64) -> Self {
         Self {
             chip: Ym2203::new(),
+            routes: (fm, ssg),
             clock_hz,
             frac: 0.0,
             dc: DcBlocker::new(),
@@ -228,8 +232,9 @@ impl Ym2203Runner {
         }
         self.frac -= f64::from(n) * step_clocks;
         if render_audio {
+            let (fm, ssg) = (route(self.routes.0, YM2203_FM), route(self.routes.1, YM2203_SSG));
             for _ in 0..n {
-                let s = self.chip.step_sample();
+                let s = half(self.chip.step_sample_mixed(fm, ssg));
                 self.buf.push(self.dc.process(s));
             }
         } else {
@@ -238,9 +243,9 @@ impl Ym2203Runner {
     }
 
     /// Resamples and mixes the frame's mono buffer into `mixer`.
-    pub fn mix_into(&self, mixer: &mut AudioMixer, gain_q8: i32) {
+    pub fn mix_into(&self, mixer: &mut AudioMixer) {
         if !self.buf.is_empty() {
-            mixer.mix_resampled_mono(&self.buf, gain_q8);
+            mixer.mix_resampled_mono(&self.buf, DOUBLE);
         }
     }
 }
@@ -374,7 +379,7 @@ impl AyRunner {
             let step = clocks_per_out.round().max(1.0) as u32;
             self.chip.clock_many(step);
             if render_audio {
-                let raw = (self.chip.output() * 14_000.0).clamp(-32768.0, 32767.0) as i16;
+                let raw = (self.chip.output() * 10_000.0) as i16;
                 self.buf.push(self.dc.process(raw));
             }
         }
@@ -460,6 +465,13 @@ impl K007232Runner {
     pub fn mix_into(&self, mixer: &mut AudioMixer, gain_q8: i32) {
         if !self.buf.is_empty() {
             mixer.mix_resampled_stereo(&self.buf, gain_q8);
+        }
+    }
+
+    /// Mixes both outputs together into both sides.
+    pub fn mix_sum_into(&self, mixer: &mut AudioMixer, gain_q8: i32) {
+        if !self.buf.is_empty() {
+            mixer.mix_resampled_sum(&self.buf, gain_q8);
         }
     }
 }

@@ -13,6 +13,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{UPD7759, YM2151, route};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309, Variant};
 use forge_state::{StateIo, Stateful};
 use forge_upd7759::{Mode as UpdMode, Upd7759};
@@ -627,9 +628,9 @@ impl ArcadeDriver for Games88Driver {
         }
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 192);
-            self.mixer.mix_resampled_mono(&self.upd_buf[0], 110);
-            self.mixer.mix_resampled_mono(&self.upd_buf[1], 110);
+            self.mixer.mix_resampled_sum(&self.ym_buf, route(0.75, YM2151));
+            self.mixer.mix_resampled_mono(&self.upd_buf[0], route(0.30, UPD7759));
+            self.mixer.mix_resampled_mono(&self.upd_buf[1], route(0.30, UPD7759));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

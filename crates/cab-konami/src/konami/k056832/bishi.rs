@@ -15,6 +15,7 @@
 //! Hardware facts derived from audited MAME `mame0289` (`bishi.cpp`, `BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YMZ280B, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -618,7 +619,7 @@ impl ArcadeDriver for BishiDriver {
             self.render_video();
         }
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.board.ymz_buf, 256);
+            self.mixer.mix_resampled_stereo(&self.board.ymz_buf, route(1.0, YMZ280B));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

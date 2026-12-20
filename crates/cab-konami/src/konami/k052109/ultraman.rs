@@ -8,6 +8,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{MSM6295, YM2151, route};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
@@ -479,8 +480,8 @@ impl ArcadeDriver for UltramanDriver {
 
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 192);
-            self.mixer.mix_resampled_mono(&self.oki_buf, 128);
+            self.mixer.mix_resampled_stereo(&self.ym_buf, route(1.0, YM2151));
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(0.50, MSM6295));
             self.mixer.finish_frame(false);
         }
     }

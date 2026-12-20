@@ -11,6 +11,7 @@
 //! Derived from audited MAME `mame0289` `contra.cpp` (`BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809};
@@ -603,7 +604,7 @@ impl ArcadeDriver for ContraDriver {
             self.render_video();
         }
         if render_audio {
-            self.sound.ym2151.mix_into(&mut self.mixer, 192);
+            self.sound.ym2151.mix_into(&mut self.mixer, route(0.60, YM2151));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

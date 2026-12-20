@@ -10,6 +10,7 @@
 //! Derived from audited MAME `mame0289` `hcastle.cpp` (`BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K007232, K051649, OPL, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309, Variant};
 use forge_state::{StateIo, Stateful};
@@ -588,9 +589,9 @@ impl ArcadeDriver for HcastleDriver {
             self.render_video();
         }
         if render_audio {
-            self.sound.ym3812.mix_into(&mut self.mixer, 176);
-            self.sound.k007232.mix_into(&mut self.mixer, 128);
-            self.sound.k051649.mix_into(&mut self.mixer, 120);
+            self.sound.ym3812.mix_into(&mut self.mixer, route(0.70, OPL));
+            self.sound.k007232.mix_sum_into(&mut self.mixer, route(0.47, K007232));
+            self.sound.k051649.mix_into(&mut self.mixer, route(0.45, K051649));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

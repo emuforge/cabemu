@@ -563,7 +563,7 @@ impl K054321 {
             0
         } else {
             let f = 2.0_f32.powf((f32::from(self.volume) - 40.0) / 10.0);
-            (f * 256.0).clamp(0.0, 512.0) as i32
+            (f * 256.0).clamp(0.0, 2048.0) as i32
         };
         let l = if (self.active & 2) != 0 { vol } else { 0 };
         let r = if (self.active & 1) != 0 { vol } else { 0 };

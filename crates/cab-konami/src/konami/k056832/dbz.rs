@@ -14,6 +14,7 @@
 //! Hardware facts derived from audited MAME `mame0289` (`dbz.cpp`, `BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -947,8 +948,8 @@ impl ArcadeDriver for DbzDriver {
             self.render_video();
         }
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.board.ym_buf, 640);
-            self.mixer.mix_resampled_mono(&self.board.oki_buf, 640);
+            self.mixer.mix_resampled_stereo(&self.board.ym_buf, route(1.0, YM2151));
+            self.mixer.mix_resampled_mono(&self.board.oki_buf, route(1.0, MSM6295));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

@@ -24,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K007232, K051649, OPL, VLM5030, YM2151, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -2895,31 +2896,37 @@ impl ArcadeDriver for NemesisDriver {
             match self.state.profile.sound {
                 SoundKind::Nemesis { boost_k005289 } => {
                     let k_gain = if boost_k005289 { 155 } else { 110 };
-                    self.state.ay1.mix_into(&mut self.mixer, 64);
-                    self.state.ay2.mix_into(&mut self.mixer, 136);
+                    self.state.ay1.mix_into(&mut self.mixer, route(0.20, ssg(10_000.0)));
+                    self.state.ay2.mix_into(&mut self.mixer, route(1.0, ssg(10_000.0)));
                     self.state.k005289_ch0.mix_into(&mut self.mixer, k_gain);
                     self.state.k005289_ch1.mix_into(&mut self.mixer, k_gain);
                 }
                 SoundKind::Gx400 { boost_k005289 } => {
                     let k_gain = if boost_k005289 { 155 } else { 110 };
-                    self.state.ay1.mix_into(&mut self.mixer, 64);
-                    self.state.ay2.mix_into(&mut self.mixer, 136);
+                    self.state.ay1.mix_into(&mut self.mixer, route(0.20, ssg(10_000.0)));
+                    self.state.ay2.mix_into(&mut self.mixer, route(1.0, ssg(10_000.0)));
                     self.state.k005289_ch0.mix_into(&mut self.mixer, k_gain);
                     self.state.k005289_ch1.mix_into(&mut self.mixer, k_gain);
-                    self.state.vlm.mix_into(&mut self.mixer, 180);
+                    self.state.vlm.mix_into(&mut self.mixer, route(0.70, VLM5030));
                 }
                 SoundKind::Salamand { has_vlm, low_ym_gain } => {
-                    let ym_gain = if low_ym_gain { 150 } else { 220 };
-                    self.state.ym2151.mix_into(&mut self.mixer, ym_gain);
-                    self.state.k007232.mix_into(&mut self.mixer, 112);
+                    let (ym_gain, k7232_gain, vlm_gain) = if low_ym_gain {
+                        (0.50, 0.10, 2.0)
+                    } else if has_vlm {
+                        (1.2, 0.08, 2.5)
+                    } else {
+                        (1.0, 0.10, 0.0)
+                    };
+                    self.state.ym2151.mix_into(&mut self.mixer, route(ym_gain, YM2151));
+                    self.state.k007232.mix_sum_into(&mut self.mixer, route(k7232_gain, K007232));
                     if has_vlm {
-                        self.state.vlm.mix_into(&mut self.mixer, 220);
+                        self.state.vlm.mix_into(&mut self.mixer, route(vlm_gain, VLM5030));
                     }
                 }
                 SoundKind::CityBomb => {
-                    self.state.opl.mix_into(&mut self.mixer, 210);
-                    self.state.k051649.mix_into(&mut self.mixer, 140);
-                    self.state.k007232.mix_into(&mut self.mixer, 120);
+                    self.state.opl.mix_into(&mut self.mixer, route(1.0, OPL));
+                    self.state.k051649.mix_into(&mut self.mixer, route(0.38, K051649));
+                    self.state.k007232.mix_sum_into(&mut self.mixer, route(0.30, K007232));
                 }
             }
             let pcm = self.mixer.finish_frame(false);

@@ -12,6 +12,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{YM2151, route};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309, Variant};
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
@@ -430,7 +431,7 @@ impl ArcadeDriver for BlockhlDriver {
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
             // MAME routes both YM2151 channels to mono at 0.60 each; compensate for forge-ym2151's >>2 scaling.
-            self.mixer.mix_resampled_mono(&self.ym_buf, 480);
+            self.mixer.mix_resampled_mono(&self.ym_buf, route(0.60, YM2151));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

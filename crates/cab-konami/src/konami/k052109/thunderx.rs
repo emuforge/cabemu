@@ -14,6 +14,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K007232, YM2151, route};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309, Variant, cc};
 use forge_konami_snd::K007232;
 use forge_state::{StateIo, Stateful};
@@ -704,9 +705,9 @@ impl ArcadeDriver for ThunderxDriver {
         }
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 200);
+            self.mixer.mix_resampled_sum(&self.ym_buf, route(0.50, YM2151));
             if self.sound.has_k007232 {
-                self.mixer.mix_resampled_stereo(&self.pcm_buf, 96);
+                self.mixer.mix_resampled_sum(&self.pcm_buf, route(0.10, K007232));
             }
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));

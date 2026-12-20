@@ -163,8 +163,8 @@ impl LabyrunrDriver {
             palette: KonamiPalette::new(128, KonamiPalFormat::Xbgr555Be),
             k007121: K007121::new(),
             k051733: K051733::new(),
-            ym1: Ym2203Runner::new(YM_CLOCK_HZ),
-            ym2: Ym2203Runner::new(YM_CLOCK_HZ),
+            ym1: Ym2203Runner::new(YM_CLOCK_HZ, 0.80, 0.40),
+            ym2: Ym2203Runner::new(YM_CLOCK_HZ, 0.80, 0.40),
             main_bank: 0,
             main_irq_clear: false,
             main_firq_clear: false,
@@ -494,8 +494,8 @@ impl ArcadeDriver for LabyrunrDriver {
             self.render_video();
         }
         if render_audio {
-            self.bus.ym1.mix_into(&mut self.mixer, 160);
-            self.bus.ym2.mix_into(&mut self.mixer, 160);
+            self.bus.ym1.mix_into(&mut self.mixer);
+            self.bus.ym2.mix_into(&mut self.mixer);
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {
