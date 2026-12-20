@@ -25,6 +25,8 @@ mod polepos_roms;
 mod polepos_sound;
 mod polepos_video;
 mod roms;
+pub mod sprint4;
+mod sprint4_roms;
 pub mod taito020;
 mod taito020_roms;
 pub mod topspeed;
@@ -43,6 +45,7 @@ static DRIVERS: &[DriverFactory] = &[
     lockon::DRIVER,
     namcofl::DRIVER,
     polepos::DRIVER,
+    sprint4::DRIVER,
     taito020::DRIVER,
     topspeed::DRIVER,
     tx1::DRIVER,
@@ -64,6 +67,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         lockon::SETS,
         namcofl::SETS,
         polepos::SETS,
+        sprint4::SETS,
         taito020::SETS,
         topspeed::SETS,
         tx1::SETS,
