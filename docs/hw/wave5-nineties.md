@@ -8,6 +8,7 @@ The boards of `crates/cab-nineties/`.
 | `fuukifg2` | Fuuki FG-1C (FG-2) | Susume! Mile Smile / Go Go! Mile Smile, Gyakuten!! Puzzle Bancho |
 | `fuukifg3` | Fuuki FG-3J | Asura Blade, Asura Buster |
 | `rungun` | Konami GX247 | Run and Gun, on one monitor and on two |
+| `prmrsocr` | Konami GX101 | Premier Soccer |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -78,3 +79,18 @@ right one.
 
 The interrupt line stays low until the program switches the interrupt off, and the sprites are copied to
 the K055673 at each vertical blank, so they are a frame behind the court.
+
+## Premier Soccer
+
+A 68000 at 16 MHz, a K052109 with three layers of 8x8 tiles, a K053245 for the sprites, a K053936 that turns
+the field's map of 512x256 tiles of 16x16, and a K053251 that orders them all. The sound board is Run and Gun's
+with one K054539.
+
+- The K052109 raises interrupt 5 at vertical blank.
+- The K052109 sits at 200000 without its address line 12.
+- The K053245 has no address lines 1, 5 and 6: it sees an eighth of the 16 KiB at 104000, and the rest is plain
+  memory.
+- The low byte of 122000 chooses the sprites' half of the ROMs (bit 6), lets the program read the tiles' ROMs
+  (bit 4), and chooses between the field's tiles and its map for the self test (bit 7). The high byte is the
+  EEPROM's.
+- The field is in front of each layer whose priority in the K053251 is 30 or more.

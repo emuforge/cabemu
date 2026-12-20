@@ -454,6 +454,10 @@ impl ArcadeDriver for RunGunDriver {
         VideoFrame { width: width as u32, height: SIZE.1 as u32, rgba: fb.rgba() }
     }
 
+    fn monitors(&self) -> (u32, u32) {
+        (if self.both.is_some() { 2 } else { 1 }, 1)
+    }
+
     fn audio_samples(&self) -> &[i16] {
         self.mixer.samples()
     }

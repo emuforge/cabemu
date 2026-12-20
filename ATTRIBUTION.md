@@ -619,7 +619,8 @@ problems here, and not to them.
   - `src/mame/fuuki/fuukifg2.cpp` (`BSD-3-Clause`, Luca Elia, Paul Priest), `fuukifg3.cpp`
     (`BSD-3-Clause`, Paul Priest, David Haywood, Luca Elia), `fuukitmap.cpp` and `fuukispr.cpp`
     (`BSD-3-Clause`, Luca Elia, David Haywood)
-  - `src/mame/konami/rungun.cpp` (`BSD-3-Clause`, R. Belmont)
+  - `src/mame/konami/rungun.cpp` (`BSD-3-Clause`, R. Belmont), `tmnt2.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,
