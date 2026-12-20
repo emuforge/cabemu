@@ -198,7 +198,7 @@ impl Main {
                     _ => 0,
                 }
             }
-            0xC0A3 if self.game == Game::SparkMan => (self.frame as u8 & 1) << 7,
+            0xC0A3 if self.game == Game::SparkMan => u8::from(self.frame & 1 == 0) << 7,
             0xC600..=0xC7FF => self.palette[usize::from(address & 0x1FF)],
             _ => 0,
         }
@@ -413,7 +413,7 @@ impl Suna {
     /// The block of an object of the later games.
     fn later_block(&self, [_, code, _, flags]: [u8; 4]) -> (Block, bool) {
         let (f, c) = (usize::from(flags), usize::from(code));
-        let game = self.main.game;
+        let third = matches!(self.main.game, Game::HardHead2 | Game::BrickZone);
         let small_bank = |bank: usize| bank + if bank == 3 && self.main.gfx_bank { 4 } else { 0 };
         let tall = code & 0x80 != 0;
         let b = match code >> 6 {
@@ -447,7 +447,7 @@ impl Suna {
                 tall: 4,
                 fx: c & 1 != 0,
                 fy: f & 0x10 != 0,
-                bank: small_bank(f & 3) + if game == Game::BrickZone { 4 } else { 0 },
+                bank: small_bank(f & 3) + if third { 4 } else { 0 },
                 tint: u16::from(flags >> 3 & 1),
             },
             _ => Block {
