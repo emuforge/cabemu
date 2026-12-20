@@ -11,6 +11,7 @@ mod exzisus;
 mod flstory;
 mod gladiatr;
 mod gsword;
+mod halleys;
 mod kikikai;
 mod retofinv;
 mod tceptor;
@@ -25,6 +26,7 @@ static DRIVERS: &[DriverFactory] = &[
     flstory::DRIVER,
     gladiatr::DRIVER,
     gsword::DRIVER,
+    halleys::DRIVER,
     kikikai::DRIVER,
     retofinv::DRIVER,
     tceptor::DRIVER,
@@ -46,6 +48,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         flstory::ROM_SETS,
         gladiatr::ROM_SETS,
         gsword::ROM_SETS,
+        halleys::ROM_SETS,
         kikikai::ROM_SETS,
         retofinv::ROM_SETS,
         tceptor::ROM_SETS,
