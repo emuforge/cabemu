@@ -9,8 +9,8 @@ local function tell(mark, tok)
   told[tok] = true
 end
 -- A field set from Lua replaces its whole port with the value, unshifted: a field that does not
--- start at bit 0 cannot be set. A dial or trackball turns by the value each frame and stays where it
--- is; any other field holds the value while its span lasts and rests at its default outside it.
+-- start at bit 0 cannot be set. A dial or trackball turns by the value each frame from where its
+-- port reads at rest (Lua sets the value as read, past PORT_REVERSE), and stays where it is; any other field holds the value while its span lasts and rests at its default outside it.
 local function apply_analog(f)
   local now = {}
   for _, a in ipairs(analog) do
@@ -26,7 +26,7 @@ local function apply_analog(f)
         if field.mask & 1 == 0 then
           tell("MAME_SHIFTED_FIELD=", tok)
         elseif tok:match("DIAL") or tok:match("TRACKBALL") or tok:match("MOUSE") then
-          dial_at[field] = ((dial_at[field] or field.defvalue) + (v or 0)) & field.mask
+          dial_at[field] = ((dial_at[field] or (field.port:read() & field.mask)) + (v or 0)) & field.mask
           field:set_value(dial_at[field])
         elseif v then
           field:set_value(v)

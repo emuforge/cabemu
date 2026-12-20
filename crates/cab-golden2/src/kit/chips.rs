@@ -104,6 +104,12 @@ impl PokeyChip {
         self.at = self.at.max(at);
     }
 
+    /// Whether `SKCTL` holds the chip in init mode.
+    #[must_use]
+    pub fn held(&self) -> bool {
+        self.chip.init_mode()
+    }
+
     /// Reads a register in the cycle `at`.
     pub fn read(&mut self, register: u16, at: u64) -> u8 {
         self.run_to(at);

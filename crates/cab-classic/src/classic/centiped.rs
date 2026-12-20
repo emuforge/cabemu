@@ -42,8 +42,9 @@ const GFX_ROM_SIZE: usize = 0x1000;
 /// The POKEY's clock and its cycles in a sample.
 const POKEY_CLOCK: u32 = 1_512_000;
 const POKEY_STEP: u32 = 28;
-/// The amplifier at the POKEY's output: 3.3k with 0.01 uF beside it.
-const AMPLIFIER: Load = Load::OpAmp { ohms: 3_300, picofarads: 10_000, full: 8_192 };
+/// The amplifier at the POKEY's output: 3.3k with 0.01 uF beside it. Its level is fitted to MAME
+/// 0.289's.
+const AMPLIFIER: Load = Load::OpAmp { ohms: 3_300, picofarads: 10_000, full: 4_200 };
 
 /// General Instrument ER2055 64x8 Electrically Alterable ROM (EAROM).
 ///
@@ -508,7 +509,8 @@ impl CentipedBoard {
             0x0C03 => self.read_in3(),
             0x1000..=0x100F => {
                 self.run_pokey();
-                let same = if a == 0x100A { self.beam.number() } else { None };
+                let random = a == 0x100A && !self.pokey.init_mode();
+                let same = if random { self.beam.number() } else { None };
                 same.unwrap_or_else(|| self.pokey.read(a & 0x0F))
             }
             0x1700..=0x173F => self.earom.read_data(),

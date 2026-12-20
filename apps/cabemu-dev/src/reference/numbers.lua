@@ -12,8 +12,19 @@ do
     if tag:match(":@CPU@$") then cpu = dev end
   end
   local space = cpu.spaces["program"]
+  -- For a POKEY (numbers.tsv) each address is its RANDOM, which reads $FF while SKCTL holds the chip
+  -- in init mode: that stays, as programs test it.
+  local held = {}
   for _, a in ipairs({ @ADDRESSES@ }) do
-    number_taps[#number_taps + 1] = space:install_read_tap(a, a, "numbers" .. a, function()
+    if @POKEY@ then
+      held[a] = true
+      local skctl = a | 0x0F
+      number_taps[#number_taps + 1] = space:install_write_tap(skctl, skctl, "skctl" .. a, function(_, data)
+        held[a] = data & 3 == 0
+      end)
+    end
+    number_taps[#number_taps + 1] = space:install_read_tap(a, a, "numbers" .. a, function(_, data)
+      if held[a] then return data end
       local frame = math.floor(manager.machine.time:as_double() / number_period)
       if frame ~= number_frame then
         number_frame = frame

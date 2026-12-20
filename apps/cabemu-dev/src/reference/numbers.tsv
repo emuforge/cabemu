@@ -1,5 +1,6 @@
 # Games whose random numbers come from a chip that counts cycles: the parent set, the MAME tag of the CPU
-# that reads them, and the addresses it reads them at. Both emulators get the same numbers there.
+# that reads them, the addresses it reads them at, and `pokey` when a POKEY gives them and reads $FF
+# in init mode, which stays. Both emulators get the same numbers there.
 astdelux	maincpu	2c0a
 tempest	maincpu	60ca 60da
 bzone	maincpu	182a
@@ -10,8 +11,8 @@ spacduel	maincpu	100a 140a
 mhavoc	gamma	2022 202a 2032 203a
 starwars	maincpu	4703
 esb	maincpu	4703
-centiped	maincpu	100a
-milliped	maincpu	040a 080a
-warlords	maincpu	100a
-mazeinv	maincpu	040a 080a
-missile	maincpu	400a
+centiped	maincpu	100a	pokey
+milliped	maincpu	040a 080a	pokey
+warlords	maincpu	100a	pokey
+mazeinv	maincpu	040a 080a	pokey
+missile	maincpu	400a	pokey

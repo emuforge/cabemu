@@ -906,12 +906,15 @@ impl CentipedExtDriver {
     /// Whether `addr` is a POKEY's random number.
     #[inline(always)]
     fn random_address(&self, addr: u16) -> bool {
+        // A chip in init mode gives $FF, which stays.
         match self.variant {
-            BoardVariant::Millipede | BoardVariant::MazeInvaders => {
-                matches!(addr & 0x7FFF, 0x040A | 0x080A)
-            }
-            BoardVariant::Warlords => addr & 0x7FFF == 0x100A,
-            BoardVariant::CentipedeStd => addr & 0x3FFF == 0x100A,
+            BoardVariant::Millipede | BoardVariant::MazeInvaders => match addr & 0x7FFF {
+                0x040A => !self.pokey1.init_mode(),
+                0x080A => !self.pokey2.init_mode(),
+                _ => false,
+            },
+            BoardVariant::Warlords => addr & 0x7FFF == 0x100A && !self.pokey1.init_mode(),
+            BoardVariant::CentipedeStd => addr & 0x3FFF == 0x100A && !self.pokey1.init_mode(),
             _ => false,
         }
     }
