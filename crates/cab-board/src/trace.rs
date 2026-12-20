@@ -29,6 +29,13 @@ pub fn same_numbers(frame: Option<u32>) {
     NUMBERS.store(seed, Ordering::Relaxed);
 }
 
+/// Whether a comparison gives both emulators the same numbers. A board that helps the player where
+/// MAME does not leaves its help out then.
+#[must_use]
+pub fn comparing() -> bool {
+    NUMBERS.load(Ordering::Relaxed) != 0
+}
+
 /// The frame's next number, when a comparison runs.
 #[must_use]
 pub fn number() -> Option<u8> {
