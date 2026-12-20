@@ -1386,7 +1386,7 @@ impl ArcadeDriver for Snk68Board {
                 let mut old = [[0u8; 2]; 3];
                 old.state(io);
                 for (grip, anticlockwise) in self.state.rotary.iter_mut().zip(old[0]) {
-                    grip.set(NOTCHES - anticlockwise % NOTCHES);
+                    *grip = Rotary::at(NOTCHES - anticlockwise % NOTCHES);
                 }
             } else {
                 self.state.rotary.state(io);
@@ -1465,7 +1465,7 @@ mod tests {
             input: FrameInput::default(),
             cfg: DriverConfig::default(),
         };
-        state.rotary[1].set(3);
+        state.rotary[1] = Rotary::at(3);
         // P1 = 0 -> bit 8 cleared in rotary_1_r, P2 = 9 -> bit 13 cleared in rotary_lsb_r.
         assert_eq!(state.rotary_1_r(), 0xFE00);
         assert_eq!(state.rotary_2_r(), 0xFF00);

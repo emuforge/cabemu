@@ -98,7 +98,7 @@ pub struct Rotary {
 
 impl Default for Rotary {
     fn default() -> Self {
-        Self { notch: 0, held: 0, facing: 0, from: 0, since: ANSWER_FRAMES }
+        Self::at(0)
     }
 }
 
@@ -115,9 +115,10 @@ impl Rotary {
         (NOTCHES - self.notch % NOTCHES) % NOTCHES
     }
 
-    /// Puts the grip in a notch (clockwise from position 0) and forgets the rest.
-    pub fn set(&mut self, notch: u8) {
-        *self = Self { notch: notch % NOTCHES, ..Self::default() };
+    /// A grip in a notch (clockwise from position 0) that has not been turned.
+    #[must_use]
+    pub const fn at(notch: u8) -> Self {
+        Self { notch: notch % NOTCHES, held: 0, facing: 0, from: 0, since: ANSWER_FRAMES }
     }
 
     /// One frame of a game that turns the player by one of `ways` for each notch. `facing` is the way that

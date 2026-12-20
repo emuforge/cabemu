@@ -446,7 +446,8 @@ impl Stateful for DcBlocker {
 }
 
 /// The notch in which Time Soldiers' players face up: one clockwise from position 0. Each further one is
-/// a twelfth of a turn, and the game takes any notch at once.
+/// a twelfth of a turn, and the game takes any notch at once. The grip starts there, so that a player who
+/// never touches it shoots ahead.
 const TIMESOLD_UP: u8 = 1;
 
 /// Combines digital D-pad bits with Left Stick (`axes[0..2]`, `+X` right, `+Y` up).
@@ -1015,7 +1016,7 @@ impl Alpha68kBoard {
         self.in2 = 0x03;
         self.in3 = self.profile.default_in3;
         self.in4 = self.profile.default_in4;
-        self.rotary = [Rotary::default(); 2];
+        self.rotary = [Rotary::at(TIMESOLD_UP); 2];
         self.nmi_accum = 0;
         self.mcu_irq_accum = 0;
         self.ym1_clk_accum = 0;
@@ -1034,9 +1035,8 @@ impl Alpha68kBoard {
         let p3 = pad_with_left_stick(input.pads[3], input.axes[3]);
 
         if self.profile.input_mode == AlphaInputMode::Rotary2Btn {
-            for p in 0..2 {
-                let buttons = [ArcadePad::BTN5, ArcadePad::BTN6];
-                self.rotary[p].point(input, p, buttons, TIMESOLD_UP);
+            for (p, grip) in self.rotary.iter_mut().enumerate() {
+                grip.point(input, p, [ArcadePad::BTN5, ArcadePad::BTN6], TIMESOLD_UP);
             }
         }
 
@@ -1909,7 +1909,7 @@ fn create_alpha68k_driver(
         in2: 0x03,
         in3: profile.default_in3,
         in4: profile.default_in4,
-        rotary: [Rotary::default(); 2],
+        rotary: [Rotary::at(TIMESOLD_UP); 2],
         free_play: config.free_play,
         difficulty: config.difficulty,
         cpu_speed_percent: config.cpu_speed_percent.clamp(50, 400),
@@ -2132,7 +2132,7 @@ impl ArcadeDriver for Alpha68kDriver {
                 r.grip_state(io);
                 if v < 2 {
                     // Version 1 counted the notches anticlockwise.
-                    r.set(r.anticlockwise());
+                    *r = Rotary::at(r.anticlockwise());
                 } else {
                     r.answer_state(io);
                 }

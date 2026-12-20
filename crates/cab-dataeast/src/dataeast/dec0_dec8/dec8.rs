@@ -3223,7 +3223,7 @@ impl ArcadeDriver for Dec8Driver {
             for r in &mut self.hw.rotary {
                 r.grip_state(io);
                 if v < 2 {
-                    r.set(r.clockwise());
+                    *r = Rotary::at(r.clockwise());
                 } else {
                     r.answer_state(io);
                 }

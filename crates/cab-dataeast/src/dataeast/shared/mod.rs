@@ -33,7 +33,6 @@ pub use gfx::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ArcadePad, FrameInput};
     use forge_state::{StateIo, Stateful};
 
     #[test]

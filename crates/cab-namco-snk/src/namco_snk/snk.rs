@@ -4326,7 +4326,7 @@ impl ArcadeDriver for SnkBoard {
                 held.state(io);
                 buttons.state(io);
                 for (grip, pos) in self.hw.rotary.iter_mut().zip(anticlockwise) {
-                    grip.set(NOTCHES - pos % NOTCHES);
+                    *grip = Rotary::at(NOTCHES - pos % NOTCHES);
                 }
             } else {
                 self.hw.rotary.state(io);

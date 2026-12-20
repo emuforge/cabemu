@@ -2317,7 +2317,7 @@ impl ArcadeDriver for Dec0Driver {
             self.mcu_cyc_rem.state(io);
             for r in &mut self.core.rotary {
                 if v < 2 {
-                    r.set(r.clockwise());
+                    *r = Rotary::at(r.clockwise());
                 } else {
                     r.answer_state(io);
                 }
