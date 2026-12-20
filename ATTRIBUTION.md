@@ -543,6 +543,15 @@ problems here, and not to them.
 - Wave 5 Atari raster games (`crates/cab-atari/`):
 - Wave 5 Cave CV1000 (`crates/cab-cv1k/`):
 - Wave 5 Seibu SPI (`crates/cab-spi/`):
+  - `src/mame/seibu/seibuspi.cpp`, `seibuspi.h`, `seibuspi_v.cpp`, `seibuspi_m.cpp`
+    (`BSD-3-Clause`; Ville Linde, hap, Nicola Salmoria): the boards' maps, inputs, video, the list of
+    pens that blend, and the tile and sprite ciphers
+  - `src/mame/seibu/seibu_helper.cpp`, `seibu_helper.h`: the ciphers' partial sums
+  - `src/mame/seibu/sei25x_rise1x_spr.cpp` (`BSD-3-Clause`; Olivier Galibert, Angelo Salese, David
+    Haywood, Tomasz Slanina, Nicola Salmoria, Ville Linde, hap): the sprite lists
+  - `src/mame/seibu/seibu_crtc.cpp` (`LGPL-2.1+`, Angelo Salese): the CRTC's registers
+  - `src/devices/machine/ds2404.cpp` (`BSD-3-Clause`, Aaron Giles): the clock chip's registers
+  - `src/devices/machine/7200fifo.cpp` (`BSD-3-Clause`, hap): the FIFOs' flags
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
 - Wave 5 Metro and Imagetek (`crates/cab-metro/`):
 - Wave 5 Gaelco and ESD 16-bit (`crates/cab-gaelco/`):

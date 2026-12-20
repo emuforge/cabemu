@@ -86,12 +86,15 @@ jumper JP1 in its normal position, so nobody waits. The flash's contents are:
   Gage, *A New Algorithm for Data Compression*, The C Users Journal, February 1994), whose output
   is the difference from one sample to the next.
 
-This was checked against the flash files that the programs' own update leaves in MAME: every byte is
-the same. The flash chips answer their data sheet's commands, so that the update itself can run too.
-Programming and erasing take no time.
+This is what the programs themselves write. With JP1 moved, and flash that is blank but for the board's
+region code in its first byte, the update runs on the emulated board to its "UPDATE COMPLETED", and all
+2 MiB are then the same as those made at load, and as MAME's flash files after its update. A
+cartridge whose region is not the board's stops with "HARDWARE ERROR". The flash chips answer their
+data sheet's commands; programming and erasing take no time.
 
-The jumper makes MAME's pictures differ during the first seconds only when its own flash is blank.
-`cabemu-dev reference` therefore warms MAME up for 23,000 frames on these sets (`warm.tsv`).
+In MAME the jumper is in the update position and the flash starts blank, so a game first spends minutes
+there. `cabemu-dev reference` warms MAME up for 23,000 frames on these sets (`warm.tsv`) before it
+compares.
 
 ### The YMF271
 
@@ -108,7 +111,8 @@ bit 26 of `68Ch`.
 
 The DS2404 counts 256ths of a second and has 512 bytes of battery RAM, which is the board's NVRAM.
 Its clock starts at 0 with each power on and counts emulated time, so that a run can be repeated.
-Games use it only to stir their random numbers. Where a board has a 93C46, its contents are the NVRAM, and it
+Senkyu and Battle Balls draw their random numbers from it and keep a coin log by date, so they deal
+other balls than in MAME, whose clock is the host's. With the same date both deal the same. Where a board has a 93C46, its contents are the NVRAM, and it
 shows itself busy for 2 ms after a write, which the programs wait to see.
 
 ## Savestates

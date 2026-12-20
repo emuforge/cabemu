@@ -253,6 +253,8 @@ from a later frame than power on: the first frame after the main CPU's PC is bel
 an address, or after at most so many frames. The DECO Cassette's BIOS loads the tape
 for up to two and a half minutes before it starts the game, where cabemu's loader
 starts it at once; MAME's sound before that frame is left out too.
+`apps/cabemu-dev/src/reference/warm.tsv` lists boards whose first boot in MAME is a long one, with the
+frames that the warm-up boot runs for them: a Seibu SPI board programs its sound flash then.
 
 **What is compared.** MAME's RAM is read through each range's memory share, so a board
 whose mapper moves RAM at run time (Sega's 315-5195) is read where the game uses it. The
