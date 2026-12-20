@@ -24,6 +24,7 @@ mod redalert;
 mod sbrkout;
 mod starfire;
 mod sun;
+mod superbug;
 mod taito8080;
 mod tankbatt;
 mod victory;
@@ -50,6 +51,7 @@ static DRIVERS: &[DriverFactory] = &[
     starfire::DRIVER,
     sun::arabian::DRIVER,
     sun::kangaroo::DRIVER,
+    superbug::DRIVER,
     taito8080::DRIVER,
     tankbatt::DRIVER,
     victory::DRIVER,
@@ -85,6 +87,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         sbrkout::ROM_SETS,
         starfire::ROM_SETS,
         sun::ROM_SETS,
+        superbug::ROM_SETS,
         taito8080::ROM_SETS,
         tankbatt::ROM_SETS,
         victory::ROM_SETS,

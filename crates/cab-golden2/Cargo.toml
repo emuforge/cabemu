@@ -24,6 +24,7 @@ forge-i8080.workspace = true
 forge-mb88xx.workspace = true
 forge-mcs48.workspace = true
 forge-mos6522.workspace = true
+forge-m6800.workspace = true
 forge-m6809.workspace = true
 forge-pokey.workspace = true
 forge-riot.workspace = true

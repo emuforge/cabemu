@@ -225,8 +225,8 @@ impl NightDriver {
     fn controls(&mut self, i: &FrameInput) {
         let m = &mut self.main;
         let d = Drive::read(i, 0);
-        // Up to four of the wheel's steps a frame.
-        self.part += i32::from(d.steer) * 4 + (i.pointer.dx * 60.0 * 32_767.0) as i32;
+        // Up to three of the wheel's steps a frame.
+        self.part += i32::from(d.steer) * 3 + (i.pointer.dx * 60.0 * 32_767.0) as i32;
         m.wheel = (m.wheel + self.part / 32_767).clamp(-24, 24);
         self.part %= 32_767;
         let now = [d.gear_up, d.gear_down];
