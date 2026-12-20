@@ -302,7 +302,9 @@ impl Sn76477 {
         } else {
             self.envelope = if r.decay > 0.0 { (self.envelope - r.decay).max(0.0) } else { 0.0 };
         }
-        if self.inhibited || self.vco > VCO_MAX {
+        // With an alternating envelope nothing else ends the sound of a one-shot.
+        let over = self.parts.envelope == 3 && self.parts.one_shot_cap > 0.0 && !self.one_shot_runs;
+        if self.inhibited || over || self.vco > VCO_MAX {
             return 0.0;
         }
         let (vco, slf, noise) = (self.vco_falls, self.slf_falls, self.noise_out);

@@ -1,6 +1,11 @@
 //! The sound of SNK's 6502 boards: music that counters play from ROMs, SN76477s, and a filtered
 //! noise for explosions. From `snk/snk6502_a.cpp` (MAME 0.289, BSD-3-Clause, Nicola Salmoria and
 //! Dan Boris; the bomb's circuit by Derrick Renaud).
+//!
+//! What MAME plays as recordings is made here by the chips whose parts it lists. Vanguard's
+//! explosion and Satan of Saturn's, whose own circuits are not documented, use Fantasy's: the
+//! noise chip before it has the same parts on the three boards. Sasuke's and Satan of Saturn's
+//! shots are left out: nothing says what makes them.
 
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Stream};
 use forge_state::{StateIo, Stateful};
@@ -262,6 +267,9 @@ const NOISE: Parts = Parts {
     vco_mode: false,
 };
 
+/// Vanguard's first shot, which is also the noise of its explosion.
+const SHOT_A: Parts = Parts { amplitude_res: 47e3, ..NOISE };
+
 /// Vanguard's second shot: the same chip with parts for a bright noise.
 const SHOT_B: Parts = Parts {
     noise_clock_res: 10e3,
@@ -335,6 +343,8 @@ pub struct Sound {
     chips: Vec<Sn76477>,
     bomb: Bomb,
     last: u8,
+    /// Vanguard's first shot sounds.
+    shot: bool,
     made: u64,
     out: Vec<i16>,
     stream: Stream,
@@ -352,9 +362,8 @@ impl Sound {
         let chip = |parts| Sn76477::new(parts, true);
         let chips = match kind {
             Kind::Sasuke => vec![chip(HIT), chip(START), chip(ATTACK)],
-            Kind::Satan => vec![],
-            Kind::Vanguard => vec![chip(SHOT_B), Sn76477::new(NOISE, false)],
-            Kind::Fantasy => vec![Sn76477::new(NOISE, false)],
+            Kind::Vanguard => vec![chip(SHOT_B), Sn76477::new(SHOT_A, false)],
+            Kind::Satan | Kind::Fantasy => vec![Sn76477::new(NOISE, false)],
         };
         Self {
             kind,
@@ -362,6 +371,7 @@ impl Sound {
             chips,
             bomb: Bomb::new(),
             last: 0,
+            shot: false,
             made: 0,
             out: Vec::with_capacity(1024),
             stream: Stream::new(RATE, DEFAULT_SAMPLE_RATE),
@@ -382,12 +392,12 @@ impl Sound {
             let mut v = f64::from(self.music.sample()) / 3_768.0 * 0.5;
             v += match self.kind {
                 Kind::Sasuke => self.chips.iter_mut().map(|c| c.sample() * 0.5).sum(),
-                Kind::Satan => 0.0,
                 Kind::Vanguard => {
-                    let noise = self.chips[1].sample() > 0.0;
-                    self.chips[0].sample() * 0.25 + self.bomb.sample(noise) * 0.5
+                    let noise = self.chips[1].sample();
+                    let shot = if self.shot { noise * 0.5 } else { 0.0 };
+                    self.chips[0].sample() * 0.25 + shot + self.bomb.sample(noise > 0.0) * 0.5
                 }
-                Kind::Fantasy => {
+                Kind::Satan | Kind::Fantasy => {
                     let noise = self.chips[0].sample() > 0.0;
                     self.bomb.sample(noise) * 0.5
                 }
@@ -403,11 +413,15 @@ impl Sound {
         let tune = u16::from(data & 7) << 8;
         match (self.kind, port) {
             (Kind::Sasuke, 0) => {
-                for (bit, chip) in [(0, 0), (1, 1), (3, 2)] {
-                    self.chips[chip].inhibit(data >> bit & 1 != 0);
-                }
                 let rose = data & !self.last;
                 let fell = !data & self.last;
+                // The pulses are far shorter than the sounds, whose length is the one-shots'.
+                for (bit, chip) in [(0, 0), (1, 1), (3, 2)] {
+                    if fell >> bit & 1 != 0 {
+                        self.chips[chip].inhibit(true);
+                        self.chips[chip].inhibit(false);
+                    }
+                }
                 if rose & 0x80 != 0 {
                     m.voices[0].offset = 0;
                     m.play(0, true);
@@ -429,6 +443,7 @@ impl Sound {
                 let on = |b: u8| data >> b & 1 != 0;
                 m.voices[0].form = even_waveform([on(4), on(5), true, on(6)]);
                 m.voices[1].form = even_waveform([true, true, true, on(7)]);
+                self.bomb.on = on(2);
                 self.last = data;
             }
             (Kind::Satan, 1) => {
@@ -450,6 +465,7 @@ impl Sound {
                 if data & 0x10 != 0 {
                     m.play(0, true);
                 }
+                self.shot = data & 0x20 != 0;
                 self.chips[0].inhibit(data & 0x40 == 0);
                 self.bomb.on = data & 0x80 != 0;
                 self.last = data;
@@ -498,7 +514,47 @@ impl Stateful for Sound {
         }
         self.bomb.state(io);
         self.last.state(io);
+        self.shot.state(io);
         self.made.state(io);
         self.stream.state(io);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The loudest sample in each of `n` hundredths of a second from sample `from` on.
+    fn peaks(sound: &mut Sound, from: u64, n: u64) -> Vec<i16> {
+        (0..n)
+            .map(|i| {
+                sound.out.clear();
+                sound.run_to(from + (i + 1) * 480);
+                sound.out.iter().map(|s| s.saturating_abs()).max().unwrap_or(0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_explosion_starts_at_once_and_fades() {
+        let mut s = Sound::new(Kind::Vanguard, vec![0xFF; 0x1000], 1.0 / 41.6);
+        assert_eq!(peaks(&mut s, 0, 3), [0, 0, 0]);
+        s.write(0, 0x80, 1_440);
+        s.write(0, 0x00, 1_700);
+        let p = peaks(&mut s, 1_700, 30);
+        assert!(p[0] > 1_000, "{p:?}");
+        assert!(p[25] < p[0] / 8, "{p:?}");
+    }
+
+    #[test]
+    fn a_tune_stops_at_its_end_and_the_cpu_can_see_it() {
+        let mut s = Sound::new(Kind::Vanguard, vec![0x80; 0x1000], 1.0 / 41.6);
+        assert!(s.music_over());
+        s.write(0, 0x10, 0);
+        assert!(!s.music_over());
+        s.run_to(48_000 * 255 / 42);
+        assert!(!s.music_over());
+        s.run_to(48_000 * 258 / 41);
+        assert!(s.music_over());
     }
 }
