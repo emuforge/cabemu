@@ -411,8 +411,8 @@ fn swap(p: (i64, i64)) -> (i64, i64) {
 /// `colour`'s channels times `by` / 256.
 #[inline(always)]
 fn scale(colour: u32, by: u32) -> u32 {
-    let rb = ((colour & 0x00FF_00FF) * by >> 8) & 0x00FF_00FF;
-    let g = ((colour & 0x0000_FF00) * by >> 8) & 0x0000_FF00;
+    let rb = (((colour & 0x00FF_00FF) * by) >> 8) & 0x00FF_00FF;
+    let g = (((colour & 0x0000_FF00) * by) >> 8) & 0x0000_FF00;
     rb | g
 }
 
