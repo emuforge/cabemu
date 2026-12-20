@@ -131,7 +131,7 @@ impl Board {
                 int: false,
                 busy: false,
                 address: 0,
-                dac: 0,
+                dac: 128,
             },
             sampled: 0,
             samples: Vec::new(),
@@ -145,7 +145,7 @@ impl Board {
         (self.half, self.enabled, self.noted, self.sampled) = (0, 0x3F, 0, 0);
         self.cpu.reset();
         let w = &mut self.wires;
-        (w.command, w.int, w.busy, w.address, w.dac) = (0, false, false, 0, 0);
+        (w.command, w.int, w.busy, w.address, w.dac) = (0, false, false, 0, 128);
         self.cues.reset();
     }
 
@@ -190,7 +190,7 @@ impl Board {
         while self.sampled + SAMPLE <= due {
             self.sampled += SAMPLE;
             self.cpu.run(&mut self.wires, self.sampled);
-            self.samples.push(i16::from(self.wires.dac) * 64);
+            self.samples.push((i16::from(self.wires.dac) - 128) * 128);
         }
     }
 
