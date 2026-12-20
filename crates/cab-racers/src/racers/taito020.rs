@@ -824,8 +824,7 @@ impl Board for Taito020 {
             self.samples.extend([l, r]);
         }
         self.due[1] %= RATE.0;
-        // MAME's level, at the volume that all but Chase Bombers set.
-        mixer.mix_resampled_stereo(&self.samples, 374);
+        mixer.mix_resampled_stereo(&self.samples, 256);
     }
 
     fn draw(&mut self, rgba: &mut [[u8; 4]]) {

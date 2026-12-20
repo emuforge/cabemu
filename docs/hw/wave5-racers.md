@@ -133,9 +133,8 @@ its text layer, which MAME draws as a rectangle, and so does cabemu.
 Ground Effects' gas pedal rests at the top of its range: the car goes at 0. MAME's port rests at 0, so in MAME
 the car does not move with its default inputs.
 
-The sound board sets its volume with an MB87078 that MAME applies twice (to the ES5505 and to the effects chip);
-cabemu applies it once. The three games that keep it at its top are as loud as in MAME; Chase Bombers, which lowers
-it, is louder than in MAME.
+The sound board sets its volume with an MB87078, which counts twice, on the ES5505 and on the effects chip, as
+in MAME, whose source is unsure of it too.
 
 ## Top Speed (`topspeed.rs`)
 
