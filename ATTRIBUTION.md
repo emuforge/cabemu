@@ -541,7 +541,15 @@ problems here, and not to them.
 - Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
 - Wave 5 Atari raster games (`crates/cab-atari/`):
-- Wave 5 Cave CV1000 (`crates/cab-cv1k/`):
+- Wave 5 Cave CV1000 (`crates/cab-cv1k/`): the board (`src/mame/cave/cv1k.cpp`) and its
+  blitter (`src/mame/cave/cv1k_v.cpp`, `cv1k_v.h`, `cv1k_v_in.ipp`, `cv1k_v_pixel.ipp`), BSD-3-Clause,
+  David Haywood, Luca Elia and MetalliC; the YMZ770 (`src/devices/sound/ymz770.cpp`, `ymz770.h`),
+  BSD-3-Clause, Olivier Galibert, R. Belmont and MetalliC; its AMM decoder
+  (`src/devices/sound/mpeg_audio.cpp`, `mpeg_audio.h`), BSD-3-Clause, Olivier Galibert; the NAND
+  flash (`src/devices/machine/nandflash.cpp`, `nandflash.h`), BSD-3-Clause, Raphael Nabet; the
+  RTC-9701 (`src/devices/machine/rtc9701.cpp`, `rtc9701.h`), BSD-3-Clause, Angelo Salese and David
+  Haywood. The blitter's timing in those files rests on buffi's measurements of the board
+  (<https://buffis.com/docs/CV1000_Blitter_Research_by_buffi.pdf>).
 - Wave 5 Seibu SPI (`crates/cab-spi/`):
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
 - Wave 5 Metro and Imagetek (`crates/cab-metro/`):
