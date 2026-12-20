@@ -14,6 +14,7 @@ The boards of `crates/cab-racers/`.
 | `namcofl` | Final Lap R, Speed Racer | i960KA at 20 MHz; the C75 (M37702) not run | C352 (silent) |
 | `amspdwy` | American Speedway | two Z80 at 3 MHz | YM2151 |
 | `sprint4` | Sprint 4 | 6502 at 756 kHz | discrete: motors, tyres, crashes |
+| `sprint1` | Sprint 1 | 6502 at 756 kHz | discrete: motor, tyres, crashes |
 
 Every driving game uses one layout for the gamepad (`cab_board::drive`): the left stick steers, R2 is
 the gas, L2 the brake, R1 and L1 the gears.
@@ -216,3 +217,12 @@ a lit pixel of the playfield. The motors, tyres and crashes are discrete circuit
 `cab-golden2`'s parts as Super Bug's are: a motor's speed sets a current-controlled 555 whose output a 7492
 counts, the noise of a shift register gives the crash and, through a Schmitt trigger, the tyres. Cars 1 and
 2 are on the left, 3 and 4 on the right.
+
+## Sprint 1 (`sprint1.rs`)
+
+Sprint 2's board with one driven car: a 6502 at 756 kHz, a playfield of characters 16 pixels wide and 8 high (each
+of 8 pixels shown twice), and four cars, of which three drive themselves. An NMI comes at each blank unless the
+service switch holds it. The wheel reports the way it last turned; the gear lever's first three positions are
+lines that the program reads, and the fourth is none of them. A driven car's collision says whether one of its
+pixels lay on black or another car, and whether on white. The motor, tyres and crash are the same discrete
+circuits as Sprint 4's, for one car and to one speaker.
