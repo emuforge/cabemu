@@ -48,6 +48,8 @@ pub mod slapshot;
 mod slapshot_roms;
 pub mod sslam;
 mod sslam_roms;
+pub mod stlforce;
+mod stlforce_roms;
 pub mod suna16;
 mod suna16_roms;
 mod suna_sound;
@@ -172,6 +174,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Para Silver Millennium",
         create: silvmil::create_driver,
     },
+    DriverFactory {
+        driver_id: stlforce::DRIVER_ID,
+        family_name: "Electronic Devices",
+        create: stlforce::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -206,6 +213,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         playmark_roms::ROM_SETS,
         sslam_roms::ROM_SETS,
         silvmil_roms::ROM_SETS,
+        stlforce_roms::ROM_SETS,
     ]
     .concat()
 }

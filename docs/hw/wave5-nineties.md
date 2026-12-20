@@ -26,6 +26,7 @@ The boards of `crates/cab-nineties/`.
 | `playmark` | Playmark | Hard Times, World Beach Volley |
 | `sslam` | Playmark | Super Slam |
 | `silvmil` | Para | Silver Millennium |
+| `stlforce` | Electronic Devices | Steel Force, Twin Brats |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -275,3 +276,12 @@ second table. Past a scroll of 0x8C8 the middle map is cut at the right instead 
 whose codes come from four of 32 banks of 1,024 that registers choose, and Data East's sprite chip as its bootlegs
 have it: no rounding of a column's first code, and offsets of 5 and 7. A Z80 at 4.096 MHz polls the command latch
 and plays a YM2151 and an MSM6295 at 1.024 MHz. Each tile ROM holds four parts that lie apart in the tiles' space.
+
+## Electronic Devices
+
+**Steel Force and Twin Brats**: a 68000 at 15 MHz (Twin Brats 14.7456 MHz) with interrupt 4 at vertical blank,
+three maps of 64x16 tiles of 16x16 laid out by columns that can each scroll every line, a text map of 8x8 tiles,
+and sprites in columns of up to 16 tiles behind the maps above their priority. Every second write to the sprite
+register is a command: 0 clears the sprites on the screen, 0xD keeps them, and the rest copy them from their RAM.
+A 93C46 keeps the settings and comes with the set's contents; Twin Brats banks the upper half of its MSM6295's
+samples.
