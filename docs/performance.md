@@ -1,7 +1,8 @@
 # Performance
 
 Every optimization in `cabemu` and its shared `forge` CPU and audio crates is
-strictly bit-exact: each change is verified against a frozen baseline build so
+strictly bit-exact, but for parts of the vector boards' sound circuits
+([below](#sound-circuits-of-the-vector-boards-cab-vector-not-bit-exact)): each change is verified against a frozen baseline build so
 that final framebuffer (`fb`), RAM (`ram`), and audio (`snd`) hashes match
 bit-for-bit across all 350 parent arcade board families, and savestate
 roundtrips (`cabemu-dev reload`) stay identical.
@@ -458,6 +459,71 @@ cycles are noisy and host instructions are the steadier column. Hashes equal on 
 | `dreamwld` | `dreamwld` | 68EC020 | 1,025 | 695 | -31.0% | -31.0% |
 | `dreamwld` | `baryon` | 68EC020 | 860 | 514 | -38.9% | -44.2% |
 | `dreamwld` | `cutefght` | 68EC020 | 1,014 | 682 | -31.7% | -31.6% |
+
+## Sound circuits of the vector boards (`cab-vector`; not bit-exact)
+
+The boards whose sound is a circuit (`src/circuit/`, see
+[the vector boards](hw/wave5-vector.md#the-circuits-srccircuit)) spend most of
+their time on it, 48,000 times a second. What changed:
+
+- Each island's rows and its junctions are worked out in arrays of their own size
+  (const generics), and the exponential takes its power of two from the bits of
+  the rounded number. Bit-exact.
+- Newton's method starts from the voltage at which each junction's current was
+  last worked out, with that current and slope: a junction that moves less than
+  the method's tolerance (2 mV) needs no exponential. Coming down its curve, a
+  junction starts again from the current the rest of the island would carry. One
+  in feedback through a free op amp, which has no answer to settle on, takes 8
+  rounds where it took 40. Not bit-exact: the answer is one that the method
+  accepted before as well.
+- An island rests once nothing outside it changes and its capacitors move less than
+  a nanovolt in a step; a net that changes wakes the islands that it drives. An
+  island of 8 steps a sample takes the sample in one while no op amp in it swings
+  and no timer turns. The first and the last are not bit-exact.
+- Formulas run as a stack machine and keep their value while their arguments stay;
+  each gate's state lies together. Bit-exact.
+
+**What stays and what may change.** RAM and pictures were equal to the bit in the
+18 games with circuits (1,500 frames of a script that presses every control).
+Sound was compared by its level in nine bands over the whole run and in each 3 s,
+against the build before. A change of arithmetic sends free-running oscillators
+on another phase, so a build that only halves Newton's tolerance (more exact) is
+the yardstick: it moves the whole run by up to 0.28 dB in a band and a 3 s window
+by up to 2.9 dB. Over the whole run, 17 games differ by at most 0.15 dB in any
+band, within that yardstick or under 0.05 dB; Astro Blaster's 60 to 125 Hz band
+differs by 0.14 dB, its sonar, whose Newton method before did not converge. The
+sweep against MAME shows the same symptoms before and after.
+
+Standard release build, `run --frames 1200 --coin-start`, best of two alternating
+runs, on the machine above with other builds running; before: cabemu `7eb50f2`,
+forge `86906ab`; after: cabemu `1b8298b`, forge `b4bb7e8` (games without circuits
+are unchanged):
+
+| Board | Title | Before (us/f) | After (us/f) | Instructions/f before | after |
+|---|---|---:|---:|---:|---:|
+| `sega_g80r` | `astrob` | 4,317 | 1,358 | 53.4 M | 19.7 M |
+| `cinemat` | `sundance` | 1,892 | 967 | 21.8 M | 14.6 M |
+| `cinemat` | `starhawk` | 2,097 | 1,237 | 34.7 M | 18.6 M |
+| `sega_g80v` | `elim4` | 1,431 | 877 | 25.5 M | 15.2 M |
+| `sega_g80v` | `elim2` | 1,414 | 947 | 24.8 M | 16.1 M |
+| `sega_g80v` | `spacfury` | 2,599 | 1,845 | 45.0 M | 29.2 M |
+| `cinemat` | `tailg` | 1,194 | 884 | 17.9 M | 13.1 M |
+| `sega_g80v` | `zektor` | 1,817 | 1,368 | 31.0 M | 22.4 M |
+| `cinemat` | `ripoff` | 855 | 649 | 14.6 M | 11.2 M |
+| `cinemat` | `boxingb` | 2,765 | 2,169 | 46.6 M | 34.3 M |
+| `cinemat` | `starcas` | 1,386 | 1,142 | 23.3 M | 17.8 M |
+| `cinemat` | `wotw` | 1,586 | 1,316 | 28.7 M | 20.8 M |
+| `cinemat` | `warrior` | 1,336 | 1,096 | 20.8 M | 17.1 M |
+| `cinemat` | `armora` | 1,461 | 1,215 | 25.4 M | 19.4 M |
+| `cinemat` | `spacewar` | 1,277 | 1,130 | 20.8 M | 15.9 M |
+| `cinemat` | `solarq` | 2,592 | 2,291 | 42.9 M | 33.9 M |
+| `cinemat` | `barrier` | 1,210 | 1,081 | 20.3 M | 15.7 M |
+| `cinemat` | `speedfrk` | 2,860 | 2,601 | 52.1 M | 45.3 M |
+
+What is left: Speed Freak's engine is a 2 MHz clock through counters, about 85
+logic events a sample; Boxing Bugs and Solar Quest have clocks of 156 to 278 kHz.
+In the others, junctions and the steps of islands that move remain; the beam is
+3 to 15 % of a G80 vector game and the CCPU 14 to 21 % of a Cinematronics one.
 
 ## Notes on what did not help
 

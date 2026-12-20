@@ -24,10 +24,21 @@ a second. The netlists come from MAME's `nl_*.cpp`.
 - **Capacitors** are stepped so that one alone with its resistance is exact.
 - **Op amps** are ideal between their limits. Where an oscillator starts by the speed of its
   amplifiers, the netlist gives their gain-bandwidth (Astro Blaster's sonar).
-- **Junctions** (diodes, zeners, transistors) take Newton steps. Transconductance amplifiers (CA3080)
-  give their bias current times `tanh(v / 2 kT/q)`.
+- **Junctions** (diodes, zeners, transistors) take Newton steps, which stop when the next one would
+  move less than 2 mV. Each junction keeps the voltage at which its current was last worked out, with
+  the current and its slope there: the first step starts from them, so a junction that moves little
+  needs no exponential. Coming down its curve, a junction starts again from the current that the rest
+  of the island would carry. One that pushes its own voltage on (feedback through an op amp that is
+  free) has no answer to settle on within a sample: it takes 8 steps and keeps the nearest.
+  Transconductance amplifiers (CA3080) give their bias current times `tanh(v / 2 kT/q)`.
 - **A 555** whose capacitor is alone is worked out from one crossing to the next, at any time within a
   sample.
+- **Resting.** An island whose inputs stay and whose capacitors move less than a nanovolt in a step
+  rests. A net that changes wakes the islands that it drives, so one at rest costs nothing.
+- **Comparators** (op amps whose feedback pushes them on) are worked out in 8 steps a sample. While none
+  of them comes to or leaves a limit and no timer turns, the sample is taken in one step; after one that
+  swings, the next four samples are taken in steps.
+- **Formulas** run as the steps of a stack machine, and one whose arguments stay keeps its value.
 - **Logic** (`logic.rs`) changes at its own time within a sample. Gates that change together see what
   was there before, so registers on one clock pass their bits on.
 
