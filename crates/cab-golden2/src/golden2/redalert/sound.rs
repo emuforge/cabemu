@@ -237,9 +237,9 @@ impl Sound {
     /// Adds the frame's sound.
     pub fn mix(&mut self, mixer: &mut AudioMixer) {
         self.music.ay.run_to(self.music.now * 2);
-        self.music.ay.mix(mixer, 128);
+        self.music.ay.mix(mixer, 273);
         self.voice.run_to(self.voice_cpu.cycles());
-        mixer.mix_resampled_mono(&self.voice.out, 273);
+        mixer.mix_resampled_mono(&self.voice.out, 122);
         self.voice.out.clear();
     }
 
