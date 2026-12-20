@@ -1,0 +1,4 @@
+# MAME 0.289's input ports: the values with nothing pressed (DIP switch defaults), each input as
+# PORT/MASK/IDLE/TOKEN, then the switches for free play (F) and difficulty, easiest first (D), as PORT/MASK/VALUES.
+# game	DIPS	COIN	START	SERVICE	SERVE
+sbrkout	88	3f	ff	ff	7f	DIPS/3/0/DIPSWITCH DIPS/80/80/DIPSWITCH DIPS/70/0/DIPSWITCH DIPS/c/8/DIPSWITCH COIN/80/0/COIN2 COIN/40/0/COIN1 START/40/40/START1 START/80/80/START2 SERVICE/80/80/DIPSWITCH SERVICE/40/40/TILT SERVE/80/0/P1_BUTTON1	F/0/c/0

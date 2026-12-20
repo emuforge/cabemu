@@ -692,6 +692,26 @@ problems here, and not to them.
   - `src/devices/sound/disc_wav`, `disc_flt`, `disc_mth` and `disc_dev` (`.hxx` and `.h`,
     `BSD-3-Clause`, K. Wilkins, Derrick Renaud, Frank Palazzolo, Couriersud): the parts of the analog
     sounds
+  - `src/mame/atari/missile.cpp` and `ccastles.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/atari/sbrkout.cpp` and `nitedrvr.cpp` (`BSD-3-Clause`, Mike Balfour), `nitedrvr_a.cpp`
+    (`BSD-3-Clause`, Derrick Renaud), `firetrk.cpp` (`BSD-3-Clause`, Phil Stroffolino) and
+    `firetrk_a.cpp` (`BSD-3-Clause`, K. Wilkins, Derrick Renaud), with the coloured sheets of
+    `src/mame/layout/sbrkout.lay` and `superbug.lay` (`CC0-1.0`)
+  - `src/mame/misc/cvs.cpp` (`BSD-3-Clause`, Mike Coates, Couriersud), `src/devices/machine/s2636.cpp`
+    (`BSD-3-Clause`, Vas Crabb) and the TMS5100's tables of `src/devices/sound/tms5110r.hxx`
+    (`BSD-3-Clause`, Frank Palazzolo, Couriersud, Jonathan Gevaryahu)
+  - `src/mame/misc/epos.cpp` (`BSD-3-Clause`, Zsolt Vasvari)
+  - `src/mame/misc/beezer.cpp` (`BSD-3-Clause`, Mathis Rosenhauer, Dirk Best),
+    `src/devices/sound/mm5837` and `dac76` (`BSD-3-Clause`, Dirk Best)
+  - `src/mame/irem/redalert.cpp`, `redalert_v.cpp` and `redalert_a.cpp` (`BSD-3-Clause`, Mike Balfour)
+  - `src/mame/dataeast/astrof.cpp` and `astrof_a.cpp` (`BSD-3-Clause`, Lee Taylor)
+  - `src/mame/taito/crbaloon.cpp`, `crbaloon_v.cpp` (`BSD-3-Clause`, Nicola Salmoria) and
+    `crbaloon_a.cpp` (`BSD-3-Clause`, Nicola Salmoria, Derrick Renaud)
+  - `src/mame/namco/tankbatt.cpp` (`BSD-3-Clause`, Brad Oliver) and `nl_tankbatt.cpp`
+    (`BSD-3-Clause`, Ryan Holtz)
+  - `src/mame/alliedleisure/killcom.cpp` (`BSD-3-Clause`, Chris Moore)
+  - `src/mame/sega/blockade.cpp` (`BSD-3-Clause`, Frank Palazzolo, Dirk Best), with the green of
+    `src/mame/layout/blockade.lay` (`CC0-1.0`)
 - Wave 5 More 1980s boards (`crates/cab-eighties/`):
   - `src/mame/taito/kikikai.cpp` (`BSD-3-Clause`, Ernesto Corvi), `src/mame/taito/flstory.cpp`
     (`BSD-3-Clause`, Nicola Salmoria), `src/mame/taito/chaknpop.cpp` (`BSD-3-Clause`, BUT)
