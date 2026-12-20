@@ -197,7 +197,7 @@ impl Beezer {
             *r = (*r + (stick + held).clamp(-1.0, 1.0) * 4.0 + moved * 300.0).clamp(-30.0, 30.0);
             let now = (*r as i32).clamp(-MOST, MOST);
             *r -= now as f32;
-            self.main.ball[n] = (i32::from(self.main.ball[n]) - now & 15) as u8;
+            self.main.ball[n] = ((i32::from(self.main.ball[n]) - now) & 15) as u8;
         }
     }
 }

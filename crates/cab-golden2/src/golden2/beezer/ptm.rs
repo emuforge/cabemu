@@ -116,7 +116,7 @@ impl Ptm {
                 continue;
             }
             if n == 2 && self.timers[2].control & 1 != 0 {
-                self.eighth = self.eighth + 1 & 7;
+                self.eighth = (self.eighth + 1) & 7;
                 if self.eighth != 0 {
                     continue;
                 }

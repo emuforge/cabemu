@@ -85,7 +85,7 @@ impl Pvi {
                 if dots != 0 {
                     for n in 0..64 / step {
                         let x = at + n;
-                        if dots << (n * step >> 3) & 0x80 != 0 && (0..N as i32).contains(&x) {
+                        if dots << ((n * step) >> 3) & 0x80 != 0 && (0..N as i32).contains(&x) {
                             row[x as usize] |= colour | SOLID | 0x10 << i;
                         }
                     }

@@ -169,7 +169,7 @@ impl Aim {
         for (ball, left) in m.ball.iter_mut().zip(&mut self.turn) {
             let now = (*left).clamp(-MOST, MOST);
             *left -= now;
-            *ball = (i32::from(*ball) + now & 15) as u8;
+            *ball = ((i32::from(*ball) + now) & 15) as u8;
         }
     }
 }

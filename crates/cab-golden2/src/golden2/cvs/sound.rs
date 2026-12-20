@@ -57,7 +57,7 @@ impl Player {
 }
 
 const fn sense(at: u64) -> bool {
-    at * SENSE / CLOCK & 1 != 0
+    (at * SENSE / CLOCK) & 1 != 0
 }
 
 impl Bus for Player {

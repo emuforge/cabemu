@@ -217,7 +217,7 @@ impl SuperBug {
     fn tile(&self, x: usize, y: usize) -> (u8, u8) {
         let m = &self.main;
         let x = (x + usize::from(m.scroll[1])).wrapping_sub(37) & 0xFF;
-        let y = y + usize::from(m.scroll[0]) & 0xFF;
+        let y = (y + usize::from(m.scroll[0])) & 0xFF;
         let tile = m.map[y / 16 * 16 + x / 16];
         (tile, self.tiles[usize::from(tile & 0x3F)][y % 16 * 16 + x % 16])
     }
@@ -311,7 +311,7 @@ impl Board for SuperBug {
         self.cpu.set_nmi(n > 0 && ports[2] & 0x20 == 0);
         for since in 0..LINES {
             let line = (FIRST + since) % LINES;
-            if line % 32 == 0 && line != 0 {
+            if line.is_multiple_of(32) && line != 0 {
                 self.irq_until = start + since * LINE + 11;
             }
             let end = start + (since + 1) * LINE;

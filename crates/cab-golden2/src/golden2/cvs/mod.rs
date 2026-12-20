@@ -144,7 +144,7 @@ impl Main {
             (0x14, true) => self.palette[low & 15],
             (n @ 0x15..=0x17, false) => self.pvis[0x17 - n].read(low as u16),
             (n @ 0x15..=0x17, true) => {
-                self.characters[(0x17 - n) * 0x800 | 0x400 | self.page | low]
+                self.characters[((0x17 - n) * 0x800) | 0x400 | self.page | low]
             }
             (0x18..=0x1B, false) => self.colours[a & 0x3FF],
             (0x18..=0x1B, true) => self.video[a & 0x3FF],
@@ -159,7 +159,7 @@ impl Main {
             (0x14, true) => self.palette[low & 15] = value,
             (n @ 0x15..=0x17, false) => self.pvis[0x17 - n].write(low as u16, value),
             (n @ 0x15..=0x17, true) => {
-                self.characters[(0x17 - n) * 0x800 | 0x400 | self.page | low] = value;
+                self.characters[((0x17 - n) * 0x800) | 0x400 | self.page | low] = value;
             }
             (0x18..=0x1B, false) => self.colours[a & 0x3FF] = value,
             (0x18..=0x1B, true) => self.video[a & 0x3FF] = value,
@@ -278,7 +278,7 @@ impl Cvs {
                 let code = usize::from(m.video[cell]);
                 let colour = usize::from(m.colours[cell]);
                 let dots = if code < from_ram { &self.tiles } else { &m.characters };
-                let [a, b, c] = [0, 0x800, 0x1000].map(|p| dots[p | code * 8 | row & 7]);
+                let [a, b, c] = [0, 0x800, 0x1000].map(|p| dots[p | (code * 8) | row & 7]);
                 let hit = match colour {
                     0x80.. => a | b,
                     _ if colour & 3 == 3 => a,
@@ -360,7 +360,7 @@ impl Board for Cvs {
         if let Some(mut s) = screen {
             let colours: [Rgba; 16] = std::array::from_fn(|i| {
                 let v = u32::from(!self.main.palette[i]);
-                let [r, g, b] = [(v & 3) * 85, (v >> 2 & 7) * 73 >> 1, (v >> 5) * 73 >> 1];
+                let [r, g, b] = [(v & 3) * 85, ((v >> 2 & 7) * 73) >> 1, ((v >> 5) * 73) >> 1];
                 [r as u8, g as u8, b as u8, BLACK[3]]
             });
             for (y, line) in self.picture.iter().enumerate() {

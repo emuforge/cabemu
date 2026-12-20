@@ -147,7 +147,7 @@ impl Board for Epos {
         run_z80("maincpu", &mut self.cpu, m, end, self.speed);
         m.ay.run_to(end / 4);
         if let Some(mut s) = screen {
-            for (y, line) in m.video.chunks_exact(LINE).take(236).enumerate() {
+            for (y, line) in m.video.as_chunks::<LINE>().0.iter().take(236).enumerate() {
                 for (two, &v) in s.row(y).as_chunks_mut::<2>().0.iter_mut().zip(line) {
                     *two = [v & 15, v >> 4].map(|c| self.pens[m.bank | usize::from(c)]);
                 }
