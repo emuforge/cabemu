@@ -77,3 +77,72 @@ impl Stateful for Ay {
         self.samples.state(io);
     }
 }
+
+/// A level that a CPU sets, such as a DAC's or a speaker's, with the mean of some clocks a sample.
+pub struct Level {
+    value: i32,
+    bin: u32,
+    at: u64,
+    sum: i64,
+    summed: u32,
+    out: Vec<i16>,
+}
+
+impl Level {
+    /// A level of 0 with `bin` clocks a sample.
+    pub fn new(bin: u32) -> Self {
+        Self { value: 0, bin, at: 0, sum: 0, summed: 0, out: Vec::new() }
+    }
+
+    /// Runs to the clock `at`.
+    pub fn run_to(&mut self, at: u64) {
+        while self.at < at {
+            let n = (at - self.at).min(u64::from(self.bin - self.summed)) as u32;
+            self.sum += i64::from(self.value) * i64::from(n);
+            self.summed += n;
+            self.at += u64::from(n);
+            if self.summed == self.bin {
+                self.out.push((self.sum / i64::from(self.bin)) as i16);
+                (self.sum, self.summed) = (0, 0);
+            }
+        }
+    }
+
+    /// Sets the level at the clock `at`.
+    pub fn set(&mut self, value: i32, at: u64) {
+        if value != self.value {
+            self.run_to(at);
+            self.value = value;
+        }
+    }
+
+    /// The level.
+    pub fn value(&self) -> i32 {
+        self.value
+    }
+
+    /// The samples since the last call, for a filter.
+    pub fn samples(&mut self) -> &mut Vec<i16> {
+        &mut self.out
+    }
+
+    /// Adds the samples since the last call.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: i32) {
+        mixer.mix_resampled_mono(&self.out, gain);
+        self.out.clear();
+    }
+}
+
+impl Stateful for Level {
+    fn state(&mut self, io: &mut StateIo) {
+        self.value.state(io);
+        self.at.state(io);
+        self.sum.state(io);
+        self.summed.state(io);
+        if io.loading() {
+            self.value = self.value.clamp(-32_768, 32_767);
+            self.summed %= self.bin;
+            self.sum = self.sum.clamp(-(1 << 40), 1 << 40);
+        }
+    }
+}

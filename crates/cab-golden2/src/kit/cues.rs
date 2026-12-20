@@ -71,6 +71,8 @@ pub struct Cues {
     table: &'static [Cue],
     channels: Vec<Channel>,
     samples: u64,
+    /// The amplifier is off.
+    muted: bool,
     out: Vec<i16>,
 }
 
@@ -144,7 +146,13 @@ impl Channel {
 impl Cues {
     /// Channels that play the sounds of `table`.
     pub fn new(table: &'static [Cue], channels: usize) -> Self {
-        Self { table, channels: vec![Channel::default(); channels], samples: 0, out: Vec::new() }
+        Self {
+            table,
+            channels: vec![Channel::default(); channels],
+            samples: 0,
+            muted: false,
+            out: Vec::new(),
+        }
     }
 
     /// Starts sound `cue` on `channel`, over and over when `again`.
@@ -156,6 +164,11 @@ impl Cues {
     /// Stops `channel`.
     pub fn stop(&mut self, channel: usize) {
         self.channels[channel].cue = 0;
+    }
+
+    /// Turns the amplifier off; the sounds go on unheard.
+    pub fn mute(&mut self, muted: bool) {
+        self.muted = muted;
     }
 
     /// Whether `channel` plays.
@@ -181,6 +194,7 @@ impl Cues {
                     sum += c.step(cue);
                 }
             }
+            let sum = if self.muted { 0.0 } else { sum };
             self.out.push(sum.clamp(-32_768.0, 32_767.0) as i16);
         }
     }
@@ -211,6 +225,7 @@ impl Stateful for Cues {
             }
         }
         self.samples.state(io);
+        self.muted.state(io);
     }
 }
 

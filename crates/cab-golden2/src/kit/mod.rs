@@ -3,9 +3,11 @@
 
 pub mod chips;
 pub mod cues;
+pub mod discrete;
 pub mod gfx;
 pub mod inputs;
 pub mod mos6502;
+pub mod paddle;
 pub mod pia;
 pub mod pit;
 pub mod rom;
