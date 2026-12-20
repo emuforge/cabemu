@@ -609,8 +609,8 @@ problems here, and not to them.
   - `src/mame/universal/cosmic.cpp` and `cosmic_v.cpp` (`BSD-3-Clause`, Nicola Salmoria, Lee Taylor)
   - `src/mame/universal/cheekyms.cpp` (`BSD-3-Clause`, Lee Taylor, Chris Moore), `cheekyms_a.cpp`
     (`BSD-3-Clause`, Vas Crabb) and `nl_cheekyms.cpp` (`CC0-1.0`, Vas Crabb)
-  - `src/devices/sound/disc_wav.hxx`, `disc_flt.hxx`, `disc_mth.hxx` and `disc_dev.hxx`
-    (`BSD-3-Clause`, K. Wilkins, Derrick Renaud, Frank Palazzolo, Couriersud): the parts of the analog
+  - `src/devices/sound/disc_wav`, `disc_flt`, `disc_mth` and `disc_dev` (`.hxx` and `.h`,
+    `BSD-3-Clause`, K. Wilkins, Derrick Renaud, Frank Palazzolo, Couriersud): the parts of the analog
     sounds
 - Wave 5 More 1980s boards (`crates/cab-eighties/`):
 - Wave 5 More 1990s boards (`crates/cab-nineties/`):
