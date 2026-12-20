@@ -230,6 +230,45 @@ impl Picture {
         });
     }
 
+    /// Draws a tile at `at`, `zoom` times its size (65,536 = once) across and down.
+    pub fn zoomed(
+        &mut self,
+        clip: Clip,
+        sheet: &Sheet,
+        t: Tile,
+        (x, y): (i32, i32),
+        (zoom_x, zoom_y): (u32, u32),
+    ) {
+        if sheet.used(t.code) & !t.clear == 0 {
+            return;
+        }
+        let size = |zoom: u32, dots: usize| ((zoom as usize * dots + 0x8000) >> 16) as i32;
+        let (w, h) = (size(zoom_x, sheet.w), size(zoom_y, sheet.h));
+        if w < 1 || h < 1 {
+            return;
+        }
+        let (step_x, step_y) = ((sheet.w << 16) / w as usize, (sheet.h << 16) / h as usize);
+        let (x0, x1) = (x.max(clip.x0), (x + w).min(clip.x1));
+        let (y0, y1) = (y.max(clip.y0), (y + h).min(clip.y1));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let dots = sheet.tile(t.code);
+        for dy in y0..y1 {
+            let line = if t.fy { y + h - 1 - dy } else { dy - y } as usize;
+            let row = &dots[((line * step_y) >> 16) * sheet.w..][..sheet.w];
+            let to = dy as usize * self.w;
+            let out = &mut self.pens[to + x0 as usize..to + x1 as usize];
+            for (dx, pen) in (x0..x1).zip(out) {
+                let col = if t.fx { x + w - 1 - dx } else { dx - x } as usize;
+                let d = row[(col * step_x) >> 16];
+                if t.clear >> d.min(31) & 1 == 0 {
+                    *pen = t.pen + u16::from(d);
+                }
+            }
+        }
+    }
+
     /// Draws a map of `cols` by `rows` tiles that wraps round, moved left by `scroll_x` and up by
     /// `scroll_y`. Each has one value for the whole map, or one for each of an equal share of its
     /// rows and columns (only one of the two may have several).

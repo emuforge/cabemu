@@ -374,7 +374,7 @@ impl Board for KikiKai {
             sound: Sound {
                 rom: fixed(region(set, "audiocpu")?),
                 work: Box::new([0; 0x1800]),
-                ym: Opn::default(),
+                ym: Opn::new(CLOCK / 2),
                 irq: false,
             },
             sub,

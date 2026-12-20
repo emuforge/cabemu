@@ -100,7 +100,7 @@ impl NamcoIo {
     fn check(&mut self) {
         let r = self.ram;
         let mut seed = (0..(r[9] << 4 | r[10]) & 0x7F).fold(0x22, |s, _| next(s));
-        for i in 1..8 {
+        for answer in &mut self.ram[1..8] {
             let mut n = 0;
             let mut bits = seed;
             for (k, from) in [11, 10, 9, 15, 14, 13, 12].into_iter().enumerate() {
@@ -112,7 +112,7 @@ impl NamcoIo {
                     seed = bits;
                 }
             }
-            self.ram[i] = !n & 15;
+            *answer = !n & 15;
         }
         self.ram[0] = if r[9] == 15 { 15 } else { 0 };
     }
@@ -150,7 +150,7 @@ impl NamcoIo {
             }
         }
         self.credits = self.credits.wrapping_add(add).wrapping_sub(take);
-        self.ram[swap] = self.credits / 10 & 15;
+        self.ram[swap] = (self.credits / 10) & 15;
         self.ram[1 ^ swap] = self.credits % 10;
         // The game clears these two when it has seen them.
         if add != 0 {

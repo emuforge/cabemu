@@ -287,7 +287,7 @@ impl Board for FairylandStory {
         let sound = TaitoSound::new(
             Map::Fairyland,
             region(set, "audiocpu")?,
-            vec![Psg::ym2149()],
+            vec![Psg::ym2149(2_000_000)],
             1e-6,
             (32_768, 1),
             clock,

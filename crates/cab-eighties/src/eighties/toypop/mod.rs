@@ -1,13 +1,13 @@
 //! Namco's Libble Rabble and Toypop.
 //!
-//! Port of MAME 0.289's `src/mame/namco/toypop.cpp` by Nicola Salmoria (BSD-3-Clause). A 6809 runs
+//! Port of MAME 0.289's `src/mame/namco/toypop.cpp` by Angelo Salese (BSD-3-Clause). A 6809 runs
 //! the game, a 68000 draws the background a dot at a time, and a second 6809 plays the 15XX. The
 //! 56XX and 58XX chips have the controls: two sticks for Libble Rabble.
 
 mod roms;
 
 use cab_rom::LoadedRomSet;
-use cab_sched::AudioMixer;
+use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Stream};
 use forge_namco_wsg::NamcoWsg;
 use forge_state::{StateIo, Stateful};
 pub use roms::ROM_SETS;
@@ -325,7 +325,7 @@ pub struct Toypop {
     /// The transparent dots of each sprite colour.
     clear: [u32; 64],
     picture: Picture,
-    samples: Vec<i16>,
+    out: Stream,
 }
 
 impl Toypop {
@@ -395,8 +395,8 @@ impl Toypop {
                 for col in 0..=wide {
                     // The game gives the places for the turned picture, and the mirrors for this one.
                     let turned = self.flipped;
-                    let part = (row ^ high * usize::from(fy ^ turned)) * 2
-                        + (col ^ wide * usize::from(fx ^ turned));
+                    let part = (row ^ (high * usize::from(fy ^ turned))) * 2
+                        + (col ^ (wide * usize::from(fx ^ turned)));
                     let t = Tile {
                         code: code + part,
                         pen: 0x200 + colour as u16 * 4,
@@ -484,7 +484,7 @@ impl Board for Toypop {
             colours,
             clear,
             picture: Picture::new(288, 224),
-            samples: Vec::with_capacity(512),
+            out: Stream::new(24_000, DEFAULT_SAMPLE_RATE),
         })
     }
 
@@ -538,15 +538,15 @@ impl Board for Toypop {
             let due = (until / 256 - grid.at(CLOCK, io.index, turn, LINES * TURNS) / 256) as usize;
             for _ in 0..due {
                 let s = self.main.shared.wsg.tick_mono() * WSG_STEP;
-                self.samples.push(s.clamp(-32_768, 32_767) as i16);
+                self.out.push([s.clamp(-32_768, 32_767) as i16]);
             }
         }
     }
 
     fn draw(&mut self, rgba: &mut [u8]) {
         let bank = self.main.bank;
-        let dots = self.sub.dots[0x200..].chunks_exact(288);
-        for (row, from) in self.picture.pens.chunks_exact_mut(288).zip(dots) {
+        let dots = self.sub.dots[0x200..].as_chunks::<288>().0;
+        for (row, from) in self.picture.pens.as_chunks_mut::<288>().0.iter_mut().zip(dots) {
             for (pen, d) in row.iter_mut().zip(from) {
                 *pen = 0x300 + bank * 16 + u16::from(d & 15);
             }
@@ -568,8 +568,7 @@ impl Board for Toypop {
     }
 
     fn mix(&mut self, mixer: &mut AudioMixer) {
-        mixer.mix_resampled_mono(&self.samples, 256);
-        self.samples.clear();
+        mixer.mix_stream(&mut self.out, 65_536);
     }
 
     fn ram(&mut self) -> &mut [u8] {
@@ -603,12 +602,12 @@ impl Board for Toypop {
             self.sound_irq.state(io);
             self.sound_frames.state(io);
             self.flipped.state(io);
+            self.out.state(io);
         });
         if io.loading() {
             self.main.bank &= 1;
             self.sub.ram.resize(0x4_0000, 0);
             self.sub.dots.resize(0x5_0000, 0);
-            self.samples.clear();
         }
     }
 

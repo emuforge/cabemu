@@ -1,11 +1,21 @@
 //! Sound chips as streams: each is brought up to a cycle of its own clock before it is written or
 //! read, and gives the samples it made to the mixer at the end of the frame.
 
-use cab_sched::AudioMixer;
+use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Stream};
 use forge_msm5232::{CLOCKS_PER_SAMPLE, Msm5232};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 use forge_ym2203::Ym2203;
+
+/// A stream of a chip on a `clock` Hz clock with a sample every `clocks`.
+fn stream(clock: u64, clocks: u64) -> Stream {
+    Stream::new(clock / clocks, DEFAULT_SAMPLE_RATE)
+}
+
+/// Adds a stream's part of the frame at `gain` (1.0 = unity).
+fn mix(mixer: &mut AudioMixer, out: &mut Stream, gain: f32) {
+    mixer.mix_stream(out, (gain * 65_536.0) as i32);
+}
 
 /// The clocks of one sample of a [`Psg`]: two steps of the AY-3-8910's generators, averaged.
 const PSG_SAMPLE: u64 = 16;
@@ -26,24 +36,24 @@ pub struct Psg {
     /// The latched register.
     address: u8,
     done: u64,
-    out: Vec<i16>,
+    out: Stream,
 }
 
 impl Psg {
-    /// An AY-3-8910.
+    /// An AY-3-8910 at `clock` Hz.
     #[must_use]
-    pub fn ay() -> Self {
-        Self::with(Ym2149::ay38910(), PSG_SAMPLE as u32 / 2)
+    pub fn ay(clock: u64) -> Self {
+        Self::with(Ym2149::ay38910(), PSG_SAMPLE as u32 / 2, clock)
     }
 
     /// A YM2149 whose SEL pin is high: the same tones from the same clock.
     #[must_use]
-    pub fn ym2149() -> Self {
-        Self::with(Ym2149::new(), PSG_SAMPLE as u32)
+    pub fn ym2149(clock: u64) -> Self {
+        Self::with(Ym2149::new(), PSG_SAMPLE as u32, clock)
     }
 
-    fn with(chip: Ym2149, half: u32) -> Self {
-        Self { chip, gain: 1.0, half, address: 0, done: 0, out: Vec::with_capacity(4096) }
+    fn with(chip: Ym2149, half: u32, clock: u64) -> Self {
+        Self { chip, gain: 1.0, half, address: 0, done: 0, out: stream(clock, PSG_SAMPLE) }
     }
 
     /// Runs it to clock `at`.
@@ -54,7 +64,7 @@ impl Psg {
             let a = self.chip.output();
             self.chip.clock_many(self.half);
             let level = (a + self.chip.output()) * (0.5 * PSG_LEVEL) * self.gain;
-            self.out.push(level as i16);
+            self.out.push([level as i16]);
             self.done += PSG_SAMPLE;
         }
     }
@@ -86,14 +96,7 @@ impl Psg {
 
     /// Adds the samples; `gain` is MAME's for each channel's route.
     pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
-        mixer.mix_resampled_mono(&self.out, (gain * PSG_SWING * 768.0) as i32);
-        self.out.clear();
-    }
-
-    /// The samples since the last frame, a third of full scale a channel.
-    pub fn take(&mut self, to: &mut Vec<i16>) {
-        to.clear();
-        to.append(&mut self.out);
+        mix(mixer, &mut self.out, gain * PSG_SWING * 3.0);
     }
 }
 
@@ -103,9 +106,7 @@ impl Stateful for Psg {
         self.gain.state(io);
         self.address.state(io);
         self.done.state(io);
-        if io.loading() {
-            self.out.clear();
-        }
+        self.out.state(io);
     }
 }
 
@@ -117,8 +118,12 @@ pub struct Opn {
     done: u64,
     /// The clock at which it has taken the last byte written: until then its status says busy.
     busy: u64,
-    fm: Vec<i16>,
-    ssg: Vec<i16>,
+    /// The master clock.
+    clock: u64,
+    /// The FM divider that the streams' rate is for.
+    divider: u8,
+    fm: Stream,
+    ssg: Stream,
 }
 
 /// How long a byte written takes, in cycles of the FM half: as long as on the YM3438, whose die
@@ -127,19 +132,32 @@ const BUSY: u64 = 32;
 /// What [`Ym2203::step_sample_parts`] gives for one SSG channel at full volume.
 const SSG_LEVEL: f32 = 3500.0;
 
-impl Default for Opn {
-    fn default() -> Self {
+impl Opn {
+    /// A chip at `clock` Hz.
+    #[must_use]
+    pub fn new(clock: u64) -> Self {
+        let chip = Ym2203::new();
+        let clocks = u64::from(chip.clocks_per_sample());
         Self {
-            chip: Ym2203::new(),
+            divider: chip.prescaler().fm_divider(),
+            chip,
             done: 0,
             busy: 0,
-            fm: Vec::with_capacity(2048),
-            ssg: Vec::with_capacity(2048),
+            clock,
+            fm: stream(clock, clocks),
+            ssg: stream(clock, clocks),
         }
     }
-}
 
-impl Opn {
+    /// Gives the streams the rate that the divider asks for.
+    fn set_rate(&mut self) {
+        let clocks = u64::from(self.divider) * 12;
+        if clocks != 0 && self.fm.rate() != self.clock / clocks {
+            self.fm = stream(self.clock, clocks);
+            self.ssg = stream(self.clock, clocks);
+        }
+    }
+
     /// Runs it to clock `at`.
     #[inline]
     pub fn run_to(&mut self, at: u64) {
@@ -150,8 +168,8 @@ impl Opn {
             }
             self.done += n;
             let (fm, ssg) = self.chip.step_sample_parts();
-            self.fm.push(fm);
-            self.ssg.push(ssg);
+            self.fm.push([fm]);
+            self.ssg.push([ssg]);
         }
     }
 
@@ -166,6 +184,10 @@ impl Opn {
     pub fn write(&mut self, port: u8, value: u8, at: u64) {
         self.run_to(at);
         self.chip.write_port(port, value);
+        if self.chip.prescaler().fm_divider() != self.divider {
+            self.divider = self.chip.prescaler().fm_divider();
+            self.set_rate();
+        }
         if port == 1 {
             self.busy = at + BUSY * u64::from(self.chip.prescaler().fm_divider());
         }
@@ -186,11 +208,8 @@ impl Opn {
     /// Adds the samples: the FM's share of full scale (three channels at their loudest are 1.5 times
     /// the 16 bits), and one SSG channel's.
     pub fn mix(&mut self, mixer: &mut AudioMixer, fm: f32, ssg: f32) {
-        mixer.mix_resampled_mono(&self.fm, (fm * 512.0) as i32);
-        mixer
-            .mix_resampled_mono(&self.ssg, (ssg * PSG_SWING * 32_768.0 / SSG_LEVEL * 256.0) as i32);
-        self.fm.clear();
-        self.ssg.clear();
+        mix(mixer, &mut self.fm, fm * 2.0);
+        mix(mixer, &mut self.ssg, ssg * PSG_SWING * 32_768.0 / SSG_LEVEL);
     }
 }
 
@@ -199,10 +218,10 @@ impl Stateful for Opn {
         self.chip.state(io);
         self.done.state(io);
         self.busy.state(io);
-        if io.loading() {
-            self.fm.clear();
-            self.ssg.clear();
-        }
+        self.divider.state(io);
+        self.set_rate();
+        self.fm.state(io);
+        self.ssg.state(io);
     }
 }
 
@@ -214,7 +233,7 @@ pub struct Tones {
     /// The volumes of the 16, 8, 4 and 2 foot outputs of the first group, and of the second.
     pub volumes: [f32; 8],
     done: u64,
-    out: Vec<i16>,
+    out: Stream,
 }
 
 /// One voice at full level on one output, of a 16-bit sample's 32,768.
@@ -228,7 +247,7 @@ impl Tones {
             chip: Msm5232::new(clock, [farads; 8]),
             volumes: [1.0; 8],
             done: 0,
-            out: Vec::with_capacity(2048),
+            out: stream(u64::from(clock), u64::from(CLOCKS_PER_SAMPLE)),
         }
     }
 
@@ -238,7 +257,7 @@ impl Tones {
             self.done += u64::from(CLOCKS_PER_SAMPLE);
             let s = self.chip.step();
             let sum: f32 = s.iter().zip(&self.volumes).map(|(a, b)| a * b).sum();
-            self.out.push((sum * VOICE_LEVEL) as i16);
+            self.out.push([(sum * VOICE_LEVEL) as i16]);
         }
     }
 
@@ -256,8 +275,7 @@ impl Tones {
 
     /// Adds the samples.
     pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
-        mixer.mix_resampled_mono(&self.out, (gain * 256.0) as i32);
-        self.out.clear();
+        mix(mixer, &mut self.out, gain);
     }
 }
 
@@ -266,9 +284,7 @@ impl Stateful for Tones {
         self.chip.state(io);
         self.volumes.state(io);
         self.done.state(io);
-        if io.loading() {
-            self.out.clear();
-        }
+        self.out.state(io);
     }
 }
 
@@ -279,14 +295,14 @@ pub struct Level {
     now: i32,
     done: u64,
     sum: i64,
-    out: Vec<i16>,
+    out: Stream,
 }
 
 impl Level {
-    /// A level of `0` with a sample every `bin` clocks.
+    /// A level of 0 set on a `clock` Hz clock, with a sample every `bin` clocks.
     #[must_use]
-    pub fn new(bin: u64) -> Self {
-        Self { bin, now: 0, done: 0, sum: 0, out: Vec::with_capacity(2048) }
+    pub fn new(clock: u64, bin: u64) -> Self {
+        Self { bin, now: 0, done: 0, sum: 0, out: stream(clock, bin) }
     }
 
     /// Runs it to clock `at`.
@@ -297,7 +313,7 @@ impl Level {
             self.sum += i64::from(self.now) * (to - self.done) as i64;
             self.done = to;
             if to == edge {
-                self.out.push((self.sum / self.bin as i64) as i16);
+                self.out.push([(self.sum / self.bin as i64) as i16]);
                 self.sum = 0;
             }
         }
@@ -311,8 +327,7 @@ impl Level {
 
     /// Adds the samples.
     pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
-        mixer.mix_resampled_mono(&self.out, (gain * 256.0) as i32);
-        self.out.clear();
+        mix(mixer, &mut self.out, gain);
     }
 }
 
@@ -321,9 +336,7 @@ impl Stateful for Level {
         self.now.state(io);
         self.done.state(io);
         self.sum.state(io);
-        if io.loading() {
-            self.out.clear();
-        }
+        self.out.state(io);
     }
 }
 
@@ -332,12 +345,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_level_is_averaged_over_its_bin() {
-        let mut l = Level::new(10);
-        l.set(100, 5);
-        l.run_to(25);
-        assert_eq!(l.out, [50, 100]);
-        l.run_to(30);
-        assert_eq!(l.out, [50, 100, 100]);
+    fn a_level_is_averaged_over_its_bins_and_comes_out_as_loud() {
+        let mut l = Level::new(4_410_000, 10);
+        let mut mixer = AudioMixer::new(DEFAULT_SAMPLE_RATE);
+        l.set(1000, 5);
+        l.run_to(4_410_000 / 50);
+        mixer.begin_frame(882);
+        l.mix(&mut mixer, 0.5);
+        let out = mixer.finish_frame(false);
+        assert_eq!(out[0], 0);
+        assert!(out[1500].abs_diff(500) <= 1);
+    }
+
+    #[test]
+    fn a_ym2203s_streams_follow_its_prescaler() {
+        let mut y = Opn::new(3_000_000);
+        assert_eq!(y.fm.rate(), 41_666);
+        y.write(0, 0x2F, 100);
+        assert_eq!(y.fm.rate(), 125_000);
     }
 }

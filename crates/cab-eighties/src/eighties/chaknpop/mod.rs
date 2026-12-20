@@ -146,7 +146,9 @@ impl ChacknPop {
     /// Sets the planes' bits in the pens. A byte is eight dots, its highest bit the leftmost.
     fn draw_planes(&mut self) {
         // The planes are drawn turned round against the rest: the first byte is the last one shown.
-        for (row, pens) in self.picture.pens.chunks_exact_mut(256).enumerate().skip(16).take(224) {
+        for (row, pens) in
+            self.picture.pens.as_chunks_mut::<256>().0.iter_mut().enumerate().skip(16).take(224)
+        {
             let from = (255 - row) * 32;
             for (x, dots) in pens.as_chunks_mut::<8>().0.iter_mut().enumerate() {
                 let byte = PLANES.iter().enumerate();
@@ -193,7 +195,7 @@ impl Board for ChacknPop {
                 ports: [0xFF; 4],
                 irq: false,
                 mcu: Taito68705::new(region(set, "bmcu:mcu")?, 3_000_000, CLOCK),
-                psg: [Psg::ay(), Psg::ay()],
+                psg: [Psg::ay(CLOCK / 2), Psg::ay(CLOCK / 2)],
             },
             now: 0,
             chars: Sheet::decode(region(set, "chars")?, 1024, &chars),

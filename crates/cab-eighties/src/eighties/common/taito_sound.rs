@@ -1,9 +1,9 @@
 //! The sound half of Taito's boards of 1983 to 1985: a Z80 at 4 MHz with one or two PSGs, an MSM5232
 //! and a DAC, a latch each way to the main processor, and TA7630 volume controls.
 //!
-//! From MAME 0.289's `src/mame/taito/flstory.cpp` by Nicola Salmoria, `src/mame/taito/buggychl.cpp`,
-//! `src/mame/taito/nycaptor.cpp`, `src/mame/taito/msisaac.cpp` and
-//! `src/devices/sound/ta7630.cpp` by Angelo Salese (BSD-3-Clause).
+//! From MAME 0.289's `src/mame/taito/flstory.cpp` by Nicola Salmoria, `buggychl.cpp` by Ernesto Corvi
+//! and Nicola Salmoria, `nycaptor.cpp` by Tomasz Slanina and `src/devices/sound/ta7630.cpp` by Angelo
+//! Salese (BSD-3-Clause), and `msisaac.cpp` and `40love.cpp` by Jarek Burczynski (GPL-2.0+).
 
 use cab_sched::AudioMixer;
 use forge_state::{StateIo, Stateful};
@@ -285,7 +285,7 @@ impl TaitoSound {
                 ram: Box::new([0; 0x800]),
                 psg,
                 tones: Tones::new(CLOCK as u32 / 2, farads),
-                dac: Level::new(64),
+                dac: Level::new(CLOCK, 64),
                 to_sound: Latch::default(),
                 to_main: Latch::default(),
                 nmi_open: false,

@@ -409,8 +409,10 @@ impl<B: Board> ArcadeDriver for Shell<B> {
         if render_video {
             self.board.draw(&mut self.rgba);
         }
-        if render_audio {
-            self.board.mix(&mut self.mixer);
+        // The chips make their samples in any case, and only a mix uses them up.
+        self.board.mix(&mut self.mixer);
+        if !render_audio {
+            self.mixer.begin_frame(0);
         }
         let _ = self.mixer.finish_frame(false);
         self.keep_saved();
