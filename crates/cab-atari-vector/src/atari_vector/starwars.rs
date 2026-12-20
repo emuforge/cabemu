@@ -451,6 +451,29 @@ impl Side for Main {
     }
 }
 
+/// The yoke as its operator would move it after power on. The programs learn how far the
+/// potentiometers go from what they have seen, and until then the sight is off the middle.
+fn tried(frame: u64) -> u8 {
+    match frame {
+        150..225 => 0x00,
+        225..305 => 0xFF,
+        _ => 0x80,
+    }
+}
+
+/// Where the yoke is when the mouse or a finger aims, so that the sight is drawn under it: the
+/// programs put it a little below the middle for a yoke at rest, and spread it differently
+/// across and down. `None` when a stick aims.
+fn under_pointer(input: &FrameInput) -> Option<(i32, i32)> {
+    let (p, gun) = (&input.pointer, &input.guns[0]);
+    let one = |v: f32| (f64::from(v.clamp(0.0, 1.0)) * f64::from(AIM_ONE)).round() as i32;
+    let pointed = p.on_screen && (one(p.x), one(p.y)) == (gun.x, gun.y);
+    let yoke = |v: i32, from: i64, whole: i64| {
+        ((i64::from(v) * 1000 - i64::from(AIM_ONE) * from) / whole) as i32
+    };
+    pointed.then(|| (yoke(gun.x, -16, 1046), yoke(gun.y, 116, 930)))
+}
+
 /// The board.
 pub struct StarWarsBoard {
     set: &'static RomSetDesc,
@@ -459,6 +482,8 @@ pub struct StarWarsBoard {
     main: Main,
     /// How far the D-pad holds the yoke from its middle, across and down.
     held: [i32; 2],
+    /// Whether the yoke was moved since power on.
+    moved: bool,
     screen: BeamScreen,
     mixer: AudioMixer,
     coupling: [Coupling; 5],
@@ -552,6 +577,7 @@ impl StarWarsBoard {
             cpu: Cpu::new(),
             main,
             held: [0; 2],
+            moved: false,
             screen: BeamScreen::new(WIDTH, HEIGHT, window, &[], TONE),
             mixer: AudioMixer::new(RATE),
             coupling: Default::default(),
@@ -589,8 +615,9 @@ impl StarWarsBoard {
             v => v,
         };
         // The D-pad pushes the yoke at a hand's speed, and it springs back.
+        let aim = under_pointer(input).unwrap_or((gun.x, gun.y));
         let ways =
-            [(ArcadePad::LEFT, ArcadePad::RIGHT, gun.x), (ArcadePad::UP, ArcadePad::DOWN, gun.y)];
+            [(ArcadePad::LEFT, ArcadePad::RIGHT, aim.0), (ArcadePad::UP, ArcadePad::DOWN, aim.1)];
         for (held, (less, more, aim), pin) in
             self.held.iter_mut().zip(ways).zip([1, 0]).map(|((h, w), p)| (h, w, p))
         {
@@ -598,7 +625,13 @@ impl StarWarsBoard {
             let step = if goal == 0 { AIM_ONE / 8 } else { AIM_ONE / 24 };
             *held += (goal - *held).clamp(-step, step);
             let at = (aim + *held).clamp(0, AIM_ONE);
+            // Pushed forward, the yoke gives 255 and the sight rises.
+            let at = if pin == 0 { AIM_ONE - at } else { at };
             m.yoke[pin] = (at * 256 / AIM_ONE).min(255) as u8;
+        }
+        self.moved |= m.yoke != [0x80; 2] || cab_board::trace::comparing();
+        if !self.moved {
+            m.yoke = [tried(self.frames); 2];
         }
     }
 }
@@ -658,6 +691,7 @@ impl ArcadeDriver for StarWarsBoard {
         self.cpu.reset(m);
         m.cycle = START;
         self.held = [0; 2];
+        self.moved = false;
         self.mixer.reset();
         self.coupling = Default::default();
         self.screen.show(&[]);
@@ -796,6 +830,7 @@ impl ArcadeDriver for StarWarsBoard {
             a.to_main.state(io);
             a.main_waits.state(io);
             self.held.state(io);
+            self.moved.state(io);
             self.mixer.state(io);
             self.coupling.state(io);
             self.screen.state(io);
