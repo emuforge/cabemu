@@ -14,11 +14,31 @@ workspace = true
 
 [dependencies]
 cab-board.workspace = true
+cab-gaelco.workspace = true
+cab-konami.workspace = true
+cab-midway.workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
+forge-m68000.workspace = true
+forge-m68020.workspace = true
+forge-opl.workspace = true
 forge-state.workspace = true
+forge-tms34010.workspace = true
+forge-ym2151.workspace = true
+forge-ym2203.workspace = true
+forge-ymf278b.workspace = true
+forge-z80.workspace = true
 
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = ["cab-board/dyn-bus"]
+dyn-bus = [
+    "cab-board/dyn-bus",
+    "cab-gaelco/dyn-bus",
+    "cab-konami/dyn-bus",
+    "cab-midway/dyn-bus",
+    "forge-m68000/dyn-bus",
+    "forge-m68020/dyn-bus",
+    "forge-tms34010/dyn-bus",
+    "forge-z80/dyn-bus",
+]

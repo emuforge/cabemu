@@ -2,10 +2,9 @@
 //!
 //! The board's parts and addresses are from MAME 0.289's `decobsmt.cpp` (BSD-3-Clause, R. Belmont)
 //! and the chip's pins from its `bsmt2000.cpp` (BSD-3-Clause, Aaron Giles). The BSMT2000 is a
-//! TMS320C15 with a program of its own in its ROM. That program is not needed or used here, and was
-//! not read: [`Bsmt`] was worked out from the writes of Tattoo Assassins' sound program and the samples
-//! that MAME's chip put out for them.
+//! TMS320C15 with a program of its own in its ROM, which is not used: see [`cab_board::bsmt`].
 
+use cab_board::bsmt::Bsmt;
 use cab_sched::AudioMixer;
 use forge_m6809::{Bus, Cpu};
 use forge_state::{StateIo, Stateful};
@@ -18,84 +17,10 @@ const CYCLE: u64 = 12;
 const SAMPLE: u64 = 1002;
 /// Ticks from a reset until the chip looks at its first write, about 5 ms.
 const BOOT: u64 = 120_000;
-/// FIRQs a second, as MAME has them measured on a pinball machine.
-const FIRQ_HZ: u64 = 489;
 /// The voices of the mode that the game chooses.
 const VOICES: usize = 11;
-
-/// A BSMT2000 in its mode of 11 voices. Register `v` is a voice's position and `0x0B + v` its
-/// fraction, `0x16 + v` the rate (5.11 fixed point, 0 for silence), `0x21 + v` and `0x2C + v` the loop's
-/// end and start, `0x37 + v` the 64 KiB bank, and `0x42 + v` and `0x4D + v` the right and left volumes.
-/// A voice plays 8-bit samples without interpolation.
-///
-/// Not emulated, as the game only clears it: the voice for compressed samples (registers from `0x6D`).
-#[derive(Clone, Debug)]
-pub struct Bsmt {
-    regs: [u16; 0x80],
-    /// Each voice's position, 16.16.
-    position: [u32; VOICES],
-    /// A write that the chip has not taken yet.
-    pending: Option<(u8, u16)>,
-}
-
-impl Default for Bsmt {
-    fn default() -> Self {
-        Self { regs: [0; 0x80], position: [0; VOICES], pending: None }
-    }
-}
-
-impl Bsmt {
-    /// Takes a waiting write. True when there was one.
-    fn take(&mut self) -> bool {
-        let Some((reg, val)) = self.pending.take() else { return false };
-        let reg = usize::from(reg & 0x7F);
-        self.regs[reg] = val;
-        match reg {
-            0..=10 => {
-                self.position[reg] = u32::from(val) << 16 | self.position[reg] & 0xFFFF;
-            }
-            11..=21 => {
-                let p = &mut self.position[reg - 11];
-                *p = *p & 0xFFFF_0000 | u32::from(val);
-            }
-            _ => {}
-        }
-        true
-    }
-
-    /// The next sample, left and right.
-    fn sample(&mut self, rom: &[u8]) -> (i16, i16) {
-        let (mut left, mut right) = (0i32, 0i32);
-        for v in 0..VOICES {
-            let reg = |group: usize| u32::from(self.regs[group * VOICES + v]);
-            let rate = reg(2);
-            if rate == 0 {
-                continue;
-            }
-            let p = self.position[v];
-            let at = (reg(5) << 16 | p >> 16) as usize;
-            let s = i32::from(rom.get(at).copied().unwrap_or(0) as i8);
-            right += (s * i32::from(reg(6) as u16 as i16)) >> 8;
-            left += (s * i32::from(reg(7) as u16 as i16)) >> 8;
-            let mut next = p.wrapping_add(rate << 5);
-            let (end, start) = (reg(3), reg(4));
-            if next >> 16 >= end {
-                next = next.wrapping_sub(end.wrapping_sub(start) << 16);
-            }
-            self.position[v] = next;
-        }
-        let fit = |s: i32| s.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
-        (fit(left), fit(right))
-    }
-}
-
-impl Stateful for Bsmt {
-    fn state(&mut self, io: &mut StateIo) {
-        self.regs.state(io);
-        self.position.state(io);
-        self.pending.state(io);
-    }
-}
+/// FIRQs a second, as MAME has them measured on a pinball machine.
+const FIRQ_HZ: u64 = 489;
 
 /// What the 6809 sees.
 struct Board {
@@ -135,7 +60,7 @@ impl Bus for Board {
             0..=0x1FFF => self.ram[usize::from(addr)] = val,
             0x2000 | 0x2001 => {
                 if self.reset_line & 0x80 != 0 && val & 0x80 == 0 {
-                    self.chip = Bsmt { pending: self.chip.pending, ..Bsmt::default() };
+                    self.chip.reset();
                     self.boot = self.now + BOOT;
                 }
                 self.reset_line = val;
@@ -180,7 +105,7 @@ impl SoundBoard {
                 rom: program.into_boxed_slice().try_into().expect("64 KiB"),
                 ram: super::arm::ram(),
                 samples: samples.to_vec(),
-                chip: Bsmt::default(),
+                chip: Bsmt::new(VOICES),
                 latch: 0,
                 reset_line: 0,
                 command: 0,
@@ -203,7 +128,7 @@ impl SoundBoard {
     pub fn reset(&mut self) {
         let b = &mut self.board;
         b.ram.fill(0);
-        b.chip = Bsmt::default();
+        b.chip = Bsmt::new(VOICES);
         (b.latch, b.reset_line, b.command, b.ready) = (0, 0, 0, false);
         (b.now, b.due, b.boot) = (0, SAMPLE, BOOT);
         b.out.clear();
@@ -418,29 +343,6 @@ impl Stateful for SerialRam {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_voice_steps_by_its_rate_and_loops_without_interpolation() {
-        let mut chip = Bsmt::default();
-        let rom: Vec<u8> = (0..16).map(|i| i * 4).collect();
-        // Voice 1: from 2.5, rate 1.5, loop 4 to 8, volumes 0x100 (left) and 0x200 (right).
-        for (reg, val) in [
-            (0x01, 2),
-            (0x0C, 0x8000),
-            (0x17, 0x0C00),
-            (0x22, 8),
-            (0x2D, 4),
-            (0x38, 0),
-            (0x43, 0x200),
-            (0x4E, 0x100),
-        ] {
-            chip.pending = Some((reg, val));
-            assert!(chip.take());
-        }
-        let played: Vec<_> = (0..6).map(|_| chip.sample(&rom)).collect();
-        // 2.5, 4.0, 5.5, 7.0, then 8.5 - 4 = 4.5, 6.0.
-        assert_eq!(played, [2, 4, 5, 7, 4, 6].map(|p| (p * 4, p * 8)));
-    }
 
     #[test]
     fn the_serial_memory_writes_a_byte_and_reads_on_across_bytes() {

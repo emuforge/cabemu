@@ -48,6 +48,14 @@ elseif cpu[2].state["DP"] and cpu[2].state["U"] then
   -- 6809 family: PC, A and B, X, Y, U, S, CC, DP.
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %02X %02X %d ",'
     .. 'pc,a,b,x,y,u,s,cc,dp,totalcycles'
+elseif cpu[2].state["B14"] and cpu[2].state["ST"] then
+  -- TMS34010/34020: PC, ST, A0..A14, B0..B14, SP. A long PIXBLT or FILL has a line each time it goes on.
+  local regs = { "pc", "st" }
+  for i = 0, 14 do regs[#regs + 1] = "a" .. i end
+  for i = 0, 14 do regs[#regs + 1] = "b" .. i end
+  regs[#regs + 1] = "sp"
+  fmt = 'tracelog "' .. string.rep("%08X ", #regs) .. '%d ",' .. table.concat(regs, ",")
+    .. ",totalcycles"
 elseif cpu[2].state["D0"] then
   fmt = 'tracelog "%06X %04X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X '
     .. '%08X %08X %08X %d ",pc,sr,d0,d1,d2,d3,d4,d5,d6,d7,a0,a1,a2,a3,a4,a5,a6,'

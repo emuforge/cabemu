@@ -34,7 +34,7 @@ emu.register_frame_done(function()
     end
     at = at + 1
   end
-  local count = ram:read_u32(counter)
+  local count = counter and ram:read_u32(counter) or host + 1
   log:write(host .. " " .. count .. "\n")
   before = count
   for _, p in ipairs(pokes) do if p[1] == count then ram:write_u32(p[2], p[3]) end end
