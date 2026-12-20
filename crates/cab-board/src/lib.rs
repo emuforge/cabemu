@@ -1,5 +1,5 @@
 //! What every cabemu board shares: the driver trait, input and configuration types, the
-//! frame grid, the Z80's power-on state, the 68000's reset, resistor networks, tracing and
+//! frame grid, the Z80's power-on state, the 68000's reset, resistor networks, tracing, the SP0250 and
 //! the self-test board.
 //! Each family of boards is a crate of its own; `cab-drivers` lists them all.
 #![forbid(unsafe_code)]
@@ -15,6 +15,7 @@ pub mod m68k;
 pub mod ports;
 pub mod registry;
 pub mod resnet;
+pub mod sp0250;
 pub mod test_board;
 pub mod trace;
 pub mod z80;

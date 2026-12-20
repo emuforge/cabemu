@@ -1,0 +1,40 @@
+# The noise of Sega's Universal Sound Board: sheet 6, from MAME 0.289's
+# src/mame/sega/nl_segausb.cpp (CC0-1.0, Aaron Giles). The generator runs at the 100 kHz
+# that segausb.cpp gives it.
+volts V12 12
+volts VM12 -12
+param U60.FREQ 100000
+chip U60 MM5837
+net U60.1 GND
+net U60.2 VM12
+net U60.4 V12
+res R59 1000
+res R60 2200
+res R61 33000
+res R62 270
+res R63 1000
+res R64 2700
+res R65 2700
+cap C51 0.15e-6
+cap C52 0.1e-6
+cap C53 0.082e-6
+cap C54 1e-6
+cap C55 0.15e-6
+cap C56 0.15e-6
+chip U49 TL081
+net U49.7 V12
+net U49.4 VM12
+net U60.3 R65.1
+net R65.2 R64.2 R63.2 R62.2 C53.2 C52.1
+net R64.1 C54.1
+net C54.2 GND
+net R63.1 C55.2 C56.2
+net C55.1 C56.1 GND
+net R62.1 C51.2
+net C51.1 C53.1 GND
+net C52.2 R61.2 U49.3
+net R61.1 GND
+net U49.2 R60.1 R59.2
+net R60.2 U49.6
+net R59.1 GND
+alias OUTPUT U49.6

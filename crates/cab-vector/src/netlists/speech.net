@@ -1,0 +1,26 @@
+# The filter behind the SP0250 on Sega's speech board, from MAME 0.289's
+# src/mame/sega/nl_segaspeech.cpp (CC0-1.0, Aaron Giles), which follows a working board where
+# the schematics differ. R17 pulls up the chip's switching output, half of it on average.
+volts V5 5
+volts VM5 -5
+input SPEECH
+res R17 5000
+res R18 22000
+res R19 250000
+res R20 4700
+res R21 10000
+cap C9 0.1e-6
+cap C10 0.047e-6
+cap C50 0.003e-6
+chip U8 TL081
+net U8.7 V5
+net U8.4 VM5
+net SPEECH R17.1
+net R17.2 C9.1
+net C9.2 R18.1
+net R18.2 C10.1 R19.2 U8.3
+net R19.1 C10.2 GND
+net R20.1 GND
+net R20.2 U8.2 R21.2 C50.2
+net U8.6 R21.1 C50.1
+alias OUTPUT U8.6

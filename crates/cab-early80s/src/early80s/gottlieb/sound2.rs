@@ -8,7 +8,7 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 
 use super::bins::Bins;
-use super::sp0250::{CLOCKS_PER_SAMPLE, Sp0250};
+use cab_board::sp0250::{CLOCKS_PER_SAMPLE, Sp0250};
 
 /// Both 6502s' clock.
 pub const CLOCK: u64 = 1_000_000;

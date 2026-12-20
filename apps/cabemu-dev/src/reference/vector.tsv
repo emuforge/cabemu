@@ -4,3 +4,4 @@ atari_tempest	maincpu
 atari_bzone	maincpu
 atari_bwidow	maincpu
 atari_mhavoc	alpha
+sega_g80v	maincpu

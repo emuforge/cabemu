@@ -3,6 +3,7 @@
 
 pub use cab_board::*;
 
+pub mod circuit;
 pub mod vector;
 
 /// This family's sets and drivers with the self-test board's, for its own tests.
