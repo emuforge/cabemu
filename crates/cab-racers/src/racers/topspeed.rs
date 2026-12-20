@@ -157,8 +157,7 @@ impl Sound {
             for (out, (music, volume)) in
                 self.out.iter_mut().zip([(l, self.volumes[2]), (r, self.volumes[3])])
             {
-                // The sum is a fourth of MAME's, so that it never reaches the ends.
-                out.push(((of(music, volume) * MUSIC + voices) / 4).clamp(-32_768, 32_767) as i16);
+                out.push((of(music, volume) * MUSIC + voices).clamp(-32_768, 32_767) as i16);
             }
         }
     }
@@ -184,8 +183,8 @@ impl Sound {
     }
 }
 
-/// How much louder the YM2151's core has to be for MAME's level.
-const MUSIC: i32 = 1;
+/// The YM2151's core gives a quarter of the chip's level.
+const MUSIC: i32 = 4;
 
 impl forge_z80::Bus for Sound {
     fn read(&mut self, address: u16, at: u64) -> u8 {

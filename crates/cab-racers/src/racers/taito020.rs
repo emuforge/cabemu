@@ -774,8 +774,9 @@ fn sprite_row(game: Game, rom: &[u8], code: usize, row: usize) -> [u8; 16] {
     let size = rom.len() / count;
     let at = (code * 32 + row * 2) % size;
     planes((0..count).map(|n| {
-        // Super Chase has its highest plane first.
-        let plane = if count == 4 { 3 - n } else { n };
+        // These two have their highest plane first.
+        let last = matches!(game, Game::SuperChase | Game::GroundEffects);
+        let plane = if last { count - 1 - n } else { n };
         [rom[plane * size + at], rom[plane * size + at + 1]]
     }))
 }
@@ -817,7 +818,8 @@ impl Board for Taito020 {
             self.samples.extend([l, r]);
         }
         self.due[1] %= RATE.0;
-        mixer.mix_resampled_stereo(&self.samples, 256);
+        // MAME's level, at the volume that all but Chase Bombers set.
+        mixer.mix_resampled_stereo(&self.samples, 374);
     }
 
     fn draw(&mut self, rgba: &mut [[u8; 4]]) {
