@@ -5,7 +5,6 @@ use cab_rom::RomSetDesc;
 use crate::registry::DriverFactory;
 
 mod machine;
-mod namco54;
 mod namco_io;
 pub mod polepos;
 mod polepos_roms;

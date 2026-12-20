@@ -8,6 +8,8 @@ pub mod galaxian;
 pub mod galaxian_galaga_roms;
 pub mod invaders;
 pub mod invaders_roms;
+pub mod namco52;
+pub mod namco54;
 pub mod namco_wsg;
 pub mod pacman;
 pub mod pacman_roms;
@@ -261,7 +263,9 @@ mod tests {
 
         // Namco 54xx explosion synthesis
         let mut n54 = galaga::Namco54xxHle::new();
-        n54.write(0x10); // trigger channel A explosion
+        for b in [0x30, 0x40, 0x00, 0x02, 0xDF, 0x10] {
+            n54.write(b);
+        }
         let mut buf = [0i16; 256];
         n54.mix_mono(&mut buf);
         assert!(buf.iter().any(|&s| s != 0));

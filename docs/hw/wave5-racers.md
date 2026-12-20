@@ -22,7 +22,7 @@ both games run in step with it: work RAM, every picture and the sound's timing, 
 through a whole race. One thing stays apart: MAME's `DAB` makes `C6` of `29` plus `37`, so its score
 gains now and then, while 129 and 737 are 866 here.
 
-**The chips behind the 06XX** (`namco_io.rs`, `namco54.rs`) are microcontrollers with Namco's own
+**The chips behind the 06XX** (`namco_io.rs`, and `namco52.rs` and `namco54.rs` in `cab-golden`) are microcontrollers with Namco's own
 programs. None is needed, and none was read: they are written from what they do at their pins.
 
 - 51XX: credits, buttons and DIP switches. It looks at its switches as the vertical blank ends and

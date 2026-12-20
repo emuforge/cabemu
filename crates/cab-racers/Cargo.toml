@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 cab-board.workspace = true
+cab-golden.workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
 forge-state.workspace = true
@@ -25,4 +26,4 @@ forge-z8000.workspace = true
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = ["cab-board/dyn-bus", "forge-v30/dyn-bus", "forge-z80/dyn-bus"]
+dyn-bus = ["cab-board/dyn-bus", "cab-golden/dyn-bus", "forge-v30/dyn-bus", "forge-z80/dyn-bus"]
