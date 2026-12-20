@@ -676,6 +676,10 @@ problems here, and not to them.
   - `src/mame/tatsumi/tx1.cpp`, `tx1.h`, `tx1_a.cpp`, `tx1_m.cpp` and `tx1_v.cpp` (`BSD-3-Clause`,
     Philip Bennett): TX-1, Buggy Boy and their arithmetic units; `src/emu/video/resnet.cpp`
     (`BSD-3-Clause`, Couriersud): what a TTL output gives into a resistor
+  - `src/mame/cinematronics/leland.cpp`, `leland.h`, `leland_m.cpp`, `leland_a.cpp`, `leland_a.h`
+    (`BSD-3-Clause`, Aaron Giles, Paul Leaman) and `leland_v.cpp` (`BSD-3-Clause`, Aaron Giles):
+    Cinematronics' and Leland's boards; `src/devices/sound/ay8910.cpp` (`BSD-3-Clause`, Couriersud): what an
+    AY-3-8910's output conducts; `src/devices/sound/dac.cpp` (`BSD-3-Clause`, smf): the DACs' levels
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
   - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
     `arabian.cpp` (`BSD-3-Clause`, Dan Boris)
