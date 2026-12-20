@@ -40,7 +40,10 @@ a second. The netlists come from MAME's `nl_*.cpp`.
   swings, the next four samples are taken in steps.
 - **Formulas** run as the steps of a stack machine, and one whose arguments stay keeps its value.
 - **Logic** (`logic.rs`) changes at its own time within a sample. Gates that change together see what
-  was there before, so registers on one clock pass their bits on.
+  was there before, so registers on one clock pass their bits on. A gate that changes only at its clock's edge,
+  and that an edge left as it was, is passed over at the next ones until something else of it changes:
+  the next edge would leave it as it is. A clock of fixed pace that nothing hears then runs on alone, an
+  edge at a time, without its gates.
 
 Oscillators that MAME replaces with a measured curve (`varclock`) have the same curve here. Past the
 curve's range, where it is above hearing, they stand still.

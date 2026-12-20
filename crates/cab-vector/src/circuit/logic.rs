@@ -54,6 +54,14 @@ pub struct Gate {
 }
 
 impl Kind {
+    /// Whether it changes only at its clock's edge, from its other inputs and its register.
+    fn edges(&self) -> bool {
+        matches!(
+            self,
+            Self::D | Self::Jk | Self::Count163 | Self::Ripple(_) | Self::Shift164 | Self::Store
+        )
+    }
+
     /// Which changes of its input `pin` matter to it.
     fn ear(&self, pin: usize) -> Ear {
         match (self, pin) {
@@ -90,7 +98,12 @@ struct Chip {
     outs: u32,
     reg: u32,
     delta: u32,
+    /// The bits of the register whose signals are heard: by gates, or as a mean.
+    heard: u32,
     last: bool,
+    /// Whether its clock's edge left it as it was, and nothing else of it changed since: the next
+    /// edge does the same.
+    idle: bool,
 }
 
 /// Which gates listen to a signal: from and to in the list of listeners; and whether its mean is
@@ -220,7 +233,9 @@ impl Logic {
                     outs: to,
                     reg: 0,
                     delta: u32::MAX,
+                    heard: u32::MAX,
                     last: false,
+                    idle: false,
                 }
             })
             .collect();
@@ -246,6 +261,13 @@ impl Logic {
             sample: 1.0 / rate,
             ..Self::default()
         };
+        for c in &mut logic.chips {
+            c.heard = (0..32).fold(0, |m, b| {
+                let out = logic.outs[(c.outs + b) as usize];
+                let e = logic.ears.get(out as usize).copied().unwrap_or_default();
+                m | u32::from(out != u32::MAX && (e.averaged || e.from != e.to)) << b
+            });
+        }
         logic.settle(0.0);
         logic.moved.clear();
         logic.mean.fill(Mean::default());
@@ -256,6 +278,7 @@ impl Logic {
     fn hear(&mut self) {
         for c in &mut self.chips {
             c.ins = 0;
+            c.idle = false;
         }
         for (s, _) in self.level.iter().enumerate().filter(|l| *l.1) {
             let e = self.ears[s];
@@ -318,6 +341,9 @@ impl Logic {
                     self.tick(i, first, volts);
                     while self.ticks[i].at < second && self.shots.len() == shots {
                         self.settle(first);
+                        if self.coast(i, second) {
+                            break;
+                        }
                         first = self.ticks[i].at;
                         self.tick(i, first, volts);
                     }
@@ -329,6 +355,7 @@ impl Logic {
                 Some((_, i)) => {
                     let (gate, _) = self.shots.remove(i);
                     let c = &mut self.chips[gate];
+                    c.idle = false;
                     c.delta |= std::mem::take(&mut c.reg);
                     self.queue.push(gate as u32);
                 }
@@ -363,6 +390,33 @@ impl Logic {
         for &s in &self.moved {
             to(s, std::mem::take(&mut self.mean[s].sum));
         }
+    }
+
+    /// Runs a clock of fixed pace on up to `until` when none of what it drives does anything at its
+    /// edges and its mean is not kept; gives whether it did.
+    fn coast(&mut self, i: usize, until: f64) -> bool {
+        let Pace::Fixed(half) = self.clocks[i].pace else { return false };
+        let out = self.clocks[i].out;
+        let e = self.ears[out];
+        let listeners = &self.heard[e.from as usize..e.to as usize];
+        let edges = |l: &Listener| matches!(l.ear, Ear::Rise | Ear::Fall);
+        if e.averaged || !listeners.iter().all(|l| edges(l) && self.chips[l.gate as usize].idle) {
+            return false;
+        }
+        let mut odd = false;
+        while self.ticks[i].at < until {
+            self.ticks[i].at += half;
+            odd = !odd;
+        }
+        if odd {
+            let level = !self.level[out];
+            self.level[out] = level;
+            for l in listeners {
+                let c = &mut self.chips[l.gate as usize];
+                c.ins = if level { c.ins | l.bit } else { c.ins & !l.bit };
+            }
+        }
+        true
     }
 
     fn tick(&mut self, i: usize, at: f64, volts: &[f64]) {
@@ -424,14 +478,18 @@ impl Logic {
             c.ins = if level { c.ins | l.bit } else { c.ins & !l.bit };
             let tick = match l.ear {
                 Ear::Both => {
+                    c.idle = false;
                     self.queue.push(l.gate);
                     continue;
                 }
                 Ear::Rise => level,
                 Ear::Fall => !level,
-                Ear::None => false,
+                Ear::None => {
+                    c.idle = false;
+                    false
+                }
             };
-            if tick {
+            if tick && !c.idle {
                 c.last = true;
                 self.queue.push(l.gate);
             }
@@ -450,6 +508,17 @@ impl Logic {
             for i in n..until {
                 let c = &mut self.chips[self.queue[i] as usize];
                 let (mut delta, reg, outs) = (std::mem::take(&mut c.delta), c.reg, c.outs);
+                // Signals that nothing hears only take their level.
+                let mut quiet = delta & !c.heard;
+                delta &= c.heard;
+                while quiet != 0 {
+                    let bit = quiet.trailing_zeros();
+                    quiet &= quiet - 1;
+                    let out = self.outs[(outs + bit) as usize];
+                    if out != u32::MAX {
+                        self.level[out as usize] = reg >> bit & 1 != 0;
+                    }
+                }
                 while delta != 0 {
                     let bit = delta.trailing_zeros();
                     delta &= delta - 1;
@@ -586,6 +655,8 @@ impl Logic {
         let gate = &mut self.chips[g];
         gate.delta |= reg ^ old;
         gate.reg = reg;
+        // Only gates that hear their clock's edge alone are evaluated with `ticked` by it.
+        gate.idle = ticked && reg == old && gate.kind.edges();
     }
 }
 

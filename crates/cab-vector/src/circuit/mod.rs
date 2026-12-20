@@ -82,6 +82,14 @@ struct Bias {
     meters: Vec<(usize, usize)>,
 }
 
+/// Of an island: whether it can sleep (no timer, no amplifier among its junctions and no junction
+/// outside it), and whether it is still.
+#[derive(Clone, Copy, Debug, Default)]
+struct Quick {
+    sleeps: bool,
+    still: bool,
+}
+
 /// One thing to work out, in order.
 #[derive(Clone, Debug)]
 enum Stage {
@@ -151,6 +159,8 @@ pub struct Circuit {
     /// The amplifiers that each island is heard through, when it is only through some: while they
     /// are all off it rests.
     gates: Vec<Vec<usize>>,
+    /// What the stages need to know of each island without looking into it.
+    quick: Vec<Quick>,
     biases: Vec<Bias>,
     bias: Vec<f64>,
     randoms: Vec<Random>,
@@ -297,15 +307,17 @@ impl Circuit {
         for stage in &self.stages {
             match stage {
                 Stage::Island(i) => {
+                    let q = &mut self.quick[*i];
+                    if q.sleeps && q.still && !awake[*i] {
+                        continue;
+                    }
                     let gates = &self.gates[*i];
                     if !gates.is_empty() && gates.iter().all(|g| self.bias[*g] == 0.0) {
                         continue;
                     }
+                    awake[*i] = false;
                     let island = &mut self.islands[*i];
                     let timed = &self.timed[*i];
-                    if !std::mem::take(&mut awake[*i]) && timed.is_empty() && island.sleeps() {
-                        continue;
-                    }
                     if !timed.is_empty() && island.charges() {
                         let charge = &mut self.charge;
                         let (mut v, mut at) = (*island.charged(), 0.0);
@@ -373,6 +385,7 @@ impl Circuit {
                                 let timer = &mut self.timers[t];
                                 timer.look(volts, logic.level[timer.reset]);
                             }
+                            q.still = island.still();
                             continue;
                         }
                         island.undo();
@@ -403,6 +416,7 @@ impl Circuit {
                             break;
                         }
                     }
+                    q.still = island.still();
                 }
                 Stage::Formula(f) => {
                     let f = &mut self.formulas[*f];
@@ -556,6 +570,9 @@ impl Stateful for Circuit {
         }
         if io.loading() {
             self.awake.fill(true);
+            for (q, island) in self.quick.iter_mut().zip(&self.islands) {
+                q.still = island.still();
+            }
             self.volts.resize(nets, 0.0);
             self.closed.resize(switches, false);
             self.bias.resize(biases, 0.0);

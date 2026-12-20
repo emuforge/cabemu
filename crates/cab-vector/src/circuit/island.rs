@@ -691,6 +691,10 @@ impl Island {
         closed: &[bool],
         bias: &[f64],
     ) {
+        if self.tight == self.parts.bends.len() {
+            self.step_linear::<G>(fixed, volts, closed, bias);
+            return;
+        }
         // Whether anything outside changed: while its capacitors still move it steps anyway.
         let mut moved = false;
         let amps = self.rows().amps;
@@ -798,11 +802,114 @@ impl Island {
         self.still = !moved && most < 1e-9 || most == 0.0 && !ota;
     }
 
-    /// Whether a step changes nothing while nothing outside it does: it is still, and no bias or
-    /// voltage of a bend outside it moves it.
-    #[inline]
-    pub fn sleeps(&self) -> bool {
-        self.still && !self.ota && self.tight == self.parts.bends.len()
+    /// [`Self::step`] of an island whose junctions are all its own: the same steps without those
+    /// for the others.
+    #[inline(always)]
+    fn step_linear<const G: usize>(
+        &mut self,
+        fixed: &dyn Fn(usize) -> Option<f64>,
+        volts: &[f64],
+        closed: &[bool],
+        bias: &[f64],
+    ) {
+        let n = self.outs.len();
+        let rows = self.rows();
+        let amps = rows.amps;
+        let mut moved = false;
+        {
+            let rows = self.rows.as_flattened();
+            for (d, &net) in self.drive[1..=n].iter_mut().zip(&self.outs) {
+                let v = if net >= LAST { rows[amps + 2 * (net - LAST)] } else { volts[net] };
+                moved |= *d != v;
+                *d = v;
+            }
+        }
+        let mut switches = 0;
+        for (i, s) in self.parts.switches.iter().enumerate() {
+            switches |= u64::from(closed[s.3]) << i;
+        }
+        moved |= self.switched != switches;
+        self.switched = switches;
+        let ota = self.ota;
+        if self.still && !moved && !ota {
+            return;
+        }
+        let cap = 1 + n;
+        let bend = cap + self.parts.caps.len();
+        let mut sum = [[0.0; 4]; G];
+        for tries in 0..6 {
+            self.solved(fixed, switches);
+            let s = &self.solved[self.now];
+            for ((d, &(v, c)), &(g, keep)) in
+                self.drive[cap..].iter_mut().zip(&self.cap).zip(&s.caps)
+            {
+                *d = g * v + keep * c;
+            }
+            sum.copy_from_slice(&s.h[..G]);
+            add(&mut sum, &s.h[G..], &self.drive[1..bend]);
+            if self.tight > 0 {
+                let any = bends(
+                    &self.parts.bends,
+                    &self.offs,
+                    &s.bent,
+                    &sum.as_flattened()[rows.bends..rows.amps],
+                    &mut self.volts,
+                    &mut self.held,
+                    &mut self.drive[bend..],
+                    bias,
+                    &mut self.seen,
+                );
+                if any {
+                    add(&mut sum, &s.h[bend * G..], &self.drive[bend..]);
+                }
+            }
+            let mut again = false;
+            let flat = sum.as_flattened();
+            for (k, (o, at)) in self.parts.amps.iter().zip(&mut self.at).enumerate() {
+                let (v, d) = (flat[amps + 2 * k], flat[amps + 2 * k + 1]);
+                let next = match *at {
+                    At::Free if v > o.range.1 => At::High,
+                    At::Free if v < o.range.0 => At::Low,
+                    At::High if d < 0.0 => {
+                        if s.loops[k] > 1e-6 && tries < 2 {
+                            At::Low
+                        } else {
+                            At::Free
+                        }
+                    }
+                    At::Low if d > 0.0 => {
+                        if s.loops[k] > 1e-6 && tries < 2 {
+                            At::High
+                        } else {
+                            At::Free
+                        }
+                    }
+                    same => same,
+                };
+                again |= next != *at;
+                *at = next;
+            }
+            if !again || tries == 5 {
+                break;
+            }
+        }
+        self.rows.copy_from_slice(&sum);
+        let sum = sum.as_flattened();
+        let s = &self.solved[self.now];
+        let mut most = 0.0f64;
+        for (i, c) in self.cap.iter_mut().enumerate() {
+            let v = sum[i];
+            let current = s.caps[i].0 * v - self.drive[cap + i];
+            most = most.max((v - c.0).abs());
+            *c = (v, current);
+        }
+        self.still = !moved && most < 1e-9 || most == 0.0 && !ota;
+    }
+
+    /// Whether a step can change nothing while nothing outside it does, once it is still: no
+    /// amplifier is among its junctions, and no junction is outside it.
+    pub fn can_sleep(&self) -> bool {
+        !self.ota && self.tight == self.parts.bends.len()
     }
 
     /// The nets outside that drive it.
