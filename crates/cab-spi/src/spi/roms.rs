@@ -7,8 +7,10 @@
 
 use cab_rom::{Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec};
 
-/// The driver of every board here.
+/// The driver of the cartridges.
 pub const DRIVER_ID: &str = "seibu_spi";
+/// The driver of the single boards.
+pub const SINGLE_DRIVER_ID: &str = "seibu_spi_single";
 
 /// 28.63636 MHz / 4 over 448 x 296 dots.
 const REFRESH_HZ: f64 = 28_636_363.0 / 4.0 / (448.0 * 296.0);
@@ -798,7 +800,7 @@ pub static ROM_SETS: &[RomSetDesc] = &[
         description: "Raiden Fighters (Taiwan, single board)",
         year: "1996",
         manufacturer: "Seibu Kaihatsu (Explorer System Corp. license)",
-        driver_id: DRIVER_ID,
+        driver_id: SINGLE_DRIVER_ID,
         screen: screen(Orientation::Rotate270),
         players: 2,
         buttons: 3,
@@ -813,7 +815,7 @@ pub static ROM_SETS: &[RomSetDesc] = &[
         description: "Raiden Fighters 2 - Operation Hell Dive (US, single board)",
         year: "1997",
         manufacturer: "Seibu Kaihatsu (Fabtek license)",
-        driver_id: DRIVER_ID,
+        driver_id: SINGLE_DRIVER_ID,
         screen: screen(Orientation::Rotate270),
         players: 2,
         buttons: 2,
@@ -828,7 +830,7 @@ pub static ROM_SETS: &[RomSetDesc] = &[
         description: "Raiden Fighters Jet (US, single board)",
         year: "1999",
         manufacturer: "Seibu Kaihatsu",
-        driver_id: DRIVER_ID,
+        driver_id: SINGLE_DRIVER_ID,
         screen: screen(Orientation::Rotate270),
         players: 2,
         buttons: 2,
@@ -843,7 +845,7 @@ pub static ROM_SETS: &[RomSetDesc] = &[
         description: "Raiden Fighters 2 - Operation Hell Dive 2000 (China, SYS386I)",
         year: "2000",
         manufacturer: "Seibu Kaihatsu",
-        driver_id: DRIVER_ID,
+        driver_id: SINGLE_DRIVER_ID,
         screen: screen(Orientation::Rotate270),
         players: 2,
         buttons: 2,
@@ -858,7 +860,7 @@ pub static ROM_SETS: &[RomSetDesc] = &[
         description: "Raiden Fighters Jet 2000 (China, SYS386I)",
         year: "2000",
         manufacturer: "Seibu Kaihatsu",
-        driver_id: DRIVER_ID,
+        driver_id: SINGLE_DRIVER_ID,
         screen: screen(Orientation::Rotate270),
         players: 2,
         buttons: 2,

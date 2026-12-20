@@ -4,12 +4,14 @@
 //! Linde, hap, Nicola Salmoria) gives.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
-use cab_sched::{AudioMixer, Framebuffer};
+use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
+use forge_eeprom::microwire16::Eeprom93c46;
 use forge_i386::{Acknowledge, Bus, Cpu};
 use forge_state::{StateIo, Stateful};
 
 use super::flash::Flash;
 use super::graphics::{Graphics, SpriteChip};
+use super::okis::Okis;
 use super::rtc::Ds2404;
 use super::samples::{SampleRom, updated_flash};
 use super::sound::{SampleMemory, Sound};
@@ -30,15 +32,74 @@ const LINES: u64 = 296;
 
 const STATE_VERSION: u32 = 1;
 
+/// Which board a set is for, told by the ROMs it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Model {
+    /// SXX2C: the main board with a game cartridge on it.
+    Cartridge,
+    /// SXX2E, SXX2F and SXX2G: the same on one board, with the Z80's program and the samples in
+    /// ROM and one output channel.
+    Single,
+    /// SYS386I: a faster 386, and two OKI MSM6295 for all sound.
+    Sys386i,
+}
+
+/// The clocks of a board's processors and sound chip.
+struct Clocks {
+    cpu: u64,
+    z80: u64,
+    ymf: u64,
+}
+
+impl Model {
+    fn of(set: &LoadedRomSet) -> Self {
+        if set.region("oki1").is_some() {
+            Self::Sys386i
+        } else if set.region("audiocpu").is_some() {
+            Self::Single
+        } else {
+            Self::Cartridge
+        }
+    }
+
+    fn clocks(self, chip: SpriteChip) -> Clocks {
+        match (self, chip) {
+            (Self::Sys386i, _) => Clocks { cpu: 40_000_000, z80: VIDEO_HZ / 4, ymf: 16_934_400 },
+            // SXX2G's crystals.
+            (Self::Single, SpriteChip::Rise11) => {
+                Clocks { cpu: VIDEO_HZ, z80: 4_915_200, ymf: 16_384_000 }
+            }
+            _ => Clocks { cpu: 25_000_000, z80: VIDEO_HZ / 4, ymf: 16_934_400 },
+        }
+    }
+}
+
+/// What makes the sound.
+#[allow(clippy::large_enum_variant)]
+enum Audio {
+    /// The Z80 and the YMF271.
+    Z80(Sound),
+    /// The two MSM6295.
+    Okis(Okis),
+}
+
+/// What keeps the settings and scores.
+enum Keeper {
+    /// The clock chip with its battery.
+    Clock(Ds2404),
+    Eeprom(Eeprom93c46),
+}
+
 /// The 386's side of the board.
 struct Main {
     ram: Box<[u8; RAM]>,
     rom: Box<[u8; ROM]>,
     video: Video,
     chip: SpriteChip,
+    model: Model,
     samples: SampleRom,
-    rtc: Ds2404,
-    sound: Sound,
+    keeper: Keeper,
+    audio: Audio,
     /// Bytes of the Z80's program the 386 has sent since it last touched its reset.
     sent: u32,
     /// Player and system switches, 0 when closed.
@@ -89,13 +150,26 @@ impl Main {
             0x600 => 1,
             0x604 => self.inputs,
             0x608 => u32::MAX,
-            0x60c => self.system,
-            0x680 if mask & 0xff != 0 => u32::from(self.sound.board.to_main.pop()),
-            0x684 => {
-                let board = &self.sound.board;
-                u32::from(!board.to_sound.full()) | u32::from(!board.to_main.empty()) << 1
-            }
-            0x6dc => u32::from(self.rtc.read()),
+            0x60c => match &self.keeper {
+                Keeper::Clock(_) => self.system,
+                Keeper::Eeprom(e) => self.system & !0x40 | u32::from(e.output()) << 6,
+            },
+            0x680 if mask & 0xff != 0 => match &mut self.audio {
+                Audio::Z80(s) if self.model == Model::Cartridge => u32::from(s.board.to_main.pop()),
+                Audio::Z80(s) => u32::from(std::mem::take(&mut s.board.coin_latch)),
+                Audio::Okis(_) => 0,
+            },
+            0x684 => match &self.audio {
+                Audio::Z80(s) => {
+                    let (out, back) = (&s.board.to_sound, &s.board.to_main);
+                    u32::from(!out.full()) | u32::from(!back.empty()) << 1
+                }
+                Audio::Okis(_) => 0,
+            },
+            0x6dc => match &self.keeper {
+                Keeper::Clock(c) => u32::from(c.read()),
+                Keeper::Eeprom(_) => 0,
+            },
             0x0..=0x3_ffff => {
                 u32::from_le_bytes(*self.ram[at..].first_chunk().expect("inside the RAM"))
             }
@@ -103,6 +177,10 @@ impl Main {
                 let at = at & (ROM - 1);
                 u32::from_le_bytes(*self.rom[at..].first_chunk().expect("inside the ROM"))
             }
+            0x120_0000 | 0x120_0004 if self.model == Model::Sys386i => match &self.audio {
+                Audio::Okis(o) => u32::from(o.status(at >> 2 & 1)),
+                Audio::Z80(_) => 0,
+            },
             0xa0_0000..=0x13f_ffff => {
                 let off = addr - 0xa0_0000;
                 u32::from_le_bytes([0, 1, 2, 3].map(|n| self.samples.read(off + n)))
@@ -147,31 +225,69 @@ impl Main {
                 self.video.sprite_dma(&self.ram[..]);
             }
             0x524 | 0x528 | 0x530 | 0x534 | 0x53c | 0x54c => {}
-            0x680 if low => self.sound.board.to_sound.push(val as u8),
-            0x688 if low => {
-                if let Some(slot) = self.sound.board.program.get_mut(self.sent as usize) {
+            0x680 if low => {
+                if let Audio::Z80(s) = &mut self.audio {
+                    s.board.to_sound.push(val as u8);
+                }
+            }
+            0x688 if low && self.model == Model::Cartridge => {
+                if let Audio::Z80(s) = &mut self.audio
+                    && let Some(slot) = s.board.program.get_mut(self.sent as usize)
+                {
                     *slot = val as u8;
                     self.sent += 1;
                 }
             }
-            0x68c => {
-                if low {
-                    self.sent = 0;
-                    self.sound.hold(val & 1 == 0);
-                }
-                if mask & 0xff_0000 != 0 {
-                    self.video.set_tile_banks((val >> 16) as u8);
+            0x68c => self.write_banks(val, mask),
+            0x6d0 | 0x6d4 | 0x6d8 if low => {
+                if let Keeper::Clock(clock) = &mut self.keeper {
+                    match addr {
+                        0x6d0 => clock.reset_line(),
+                        0x6d4 => clock.write(val as u8),
+                        _ => clock.clock(),
+                    }
                 }
             }
-            0x6d0 if low => self.rtc.reset_line(),
-            0x6d4 if low => self.rtc.write(val as u8),
-            0x6d8 if low => self.rtc.clock(),
+            0x120_0000 | 0x120_0004 if low => {
+                if let Audio::Okis(o) = &mut self.audio {
+                    o.write(addr as usize >> 2 & 1, val as u8);
+                }
+            }
             0x0..=0x3_ffff => {
                 let slot: &mut [u8; 4] =
                     self.ram[addr as usize..].first_chunk_mut().expect("inside the RAM");
                 *slot = (u32::from_le_bytes(*slot) & !mask | val & mask).to_le_bytes();
             }
             _ => {}
+        }
+    }
+}
+
+impl Main {
+    /// The doubleword at 68Ch: the Z80's reset on a cartridge board, then a byte of tile banks, in
+    /// which the boards with an EEPROM have its lines too, and the MSM6295 bank.
+    fn write_banks(&mut self, val: u32, mask: u32) {
+        if mask & 0xff != 0
+            && self.model == Model::Cartridge
+            && let Audio::Z80(s) = &mut self.audio
+        {
+            self.sent = 0;
+            s.hold(val & 1 == 0);
+        }
+        if mask & 0xff_0000 != 0 {
+            let byte = (val >> 16) as u8;
+            if self.model == Model::Cartridge || self.chip != SpriteChip::Sei252 {
+                self.video.set_tile_banks(byte);
+            }
+            if let Keeper::Eeprom(e) = &mut self.keeper {
+                let on = |bit: u8| byte >> bit & 1 != 0;
+                e.wire(on(5), on(6), on(7));
+            }
+        }
+        if mask >> 24 != 0
+            && let Audio::Okis(o) = &mut self.audio
+        {
+            o.set_bank(val >> 26 & 1);
         }
     }
 }
@@ -255,14 +371,15 @@ impl Bus for Main {
 pub struct SpiDriver {
     desc: &'static RomSetDesc,
     cpu: Cpu,
-    cpu_hz: u64,
-    z80_hz: u64,
+    clocks: Clocks,
     main: Main,
     graphics: Graphics,
     picture: Framebuffer,
     mixer: AudioMixer,
     samples: Vec<i16>,
-    config: DriverConfig,
+    /// The fraction of an output sample that frames have left over, for a sound chip that does not
+    /// run at the output's rate.
+    owed: u64,
 }
 
 /// Makes the board that `set` runs on.
@@ -274,32 +391,55 @@ pub fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn Arcad
         set.region("maincpu").ok_or_else(|| format!("'{}' has no program", set.desc.shortname))?;
     let chip = SpriteChip::of(set.region("sprites").map_or(0, <[u8]>::len));
     let graphics = Graphics::new(set, chip);
-    let cpu_hz = 25_000_000;
-    let z80_hz = VIDEO_HZ / 4;
-    let flash = SampleMemory::Flash(Flash::new(updated_flash(set, program)));
+    let model = Model::of(set);
+    let clocks = model.clocks(chip);
+    let region = |name| set.region(name).unwrap_or(&[]).to_vec();
+    let audio = match model {
+        Model::Cartridge => {
+            let flash = SampleMemory::Flash(Flash::new(updated_flash(set, program)));
+            Audio::Z80(Sound::new(Vec::new(), flash, true, clocks.z80, clocks.ymf))
+        }
+        Model::Single => {
+            let rom = SampleMemory::Rom(region("ymf"));
+            Audio::Z80(Sound::new(region("audiocpu"), rom, false, clocks.z80, clocks.ymf))
+        }
+        Model::Sys386i => Audio::Okis(Okis::new([region("oki1"), region("oki2")], clocks.cpu)),
+    };
+    let keeper = match (model, chip) {
+        (Model::Cartridge, _) | (Model::Single, SpriteChip::Sei252) => {
+            Keeper::Clock(Ds2404::default())
+        }
+        _ => {
+            // The games wait to see the chip busy after a write.
+            let mut e = Eeprom93c46::with_programming_time(2000);
+            e.load(set.region("eeprom").unwrap_or(&[]));
+            Keeper::Eeprom(e)
+        }
+    };
     let main = Main {
         ram: boxed(Vec::new()),
         rom: boxed(program.to_vec()),
         video: Video::new(graphics.tiles.len()),
         chip,
+        model,
         samples: SampleRom::new(set),
-        rtc: Ds2404::default(),
-        sound: Sound::new(Vec::new(), flash, true, z80_hz, 16_934_400),
+        keeper,
+        audio,
         sent: 0,
+        // Bit 15 is the flip screen switch, which is closed in the normal position.
         inputs: !0x8000,
         system: u32::MAX,
     };
     let mut driver = SpiDriver {
         desc: set.desc,
         cpu: Cpu::new(),
-        cpu_hz,
-        z80_hz,
-        mixer: AudioMixer::new(main.sound.sample_rate()),
+        clocks,
+        mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         main,
         graphics,
         picture: Framebuffer::new(WIDTH as u32, HEIGHT as u32),
         samples: Vec::with_capacity(2048),
-        config: *config,
+        owed: 0,
     };
     driver.apply_config(config);
     Ok(Box::new(driver))
@@ -326,7 +466,42 @@ impl SpiDriver {
         // Bit 15 is the flip screen switch, which is closed in the normal position.
         self.main.inputs = !(inputs | 0x8000);
         self.main.system = !system;
-        self.main.sound.board.coins = !coins;
+        match &mut self.main.audio {
+            Audio::Z80(s) => s.board.coins = !coins,
+            // The SYS386I's coins are the 386's own.
+            Audio::Okis(_) => self.main.system &= !(u32::from(coins) << 4),
+        }
+    }
+}
+
+impl SpiDriver {
+    /// Mixes the frame's sound for the output: as it is made where the chip runs at the output's
+    /// rate, else resampled.
+    fn mix(&mut self, render: bool) {
+        self.samples.clear();
+        let native = match &mut self.main.audio {
+            Audio::Z80(s) => {
+                s.drain(&mut self.samples);
+                s.sample_rate() == DEFAULT_SAMPLE_RATE
+            }
+            Audio::Okis(_) => false,
+        };
+        let frames = if native {
+            self.samples.len() / 2
+        } else {
+            self.owed += u64::from(DEFAULT_SAMPLE_RATE) * LINE * LINES;
+            let n = self.owed / VIDEO_HZ;
+            self.owed %= VIDEO_HZ;
+            n as usize
+        };
+        self.mixer.begin_frame(frames);
+        if render {
+            self.mixer.mix_resampled_stereo(&self.samples, 256);
+        }
+        if let Audio::Okis(o) = &mut self.main.audio {
+            o.mix(&mut self.mixer, render);
+        }
+        self.mixer.finish_frame(false);
     }
 }
 
@@ -336,51 +511,59 @@ impl ArcadeDriver for SpiDriver {
     }
 
     fn hardware_summary(&self) -> String {
-        format!(
-            "386DX ({} MHz) + Z80 ({:.2} MHz) + YMF271 + {}",
-            self.cpu_hz / 1_000_000,
-            self.z80_hz as f64 / 1e6,
-            match self.main.chip {
-                SpriteChip::Sei252 => "SEI252",
-                SpriteChip::Rise10 => "RISE10",
-                SpriteChip::Rise11 => "RISE11",
+        let chip = match self.main.chip {
+            SpriteChip::Sei252 => "SEI252",
+            SpriteChip::Rise10 => "RISE10",
+            SpriteChip::Rise11 => "RISE11",
+        };
+        let mhz = |hz: u64| hz as f64 / 1e6;
+        match self.main.audio {
+            Audio::Z80(_) => format!(
+                "386DX ({:.0} MHz) + Z80 ({:.2} MHz) + YMF271 + {chip}",
+                mhz(self.clocks.cpu),
+                mhz(self.clocks.z80)
+            ),
+            Audio::Okis(_) => {
+                format!("386DX ({:.0} MHz) + 2 x MSM6295 + {chip}", mhz(self.clocks.cpu))
             }
-        )
+        }
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.read_inputs(input);
-        let (start, end) =
-            frame::bounds_rate(self.cpu.cycles(), self.cpu_hz, VIDEO_HZ, LINE * LINES);
+        let clock = self.clocks.cpu;
+        let (start, end) = frame::bounds_rate(self.cpu.cycles(), clock, VIDEO_HZ, LINE * LINES);
         if start >= 0 {
             self.cpu.set_irq(true);
         }
-        self.samples.clear();
-        let first = frame::index_rate(end, self.cpu_hz, VIDEO_HZ, LINE * LINES) - 1;
+        let first = frame::index_rate(end, clock, VIDEO_HZ, LINE * LINES) - 1;
         for line in 1..=LINES {
             let n = first * LINES + line;
-            let until = frame::line_end(n, self.cpu_hz, VIDEO_HZ, LINE);
             let before = self.cpu.cycles();
-            self.cpu.run(&mut self.main, until);
-            self.main.rtc.advance(self.cpu.cycles() - before, self.cpu_hz);
-            let until = frame::line_end(n, self.z80_hz, VIDEO_HZ, LINE);
-            self.main.sound.run(until);
+            self.cpu.run(&mut self.main, frame::line_end(n, clock, VIDEO_HZ, LINE));
+            let ran = self.cpu.cycles() - before;
+            match &mut self.main.keeper {
+                Keeper::Clock(c) => c.advance(ran, clock),
+                Keeper::Eeprom(e) => e.advance((ran * 1_000_000 / clock) as u32),
+            }
+            match &mut self.main.audio {
+                Audio::Z80(s) => s.run(frame::line_end(n, self.clocks.z80, VIDEO_HZ, LINE)),
+                Audio::Okis(o) => o.run(ran),
+            }
         }
-        self.main.sound.drain(&mut self.samples);
         if render_video {
             self.main.video.render(&self.graphics, &mut self.picture);
         }
-        self.mixer.begin_frame(self.samples.len() / 2);
-        if render_audio {
-            self.mixer.mix_stereo(&self.samples, 256);
-        }
-        self.mixer.finish_frame(false);
+        self.mix(render_audio);
     }
 
     fn reset(&mut self) {
         self.cpu.reset();
         self.cpu.set_irq(false);
-        self.main.sound.reset();
+        match &mut self.main.audio {
+            Audio::Z80(s) => s.reset(),
+            Audio::Okis(o) => o.reset(),
+        }
         self.main.sent = 0;
     }
 
@@ -397,7 +580,6 @@ impl ArcadeDriver for SpiDriver {
     }
 
     fn apply_config(&mut self, config: &DriverConfig) {
-        self.config = *config;
         self.cpu.set_idle_skip(config.cpu != CpuMode::Plain);
     }
 
@@ -406,18 +588,34 @@ impl ArcadeDriver for SpiDriver {
             self.cpu.state(io);
             self.main.ram.state(io);
             self.main.video.state(io);
-            self.main.rtc.state(io);
-            self.main.sound.state(io);
+            match &mut self.main.keeper {
+                Keeper::Clock(c) => c.state(io),
+                Keeper::Eeprom(e) => e.state(io),
+            }
+            match &mut self.main.audio {
+                Audio::Z80(s) => s.state(io),
+                Audio::Okis(o) => o.state(io),
+            }
             self.main.sent.state(io);
+            self.owed.state(io);
+            self.mixer.state(io);
         });
     }
 
     fn nvram(&self) -> Option<&[u8]> {
-        Some(self.main.rtc.ram())
+        Some(match &self.main.keeper {
+            Keeper::Clock(c) => c.ram(),
+            Keeper::Eeprom(e) => e.data(),
+        })
     }
 
     fn load_nvram(&mut self, data: &[u8]) {
-        self.main.rtc.load(data);
+        match &mut self.main.keeper {
+            Keeper::Clock(c) => c.load(data),
+            Keeper::Eeprom(e) => {
+                e.load(data);
+            }
+        }
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {

@@ -9,3 +9,9 @@ rfjet	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an 
 viprp1	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
 batlball	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
 senkyu	3ff00-3ffff	the 386's stack: MAME's script does not know ESP, and what an interrupt leaves there depends on where the CPU was
+rdftua	3ff00-3ffff	the 386's stack, as on rdft
+rdfts	3ff00-3ffff	the 386's stack, as on rdft
+rdft2us	3ff00-3ffff	the 386's stack, as on rdft
+rfjets	3ff00-3ffff	the 386's stack, as on rdft
+rdft22kc	3ff00-3ffff	the 386's stack, as on rdft
+rfjet2kc	3ff00-3ffff	the 386's stack, as on rdft
