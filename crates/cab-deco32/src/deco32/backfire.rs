@@ -5,8 +5,7 @@
 //! a pin measures.
 //!
 //! From MAME 0.289's `backfire.cpp`, `deco156.cpp`, `deco16ic.cpp`, `decospr.cpp` and `adc0808.cpp`
-//! (BSD-3-Clause, David Haywood, Bryan McPhail, Charles MacDonald, Nicola Salmoria, Jonathan
-//! Gevaryahu, Zsolt Vasvari).
+//! (BSD-3-Clause, David Haywood, Bryan McPhail, Dirk Best).
 
 use cab_board::drive::Drive;
 use cab_board::{ArcadeDriver, ControlHint, CpuMode, DriverConfig, FrameInput, VideoFrame};

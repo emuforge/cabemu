@@ -36,6 +36,8 @@ mod mlc_roms;
 pub mod mlc_video;
 pub mod raster;
 pub mod sound;
+#[cfg(test)]
+mod tests;
 pub mod video;
 
 static DRIVERS: &[DriverFactory] = &[

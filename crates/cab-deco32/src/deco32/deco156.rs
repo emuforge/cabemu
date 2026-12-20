@@ -6,7 +6,7 @@
 //! notes that the games crash at random and run slowly at 7.
 //!
 //! From MAME 0.289's `simpl156.cpp`, `hvysmsh.cpp`, `deco156.cpp`, `deco16ic.cpp` and `decospr.cpp`
-//! (BSD-3-Clause, David Haywood, Bryan McPhail, Charles MacDonald).
+//! (BSD-3-Clause, David Haywood, Bryan McPhail).
 
 use cab_board::{
     ArcadeDriver, ControlHint, CpuMode, DriverConfig, FrameInput, VideoFrame, standard_hints,

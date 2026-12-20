@@ -739,7 +739,12 @@ impl ArcadeDriver for Dragngun {
     }
 
     fn control_hints(&self) -> Vec<ControlHint> {
-        gun::hints(false, true)
+        // Neither game does more than miss for a shot off the screen.
+        let second = if self.hw.wiring.locked { "reload" } else { "bomb" };
+        let mut hints = gun::hints(false, false);
+        hints.truncate(2);
+        hints.push(("L2 or B", second));
+        hints
     }
 }
 
