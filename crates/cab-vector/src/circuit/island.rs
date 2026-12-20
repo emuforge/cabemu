@@ -616,7 +616,8 @@ impl Island {
         closed: &[bool],
         bias: &[f64],
     ) {
-        let mut moved = !self.still;
+        // Whether anything outside changed: while its capacitors still move it steps anyway.
+        let mut moved = false;
         let amps = self.rows().amps;
         for (d, net) in self.drive[1..].iter_mut().zip(&self.outs) {
             let v = if *net >= LAST {
@@ -646,7 +647,7 @@ impl Island {
         let tight = &self.parts.bends[..self.tight];
         // A bias that changes is not looked for.
         let ota = tight.iter().any(|b| matches!(b.law, Law::Ota(_)));
-        if !moved && !ota {
+        if self.still && !moved && !ota {
             return;
         }
         let rows = self.rows();
@@ -720,7 +721,7 @@ impl Island {
             most = most.max((v - c.0).abs());
             *c = (v, current);
         }
-        self.still = !moved && most < 1e-7 || most == 0.0 && !ota;
+        self.still = !moved && most < 1e-9 || most == 0.0 && !ota;
     }
 
     /// Whether the last steps moved nothing.
