@@ -24,17 +24,22 @@ pub struct Layers<'a> {
     pub control: u8,
 }
 
-/// Puts a line of Night Slashers together into `out`. `pens` holds 2,048 faded colours and the same
-/// unfaded.
-pub fn line(out: &mut [[u8; 4]], l: &Layers<'_>, ace: &DecoAce, pens: &[u32]) {
+/// Puts a line together into `out`, by Tattoo Assassins' rules when `TATTOO` and else Night Slashers'.
+/// `pens` holds 2,048 faded colours and the same unfaded.
+pub fn line<const TATTOO: bool>(out: &mut [[u8; 4]], l: &Layers<'_>, ace: &DecoAce, pens: &[u32]) {
     let pens: &[u32; 4096] = pens.first_chunk().expect("4,096 colours");
     let colour = |i: u16| pens[usize::from(i & 0xFFF)];
-    // The alpha of each of the second chip's 16 colours, and of the blended playfield's.
-    let object: [u32; 16] = std::array::from_fn(|c| {
-        u32::from(ace.get_alpha(if c & 8 != 0 { 4 + (c as u8 & 3) / 2 } else { c as u8 / 2 }))
+    // The alpha of each of the second chip's colours, and of the blended playfield's.
+    let object: [u32; 64] = std::array::from_fn(|c| {
+        let c = c as u8;
+        u32::from(ace.get_alpha(match (TATTOO, c & 8 != 0) {
+            (true, _) => c / 8,
+            (_, true) => 4 + (c & 3) / 2,
+            _ => (c & 15) / 2,
+        }))
     });
     let tile: [u32; 16] = std::array::from_fn(|c| u32::from(ace.get_alpha(0x17 + c as u8 / 2)));
-    let unfaded = if l.control & 4 == 0 { 0x800 } else { 0 };
+    let unfaded = if (l.control & 4 == 0) != TATTOO { 0x800 } else { 0 };
     let swapped = l.control & 1 != 0;
     let [first, second] = [&l.sprites[0][..WIDTH], &l.sprites[1][..WIDTH]];
     for x in 0..WIDTH {
@@ -76,15 +81,19 @@ pub fn line(out: &mut [[u8; 4]], l: &Layers<'_>, ace: &DecoAce, pens: &[u32]) {
                         && (!swapped || under < 4 || (l.glass.is_some() && glass & 0xF == 0))
                 }
                 (true, 1) => {
-                    (!swapped || under < 4) && (!has_a || pri_a == 3 || (pri_a == 2 && !swapped))
+                    (!swapped || under < 4)
+                        && (!has_a || pri_a == 3 || (pri_a == 2 && (TATTOO || !swapped)))
                 }
                 (false, 0) => !has_a || pri_a != 0,
                 _ => true,
             };
             if shown {
                 let c = b >> 8 & 0xF;
-                let alpha =
-                    if !alpha_bit || b & 0x1000 == 0 { object[usize::from(c)] } else { 0xFF };
+                let alpha = if TATTOO || !alpha_bit || b & 0x1000 == 0 {
+                    object[usize::from(b >> 8 & 0x3F)]
+                } else {
+                    0xFF
+                };
                 let pen = (b & 0xFF) + c * 16;
                 dest = blend(dest, colour(l.base[1] + (fade | pen)), alpha);
             }

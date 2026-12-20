@@ -23,6 +23,7 @@ use forge_state::{StateIo, Stateful};
 use super::ace_mix::{self, Layers};
 use super::arm::{self, Divider, Ram, merge, merge16, set_word, word};
 use super::beam::{Beam, Blank};
+use super::bsmt::{self, SerialRam, SoundBoard};
 use super::inputs;
 use super::sound::{CRYSTAL, Sound};
 use super::video::{
@@ -33,6 +34,9 @@ use super::video::{
 pub const FGHTHIST_ID: &str = "deco32_fghthist";
 /// Driver ID of Night Slashers.
 pub const NSLASHER_ID: &str = "deco32_nslasher";
+
+/// Driver ID of Tattoo Assassins.
+pub const TATTASS_ID: &str = "deco32_tattass";
 
 /// The processor's clock, which is the pixel clock too.
 const CLOCK: u64 = 7_000_000;
@@ -48,6 +52,61 @@ pub struct Wiring {
     huc: bool,
     /// DE-0380: inputs, EEPROM and sound latch beside the 146.
     plain_io: bool,
+    /// Tattoo Assassins: the pinball division's sound board and serial memory.
+    tattoo: bool,
+}
+
+/// A board's sound.
+enum Audio {
+    Own(Box<Sound>),
+    Pinball(Box<SoundBoard>),
+}
+
+impl Audio {
+    /// The clock that its times are counted in.
+    const fn clock(&self) -> u64 {
+        match self {
+            Self::Own(_) => CRYSTAL,
+            Self::Pinball(_) => bsmt::CRYSTAL,
+        }
+    }
+
+    fn command(&mut self, val: u8, at: u64) {
+        match self {
+            Self::Own(s) => s.command(val, at),
+            Self::Pinball(s) => s.command(val, at),
+        }
+    }
+
+    fn reset(&mut self) {
+        match self {
+            Self::Own(s) => s.reset(),
+            Self::Pinball(s) => s.reset(),
+        }
+    }
+
+    fn set_render(&mut self, render: bool) {
+        match self {
+            Self::Own(s) => s.set_render(render),
+            Self::Pinball(s) => s.set_render(render),
+        }
+    }
+
+    fn end_frame(&mut self, at: u64, mixer: &mut AudioMixer) {
+        match self {
+            Self::Own(s) => s.end_frame(at, mixer),
+            Self::Pinball(s) => s.end_frame(at, mixer),
+        }
+    }
+}
+
+impl Stateful for Audio {
+    fn state(&mut self, io: &mut StateIo) {
+        match self {
+            Self::Own(s) => s.state(io),
+            Self::Pinball(s) => s.state(io),
+        }
+    }
 }
 
 /// Everything on the processor's bus.
@@ -70,7 +129,10 @@ struct Hw {
     prot: DecoProtChip,
     divider: Divider,
     eeprom: Eeprom93c46,
-    sound: Sound,
+    /// Tattoo Assassins' memory in the EEPROM's place, and its RAM at 162000.
+    serial: SerialRam,
+    extra: Box<[u32; 0x400]>,
+    sound: Audio,
     beam: Beam,
     ports: [u16; 2],
     video: Video,
@@ -90,6 +152,10 @@ struct Video {
 }
 
 impl Hw {
+    fn sound_time(&self, now: u64) -> u64 {
+        self.beam.ticks(now, self.sound.clock())
+    }
+
     fn catch_up_picture(&mut self, now: u64) {
         if self.render && !self.beam.in_vblank(now) {
             let (line, along) = self.beam.position(now);
@@ -183,19 +249,20 @@ impl Hw {
             }
             let mut text = Line::new(0);
             field(0, raster, 1, &mut text);
-            ace_mix::line(
-                v.picture.line(y),
-                &Layers {
-                    tiles: &line,
-                    glass: blended.then_some(&glass),
-                    sprites: [&v.layers[0][at.clone()], &v.layers[1][at]],
-                    text: &text,
-                    base: self.sprite_base,
-                    control: self.priority,
-                },
-                &self.ace,
-                &self.pens,
-            );
+            let layers = Layers {
+                tiles: &line,
+                glass: blended.then_some(&glass),
+                sprites: [&v.layers[0][at.clone()], &v.layers[1][at]],
+                text: &text,
+                base: self.sprite_base,
+                control: self.priority,
+            };
+            let out = v.picture.line(y);
+            if self.wiring.tattoo {
+                ace_mix::line::<true>(out, &layers, &self.ace, &self.pens);
+            } else {
+                ace_mix::line::<false>(out, &layers, &self.ace, &self.pens);
+            }
         }
     }
 
@@ -212,7 +279,8 @@ impl Hw {
         if self.beam.in_vblank(now) {
             c |= 0x10;
         }
-        let b = u16::from(self.eeprom.output_at(now));
+        let data = if self.wiring.tattoo { self.serial.out } else { self.eeprom.output_at(now) };
+        let b = u16::from(data);
         u32::from(self.prot.read_data(prot_address(at), a, b, c).0)
     }
 
@@ -231,6 +299,7 @@ impl Hw {
                     _ => 0xFFFF_FFFF,
                 }
             }
+            0x16_2000..=0x16_2FFF if self.wiring.tattoo => self.extra[at & 0x3FF],
             0x16_3000..=0x16_309F if self.wiring.ace => u32::from(self.ace.ace_r(at & 0x3F)),
             0x16_8000..=0x16_9FFF => self.ace.paletteram[at & 0x7FF],
             // Bit 3 is a wait for the palette and sprite copies, which are done at once.
@@ -263,7 +332,14 @@ impl Hw {
 
     /// The EEPROM's lines and the layer control.
     fn control_w(&mut self, data: u8, now: u64) {
-        self.eeprom.wire_at(data & 0x40 != 0, data & 0x20 != 0, data & 0x10 != 0, now);
+        let (cs, clk, di) = (data & 0x40 != 0, data & 0x20 != 0, data & 0x10 != 0);
+        let at = self.sound_time(now);
+        if let Audio::Pinball(sound) = &mut self.sound {
+            self.serial.wire(cs, clk, di);
+            sound.hold(data & 0x80 == 0, at);
+        } else {
+            self.eeprom.wire_at(cs, clk, di, now);
+        }
         if self.priority != data & 7 {
             self.catch_up_picture(now);
             self.priority = data & 7;
@@ -284,13 +360,21 @@ impl Hw {
                 if mask & 0xFF00 != 0 {
                     // 0 is the loudest; taken as linear, as MAME does.
                     let volume = !(data >> 8) as u8;
-                    self.sound.set_volume(volume, self.beam.ticks(now, CRYSTAL));
+                    let at = self.sound_time(now);
+                    if let Audio::Own(sound) = &mut self.sound {
+                        sound.set_volume(volume, at);
+                    }
                 }
             }
             0x12_01FC..=0x12_01FF if self.wiring.plain_io && mask & 0xFF != 0 => {
-                self.sound.command(data as u8, self.beam.ticks(now, CRYSTAL));
+                let at = self.sound_time(now);
+                self.sound.command(data as u8, at);
             }
             0x14_0000..=0x14_0003 => self.vblank_irq = false,
+            0x16_2000..=0x16_2FFF if self.wiring.tattoo => {
+                let cell = &mut self.extra[at & 0x3FF];
+                *cell = merge(*cell, data, mask);
+            }
             0x16_3000..=0x16_309F if self.wiring.ace && half_mask != 0 => {
                 let at = at & 0x3F;
                 if self.ace.ace_r(at) != half {
@@ -351,7 +435,8 @@ impl Hw {
                 let (word, mask) = ((data >> 16) as u16, (mask >> 16) as u16);
                 let (_, command) = self.prot.write_data(prot_address(at), word, mask);
                 if let Some(command) = command.filter(|_| !self.wiring.plain_io) {
-                    self.sound.command(command, self.beam.ticks(now, CRYSTAL));
+                    let at = self.sound_time(now);
+                    self.sound.command(command, at);
                 }
             }
             _ => {}
@@ -453,6 +538,19 @@ fn slasher_sprites(flat: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The same for Tattoo Assassins, whose ROMs hold a plane each: four sets of five, the lowest plane
+/// first.
+fn tattoo_sprites(flat: &[u8]) -> Vec<u8> {
+    const ROM: usize = 0x8_0000;
+    let mut out = vec![0; flat.len()];
+    for (set, out) in flat.chunks_exact(ROM * 5).zip(out.chunks_exact_mut(ROM * 5)) {
+        for (i, row) in out.chunks_exact_mut(5).enumerate() {
+            row.copy_from_slice(&[4, 3, 2, 1, 0].map(|rom| set[rom * ROM + i]));
+        }
+    }
+    out
+}
+
 /// Swaps the middle quarters of a 2 MiB tile ROM, which puts its planes as the other boards' are.
 pub fn swap_middle(rom: &mut [u8]) {
     let quarter = rom.len() / 4;
@@ -527,14 +625,21 @@ impl Fghthist {
         if wiring.ace {
             swap_middle(&mut tiles1);
             swap_middle(&mut tiles2);
-            let plain = decrypt_156(&rom[..]);
-            rom.copy_from_slice(&plain);
         }
         deco56_decrypt_gfx(&mut tiles1);
-        deco74_decrypt_gfx(&mut tiles2);
+        if wiring.tattoo {
+            deco56_decrypt_gfx(&mut tiles2);
+        } else {
+            deco74_decrypt_gfx(&mut tiles2);
+            if wiring.ace {
+                let plain = decrypt_156(&rom[..]);
+                rom.copy_from_slice(&plain);
+            }
+        }
         let sprites1 = set.require_region("sprites1")?;
         let sprite_gfx = if wiring.ace {
-            let five = slasher_sprites(sprites1);
+            let five =
+                if wiring.tattoo { tattoo_sprites(sprites1) } else { slasher_sprites(sprites1) };
             let planes = [0, 8, 16, 24, 32];
             [
                 decode(&five, five.len() / 160, &planes, &wide(5), &steps::<16>(0, 40), 1280),
@@ -555,8 +660,15 @@ impl Fghthist {
             (false, true) => [0.42, 1.0, 0.35],
             (false, false) => [0.40, 1.0, 0.35],
         };
-        let samples = [set.require_region("oki1")?, set.require_region("oki2")?];
-        let sound = Sound::new(wiring.huc, set.require_region("audiocpu")?, samples, levels);
+        let sound = if wiring.tattoo {
+            let program = set.require_region("decobsmt:soundcpu")?;
+            let samples = set.require_region("decobsmt:bsmt")?;
+            Audio::Pinball(Box::new(SoundBoard::new(program, samples)))
+        } else {
+            let samples = [set.require_region("oki1")?, set.require_region("oki2")?];
+            let program = set.require_region("audiocpu")?;
+            Audio::Own(Box::new(Sound::new(wiring.huc, program, samples, levels)))
+        };
         let wide_map = |a, b| Deco16Ic::new(Deco16Size::Size64x32, Deco16Size::Size64x32, a, b);
         let list = || Box::new([0; 0x800]);
         let mut board = Self {
@@ -578,6 +690,8 @@ impl Fghthist {
                 prot,
                 divider: Divider::default(),
                 eeprom: arm::eeprom(CLOCK),
+                serial: SerialRam::new(set.region("eeprom")),
+                extra: Box::new([0; 0x400]),
                 sound,
                 beam: Beam::new(CLOCK, (CLOCK, 442 * 274), 274, VBLANK, Blank::Lines(34)),
                 ports: [0xFFFF, 0xFFEF],
@@ -604,7 +718,7 @@ impl Fghthist {
         let mut c = inputs::coins(input, 2) & 0xFFEF;
         c = inputs::low(c, 2, inputs::service(input));
         c = inputs::low(c, 3, inputs::test(input));
-        if self.hw.wiring.ace {
+        if self.hw.wiring.ace && !self.hw.wiring.tattoo {
             c &= inputs::stick(input.pads[2], 3, true) << 8 | 0xFF;
         } else {
             for (player, pad) in input.pads.iter().enumerate().take(2) {
@@ -648,7 +762,8 @@ impl ArcadeDriver for Fghthist {
             hw.draw(rest);
         }
         self.mixer.begin_frame(hw.beam.samples(DEFAULT_SAMPLE_RATE));
-        hw.sound.end_frame(hw.beam.ticks(hw.beam.end(), CRYSTAL), &mut self.mixer);
+        let end = hw.sound_time(hw.beam.end());
+        hw.sound.end_frame(end, &mut self.mixer);
         self.mixer.finish_frame(false);
     }
 
@@ -666,6 +781,8 @@ impl ArcadeDriver for Fghthist {
         (hw.priority, hw.sprite_base, hw.vblank_irq) = (0, [0; 2], false);
         hw.prot.reset();
         hw.eeprom.power_on();
+        hw.serial.power_on();
+        hw.extra.fill(0);
         hw.divider = Divider::default();
         hw.sound.reset();
         hw.beam.reset();
@@ -707,6 +824,10 @@ impl ArcadeDriver for Fghthist {
             hw.prot.state(io);
             hw.divider.state(io);
             hw.eeprom.state(io);
+            if hw.wiring.tattoo {
+                hw.serial.state(io);
+                u32::states(&mut hw.extra[..], io);
+            }
             hw.sound.state(io);
             hw.beam.state(io);
         });
@@ -716,11 +837,18 @@ impl ArcadeDriver for Fghthist {
     }
 
     fn nvram(&self) -> Option<&[u8]> {
+        if self.hw.wiring.tattoo {
+            return Some(self.hw.serial.data());
+        }
         Some(self.hw.eeprom.data())
     }
 
     fn load_nvram(&mut self, data: &[u8]) {
-        self.hw.eeprom.load(data);
+        if self.hw.wiring.tattoo {
+            self.hw.serial.load(data);
+        } else {
+            self.hw.eeprom.load(data);
+        }
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
@@ -728,7 +856,7 @@ impl ArcadeDriver for Fghthist {
     }
 
     fn control_hints(&self) -> Vec<ControlHint> {
-        if self.hw.wiring.ace {
+        if self.hw.wiring.ace && !self.hw.wiring.tattoo {
             return vec![
                 ("Left stick, D-pad", "move"),
                 ("A", "attack"),
@@ -756,7 +884,19 @@ pub fn create_fghthist(
         "fghthista" | "fghthistb" | "fghthistuc" | "fghthistja" | "fghthistjb"
     );
     let huc = set.desc.shortname != "fghthistu";
-    Ok(Box::new(Fghthist::new(set, config, Wiring { ace: false, huc, plain_io })?))
+    Ok(Box::new(Fghthist::new(set, config, Wiring { ace: false, huc, plain_io, tattoo: false })?))
+}
+
+/// Creates a Tattoo Assassins board.
+///
+/// # Errors
+/// When a ROM region is missing.
+pub fn create_tattass(
+    set: &LoadedRomSet,
+    config: &DriverConfig,
+) -> Result<Box<dyn ArcadeDriver>, String> {
+    let wiring = Wiring { ace: true, huc: false, plain_io: false, tattoo: true };
+    Ok(Box::new(Fghthist::new(set, config, wiring)?))
 }
 
 /// Creates a Night Slashers board.
@@ -768,5 +908,9 @@ pub fn create_nslasher(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     let huc = set.desc.shortname == "nslasheru";
-    Ok(Box::new(Fghthist::new(set, config, Wiring { ace: true, huc, plain_io: false })?))
+    Ok(Box::new(Fghthist::new(
+        set,
+        config,
+        Wiring { ace: true, huc, plain_io: false, tattoo: false },
+    )?))
 }

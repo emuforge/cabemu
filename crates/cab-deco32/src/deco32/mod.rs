@@ -1,7 +1,8 @@
 //! Data East ARM boards (DECO32, DECO156 and MLC).
 //!
 //! - [`captaven`]: Captain America and The Avengers.
-//! - [`fghthist`]: Fighter's History and Night Slashers, with [`ace_mix`] for the latter's picture.
+//! - [`fghthist`]: Fighter's History, Night Slashers and Tattoo Assassins, with [`ace_mix`] for the last
+//!   two's picture and [`bsmt`] for Tattoo Assassins' sound.
 //! - [`deco156`]: Osman, Magical Drop, Joe & Mac Returns, Heavy Smash and the like.
 //! - [`mlc`]: Avengers in Galactic Storm, Skull Fang, Hoops '96 and Stadium Hero '96, with
 //!   [`mlc_video`].
@@ -17,6 +18,7 @@ use crate::registry::DriverFactory;
 pub mod ace_mix;
 pub mod arm;
 pub mod beam;
+pub mod bsmt;
 pub mod captaven;
 mod captaven_roms;
 pub mod deco156;
@@ -45,6 +47,11 @@ static DRIVERS: &[DriverFactory] = &[
         driver_id: fghthist::NSLASHER_ID,
         family_name: "Data East Night Slashers",
         create: fghthist::create_nslasher,
+    },
+    DriverFactory {
+        driver_id: fghthist::TATTASS_ID,
+        family_name: "Data East Pinball Tattoo Assassins",
+        create: fghthist::create_tattass,
     },
     DriverFactory {
         driver_id: deco156::SIMPLE_ID,
