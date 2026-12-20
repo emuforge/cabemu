@@ -131,7 +131,8 @@ impl Board {
         }
     }
 
-    /// The chip that guards the protected ROM sees every address.
+    /// The chip that guards the protected ROM sees every address. The access that changes the bank
+    /// still reads the old one.
     #[inline(always)]
     fn guard(&mut self, a: u32) {
         let inside = a & 0xD7_8000 == 0x3_8000;
@@ -180,7 +181,13 @@ impl Board {
 
     #[inline(always)]
     fn read(&mut self, a: u32, at: u64) -> u16 {
+        let v = self.fetch(a, at);
         self.guard(a);
+        v
+    }
+
+    #[inline(always)]
+    fn fetch(&mut self, a: u32, at: u64) -> u16 {
         match Self::place(a) {
             Place::Rom(i) => self.rom[i],
             Place::Protected(i) => self.rom[0x1_C000 | self.slapstic.bank() << 12 | i],

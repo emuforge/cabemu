@@ -71,6 +71,8 @@ struct Board {
 }
 
 impl Board {
+    /// The chip that guards the protected ROM sees every address. The access that changes the bank
+    /// still reads the old one.
     #[inline(always)]
     fn guard(&mut self, a: u32) {
         let inside = a & 0x83_8000 == 0x8000;
@@ -81,7 +83,13 @@ impl Board {
 
     #[inline(always)]
     fn read(&mut self, a: u32, at: u64) -> u16 {
+        let v = self.fetch(a, at);
         self.guard(a);
+        v
+    }
+
+    #[inline(always)]
+    fn fetch(&mut self, a: u32, at: u64) -> u16 {
         if a & 0x80_0000 == 0 {
             let i = (a >> 1) as usize & 0x1_FFFF;
             return if i & 0x1_C000 == 0x4000 {

@@ -215,6 +215,8 @@ pub struct Raster {
     /// The next line to draw, and whether this frame is drawn at all.
     next: i32,
     render: bool,
+    /// The vertical blank is on, which comes before the picture.
+    blank: bool,
 }
 
 impl Raster {
@@ -227,15 +229,16 @@ impl Raster {
             rgba: [0, 0, 0, 0xFF].repeat(timing.width * timing.height),
             next: 0,
             render: true,
+            blank: false,
         }
     }
 
     /// The lines from the first undrawn one to `last`, which count as drawn then; `None` when
-    /// there are none to draw.
+    /// there are none to draw, as in the vertical blank.
     pub fn take(&mut self, last: i32) -> Option<(i32, i32)> {
         let last = last.min(self.height as i32 - 1);
         let first = self.next;
-        if last < first {
+        if self.blank || last < first {
             return None;
         }
         self.next = last + 1;
@@ -437,6 +440,7 @@ impl<M: Machine> ArcadeDriver for Cabinet<M> {
         for n in 0..t.lines {
             let at = frame::at(start, n * t.line);
             let y = ((n + t.height as u64) % t.lines) as i32;
+            self.board.raster_mut().blank = y >= t.height as i32;
             // There is no vertical blank at power on.
             if n > 0 || start >= 0 {
                 self.board.line(y, at);
@@ -564,3 +568,28 @@ macro_rules! bus {
     };
 }
 pub(super) use bus;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_is_taken_once_from_the_top_and_not_in_the_vertical_blank() {
+        let mut r = Raster::new(&Timing::NTSC);
+        r.blank = true;
+        assert_eq!(r.take(255), None);
+        r.blank = false;
+        assert_eq!(r.take(-1), None);
+        assert_eq!(r.take(63), Some((0, 63)));
+        assert_eq!(r.take(40), None);
+        assert_eq!(r.take(999), Some((64, 239)));
+        assert_eq!(r.take(239), None);
+    }
+
+    #[test]
+    fn the_sound_computer_keeps_time_with_any_68000() {
+        let t = Timing { clock8: 64_000_000, ..Timing::NTSC };
+        assert_eq!(t.sound(8_000_000), 14_318_181 / 8);
+        assert_eq!(Timing::NTSC.sound(400), 100);
+    }
+}
