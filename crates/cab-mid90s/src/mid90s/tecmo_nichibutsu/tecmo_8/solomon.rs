@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
@@ -588,7 +589,7 @@ impl ArcadeDriver for SolomonBoard {
 
         self.audio_mixer.begin_frame(SAMPLES_PER_FRAME);
         if render_audio && !self.mono_scratch.is_empty() {
-            self.audio_mixer.mix_resampled_mono(&self.mono_scratch, 256);
+            self.audio_mixer.mix_resampled_mono(&self.mono_scratch, route(0.12, ssg(3_000.0)));
         }
         self.audio_mixer.finish_frame(false);
         self.frame_count = self.frame_count.wrapping_add(1);

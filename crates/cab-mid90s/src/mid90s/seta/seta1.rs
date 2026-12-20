@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, OPL, X1_010, YM2151, YM3438, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as Bus68k, Cpu as Cpu68k};
 use forge_oki6295::Oki6295;
@@ -3268,13 +3269,37 @@ impl ArcadeDriver for Seta1Driver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if !self.hw.x1_buf.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.hw.x1_buf, 200);
+                // The boards with two speakers take each side at 1.0, those with one both at 0.5.
+                let name = self.rom_set.parent.unwrap_or(self.rom_set.shortname);
+                if matches!(
+                    name,
+                    "extdwnhl"
+                        | "jockeyc"
+                        | "keroppi"
+                        | "oisipuzl"
+                        | "orbs"
+                        | "setaroul"
+                        | "sokonuke"
+                ) {
+                    self.mixer.mix_resampled_stereo(&self.hw.x1_buf, route(1.0, X1_010));
+                } else {
+                    self.mixer.mix_resampled_sum(&self.hw.x1_buf, route(0.50, X1_010));
+                }
             }
             if !self.hw.fm_buf.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.hw.fm_buf, 160);
+                match self.hw.spec.sound {
+                    SoundKind::Ym3812OkiDirect => {
+                        self.mixer.mix_resampled_stereo(&self.hw.fm_buf, route(0.50, OPL));
+                    }
+                    SoundKind::Z80Ym3438X1010 => {
+                        self.mixer.mix_resampled_sum(&self.hw.fm_buf, route(0.30, YM3438));
+                    }
+                    _ => self.mixer.mix_resampled_stereo(&self.hw.fm_buf, route(0.50, YM2151)),
+                }
             }
             if !self.hw.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.hw.oki_buf, 200);
+                let oki = if self.hw.fm_buf.is_empty() { 1.0 } else { 0.50 };
+                self.mixer.mix_resampled_mono(&self.hw.oki_buf, route(oki, MSM6295));
             }
         }
         let _ = self.mixer.finish_frame(false);

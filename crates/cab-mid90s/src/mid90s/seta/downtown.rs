@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, OPL, X1_010, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Variant6502};
 use forge_m68000::{Bus as Bus68k, Cpu as Cpu68k};
@@ -900,7 +901,10 @@ impl DowntownHw {
             self.audio_frac_ym %= 144;
             if render_audio {
                 for _ in 0..samples {
-                    self.ym2203_buf.push(self.ym2203.step_sample());
+                    self.ym2203_buf.push(half(
+                        self.ym2203
+                            .step_sample_mixed(route(0.35, YM2203_FM), route(0.35, YM2203_SSG)),
+                    ));
                     self.ym3812_buf.push(self.ym3812.step_sample());
                 }
             } else if samples > 0 {
@@ -1536,10 +1540,10 @@ impl ArcadeDriver for DowntownDriver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if v.is_tndrcade() {
-                self.mixer.mix_resampled_mono(&self.hw.ym2203_buf, 128);
-                self.mixer.mix_resampled_mono(&self.hw.ym3812_buf, 160);
+                self.mixer.mix_resampled_mono(&self.hw.ym2203_buf, DOUBLE);
+                self.mixer.mix_resampled_mono(&self.hw.ym3812_buf, route(0.50, OPL));
             } else {
-                self.mixer.mix_resampled_stereo(&self.hw.x1_buf, 200);
+                self.mixer.mix_resampled_sum(&self.hw.x1_buf, route(0.50, X1_010));
             }
         }
         let _ = self.mixer.finish_frame(false);

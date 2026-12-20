@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
@@ -952,7 +953,7 @@ impl ArcadeDriver for PbActionBoard {
         }
 
         if render_audio && !self.ay_buf.is_empty() {
-            self.mixer.mix_resampled_mono(&self.ay_buf, 224);
+            self.mixer.mix_resampled_mono(&self.ay_buf, route(0.25, ssg(7_000.0)));
         }
         let _ = self.mixer.finish_frame(false);
 

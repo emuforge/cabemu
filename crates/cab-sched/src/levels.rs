@@ -35,14 +35,49 @@ pub const DOUBLE: i32 = 512;
 pub const YM2151: f64 = 4.0;
 /// `forge-oki6295`.
 pub const MSM6295: f64 = 4.0;
-/// `forge-opl`: YM3526, YM3812, Y8950's FM and YMF262.
+/// `forge-opl`: YM3526, YM3812 and Y8950's FM.
 pub const OPL: f64 = 1.0;
+/// `forge-opl` as a YMF262.
+pub const YMF262: f64 = 2.0;
 /// The FM half of `forge-ym2203`.
 pub const YM2203_FM: f64 = 2.0;
 /// The SSG half of `forge-ym2203`.
 pub const YM2203_SSG: f64 = 4.6;
-/// `forge-ym2149` as a YM2149 or AY-3-8910, where a board scales a channel's top level to 8000.
-pub const SSG_8000: f64 = 2.04;
+/// `forge-ym2149` as a YM2149 or AY-3-8910, where a board scales a channel's top level (1.0) to `top`.
+#[must_use]
+pub const fn ssg(top: f64) -> f64 {
+    SSG / top
+}
+/// A YM2149's or AY-3-8910's channel at its top level, at a route of 1.
+pub const SSG: f64 = 16_320.0;
+/// [`ssg`] for a top level of 8000.
+pub const SSG_8000: f64 = ssg(8_000.0);
+/// An 8-bit R-2R DAC, whose board makes 256 of each of its steps.
+pub const DAC: f64 = 1.0;
+/// `forge-vlm5030`.
+pub const VLM5030: f64 = 1.0;
+/// `forge-upd7759`.
+pub const UPD7759: f64 = 1.0;
+/// Each of the two outputs of `forge-konami-snd`'s K007232.
+pub const K007232: f64 = 2.0;
+/// Each of the two outputs of `forge-konami-snd`'s K053260.
+pub const K053260: f64 = 2.0;
+/// Each of the two outputs of `forge-konami-snd`'s K054539.
+pub const K054539: f64 = 1.0;
+/// `forge-konami-snd`'s K051649 (SCC).
+pub const K051649: f64 = 0.55;
+/// Each of the two outputs of `forge-ymz280b`.
+pub const YMZ280B: f64 = 1.0;
+/// Each of the two outputs of `forge-ym2612`'s YM3438.
+pub const YM3438: f64 = 1.33;
+/// `forge-hc55516`.
+pub const HC55516: f64 = 1.0;
+/// The SSG of `forge-ym2610`.
+pub const YM2610_SSG: f64 = 3.12;
+/// The ADPCM-A channels of `forge-ym2610`; its FM and ADPCM-B come out as MAME's.
+pub const YM2610_ADPCM_A: f64 = 1.91;
+/// `forge-x1-010`: a channel at full volume is its sample times 15 here and times 15 * 546 / 256 in MAME.
+pub const X1_010: f64 = 546.0 / 256.0;
 /// `forge-sn76489`.
 pub const SN76489: f64 = 1.0;
 /// `forge-msm5205`.

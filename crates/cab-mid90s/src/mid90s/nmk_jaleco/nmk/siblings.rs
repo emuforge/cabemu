@@ -14,6 +14,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, MSM6295, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -449,7 +450,7 @@ impl ArcadeDriver for CulturesDriver {
         if render_audio {
             let out_frames = (DEFAULT_SAMPLE_RATE / 60) as usize;
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_mono(&self.oki_buf, 180);
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(0.30, MSM6295));
             let _ = self.mixer.finish_frame(false);
         }
         if render_video {
@@ -921,7 +922,10 @@ impl ArcadeDriver for DdealerDriver {
             self.ym_phase -= f64::from(n);
             if render_audio {
                 for _ in 0..n {
-                    self.ym_buf.push(self.ym2203.step_sample());
+                    self.ym_buf.push(half(
+                        self.ym2203
+                            .step_sample_mixed(route(0.40, YM2203_FM), route(0.40, YM2203_SSG)),
+                    ));
                 }
             } else if n > 0 {
                 self.ym2203.step_timers_only(n);
@@ -932,7 +936,7 @@ impl ArcadeDriver for DdealerDriver {
                 ((f64::from(DEFAULT_SAMPLE_RATE) / self.desc.screen.refresh_hz).round() as usize)
                     .max(1);
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_mono(&self.ym_buf, 180);
+            self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
             let _ = self.mixer.finish_frame(false);
         }
         if render_video {
@@ -1488,7 +1492,9 @@ impl ArcadeDriver for QuizDnaDriver {
         self.ym_phase -= f64::from(ym_n);
         if render_audio {
             for _ in 0..ym_n {
-                self.ym_buf.push(self.ym2203.step_sample());
+                self.ym_buf.push(half(
+                    self.ym2203.step_sample_mixed(route(0.40, YM2203_FM), route(0.10, YM2203_SSG)),
+                ));
             }
         } else if ym_n > 0 {
             self.ym2203.step_timers_only(ym_n);
@@ -1508,8 +1514,8 @@ impl ArcadeDriver for QuizDnaDriver {
         if render_audio {
             let out_frames = (DEFAULT_SAMPLE_RATE / 60) as usize;
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_mono(&self.ym_buf, 140);
-            self.mixer.mix_resampled_mono(&self.oki_buf, 120);
+            self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(0.30, MSM6295));
             let _ = self.mixer.finish_frame(false);
         }
         if render_video {
@@ -1916,7 +1922,7 @@ impl ArcadeDriver for QuizPaniDriver {
         if render_audio {
             let out_frames = (DEFAULT_SAMPLE_RATE / 60) as usize;
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_mono(&self.oki_buf, 200);
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
             let _ = self.mixer.finish_frame(false);
         }
         if render_video {

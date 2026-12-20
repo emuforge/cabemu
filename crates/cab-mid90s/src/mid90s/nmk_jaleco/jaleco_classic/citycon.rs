@@ -14,6 +14,7 @@
 //!   palette RAM (`$3800..=$3CFF`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6809::{Bus as Bus6809, Cpu as Cpu6809};
 use forge_state::{StateIo, Stateful};
@@ -320,7 +321,7 @@ impl CityconBoard {
             audio_irq_pending: false,
             audio_cycle_carry: 0,
             ay: AyRunner::ay38910(SOUND_CHIP_CLOCK_HZ),
-            ym: Ym2203Runner::new(SOUND_CHIP_CLOCK_HZ),
+            ym: Ym2203Runner::new(SOUND_CHIP_CLOCK_HZ, 0.20, 0.40),
             audio_frac: 0,
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
@@ -721,10 +722,10 @@ impl ArcadeDriver for CityconBoard {
 
         if render_audio {
             if !self.ay.buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ay.buf, 160);
+                self.mixer.mix_resampled_mono(&self.ay.buf, route(0.40, ssg(10_000.0)));
             }
             if !self.ym.buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym.buf, 180);
+                self.mixer.mix_resampled_mono(&self.ym.buf, DOUBLE);
             }
         }
         let _ = self.mixer.finish_frame(false);

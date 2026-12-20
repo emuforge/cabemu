@@ -16,6 +16,7 @@
 //!     (16x16, 32x16, 32x32, 64x64) with Jaleco blending, 8x8 text layer.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::DOUBLE;
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
@@ -175,6 +176,7 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     let variant = ArgusVariant::from_shortname(rom_set.desc.shortname);
+    let (fm, ssg) = if variant == ArgusVariant::Butasan { (1.0, 0.30) } else { (0.50, 0.15) };
     let main_rom = rom_set.require_region("maincpu")?.to_vec();
     let audio_rom = rom_set.require_region("audiocpu")?.to_vec();
 
@@ -241,8 +243,8 @@ pub fn create_driver(
         palette_rgb: [[0, 0, 0, 0xFF]; 896],
         palette_alpha: [0; 896],
         soundlatch: 0,
-        ym1: Ym2203Runner::new(YM2203_CLOCK_HZ),
-        ym2: Ym2203Runner::new(YM2203_CLOCK_HZ),
+        ym1: Ym2203Runner::new(YM2203_CLOCK_HZ, fm, ssg),
+        ym2: Ym2203Runner::new(YM2203_CLOCK_HZ, fm, ssg),
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         fb: Framebuffer::new(256, vis_h),
         config: *config,
@@ -1433,10 +1435,10 @@ impl ArcadeDriver for ArgusDriver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if self.variant.has_ym2() {
-                self.mixer.mix_resampled_mono(&self.ym1.buf, 140);
-                self.mixer.mix_resampled_mono(&self.ym2.buf, 140);
+                self.mixer.mix_resampled_mono(&self.ym1.buf, DOUBLE);
+                self.mixer.mix_resampled_mono(&self.ym2.buf, DOUBLE);
             } else {
-                self.mixer.mix_resampled_mono(&self.ym1.buf, 200);
+                self.mixer.mix_resampled_mono(&self.ym1.buf, DOUBLE);
             }
         }
         let _ = self.mixer.finish_frame(false);

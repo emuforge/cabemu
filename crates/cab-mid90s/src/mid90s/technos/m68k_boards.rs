@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -295,8 +296,11 @@ enum SoundMapKind {
 struct TechnosSoundState {
     kind: SoundMapKind,
     oki_clock_hz: u64,
-    ym_gain_q8: i32,
-    oki_gain_q8: i32,
+    /// MAME's routes of each side of the FM and of the MSM6295.
+    ym_route: f64,
+    oki_route: f64,
+    /// WrestleFest has one speaker, which takes both sides.
+    mono: bool,
     z80_rom: Vec<u8>,
     z80_ram: Vec<u8>,
     z80_hi_ram: Vec<u8>,
@@ -323,8 +327,8 @@ impl TechnosSoundState {
     fn new(
         kind: SoundMapKind,
         oki_clock_hz: u64,
-        ym_gain_q8: i32,
-        oki_gain_q8: i32,
+        ym_route: f64,
+        oki_route: f64,
         z80_rom: Vec<u8>,
         oki_rom: Vec<u8>,
     ) -> Self {
@@ -332,8 +336,9 @@ impl TechnosSoundState {
         Self {
             kind,
             oki_clock_hz,
-            ym_gain_q8,
-            oki_gain_q8,
+            ym_route,
+            oki_route,
+            mono: false,
             z80_rom,
             z80_ram: vec![0u8; 0x0800],
             z80_hi_ram: vec![0u8; hi_ram_len],
@@ -401,7 +406,10 @@ impl TechnosSoundState {
             if s1 > 0 {
                 if self.render_audio {
                     for _ in 0..s1 {
-                        self.ym1_mono_buf.push(self.ym2203_1.step_sample());
+                        self.ym1_mono_buf.push(half(self.ym2203_1.step_sample_mixed(
+                            route(self.ym_route, YM2203_FM),
+                            route(self.ym_route, YM2203_SSG),
+                        )));
                     }
                 } else {
                     self.ym2203_1.step_timers_only(s1);
@@ -415,7 +423,10 @@ impl TechnosSoundState {
             if s2 > 0 {
                 if self.render_audio {
                     for _ in 0..s2 {
-                        self.ym2_mono_buf.push(self.ym2203_2.step_sample());
+                        self.ym2_mono_buf.push(half(self.ym2203_2.step_sample_mixed(
+                            route(self.ym_route, YM2203_FM),
+                            route(self.ym_route, YM2203_SSG),
+                        )));
                     }
                 } else {
                     self.ym2203_2.step_timers_only(s2);
@@ -478,16 +489,21 @@ impl TechnosSoundState {
         mixer.begin_frame(out_frames);
         if self.kind == SoundMapKind::MapWwfsstarB2 {
             if !self.ym1_mono_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.ym1_mono_buf, self.ym_gain_q8);
+                mixer.mix_resampled_mono(&self.ym1_mono_buf, DOUBLE);
             }
             if !self.ym2_mono_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.ym2_mono_buf, self.ym_gain_q8);
+                mixer.mix_resampled_mono(&self.ym2_mono_buf, DOUBLE);
             }
         } else if !self.ym_stereo_buf.is_empty() {
-            mixer.mix_resampled_stereo(&self.ym_stereo_buf, self.ym_gain_q8);
+            let gain = route(self.ym_route, YM2151);
+            if self.mono {
+                mixer.mix_resampled_sum(&self.ym_stereo_buf, gain);
+            } else {
+                mixer.mix_resampled_stereo(&self.ym_stereo_buf, gain);
+            }
         }
         if !self.oki_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.oki_buf, self.oki_gain_q8);
+            mixer.mix_resampled_mono(&self.oki_buf, route(self.oki_route, MSM6295));
         }
         let _ = mixer.finish_frame(false);
     }
@@ -822,9 +838,9 @@ impl Ddragon3State {
             };
 
         let (sound_kind, ym_gain, oki_gain) = match variant {
-            Dd3Variant::Ctribe => (SoundMapKind::Map8800, 170, 130),
-            Dd3Variant::Wwfwfest | Dd3Variant::Wwfwfstb => (SoundMapKind::MapC800, 140, 190),
-            Dd3Variant::Ddragon3 | Dd3Variant::Ddragon3b => (SoundMapKind::MapC800, 120, 200),
+            Dd3Variant::Ctribe => (SoundMapKind::Map8800, 0.60, 0.40),
+            Dd3Variant::Wwfwfest | Dd3Variant::Wwfwfstb => (SoundMapKind::MapC800, 0.33, 0.66),
+            Dd3Variant::Ddragon3 | Dd3Variant::Ddragon3b => (SoundMapKind::MapC800, 0.25, 0.75),
         };
 
         let pal_len = if variant.is_wwfwfest() { 8192 } else { 768 };
@@ -881,6 +897,7 @@ impl Ddragon3State {
                 oki_rom,
             ),
         };
+        st.sound.mono = variant.is_wwfwfest();
         st.apply_config(config);
         Ok(st)
     }
@@ -1873,7 +1890,14 @@ impl WwfsstarState {
             input: FrameInput::default(),
             dsw1: 0xFF,
             dsw2: 0xFF,
-            sound: TechnosSoundState::new(sound_kind, OKI_CLOCK_STD_HZ, 150, 150, z80_rom, oki_rom),
+            sound: TechnosSoundState::new(
+                sound_kind,
+                OKI_CLOCK_STD_HZ,
+                0.45,
+                0.47,
+                z80_rom,
+                oki_rom,
+            ),
         };
         st.apply_config(config);
         Ok(st)
@@ -2501,8 +2525,8 @@ impl ShadfrceState {
             sound: TechnosSoundState::new(
                 SoundMapKind::MapShadfrce,
                 OKI_CLOCK_SHADFRCE_HZ,
-                160,
-                160,
+                0.50,
+                0.50,
                 z80_rom,
                 oki_rom,
             ),
@@ -3508,8 +3532,8 @@ impl BlockoutState {
             sound: TechnosSoundState::new(
                 SoundMapKind::Map8800,
                 OKI_CLOCK_STD_HZ,
-                170,
-                140,
+                0.60,
+                0.50,
                 z80_rom,
                 oki_rom,
             ),

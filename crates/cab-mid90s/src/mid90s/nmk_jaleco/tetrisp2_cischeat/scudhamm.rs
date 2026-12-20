@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -764,7 +765,7 @@ impl ScudHammDriver {
             for _ in 0..oki_frames {
                 self.oki_buf[ch].push(self.st.oki[ch].step_sample(win));
             }
-            self.mixer.mix_resampled_mono(&self.oki_buf[ch], 128);
+            self.mixer.mix_resampled_mono(&self.oki_buf[ch], route(0.50, MSM6295));
         }
         let _ = self.mixer.finish_frame(false);
     }

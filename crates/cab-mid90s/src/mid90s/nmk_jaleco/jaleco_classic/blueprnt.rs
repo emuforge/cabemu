@@ -11,6 +11,7 @@
 //!   8x16 3bpp sprites, direct RGB + intensity palette.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
@@ -602,8 +603,8 @@ impl ArcadeDriver for BluePrntDriver {
         let out_frames = frame_audio_samples(DEFAULT_SAMPLE_RATE, REFRESH_HZ, &mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ay1.buf, 112);
-            self.mixer.mix_resampled_mono(&self.ay2.buf, 112);
+            self.mixer.mix_resampled_mono(&self.ay1.buf, route(0.25, ssg(10_000.0)));
+            self.mixer.mix_resampled_mono(&self.ay2.buf, route(0.25, ssg(10_000.0)));
         }
         self.mixer.finish_frame(false);
     }

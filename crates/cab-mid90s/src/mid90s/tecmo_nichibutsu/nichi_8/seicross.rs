@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::SSG;
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6800::Bus as M6800Bus;
 use forge_state::{StateIo, Stateful};
@@ -665,8 +666,8 @@ impl ArcadeDriver for SeicrossBoard {
 
             if render_audio {
                 // AY output is unipolar 0.0..=3.0 and DAC is 0..=15; remove DC via high-pass filter.
-                let raw =
-                    self.state.ay.output() * 6_500.0 + f32::from(self.state.dac_value) * 512.0;
+                let raw = self.state.ay.output() * (SSG * 0.25) as f32
+                    + f32::from(self.state.dac_value) * 491.0;
                 let mixed =
                     self.dc_blocker.process(raw).clamp(f32::from(i16::MIN), f32::from(i16::MAX))
                         as i16;

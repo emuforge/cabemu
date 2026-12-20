@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM5205, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_msm5205::{BitWidth, Msm5205};
 use forge_state::{StateIo, Stateful};
@@ -427,11 +428,11 @@ impl Ym2608Unit {
                 let fm_s = i32::from(self.fm.step_sample());
                 // YM2608 SSG ticks at 8 MHz / 4 = 2 MHz -> 250 kHz half-periods = 72 Ym2149 clocks/sample.
                 self.ssg.clock_many(72);
-                let ssg_raw = common::f32_to_i16(self.ssg.output(), 4_500.0);
+                // MAME `wc90.cpp`: the SSG at 0.75, the left and the right at 0.50 into one speaker.
+                let ssg_raw = common::f32_to_i16(self.ssg.output(), 8_190.0);
                 let ssg_s = i32::from(self.ssg_dc.process(ssg_raw));
                 let adpcm_s = self.adpcm_b.step(adpcm_rom);
-                let mixed = (fm_s + ssg_s + adpcm_s).clamp(-32768, 32767) as i16;
-                self.buf.push(mixed);
+                self.buf.push(half(fm_s + ssg_s + adpcm_s));
             }
         } else {
             self.fm.step_timers_only(samples as u32);
@@ -1281,7 +1282,7 @@ impl ArcadeDriver for Wc90Board {
         if render_audio {
             let out_samples = self.frame_audio_samples();
             self.audio_mixer.begin_frame(out_samples);
-            self.audio_mixer.mix_resampled_mono(&self.state.ym.buf, 220);
+            self.audio_mixer.mix_resampled_mono(&self.state.ym.buf, DOUBLE);
             let _ = self.audio_mixer.finish_frame(false);
         }
 
@@ -1410,7 +1411,9 @@ impl Ym2203Unit {
         }
         if render_audio {
             for _ in 0..samples {
-                self.buf.push(self.chip.step_sample());
+                self.buf.push(half(
+                    self.chip.step_sample_mixed(route(0.40, YM2203_FM), route(0.40, YM2203_SSG)),
+                ));
             }
         } else {
             self.chip.step_timers_only(samples as u32);
@@ -2291,9 +2294,9 @@ impl ArcadeDriver for Wc90bBoard {
         if render_audio {
             let out_samples = self.frame_audio_samples();
             self.audio_mixer.begin_frame(out_samples);
-            self.audio_mixer.mix_resampled_mono(&self.state.ym1.buf, 110);
-            self.audio_mixer.mix_resampled_mono(&self.state.ym2.buf, 110);
-            self.audio_mixer.mix_resampled_mono(&self.state.msm_buf, 72);
+            self.audio_mixer.mix_resampled_mono(&self.state.ym1.buf, DOUBLE);
+            self.audio_mixer.mix_resampled_mono(&self.state.ym2.buf, DOUBLE);
+            self.audio_mixer.mix_resampled_mono(&self.state.msm_buf, route(0.20, MSM5205));
             let _ = self.audio_mixer.finish_frame(false);
         }
 

@@ -5,6 +5,7 @@
 //! (BSD-3-Clause; David Haywood, Luca Elia).
 
 use cab_sched::Framebuffer;
+use cab_sched::levels::{YM2203_FM, YM2203_SSG, half, route};
 use forge_opl::Opl;
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::{AY_CLOCKS_PER_STEP, CLOCKS_PER_STEP, Chip as AyChip, Ym2149};
@@ -575,18 +576,21 @@ pub struct Ym2203Runner {
     clock_hz: u64,
     /// Fractional clock remainder (`cpu_cycles * clock_hz`).
     clock_accum: u64,
-    /// Native-rate mono `i16` samples generated this frame.
+    /// MAME's routes of the FM and of each SSG channel.
+    routes: (f64, f64),
+    /// Native-rate mono samples generated this frame, to be mixed at [`cab_sched::levels::DOUBLE`].
     pub buf: Vec<i16>,
 }
 
 impl Ym2203Runner {
-    /// Creates a new YM2203 runner clocked at `clock_hz`.
+    /// Creates a new YM2203 runner clocked at `clock_hz`, with MAME's routes of its FM and SSG.
     #[must_use]
-    pub fn new(clock_hz: u64) -> Self {
+    pub fn new(clock_hz: u64, fm: f64, ssg: f64) -> Self {
         Self {
             chip: Ym2203::new(),
             clock_hz: clock_hz.max(1),
             clock_accum: 0,
+            routes: (fm, ssg),
             buf: Vec::with_capacity(1024),
         }
     }
@@ -616,8 +620,9 @@ impl Ym2203Runner {
             return;
         }
         if render_audio {
+            let (fm, ssg) = (route(self.routes.0, YM2203_FM), route(self.routes.1, YM2203_SSG));
             for _ in 0..samples {
-                self.buf.push(self.chip.step_sample());
+                self.buf.push(half(self.chip.step_sample_mixed(fm, ssg)));
             }
         } else {
             self.chip.step_timers_only(samples as u32);

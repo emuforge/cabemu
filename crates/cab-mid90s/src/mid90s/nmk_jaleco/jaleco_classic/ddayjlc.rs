@@ -9,6 +9,7 @@
 //!   8x8 foreground tilemap with opaque HUD borders, 16x16 sprites, 512-entry PROM palette.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
@@ -759,8 +760,8 @@ impl ArcadeDriver for DdayJlcDriver {
         let out_frames = frame_audio_samples(DEFAULT_SAMPLE_RATE, REFRESH_HZ, &mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ay1.buf, 128);
-            self.mixer.mix_resampled_mono(&self.ay2.buf, 128);
+            self.mixer.mix_resampled_mono(&self.ay1.buf, route(0.50, ssg(10_000.0)));
+            self.mixer.mix_resampled_mono(&self.ay2.buf, route(0.50, ssg(10_000.0)));
         }
         self.mixer.finish_frame(false);
     }

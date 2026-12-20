@@ -13,6 +13,7 @@
 //!   upper-bank switching via `bg_ctrl` bit 7 (`$E008`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::DOUBLE;
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as BusZ80, Cpu as CpuZ80};
@@ -287,8 +288,8 @@ impl SkyfoxBoard {
             audio_target_cycles: 0,
             audio_ram: [0; 0x800],
             soundlatch: 0,
-            ym1: Ym2203Runner::new(YM_CLOCK_HZ),
-            ym2: Ym2203Runner::new(YM_CLOCK_HZ),
+            ym1: Ym2203Runner::new(YM_CLOCK_HZ, 0.80, 0.80),
+            ym2: Ym2203Runner::new(YM_CLOCK_HZ, 0.80, 0.80),
             audio_frac: 0,
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             fb: Framebuffer::new(SCREEN_W, SCREEN_H),
@@ -606,10 +607,10 @@ impl ArcadeDriver for SkyfoxBoard {
 
         if render_audio {
             if !self.ym1.buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym1.buf, 160);
+                self.mixer.mix_resampled_mono(&self.ym1.buf, DOUBLE);
             }
             if !self.ym2.buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym2.buf, 160);
+                self.mixer.mix_resampled_mono(&self.ym2.buf, DOUBLE);
             }
         }
         let _ = self.mixer.finish_frame(false);

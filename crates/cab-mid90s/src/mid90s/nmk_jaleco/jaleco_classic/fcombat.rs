@@ -9,6 +9,7 @@
 //!   lookup ROM, 16x16/16x32/16x64 sprites, 8x8 foreground text layer, resistor PROM palette.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
@@ -680,9 +681,9 @@ impl ArcadeDriver for FcombatDriver {
         );
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ay1.buf, 96);
-            self.mixer.mix_resampled_mono(&self.ay2.buf, 96);
-            self.mixer.mix_resampled_mono(&self.ay3.buf, 96);
+            self.mixer.mix_resampled_mono(&self.ay1.buf, route(0.25, ssg(10_000.0)));
+            self.mixer.mix_resampled_mono(&self.ay2.buf, route(0.25, ssg(10_000.0)));
+            self.mixer.mix_resampled_mono(&self.ay3.buf, route(0.25, ssg(10_000.0)));
         }
         self.mixer.finish_frame(false);
     }

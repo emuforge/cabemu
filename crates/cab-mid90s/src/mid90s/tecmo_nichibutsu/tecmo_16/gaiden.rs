@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM5205, MSM6295, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_msm5205::{BitWidth, Msm5205};
@@ -313,19 +314,19 @@ impl GaidenAudio {
         if self.render_audio {
             match self.variant {
                 GaidenVariant::Drgnbowl => {
-                    self.mixer.mix_resampled_stereo(&self.ym2151_buf, 160);
-                    self.mixer.mix_resampled_mono(&self.oki_buf, 160);
+                    self.mixer.mix_resampled_sum(&self.ym2151_buf, route(0.40, YM2151));
+                    self.mixer.mix_resampled_mono(&self.oki_buf, route(0.50, MSM6295));
                 }
                 GaidenVariant::Mastninj => {
-                    self.mixer.mix_resampled_mono(&self.ym1_buf, 140);
-                    self.mixer.mix_resampled_mono(&self.ym2_buf, 140);
-                    self.mixer.mix_resampled_mono(&self.msm0_buf, 96);
-                    self.mixer.mix_resampled_mono(&self.msm1_buf, 96);
+                    self.mixer.mix_resampled_mono(&self.ym1_buf, DOUBLE);
+                    self.mixer.mix_resampled_mono(&self.ym2_buf, DOUBLE);
+                    self.mixer.mix_resampled_mono(&self.msm0_buf, route(0.20, MSM5205));
+                    self.mixer.mix_resampled_mono(&self.msm1_buf, route(0.20, MSM5205));
                 }
                 _ => {
-                    self.mixer.mix_resampled_mono(&self.ym1_buf, 145);
-                    self.mixer.mix_resampled_mono(&self.ym2_buf, 145);
-                    self.mixer.mix_resampled_mono(&self.oki_buf, 110);
+                    self.mixer.mix_resampled_mono(&self.ym1_buf, DOUBLE);
+                    self.mixer.mix_resampled_mono(&self.ym2_buf, DOUBLE);
+                    self.mixer.mix_resampled_mono(&self.oki_buf, route(0.20, MSM6295));
                 }
             }
         }
@@ -414,7 +415,11 @@ impl GaidenZ80Bus<'_> {
                 while self.audio.ym1_accum >= step1 {
                     self.audio.ym1_accum -= step1;
                     if self.audio.render_audio {
-                        self.audio.ym1_buf.push(self.audio.ym1.step_sample());
+                        self.audio.ym1_buf.push(half(
+                            self.audio
+                                .ym1
+                                .step_sample_mixed(route(0.60, YM2203_FM), route(0.15, YM2203_SSG)),
+                        ));
                     } else {
                         self.audio.ym1.step_timers_only(1);
                     }
@@ -424,7 +429,11 @@ impl GaidenZ80Bus<'_> {
                 while self.audio.ym2_accum >= step2 {
                     self.audio.ym2_accum -= step2;
                     if self.audio.render_audio {
-                        self.audio.ym2_buf.push(self.audio.ym2.step_sample());
+                        self.audio.ym2_buf.push(half(
+                            self.audio
+                                .ym2
+                                .step_sample_mixed(route(0.60, YM2203_FM), route(0.15, YM2203_SSG)),
+                        ));
                     } else {
                         self.audio.ym2.step_timers_only(1);
                     }
@@ -464,7 +473,11 @@ impl GaidenZ80Bus<'_> {
                 while self.audio.ym1_accum >= step1 {
                     self.audio.ym1_accum -= step1;
                     if self.audio.render_audio {
-                        self.audio.ym1_buf.push(self.audio.ym1.step_sample());
+                        self.audio.ym1_buf.push(half(
+                            self.audio
+                                .ym1
+                                .step_sample_mixed(route(0.60, YM2203_FM), route(0.15, YM2203_SSG)),
+                        ));
                     } else {
                         self.audio.ym1.step_timers_only(1);
                     }
@@ -474,7 +487,11 @@ impl GaidenZ80Bus<'_> {
                 while self.audio.ym2_accum >= step2 {
                     self.audio.ym2_accum -= step2;
                     if self.audio.render_audio {
-                        self.audio.ym2_buf.push(self.audio.ym2.step_sample());
+                        self.audio.ym2_buf.push(half(
+                            self.audio
+                                .ym2
+                                .step_sample_mixed(route(0.60, YM2203_FM), route(0.15, YM2203_SSG)),
+                        ));
                     } else {
                         self.audio.ym2.step_timers_only(1);
                     }

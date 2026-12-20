@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM5205, MSM6295, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309Cpu};
 use forge_m6800::{Bus as M6800Bus, Cpu as M6800Cpu, Variant as M6800Variant};
@@ -1661,10 +1662,15 @@ impl ArcadeDriver for DdragonDriver {
 
         self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 160);
+            self.mixer.mix_resampled_sum(&self.ym_buf, route(0.35, YM2151));
             if !self.pcm_buf.is_empty() {
-                let pcm_gain = if self.hw.variant == DdragonVariant::Ddragon2 { 190 } else { 220 };
-                self.mixer.mix_resampled_mono(&self.pcm_buf, pcm_gain);
+                // Double Dragon has two MSM5205s, whose mean is in the buffer.
+                let gain = if self.hw.variant == DdragonVariant::Ddragon2 {
+                    route(0.20, MSM6295)
+                } else {
+                    route(1.0, MSM5205 * 2.0)
+                };
+                self.mixer.mix_resampled_mono(&self.pcm_buf, gain);
             }
         }
         let _ = self.mixer.finish_frame(false);
@@ -2684,9 +2690,11 @@ impl ArcadeDriver for ChinagatDriver {
                     self.fm_accum %= den;
                     if render_audio {
                         for _ in 0..steps {
-                            let s0 = i32::from(self.hw.ym2203[0].step_sample());
-                            let s1 = i32::from(self.hw.ym2203[1].step_sample());
-                            let m = ((s0 + s1) >> 1).clamp(-32768, 32767) as i16;
+                            let (fm, ssg) = (route(0.80, YM2203_FM), route(0.50, YM2203_SSG));
+                            let m = half(
+                                self.hw.ym2203[0].step_sample_mixed(fm, ssg)
+                                    + self.hw.ym2203[1].step_sample_mixed(fm, ssg),
+                            );
                             self.fm_buf.push(m);
                             self.fm_buf.push(m);
                         }
@@ -2749,9 +2757,18 @@ impl ArcadeDriver for ChinagatDriver {
 
         self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.fm_buf, 170);
+            if self.hw.variant == ChinagatVariant::Bootleg2 {
+                self.mixer.mix_resampled_stereo(&self.fm_buf, DOUBLE);
+            } else {
+                self.mixer.mix_resampled_sum(&self.fm_buf, route(0.80, YM2151));
+            }
             if !self.pcm_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.pcm_buf, 180);
+                let gain = if self.hw.variant == ChinagatVariant::Bootleg1 {
+                    route(0.60, MSM5205)
+                } else {
+                    route(0.80, MSM6295)
+                };
+                self.mixer.mix_resampled_mono(&self.pcm_buf, gain);
             }
         }
         let _ = self.mixer.finish_frame(false);

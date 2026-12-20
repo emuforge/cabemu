@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, SSG};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6800::Bus as M6800Bus;
 use forge_msm5205::{BitWidth, Msm5205};
@@ -1266,10 +1267,10 @@ impl ArcadeDriver for TubepBoard {
                         let ay_sum = self.shared.ay[0].output()
                             + self.shared.ay[1].output()
                             + self.shared.ay[2].output();
-                        let ay_gain = if self.shared.is_rjammer { 3_200.0 } else { 4_200.0 };
-                        let mut raw = ay_sum * ay_gain;
+                        let ay_route = if self.shared.is_rjammer { 0.075 } else { 0.10 };
+                        let mut raw = ay_sum * (SSG * ay_route) as f32;
                         if self.shared.is_rjammer {
-                            raw += f32::from(self.shared.msm.output()) / 3.0;
+                            raw += f32::from(self.shared.msm.output()) * (MSM5205 * 0.325) as f32;
                         }
                         let mixed = self
                             .dc_blocker

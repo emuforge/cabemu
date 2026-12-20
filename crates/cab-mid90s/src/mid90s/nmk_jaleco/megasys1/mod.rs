@@ -20,6 +20,7 @@ pub mod manifests;
 pub mod video;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM5205, MSM6295, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_msm5205::{BitWidth, Msm5205};
@@ -1475,7 +1476,11 @@ impl MegaSys1Board {
                 let is_68k_snd = self.state.cfg.sound != SoundKind::Z80Ym2203;
                 if render_audio {
                     for _ in 0..steps {
-                        let s = self.state.ym2203.step_sample();
+                        let s = half(
+                            self.state
+                                .ym2203
+                                .step_sample_mixed(route(0.50, YM2203_FM), route(0.50, YM2203_SSG)),
+                        );
                         self.ym_mono_buf.push(s);
                         let irq = self.state.ym2203.irq();
                         if is_68k_snd && irq && !self.state.ym2203_prev_irq {
@@ -1719,23 +1724,23 @@ impl ArcadeDriver for MegaSys1Board {
             self.mixer.begin_frame(out_frames);
             match self.state.cfg.sound {
                 SoundKind::M68kYm2151DualOki4M | SoundKind::M68kYm2151DualOki2M => {
-                    self.mixer.mix_resampled_stereo(&self.ym_stereo_buf, 205);
-                    self.mixer.mix_resampled_mono(&self.oki1_buf, 110);
-                    self.mixer.mix_resampled_mono(&self.oki2_buf, 110);
+                    self.mixer.mix_resampled_stereo(&self.ym_stereo_buf, route(0.80, YM2151));
+                    self.mixer.mix_resampled_mono(&self.oki1_buf, route(0.30, MSM6295));
+                    self.mixer.mix_resampled_mono(&self.oki2_buf, route(0.30, MSM6295));
                 }
                 SoundKind::Z80Ym2203 => {
-                    self.mixer.mix_resampled_mono(&self.ym_mono_buf, 180);
+                    self.mixer.mix_resampled_mono(&self.ym_mono_buf, DOUBLE);
                 }
                 SoundKind::M68kYm2203SingleOki => {
-                    self.mixer.mix_resampled_mono(&self.ym_mono_buf, 190);
-                    self.mixer.mix_resampled_mono(&self.oki1_buf, 110);
+                    self.mixer.mix_resampled_mono(&self.ym_mono_buf, DOUBLE);
+                    self.mixer.mix_resampled_mono(&self.oki1_buf, route(0.30, MSM6295));
                 }
                 SoundKind::P47Bootleg => {
-                    self.mixer.mix_resampled_mono(&self.ym_mono_buf, 180);
-                    self.mixer.mix_resampled_mono(&self.msm_buf, 160);
+                    self.mixer.mix_resampled_mono(&self.ym_mono_buf, DOUBLE);
+                    self.mixer.mix_resampled_mono(&self.msm_buf, route(0.50, MSM5205 * 2.0));
                 }
                 SoundKind::DirectOkiBanked => {
-                    self.mixer.mix_resampled_mono(&self.oki1_buf, 220);
+                    self.mixer.mix_resampled_mono(&self.oki1_buf, route(1.0, MSM6295));
                 }
                 SoundKind::None => {}
             }
