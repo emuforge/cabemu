@@ -65,6 +65,11 @@ ends.
 stops the main processor for 200 cycles at each look at it, to keep the two in step. The board does
 not, so cabemu does it only in a comparison.
 
+Tac/Scan and Star Trek ask the 8035 whether it has taken a command about 140 microseconds after they
+send it, which is about how long it takes. The two processors have crystals of their own, so the
+answer depends on how they happen to lie; a late one is asked for again, and the Z80's `R`, from which
+these games draw their random numbers, then counts on differently.
+
 **Space Odyssey's** background board finds hits: something in one of the characters' colours over
 the ground sets a flag while the beam passes. The picture is drawn up to the beam whenever the game
 looks at the flag.
