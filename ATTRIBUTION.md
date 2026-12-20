@@ -613,6 +613,19 @@ problems here, and not to them.
     Angelo Salese): the Imagetek I4100, I4220 and I4300
   - `src/devices/sound/es8712.cpp` (`BSD-3-Clause`, Quench, David Graves and R. Belmont)
 - Wave 5 Gaelco and ESD 16-bit (`crates/cab-gaelco/`):
+  - `src/mame/gaelco/gaelco.cpp`, `gaelco.h`, `gaelco_v.cpp`, `gaelcrpt.cpp`,
+    `xorworld.cpp` (`BSD-3-Clause`, Manuel Abadia)
+  - `src/mame/gaelco/wrally.cpp`, `gaelco_wrally_sprites.cpp` (`BSD-3-Clause`, Manuel Abadia,
+    Mike Coates, Nicola Salmoria, Miguel Angel Horna, Luca Elia, David Haywood)
+  - `src/mame/gaelco/gaelco_ds5002fp.cpp` (`BSD-3-Clause`, David Haywood): the DS5002FP's wiring. The
+    chip itself is forge's
+  - `src/mame/gaelco/glass.cpp`, `targeth.cpp`, `gaelco2.cpp`, `gaelco2.h`, `gaelco2_m.cpp`,
+    `gaelco2_v.cpp`, `src/devices/sound/gaelco.cpp`, `gaelco.h` (`BSD-3-Clause`, Manuel
+    Abadia, David Haywood)
+  - `src/mame/gaelco/thoop2.cpp` (`BSD-3-Clause`, Manuel Abadia, Peter Ferrie, David Haywood)
+  - `src/mame/gaelco/blmbycar.cpp` (`BSD-3-Clause`, Luca Elia)
+  - `src/mame/misc/esd16.cpp` (`BSD-3-Clause`, Luca Elia, David Haywood),
+    `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
 - Wave 5 Sega G80, Cinematronics and other vector boards (`crates/cab-vector/`):
 - Wave 5 Racing and sports boards (`crates/cab-racers/`):
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
