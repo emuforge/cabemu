@@ -44,7 +44,8 @@ const WHEEL: [u8; 7] = [0xE, 0x6, 0x2, 0x0, 0x3, 0x7, 0xF];
 /// What the processor is connected to.
 struct Hw {
     game: &'static Game,
-    rom: Vec<u8>,
+    /// The program at each of the processor's addresses.
+    rom: Box<[u8; 0x1_0000]>,
     /// The inputs and switches; pressed is low.
     inputs: u16,
     switches: u8,
@@ -64,8 +65,7 @@ struct Hw {
 impl Bus for Hw {
     #[inline(always)]
     fn program(&self, address: u16) -> u8 {
-        let a = usize::from(address & self.game.mask);
-        self.rom[if self.game.halves { a & 0xFFF | (a & 0x2000) >> 1 } else { a }]
+        self.rom[usize::from(address)]
     }
 
     fn input(&mut self, port: u8, _at: u64) -> bool {
@@ -188,7 +188,14 @@ impl Cinematronics {
             cpu: Cpu::new(game.jumper),
             hw: Hw {
                 game,
-                rom,
+                rom: {
+                    let mut at = Box::new([0; 0x1_0000]);
+                    for (address, byte) in at.iter_mut().enumerate() {
+                        let a = address & usize::from(game.mask);
+                        *byte = rom[if game.halves { a & 0xFFF | (a & 0x2000) >> 1 } else { a }];
+                    }
+                    at
+                },
                 inputs: 0xFFFF,
                 switches: game.options,
                 coin: false,
