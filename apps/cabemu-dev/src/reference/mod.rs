@@ -1373,13 +1373,27 @@ fn step(line: &str) -> Option<Step> {
     Some(Step { regs: vals, cycles, text: toks[end.min(toks.len())..].join(" ") })
 }
 
+/// MAME's trace without the boot ROM inside a TMS320C3x (below `$1000`), which is the chip maker's
+/// program: it is not to be read. Its lines have the 24 registers of that layout, or none.
+fn without_boot_rom(trace: &str) -> String {
+    let inside = |line: &str| {
+        let mut tokens = line.split_whitespace();
+        let Some(at) = tokens.position(|t| t.ends_with(':')) else { return false };
+        let address = line.split_whitespace().nth(at).map_or("", |t| t.trim_end_matches(':'));
+        matches!(at, 0 | 25)
+            && address.len() == 6
+            && u32::from_str_radix(address, 16).is_ok_and(|a| a < 0x1000)
+    };
+    trace.lines().filter(|l| !inside(l)).flat_map(|l| [l, "\n"]).collect()
+}
+
 /// Traces both emulators' main CPU in frames `from..=to` and prints where they first differ.
 fn trace(o: &Opts, g: &str, cpu: &str, from: i64, to: i64) -> Result<(), String> {
     let work = o.work.join(format!("{g}-trace"));
     let _ = fs::remove_dir_all(&work);
     let mame = o.mame.trace(g, &o.roms, &work, cpu, from, to, &o.inputs, &o.cache);
     let _ = fs::remove_dir_all(&work);
-    let mame = mame?;
+    let mame = without_boot_rom(&mame?);
     fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
     let mpath = o.out.join(format!("{g}.mame.tr"));
     let cpath = o.out.join(format!("{g}.cab.tr"));
@@ -1432,4 +1446,19 @@ fn trace(o: &Opts, g: &str, cpu: &str, from: i64, to: i64) -> Result<(), String>
     }
     println!("the same for all {} instructions both traced", m.len().min(c.len()));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_boot_rom;
+
+    #[test]
+    fn the_boot_rom_of_a_tms320c3x_is_left_out_of_a_trace() {
+        let registers = "00000000 ".repeat(23);
+        let kept = format!("001000 {registers}12 001000: LDI\n");
+        let text = format!("000045: LDI\n000046 {registers}9 000046: LSH\n{kept}");
+        assert_eq!(without_boot_rom(&text), kept);
+        let other = "000DF4 2004 00000000 1 000DF4: move\n";
+        assert_eq!(without_boot_rom(other), other);
+    }
 }
