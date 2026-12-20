@@ -353,6 +353,15 @@ impl forge_m68000::Bus for Road<'_> {
         *self.irq = false;
         None
     }
+
+    fn write_may_affect_ipl(&self, _addr: u32) -> bool {
+        false
+    }
+
+    /// The 68020 writes the shared RAM only in its own turns.
+    fn read_is_pure(&self, addr: u32) -> bool {
+        self.memory(addr).is_some()
+    }
 }
 
 struct Taito020 {

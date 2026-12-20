@@ -141,6 +141,9 @@ the car does not move with its default inputs.
 The sound board sets its volume with an MB87078, which counts twice, on the ES5505 and on the effects chip, as
 in MAME, whose source is unsure of it too.
 
+The ROM and the 68020's RAM are declared pure to `forge-m68020`, which passes the games' idle loop (a counter in
+RAM, raised and compared with a limit until the next interrupt) without stepping each pass.
+
 ## Top Speed (`topspeed.rs`)
 
 Two 68000s at 8 MHz share 64 KiB: the first runs the game and the second reads the controls through a TC0040IOC
