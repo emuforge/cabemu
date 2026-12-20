@@ -1,6 +1,8 @@
 //! Short forms for ROM set tables.
 
-use cab_rom::{LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, ScreenSpec};
+use cab_rom::{
+    LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
+};
 
 /// A ROM of `size` bytes at `offset` of its region.
 #[must_use]
@@ -53,4 +55,12 @@ pub fn take(set: &LoadedRomSet, name: &str) -> Result<Vec<u8>, String> {
     set.region(name)
         .map(<[u8]>::to_vec)
         .ok_or_else(|| format!("set '{}' has no region '{name}'", set.desc.shortname))
+}
+
+/// The name of the one of the board's `sets` that `set` is or, for a revision that the catalogue
+/// lists by its ROMs alone, is made from: what a board knows its games by.
+#[must_use]
+pub fn name_in(set: &LoadedRomSet, sets: &[&'static RomSetDesc]) -> &'static str {
+    let own = set.desc.shortname;
+    if sets.iter().any(|d| d.shortname == own) { own } else { set.desc.canonical_parent() }
 }

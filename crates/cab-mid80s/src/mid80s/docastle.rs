@@ -19,7 +19,7 @@ use super::shared::crtc::{Crtc, Events};
 use super::shared::gfx::{Bitmap, Clip, Draw, Gfx, Layout, Skip, draw_map, steps};
 use super::shared::inputs::{Dip, Dips, Inputs, PORTS};
 use super::shared::machine::{Board, Frame, Machine};
-use super::shared::roms::take;
+use super::shared::roms::{name_in, take};
 use super::shared::sound::Sn;
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, DriverConfig, FrameInput};
@@ -530,7 +530,7 @@ const HIDDEN: u16 = 0x8000;
 
 impl Castle {
     fn new(set: &LoadedRomSet) -> Result<Self, String> {
-        let kind = match set.desc.shortname {
+        let kind = match name_in(set, SETS) {
             "docastle" => Kind::Castle,
             "idsoccer" => Kind::Soccer,
             _ => Kind::Run,
@@ -758,7 +758,7 @@ fn right_sticks(pads: &FrameInput) -> u8 {
 }
 
 fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDriver>, String> {
-    let name = set.desc.shortname;
+    let name = name_in(set, SETS);
     let dip = |port, mask| Dip { port, mask };
     let dips = Dips {
         banks: [Some(1), Some(0)],

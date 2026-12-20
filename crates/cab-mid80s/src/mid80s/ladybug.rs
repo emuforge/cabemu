@@ -12,7 +12,7 @@ use super::shared::colors::{level, weights};
 use super::shared::gfx::{Bitmap, Clip, Draw, Gfx, Layout, Skip, draw_map, steps};
 use super::shared::inputs::{Dip, Dips, Inputs, PORTS};
 use super::shared::machine::{Board, Frame, Machine};
-use super::shared::roms::take;
+use super::shared::roms::{name_in, take};
 use super::shared::sound::Sn;
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, DriverConfig, FrameInput};
@@ -220,7 +220,7 @@ impl LadyBug {
             large: Gfx::decode(&gfx2, &large),
             small: Gfx::decode(&gfx2, &small),
             palette: colors(&take(set, "proms")?),
-            shared_sticks: set.desc.shortname == "ladybug",
+            shared_sticks: name_in(set, SETS) == "ladybug",
             cpu: crate::z80::power_on(),
             ram: Ram::new(),
             sn: chips(),
@@ -349,7 +349,7 @@ impl Board for LadyBug {
 }
 
 fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDriver>, String> {
-    let name = set.desc.shortname;
+    let name = name_in(set, SETS);
     let dip = |port, mask| Dip { port, mask };
     let maze = matches!(name, "ladybug" | "dorodon");
     let dips = Dips {

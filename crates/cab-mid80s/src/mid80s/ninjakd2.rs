@@ -14,7 +14,7 @@ use super::shared::gfx::{Bitmap, Clip, Draw, Gfx, Layout, Skip, draw_map, steps}
 use super::shared::inputs::{Dip, Dips, Inputs, PORTS};
 use super::shared::machine::{Board, Frame, Machine};
 use super::shared::opn::Opn;
-use super::shared::roms::take;
+use super::shared::roms::{name_in, take};
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, DriverConfig, FrameInput};
 
@@ -519,7 +519,7 @@ fn unswap(rom: &[u8], bit: u32) -> Vec<u8> {
 
 impl Upl {
     fn new(set: &LoadedRomSet) -> Result<Self, String> {
-        let kind = match set.desc.shortname {
+        let kind = match name_in(set, SETS) {
             "ninjakd2" => Kind::Ninja,
             "mnight" => Kind::Night,
             "arkarea" => Kind::Ark,
@@ -878,7 +878,7 @@ impl Board for Upl {
 }
 
 fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDriver>, String> {
-    let name = set.desc.shortname;
+    let name = name_in(set, SETS);
     let dip = |port, mask| Dip { port, mask };
     let difficulty = match name {
         "ninjakd2" | "arkarea" => (dip(3, 0x20), [0x20, 0x20, 0x20, 0, 0]),

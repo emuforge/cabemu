@@ -10,7 +10,7 @@ use forge_z80::{Bus, Cpu};
 use super::shared::gfx::{Bitmap, Clip, Draw, Gfx, Layout, Skip, draw_map, steps};
 use super::shared::inputs::{Dip, Dips, Inputs, PORTS};
 use super::shared::machine::{Board, Frame, Machine};
-use super::shared::roms::take;
+use super::shared::roms::{name_in, take};
 use super::shared::sound::Sn;
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, DriverConfig, FrameInput};
@@ -251,7 +251,7 @@ impl MrDo {
         rom.truncate(0x8000);
         Ok(Self {
             rom,
-            kind: if set.desc.shortname == "mrdo" { Pal::Table } else { Pal::Taito },
+            kind: if name_in(set, SETS) == "mrdo" { Pal::Table } else { Pal::Taito },
             back: tiles(&take(set, "gfx2")?),
             front: tiles(&take(set, "gfx1")?),
             sprites: Gfx::decode(&take(set, "gfx3")?, &sprites),
@@ -378,7 +378,7 @@ fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDri
         difficulty: Some((dip(2, 0x03), [3, 3, 2, 1, 0])),
     };
     let tags = ["P1", "P2", "DSW1", "DSW2"];
-    let inputs = Inputs::new(PORT_TABLE, set.desc.shortname, &tags, dips).four_way(true);
+    let inputs = Inputs::new(PORT_TABLE, name_in(set, SETS), &tags, dips).four_way(true);
     let bitmap = Bitmap::new(256, 256, Clip { x0: 8, x1: 247, y0: 32, y1: 223 });
     Ok(Box::new(Machine::new(set.desc, MrDo::new(set)?, inputs, config, RATE, bitmap, *b"MRDO")))
 }

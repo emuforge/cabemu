@@ -14,7 +14,7 @@ use super::shared::gfx::{Bitmap, Clip, Draw, Gfx, Layout, Skip, draw_map, steps}
 use super::shared::inputs::{Dip, Dips, Inputs, PORTS};
 use super::shared::m6502::{self, Timed};
 use super::shared::machine::{Board, Frame, Machine};
-use super::shared::roms::take;
+use super::shared::roms::{name_in, take};
 use super::shared::sn76477::RATE as SOUND_RATE;
 use super::snk6502_sound::{Kind, Sound};
 use crate::registry::DriverFactory;
@@ -302,7 +302,7 @@ fn tiles(rom: &[u8], count: usize, high: usize, low: usize) -> Gfx {
 
 impl Snk {
     fn new(set: &LoadedRomSet) -> Result<Self, String> {
-        let map = match set.desc.shortname {
+        let map = match name_in(set, SETS) {
             "sasuke" => Map::Sasuke,
             "satansat" => Map::Satan,
             "vanguard" => Map::Vanguard,
@@ -502,7 +502,7 @@ fn fire(pads: &FrameInput, player: usize) -> u8 {
 }
 
 fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDriver>, String> {
-    let name = set.desc.shortname;
+    let name = name_in(set, SETS);
     let dip = |mask| Dip { port: 2, mask };
     let nibbler = name == "nibbler";
     let dips = Dips {

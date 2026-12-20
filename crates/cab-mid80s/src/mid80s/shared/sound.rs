@@ -106,7 +106,23 @@ impl Stateful for Sn {
 /// Input clocks of an AY-3-8910 for each of its samples here: two of its steps.
 const AY_CLOCKS: u64 = 16;
 /// One channel at full volume in a sample, so that three fit.
-const AY_FULL: f32 = 10_000.0;
+const AY_FULL: f64 = 10_000.0;
+/// The level of each of the chip's 16 volumes, as measured on an AY-3-8910 (the table of Peter
+/// Sovietov's `ayumi`): its steps are not the even 3 dB that the data manual draws.
+const AY_LEVELS: [f64; 16] = [
+    0.0, 0.009_995, 0.014_450, 0.021_057, 0.030_701, 0.045_548, 0.064_500, 0.107_362, 0.126_589,
+    0.204_990, 0.292_210, 0.372_839, 0.492_531, 0.635_325, 0.805_585, 1.0,
+];
+/// [`AY_LEVELS`] in the samples' units, halved for the two steps of a sample.
+const AY_STEP: [i32; 16] = {
+    let mut out = [0; 16];
+    let mut i = 0;
+    while i < 16 {
+        out[i] = (AY_LEVELS[i] * AY_FULL / 2.0 + 0.5) as i32;
+        i += 1;
+    }
+    out
+};
 
 /// An AY-3-8910, its latched register and its samples.
 pub struct Ay {
@@ -117,13 +133,14 @@ pub struct Ay {
     /// Samples made since power on.
     made: u64,
     out: Vec<i16>,
+    coupling: Coupling,
     stream: Stream,
     gain: i32,
 }
 
 impl Ay {
-    /// A chip on a `clock` Hz input, whose channel at full volume moves by `level` of the
-    /// output's range.
+    /// A chip on a `clock` Hz input, mixed at `level` (1.0: a channel fills half of the output's
+    /// range).
     #[must_use]
     pub fn new(clock: u64, level: f64) -> Self {
         Self {
@@ -131,8 +148,9 @@ impl Ay {
             latch: 0,
             made: 0,
             out: Vec::with_capacity(4096),
+            coupling: Coupling::new(clock / AY_CLOCKS),
             stream: Stream::new(clock / AY_CLOCKS, DEFAULT_SAMPLE_RATE),
-            gain: (level * 32_768.0 / f64::from(AY_FULL) * UNITY) as i32,
+            gain: (level * 16_384.0 / AY_FULL * UNITY) as i32,
         }
     }
 
@@ -140,10 +158,12 @@ impl Ay {
     pub fn run_to(&mut self, at: u64) {
         let until = at / AY_CLOCKS;
         while self.made < until {
-            self.chip.clock_many(8);
-            let a = self.chip.output();
-            self.chip.clock_many(8);
-            self.out.push(((a + self.chip.output()) * (AY_FULL / 2.0)) as i16);
+            let mut sum = 0;
+            for _ in 0..2 {
+                self.chip.clock_many(8);
+                sum += (0..3).map(|c| AY_STEP[usize::from(self.chip.channel(c) & 15)]).sum::<i32>();
+            }
+            self.out.push(self.coupling.pass(sum));
             self.made += 1;
         }
     }
@@ -173,6 +193,7 @@ impl Stateful for Ay {
         self.chip.state(io);
         self.latch.state(io);
         self.made.state(io);
+        self.coupling.state(io);
         self.stream.state(io);
     }
 }
