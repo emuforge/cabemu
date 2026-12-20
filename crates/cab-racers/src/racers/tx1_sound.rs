@@ -309,10 +309,8 @@ impl Sound {
     pub fn mix(&mut self, mixer: &mut AudioMixer) {
         for (n, stream) in self.streams.iter_mut().enumerate() {
             stream.push(self.out[n].drain(..));
-            let mut gain = [0; 2];
-            gain[n] = 1 << 16;
-            mixer.mix_stream_sides(stream, gain);
         }
+        mixer.mix_stereo_streams(&mut self.streams, 1 << 16);
     }
 }
 

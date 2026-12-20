@@ -81,7 +81,7 @@ const USAGE: &str = "usage:
   --cab-roms DIR: cabemu opens DIR/GAME.zip, and only MAME looks in --rom-dir: for a clone that
       only its parent's merged archive holds, DIR/GAME.zip can be a link to that archive
   cabemu-dev reference play --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
-      --counter ADDR --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--colour-bits N] [--inputs-json PATH]
+      --counter ADDR|host --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--colour-bits N] [--inputs-json PATH]
       GAME COUNT...
       as shot, from a first power-on, but the script's spans, the pictures and each longword
       to --set (a random seed, so that both play the same game) go by the game's own count of

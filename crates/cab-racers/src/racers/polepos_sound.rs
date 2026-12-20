@@ -427,8 +427,7 @@ impl Sound {
         let [left, right] = &mut self.streams;
         left.push(self.left.drain(..));
         right.push(self.right.drain(..));
-        mixer.mix_stream_sides(left, [1 << 16, 0]);
-        mixer.mix_stream_sides(right, [0, 1 << 16]);
+        mixer.mix_stereo_streams(&mut self.streams, 1 << 16);
     }
 }
 
