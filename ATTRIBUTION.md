@@ -611,6 +611,12 @@ problems here, and not to them.
   - `src/mame/seibu/seibu_crtc.cpp` (`LGPL-2.1+`, Angelo Salese): the CRTC's registers
   - `src/devices/machine/ds2404.cpp` (`BSD-3-Clause`, Aaron Giles): the clock chip's registers
   - `src/devices/machine/7200fifo.cpp` (`BSD-3-Clause`, hap): the FIFOs' flags
+- Wave 5 1990s boards (`crates/cab-nineties/`):
+  - `src/mame/rare/btoads.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/fuuki/fuukifg2.cpp` (`BSD-3-Clause`, Luca Elia, Paul Priest), `fuukifg3.cpp`
+    (`BSD-3-Clause`, Paul Priest, David Haywood, Luca Elia), `fuukitmap.cpp` and `fuukispr.cpp`
+    (`BSD-3-Clause`, Luca Elia, David Haywood)
+  - `src/mame/konami/rungun.cpp` (`BSD-3-Clause`, R. Belmont)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,

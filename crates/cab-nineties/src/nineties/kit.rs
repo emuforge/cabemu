@@ -343,3 +343,66 @@ pub fn run_020<B: forge_m68020::Bus>(
     }
     cab_board::trace::write_lines(&lines);
 }
+
+/// Frames of a whole number of the main processor's cycles.
+#[derive(Clone, Copy, Debug)]
+pub struct Frames {
+    /// The processor's clock in Hz, and its cycles a frame, at stock speed.
+    hz: u64,
+    stock: u64,
+    /// The cycles a frame with the speed setting applied.
+    now: u64,
+    /// What is left of a frame's samples, in cycles times the sample rate.
+    rem: u64,
+}
+
+impl Frames {
+    /// Frames of `cycles` on a processor of `hz`.
+    #[must_use]
+    pub const fn new(hz: u64, cycles: u64) -> Self {
+        Self { hz, stock: cycles, now: cycles, rem: 0 }
+    }
+
+    /// Applies the processor speed setting.
+    pub fn set_speed(&mut self, percent: u32) {
+        self.now = self.stock * u64::from(percent.clamp(25, 400)) / 100;
+    }
+
+    /// The processor's clock with the speed setting applied, in Hz.
+    #[must_use]
+    pub const fn clock(&self) -> u64 {
+        self.hz * self.now / self.stock
+    }
+
+    /// The frame a processor at `cycles` runs next: its first cycle, `None` for the first frame, which
+    /// no vertical blank begins, and its end.
+    #[must_use]
+    pub const fn bounds(&self, cycles: u64) -> (Option<u64>, u64) {
+        let k = cycles / self.now;
+        (if k > 0 { Some(k * self.now) } else { None }, (k + 1) * self.now)
+    }
+
+    /// The cycle at which line `line` of `lines` starts in a frame that starts at `first`.
+    #[must_use]
+    pub const fn line(&self, first: u64, line: u32, lines: u32) -> u64 {
+        first + self.now * line as u64 / lines as u64
+    }
+
+    /// How many 44.1 kHz sample pairs this frame gets.
+    pub fn out_samples(&mut self) -> usize {
+        let due = self.stock * u64::from(cab_sched::DEFAULT_SAMPLE_RATE) + self.rem;
+        self.rem = due % self.hz;
+        (due / self.hz) as usize
+    }
+
+    /// Forgets the part sample left over.
+    pub fn reset(&mut self) {
+        self.rem = 0;
+    }
+}
+
+impl Stateful for Frames {
+    fn state(&mut self, io: &mut StateIo) {
+        self.rem.state(io);
+    }
+}

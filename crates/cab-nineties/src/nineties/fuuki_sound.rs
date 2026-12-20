@@ -1,7 +1,7 @@
 //! The sound of Fuuki's boards: a Z80 at 6 MHz with a YMF278B and RAM that the 68020 shares (FG-3), or
 //! with a YM2203, a YM3812 and an MSM6295 and a latch that interrupts it (FG-2).
 //!
-//! A port of MAME 0.289's `src/mame/fuuki/fuukifg2.cpp` (BSD-3-Clause, Luca Elia, David Haywood, Paul
+//! A port of MAME 0.289's `src/mame/fuuki/fuukifg2.cpp` (BSD-3-Clause, Luca Elia, Paul
 //! Priest) and `fuukifg3.cpp` (BSD-3-Clause, Paul Priest, David Haywood, Luca Elia).
 
 use cab_gaelco::gaelco::common::BankedOki;
@@ -18,8 +18,8 @@ const CLOCK: u64 = 6_000_000;
 
 /// A board's chips.
 enum Chips {
-    Fg2 { opn: Clocked<Ym2203>, opl: Clocked<Opl>, oki: BankedOki },
-    Fg3(Clocked<Opl4>),
+    Fg2 { opn: Box<Clocked<Ym2203>>, opl: Box<Clocked<Opl>>, oki: BankedOki },
+    Fg3(Box<Clocked<Opl4>>),
 }
 
 struct Parts {
@@ -159,14 +159,14 @@ impl Sound {
         let opn = Clocked::new(Ym2203::new(), FM, 72, CLOCK, 38);
         let opl = Clocked::new(Opl::ym3812(), FM, 72, CLOCK, 77);
         let oki = BankedOki::new(samples, 0x4_0000);
-        Self::new(program, Chips::Fg2 { opn, opl, oki })
+        Self::new(program, Chips::Fg2 { opn: Box::new(opn), opl: Box::new(opl), oki })
     }
 
     /// FG-3's, with its program and the YMF278B's samples.
     #[must_use]
     pub fn fg3(program: &[u8], samples: &[u8]) -> Self {
         let opl = Clocked::new(Opl4::new(samples), 33_868_800, 768, CLOCK, 128);
-        Self::new(program, Chips::Fg3(opl))
+        Self::new(program, Chips::Fg3(Box::new(opl)))
     }
 
     /// Power on. The board's time goes on.

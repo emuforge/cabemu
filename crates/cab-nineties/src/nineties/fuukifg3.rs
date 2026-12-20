@@ -10,9 +10,9 @@ use forge_m68020::{Bus, Cpu, Model as CpuModel};
 use forge_state::{StateIo, Stateful};
 
 use super::fuuki_sound::Sound;
-use super::fuuki_video::{Graphics, LEVEL_1_LINE, LINES, Model, SIZE, Video};
+use super::fuuki_video::{Graphics, LEVEL_1_LINE, LINES, Model, SIZE, Video, controls};
 use super::kit::swapped;
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
+use crate::{ArcadeDriver, DriverConfig, FrameInput, VideoFrame};
 
 /// The driver's name.
 pub const DRIVER_ID: &str = "fuukifg3";
@@ -237,7 +237,8 @@ impl ArcadeDriver for Fg3Driver {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, _render_audio: bool) {
-        (self.board.system, self.board.sticks) = controls(input, usize::from(self.desc.buttons));
+        (self.board.system, self.board.sticks) =
+            controls(input, usize::from(self.desc.buttons), [0x001, 0x002, 0x100]);
         // A frame starts at vertical blank, as the picture's last line has ended.
         let (start, end) = self.clock.bounds(self.cpu.cycles());
         let first = start.unwrap_or(0);
@@ -320,36 +321,6 @@ impl ArcadeDriver for Fg3Driver {
     fn system_ram(&mut self) -> Option<&mut [u8]> {
         Some(&mut self.board.ram)
     }
-}
-
-/// The system and stick words of either board's fighting or platform games.
-fn controls(input: &FrameInput, buttons: usize) -> (u16, u16) {
-    const KEYS: [u16; 8] = [
-        ArcadePad::UP,
-        ArcadePad::DOWN,
-        ArcadePad::LEFT,
-        ArcadePad::RIGHT,
-        ArcadePad::BTN1,
-        ArcadePad::BTN2,
-        ArcadePad::BTN3,
-        ArcadePad::BTN4,
-    ];
-    let stick = |pad: ArcadePad| {
-        KEYS.iter()
-            .take(4 + buttons)
-            .enumerate()
-            .fold(0xFFu16, |held, (bit, &key)| if pad.has(key) { held & !(1 << bit) } else { held })
-    };
-    let [p1, p2] = [input.pads[0], input.pads[1]];
-    let system = [
-        (0x001, p1.has(ArcadePad::COIN)),
-        (0x002, p2.has(ArcadePad::COIN)),
-        (0x010, p1.has(ArcadePad::START)),
-        (0x020, p2.has(ArcadePad::START)),
-        (0x100, p1.has(ArcadePad::SERVICE)),
-    ];
-    let system = system.iter().fold(0xFFFF, |w, &(bit, on)| if on { w & !bit } else { w });
-    (system, stick(p1) | stick(p2) << 8)
 }
 
 /// Creates the board of `rom_set`.

@@ -8,6 +8,7 @@ use cab_gaelco::gaelco::common::{merge, pal5};
 use forge_state::{StateIo, Stateful};
 
 use super::kit::{nibbles, rams};
+use crate::{ArcadePad, FrameInput};
 
 /// Size of the picture, and the lines of a frame.
 pub const SIZE: (usize, usize) = (320, 240);
@@ -352,7 +353,8 @@ impl Video {
         let (step_x, step_y) = ((16 << 16) / w, (16 << 16) / h);
         let columns = (-x).max(0)..w.min(SIZE.0 as i32 - x);
         for line in (-y).max(0)..h.min(SIZE.1 as i32 - y) {
-            let from = if flip_y { h - 1 - line } else { line } * step_y >> 16;
+            let line_from = if flip_y { h - 1 - line } else { line };
+            let from = (line_from * step_y) >> 16;
             let Some(pens) = tile[from as usize * 8..].first_chunk::<8>() else { return };
             if u64::from_ne_bytes(*pens) == u64::MAX {
                 continue;
@@ -363,7 +365,8 @@ impl Video {
             for (column, (to, mark)) in
                 columns.clone().zip(pixels.zip(&mut self.marks[start..start + len]))
             {
-                let from = (if flip_x { w - 1 - column } else { column } * step_x >> 16) as usize;
+                let from = if flip_x { w - 1 - column } else { column };
+                let from = ((from * step_x) >> 16) as usize;
                 let two = pens[from >> 1];
                 let pen = if from & 1 == 0 { two >> 4 } else { two & 15 };
                 if pen != 15 && *mark & 0x80 == 0 {
@@ -388,11 +391,42 @@ fn put<'a>(
     mark: u8,
 ) {
     for ((to, marks), &pen) in out.zip(pens) {
-        if pen != clear {
-            *to = base + u16::from(pen);
-            *marks |= mark;
-        }
+        let seen = pen != clear;
+        *to = if seen { base + u16::from(pen) } else { *to };
+        *marks |= if seen { mark } else { 0 };
     }
+}
+
+/// The system and stick words of either board; `slots` has the bits of the two coin switches and the
+/// service coin, which the games place in their own way.
+#[must_use]
+pub fn controls(input: &FrameInput, buttons: usize, slots: [u16; 3]) -> (u16, u16) {
+    const KEYS: [u16; 8] = [
+        ArcadePad::UP,
+        ArcadePad::DOWN,
+        ArcadePad::LEFT,
+        ArcadePad::RIGHT,
+        ArcadePad::BTN1,
+        ArcadePad::BTN2,
+        ArcadePad::BTN3,
+        ArcadePad::BTN4,
+    ];
+    let stick = |pad: ArcadePad| {
+        KEYS.iter()
+            .take(4 + buttons)
+            .enumerate()
+            .fold(0xFFu16, |held, (bit, &key)| if pad.has(key) { held & !(1 << bit) } else { held })
+    };
+    let [p1, p2] = [input.pads[0], input.pads[1]];
+    let system = [
+        (slots[0], p1.has(ArcadePad::COIN)),
+        (slots[1], p2.has(ArcadePad::COIN)),
+        (0x010, p1.has(ArcadePad::START)),
+        (0x020, p2.has(ArcadePad::START)),
+        (slots[2], p1.has(ArcadePad::SERVICE)),
+    ];
+    let system = system.iter().fold(0xFFFF, |w, &(bit, on)| if on { w & !bit } else { w });
+    (system, stick(p1) | stick(p2) << 8)
 }
 
 /// Opaque RGBA for an `xRGB_555` word.

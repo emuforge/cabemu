@@ -28,8 +28,10 @@ const LINE_CYCLES: u32 = 512;
 /// The board's time is counted in ticks of 24 MHz, the sound's crystal.
 const TICKS: u64 = 24_000_000;
 const LINE_TICKS: u64 = 64 * TICKS / 1_000_000;
-/// Cycles that the TMS34020 runs before the sound board catches up.
+/// Cycles that the TMS34020 runs before the sound board catches up while the two talk to each other,
+/// and for how many lines after a latch was used they may still.
 const SLICE: u32 = 32;
+const TALK: u16 = 4;
 
 /// 16-bit words of work RAM, of each sprite page and background, and of the sprites' own RAM.
 const RAM: usize = 0x4_0000;
@@ -70,6 +72,8 @@ struct Board {
     sound: SoundBoard,
     /// The sound board's time now.
     now: u64,
+    /// Lines for which the two processors run in short turns.
+    talk: u16,
     pads: [u8; 3],
     test: bool,
     switches: u8,
@@ -86,6 +90,7 @@ impl Board {
         match addr & 0x780 {
             at @ (0 | 0x80 | 0x100) if low => 0xFF00 | u16::from(self.pads[(at >> 7) as usize]),
             0x200 if low => {
+                self.talk = TALK;
                 self.sound.run_to(self.now);
                 0xFF7C
                     | u16::from(self.sound.answered())
@@ -95,6 +100,7 @@ impl Board {
             0x280 if low => 0xFF00 | u16::from(self.switches),
             0x300 if low => u16::from(self.dac.read((addr >> 5 & 3) as usize)),
             0x380 => {
+                self.talk = TALK;
                 self.sound.run_to(self.now);
                 u16::from(self.sound.take_answer())
             }
@@ -122,6 +128,7 @@ impl Board {
             }
             0x300 if !high => self.dac.write((addr >> 5 & 3) as usize, val as u8),
             0x380 => {
+                self.talk = TALK;
                 self.sound.run_to(self.now);
                 self.sound.send(val as u8);
             }
@@ -171,6 +178,16 @@ impl Board {
 }
 
 impl TmsBus for Board {
+    #[inline(always)]
+    fn has_pure_reads(&self) -> bool {
+        true
+    }
+
+    #[inline(always)]
+    fn read_is_pure(&self, addr: u32) -> bool {
+        !(0x40_0000..0xFC00_0000).contains(&addr)
+    }
+
     #[inline(always)]
     fn read_u16(&mut self, addr: u32) -> u16 {
         let word = (addr >> 4) as usize;
@@ -380,12 +397,14 @@ impl ArcadeDriver for BtoadsDriver {
             let start = self.board.now;
             let mut done = self.ahead;
             while done < cycles {
-                let slice = SLICE.min(cycles - done);
-                done += tms_run("maincpu", &mut self.cpu, &mut self.board, slice);
+                let slice = if self.board.talk > 0 { SLICE } else { cycles };
+                done +=
+                    tms_run("maincpu", &mut self.cpu, &mut self.board, slice.min(cycles - done));
                 self.board.now =
                     start + LINE_TICKS * u64::from(done.min(cycles)) / u64::from(cycles);
             }
             self.ahead = done - cycles;
+            self.board.talk = self.board.talk.saturating_sub(1);
             self.board.now = start + LINE_TICKS;
             self.board.sound.run_to(self.board.now);
 
@@ -418,7 +437,7 @@ impl ArcadeDriver for BtoadsDriver {
         b.backgrounds.iter_mut().for_each(|p| p.fill(0));
         b.sprites = Sprites::new();
         b.dac.reset();
-        (b.display, b.misc, b.scroll, b.now) = (0, 0, [[0; 2]; 2], 0);
+        (b.display, b.misc, b.scroll, b.now, b.talk) = (0, 0, [[0; 2]; 2], 0, 0);
         b.sound.reset();
         self.cpu.reset(b);
         (self.ahead, self.samples) = (0, 0);
@@ -476,6 +495,7 @@ impl ArcadeDriver for BtoadsDriver {
             b.scroll.state(io);
             b.sound.state(io);
             b.now.state(io);
+            b.talk.state(io);
             self.ahead.state(io);
             self.samples.state(io);
         });
@@ -544,6 +564,7 @@ pub fn create_driver(
             scroll: [[0; 2]; 2],
             sound,
             now: 0,
+            talk: 0,
             pads: [0xFF; 3],
             test: false,
             switches: 0xF0,

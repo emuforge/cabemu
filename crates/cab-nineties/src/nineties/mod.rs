@@ -5,9 +5,16 @@ mod btoads_roms;
 mod btoads_sound;
 mod fuuki_sound;
 mod fuuki_video;
+pub mod fuukifg2;
+mod fuukifg2_roms;
 pub mod fuukifg3;
 mod fuukifg3_roms;
 mod kit;
+mod konami_pcm;
+pub mod rungun;
+mod rungun_roms;
+#[cfg(test)]
+mod tests;
 
 use cab_rom::RomSetDesc;
 
@@ -24,6 +31,16 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Fuuki FG-3",
         create: fuukifg3::create_driver,
     },
+    DriverFactory {
+        driver_id: fuukifg2::DRIVER_ID,
+        family_name: "Fuuki FG-2",
+        create: fuukifg2::create_driver,
+    },
+    DriverFactory {
+        driver_id: rungun::DRIVER_ID,
+        family_name: "Konami Run and Gun",
+        create: rungun::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -35,5 +52,6 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [btoads_roms::ROM_SETS, fuukifg3_roms::ROM_SETS].concat()
+    [btoads_roms::ROM_SETS, fuukifg3_roms::ROM_SETS, fuukifg2_roms::ROM_SETS, rungun_roms::ROM_SETS]
+        .concat()
 }
