@@ -545,6 +545,12 @@ problems here, and not to them.
 - Wave 5 Seibu SPI (`crates/cab-spi/`):
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
 - Wave 5 Metro and Imagetek (`crates/cab-metro/`):
+  - `src/mame/metro/metro.cpp`, `metro.h`, `metro_v.cpp` (`BSD-3-Clause`, Luca Elia and
+    David Haywood): the boards, their ports and DIP switches, ROM sets and sound
+  - `src/mame/metro/hyprduel.cpp` (`BSD-3-Clause`, Luca Elia and Hau): Technosoft's two boards
+  - `src/devices/video/imagetek_i4100.cpp` (`BSD-3-Clause`, Luca Elia, David Haywood and
+    Angelo Salese): the Imagetek I4100, I4220 and I4300
+  - `src/devices/sound/es8712.cpp` (`BSD-3-Clause`, Quench, David Graves and R. Belmont)
 - Wave 5 Gaelco and ESD 16-bit (`crates/cab-gaelco/`):
 
 ## Others

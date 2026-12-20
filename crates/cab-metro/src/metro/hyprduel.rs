@@ -34,9 +34,9 @@ const TEMPO_HZ: u64 = 968;
 /// The sound chips.
 enum Fm {
     /// Hyper Duel's YM2151, which interrupts the second processor.
-    Opm(Fm2151),
+    Opm(Box<Fm2151>),
     /// Magical Error's YM2413.
-    Opll(Fm2413),
+    Opll(Box<Fm2413>),
 }
 
 /// What both processors see.
@@ -502,9 +502,9 @@ impl Hyprduel {
                 tempo: 0,
                 tempo_at: u64::MAX,
                 fm: if magerror {
-                    Fm::Opll(Fm2413::new(HZ, gain(1.0, OPLL)))
+                    Fm::Opll(Box::new(Fm2413::new(HZ, gain(1.0, OPLL))))
                 } else {
-                    Fm::Opm(Fm2151::new(4_000_000, HZ, gain(0.80, OPM)))
+                    Fm::Opm(Box::new(Fm2151::new(4_000_000, HZ, gain(0.80, OPM))))
                 },
                 oki: Oki::new(oki, 4_000_000 / 256 * 132, true, HZ, gain(0.57, OKI)),
                 pic: Picture::new(w as usize, h as usize, [w as i32, h as i32]),

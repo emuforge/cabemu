@@ -9,6 +9,8 @@ mod i4100_draw;
 mod inputs;
 mod roms;
 mod sound;
+#[cfg(test)]
+mod tests;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 

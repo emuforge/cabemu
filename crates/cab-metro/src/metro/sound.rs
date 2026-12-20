@@ -528,11 +528,9 @@ impl Es8712 {
                     self.at = self.start;
                 }
             }
-            6 => {
-                if self.playing {
-                    self.playing = false;
-                    self.ended = true;
-                }
+            6 if self.playing => {
+                self.playing = false;
+                self.ended = true;
             }
             _ => {}
         }
