@@ -93,7 +93,7 @@ the noise.
 
 | Game | Controls |
 |---|---|
-| Sheriff | left stick walks, right stick aims, A, R1 or R2 fires; without the right stick the shot goes where you walk |
+| Sheriff | the left stick walks, the right stick shoots the way it points; A, R1 or R2 shoots where you walk |
 | Mouse Trap | B, X and Y turn the yellow, red and blue doors, A turns the mouse into a dog |
 | Victory | the stick, the D-pad or the mouse turns the ship; A fires, B thrusts, X is the shield, Y the doomsday device |
 | Star Fire | the left stick steers, A fires, R2 and L2 or the right stick change the speed |

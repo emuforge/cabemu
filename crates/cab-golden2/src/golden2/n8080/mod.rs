@@ -342,13 +342,13 @@ impl Board8080 {
         }
     }
 
-    /// Sheriff's second stick: the right one, or the way that the left one goes while the gun
-    /// fires.
-    fn aim(&mut self, i: &FrameInput) {
+    /// Sheriff's second stick: the right one, which also fires, or the way that the left one goes
+    /// while the gun fires. A shot needs a new press, so a stick that is held presses again.
+    fn aim(&mut self, n: u64, i: &FrameInput) {
         let (p, axes) = (i.pads[0], i.axes[0]);
         let mut way = eight_ways(axes[2], axes[3]);
         let fires = p.has(ArcadePad::BTN1) || p.has(ArcadePad::BTN6) || i.triggers[0][1] >= 64;
-        if fires {
+        if fires || way != (0, 0) && n & 4 == 0 {
             self.main.ports[2] |= 1;
         }
         if way == (0, 0) && fires {
@@ -381,7 +381,7 @@ impl Board for Board8080 {
     fn frame(&mut self, n: u64, i: &FrameInput, ports: &[u8], screen: Option<Screen<'_>>) {
         self.main.ports.copy_from_slice(ports);
         if self.main.game == Game::Sheriff {
-            self.aim(i);
+            self.aim(n, i);
         }
         self.frames = n;
         let start = n * LINES;
@@ -436,8 +436,8 @@ impl Board for Board8080 {
         match self.main.game {
             Game::Sheriff => vec![
                 ("Left stick, D-pad", "walk"),
-                ("Right stick", "aim"),
-                ("A, R1 or R2", "fire; without the right stick, where you walk"),
+                ("Right stick", "shoot that way"),
+                ("A, R1 or R2", "shoot where you walk"),
             ],
             Game::HeliFire => vec![("Left stick, D-pad", "fly"), ("A", "fire")],
             Game::SpaceFever => vec![

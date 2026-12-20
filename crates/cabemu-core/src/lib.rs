@@ -178,7 +178,7 @@ const TWIN_STICKS: [&str; 14] = [
 /// second joystick), by their parent sets, with what forge's touch controls show beside it: the
 /// buttons that the game has, and `fires` where pushing the stick all the way is the first one too.
 /// The thumb that aims cannot press them, so the first is on R2 as well, and the second on L2.
-const AIMS: [(&str, &str); 28] = [
+const AIMS: [(&str, &str); 29] = [
     ("assault", "b1=fire"),
     ("bermudat", "fires;b1=fire;b2"),
     ("calibr50", "fires;b1=fire;b2"),
@@ -199,6 +199,7 @@ const AIMS: [(&str, &str); 28] = [
     ("mplanets", "b1;b2"),
     ("outzone", "b1=fire;b2=bomb"),
     ("searchar", "fires;b1=fire;b2"),
+    ("sheriff", "fires;b1=fire"),
     ("timesold", "fires;b1=fire;b2"),
     ("tnk3", "fires;b1=fire;b2"),
     ("tron", "b1=fire"),
