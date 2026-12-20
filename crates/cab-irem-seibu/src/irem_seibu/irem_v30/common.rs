@@ -403,6 +403,9 @@ impl Stateful for SoundLatch8 {
     }
 }
 
+/// The scale of [`M72Audio::dac_i16`], which is half of the DAC's range, for `levels::route`.
+pub const DAC: f64 = 2.0;
+
 /// Irem M72 / M81 / M82 / M84 / M85 / M90 sample ROM pointer and 8-bit unsigned R2R DAC.
 #[derive(Clone, Copy, Debug)]
 pub struct M72Audio {

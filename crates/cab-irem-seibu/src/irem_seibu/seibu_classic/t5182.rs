@@ -7,6 +7,7 @@
 
 use cab_rom::{RomEntry, RomFlags, RomRegionDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{YM2151, route};
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
@@ -15,13 +16,6 @@ use super::common::{CoinImpulse, bitswap8};
 
 /// Standard BIOS archive name for the Toshiba T5182 internal ROM.
 pub const T5182_BIOS_NAME: &str = "t5182";
-
-/// Mixer gain for a board that routes both YM2151 outputs to its mono speaker at 1.0 (MAME
-/// `darkmist`, `panicr`): measured against MAME's level, it makes up for `forge-ym2151`'s
-/// output scale and the stereo downmix.
-pub const T5182_GAIN_ROUTE_FULL: i32 = 2048;
-/// Mixer gain for a board that routes them at 0.5 (MAME `mustache`, `metlfrzr`).
-pub const T5182_GAIN_ROUTE_HALF: i32 = 1024;
 
 /// Standard `t5182.rom` ROM region descriptor (optional BIOS fallback so games
 /// still boot gracefully if the user lacks `t5182.zip`).
@@ -210,11 +204,10 @@ impl T5182 {
     }
 
     /// Mixes the current frame's YM2151 stereo audio into `mixer`.
-    /// `gain_q8` is [`T5182_GAIN_ROUTE_FULL`] or [`T5182_GAIN_ROUTE_HALF`] as the board routes
-    /// the chip.
-    pub fn mix_into(&self, mixer: &mut AudioMixer, gain_q8: i32) {
+    /// `gain` is the board's route of each side into its one speaker.
+    pub fn mix_into(&self, mixer: &mut AudioMixer, gain: f64) {
         if !self.ym_buf.is_empty() {
-            mixer.mix_resampled_stereo(&self.ym_buf, gain_q8);
+            mixer.mix_resampled_sum(&self.ym_buf, route(gain, YM2151));
         }
     }
 }

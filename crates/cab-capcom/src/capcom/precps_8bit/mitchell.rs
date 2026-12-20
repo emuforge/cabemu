@@ -16,6 +16,7 @@
 //! - NVRAM: 93C46 16-bit Microwire serial EEPROM + optional battery-backed work RAM.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette, rgb444_to_rgba};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
@@ -1207,8 +1208,8 @@ impl ArcadeDriver for MitchellDriver {
             }
         }
         if render_audio && !self.oki_buf.is_empty() {
-            let gain = if self.profile.variant == MitchellVariant::Mstworld { 256 } else { 96 };
-            self.mixer.mix_resampled_mono(&self.oki_buf, gain);
+            let gain = if self.profile.variant == MitchellVariant::Mstworld { 1.0 } else { 0.30 };
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(gain, MSM6295));
         }
         let _ = self.mixer.finish_frame(false);
 

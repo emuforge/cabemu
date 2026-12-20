@@ -4,12 +4,75 @@
 //! 1 or 2 OKI6295 sound PCB used across `cninja`, `rohga`, `cbuster`, `darkseal`, `dassault`,
 //! `boogwing`, `dietgo`, `funkyjet`, `vaportra`, `supbtime`, `madmotor`, and `dec0`).
 
+use std::collections::VecDeque;
+
 use cab_sched::AudioMixer;
+use cab_sched::levels::{DOUBLE, MSM6295, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use forge_huc6280::{Bus as HucBus, Huc6280, Psg, irq as huc_irq};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
+
+/// A sound board's speakers and MAME's routes of its chips. The HuC6280's own sound is not wired on any.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DecoMix {
+    /// One speaker takes both sides of the YM2151.
+    pub mono: bool,
+    /// The YM2203, all of its outputs alike.
+    pub ym2203: f64,
+    /// Each side of the YM2151.
+    pub ym2151: f64,
+    /// The first MSM6295, and the second.
+    pub oki: [f64; 2],
+}
+
+impl DecoMix {
+    /// Mixes the two sides of a YM2151.
+    pub fn ym2151(&self, mixer: &mut AudioMixer, stereo: &[i16]) {
+        let gain = route(self.ym2151, YM2151);
+        if self.mono {
+            mixer.mix_resampled_sum(stereo, gain);
+        } else {
+            mixer.mix_resampled_stereo(stereo, gain);
+        }
+    }
+}
+
+/// Steps of a frame in which a sound board's CPU and chips take turns.
+pub const SLICES: u32 = 32;
+
+/// Commands to a sound board that runs after the main CPU's whole frame. A game sends several in a frame, and
+/// on the board the sound CPU reads each before the next comes: here they wait in line.
+/// None is left at the frame's end, so a savestate has none.
+#[derive(Clone, Debug, Default)]
+pub struct Commands(VecDeque<u8>);
+
+impl Commands {
+    /// The main CPU writes the latch.
+    pub fn send(&mut self, data: u8, latch: &mut u8, pending: &mut bool) {
+        if *pending {
+            self.0.push_back(data);
+        } else {
+            (*latch, *pending) = (data, true);
+        }
+    }
+
+    /// Puts the next command into the latch once the one before was read.
+    pub fn deliver(&mut self, latch: &mut u8, pending: &mut bool) {
+        if !*pending && let Some(data) = self.0.pop_front() {
+            (*latch, *pending) = (data, true);
+        }
+    }
+
+    /// The frame is over: what is still in line goes, but for the last.
+    pub fn finish(&mut self, latch: &mut u8, pending: &mut bool) {
+        if let Some(data) = self.0.pop_back() {
+            (*latch, *pending) = (data, true);
+            self.0.clear();
+        }
+    }
+}
 
 /// Configuration for a Data East HuC6280 sound board.
 #[derive(Clone, Debug)]
@@ -52,6 +115,10 @@ pub struct DecoHucSoundConfig {
     pub ram_base: u32,
     /// Whether YM2151 CT2 switches OKI #1 ROM bank (in 256 KiB banks).
     pub ct2_switches_oki1_bank: bool,
+    /// Whether YM2151 CT1 switches OKI #2 ROM bank.
+    pub ct1_switches_oki2_bank: bool,
+    /// The board's speakers and levels.
+    pub mix: DecoMix,
 }
 
 impl Default for DecoHucSoundConfig {
@@ -76,6 +143,8 @@ impl Default for DecoHucSoundConfig {
             latch_base: 0x14_0000,
             ram_base: 0x1F_0000,
             ct2_switches_oki1_bank: false,
+            ct1_switches_oki2_bank: false,
+            mix: DecoMix::default(),
         }
     }
 }
@@ -115,6 +184,8 @@ pub struct DecoHucSoundBoard {
     pub soundlatch: u8,
     /// Whether an unread command is latched.
     pub soundlatch_pending: bool,
+    /// Commands sent while one was unread.
+    waiting: Commands,
     /// Sound-to-host optional response byte.
     pub reply_latch: u8,
     /// Fractional sample accumulator for YM2151 (Q16).
@@ -146,8 +217,8 @@ impl DecoHucSoundBoard {
         cpu.internal_io = true;
         let mut board = Self {
             psg: Psg::with_clock(f64::from(cfg.huc_clock_hz), cab_sched::DEFAULT_SAMPLE_RATE),
-            oki1: Oki6295::new(cfg.oki1_pin7),
-            oki2: Oki6295::new(cfg.oki2_pin7),
+            oki1: deco_oki(cfg.oki1_pin7),
+            oki2: deco_oki(cfg.oki2_pin7),
             cfg,
             cpu,
             rom,
@@ -161,6 +232,7 @@ impl DecoHucSoundBoard {
             ct1_ct2_oki_banking: false,
             soundlatch: 0,
             soundlatch_pending: false,
+            waiting: Commands::default(),
             reply_latch: 0,
             ym2151_frac: 0,
             ym2203_frac: 0,
@@ -202,8 +274,7 @@ impl DecoHucSoundBoard {
 
     /// Writes a command byte from the main CPU to the sound latch and raises the configured IRQ/NMI.
     pub fn write_soundlatch(&mut self, data: u8) {
-        self.soundlatch = data;
-        self.soundlatch_pending = true;
+        self.waiting.send(data, &mut self.soundlatch, &mut self.soundlatch_pending);
         if self.cfg.soundlatch_triggers_nmi {
             self.cpu.trigger_nmi();
         }
@@ -227,7 +298,7 @@ impl DecoHucSoundBoard {
     /// Executes the sound CPU and sound chips for one video frame (`refresh_hz`) and mixes
     /// all active channels into `mixer` (which should already have `begin_frame` called).
     pub fn step_frame(&mut self, refresh_hz: f64, render_audio: bool, mixer: &mut AudioMixer) {
-        let slices = 8u32;
+        let slices = SLICES;
         // HuC6280 internal run_budget counts master cycles (3 master cycles per high-speed cycle,
         // 12 per low-speed cycle, i.e., 3x the high-speed CPU clock).
         let huc_master_per_frame =
@@ -266,6 +337,7 @@ impl DecoHucSoundBoard {
         self.psg_buf.clear();
 
         for _ in 0..slices {
+            self.waiting.deliver(&mut self.soundlatch, &mut self.soundlatch_pending);
             let mut cpu = core::mem::take(&mut self.cpu);
             cpu.run_budget(self, master_per_slice);
             self.cpu = cpu;
@@ -294,8 +366,10 @@ impl DecoHucSoundBoard {
                 let n_opn = (self.ym2203_frac >> 16) as u32;
                 self.ym2203_frac &= 0xFFFF;
                 if render_audio {
+                    let r = self.cfg.mix.ym2203;
+                    let (fm, ssg) = (route(r, YM2203_FM), route(r, YM2203_SSG));
                     for _ in 0..n_opn {
-                        self.ym2203_buf.push(self.ym2203.step_sample());
+                        self.ym2203_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
                     }
                 } else {
                     self.ym2203.step_timers_only(n_opn);
@@ -331,18 +405,20 @@ impl DecoHucSoundBoard {
             }
         }
 
+        self.waiting.finish(&mut self.soundlatch, &mut self.soundlatch_pending);
+
         if render_audio {
             if !self.ym2151_buf.is_empty() {
-                mixer.mix_resampled_stereo(&self.ym2151_buf, 220);
+                self.cfg.mix.ym2151(mixer, &self.ym2151_buf);
             }
             if !self.ym2203_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.ym2203_buf, 180);
+                mixer.mix_resampled_mono(&self.ym2203_buf, DOUBLE);
             }
             if !self.oki1_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.oki1_buf, 220);
+                mixer.mix_resampled_mono(&self.oki1_buf, route(self.cfg.mix.oki[0], MSM6295));
             }
             if !self.oki2_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.oki2_buf, 200);
+                mixer.mix_resampled_mono(&self.oki2_buf, route(self.cfg.mix.oki[1], MSM6295));
             }
             if self.cfg.enable_psg {
                 let stereo_frames =
@@ -353,6 +429,14 @@ impl DecoHucSoundBoard {
             }
         }
     }
+}
+
+/// An MSM6295 as Data East used it: the music is phrase 0 of a bank.
+#[must_use]
+pub fn deco_oki(pin7_high: bool) -> Oki6295 {
+    let mut chip = Oki6295::new(pin7_high);
+    chip.set_phrase_zero(true);
+    chip
 }
 
 /// Returns the active 256 KiB slice of an OKI6295 ROM for `bank`.
@@ -426,6 +510,8 @@ impl HucBus for DecoHucSoundBoard {
                 self.oki2_bank = usize::from(self.ym2151.ct2());
             } else if self.cfg.ct2_switches_oki1_bank {
                 self.oki1_bank = usize::from(self.ym2151.ct2());
+            } else if self.cfg.ct1_switches_oki2_bank {
+                self.oki2_bank = usize::from(self.ym2151.ct1());
             }
             return;
         }

@@ -11,6 +11,7 @@
 //!   16x16..16x256 sprites, 256-entry resistor-weighted RGB444 PROM palette + 3 CLUT PROMs.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{SSG_8000, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
@@ -686,7 +687,7 @@ impl ArcadeDriver for VulgusBoard {
         }
 
         if render_audio && !self.audio_buf.is_empty() {
-            self.mixer.mix_resampled_mono(&self.audio_buf, 256);
+            self.mixer.mix_resampled_mono(&self.audio_buf, route(0.25, SSG_8000));
         }
         let _ = self.mixer.finish_frame(false);
 

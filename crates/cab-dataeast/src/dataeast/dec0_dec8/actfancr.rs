@@ -17,6 +17,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, MSM6295, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_huc6280::{Bus as HucBus, Huc6280, irq as huc_irq};
@@ -1115,7 +1116,9 @@ impl ActfancrState {
         if n1 > 0 {
             if render_audio {
                 for _ in 0..n1 {
-                    self.ym1_buf.push(self.ym1.step_sample());
+                    self.ym1_buf.push(half(
+                        self.ym1.step_sample_mixed(route(0.50, YM2203_FM), route(0.90, YM2203_SSG)),
+                    ));
                 }
             } else {
                 self.ym1.step_timers_only(n1 as u32);
@@ -1558,9 +1561,9 @@ impl ArcadeDriver for ActfancrBoard {
         self.audio_sample_frac = total % REFRESH_HZ_INT;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.state.ym1_buf, 170);
-            self.mixer.mix_resampled_mono(&self.state.ym2_buf, 180);
-            self.mixer.mix_resampled_mono(&self.state.oki_buf, 180);
+            self.mixer.mix_resampled_mono(&self.state.ym1_buf, DOUBLE);
+            self.mixer.mix_resampled_mono(&self.state.ym2_buf, route(0.90, OPL));
+            self.mixer.mix_resampled_mono(&self.state.oki_buf, route(0.85, MSM6295));
         }
         let _ = self.mixer.finish_frame(false);
     }

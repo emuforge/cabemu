@@ -18,6 +18,7 @@
 //! `src/devices/machine/mb8421.h`, `src/devices/machine/upd4701.cpp`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Variant6502};
 use forge_huc6280::{Bus as HucBus, Huc6280, irq as huc_irq};
@@ -336,8 +337,10 @@ impl Dec0AudioState {
         let n_opn = (self.ym2203_frac >> 16) as u32;
         self.ym2203_frac &= 0xFFFF;
         if render_audio {
+            let (fm, ssg) = if self.is_slyspy { (0.35, 0.90) } else { (0.32, 0.81) };
+            let (fm, ssg) = (route(fm, YM2203_FM), route(ssg, YM2203_SSG));
             for _ in 0..n_opn {
-                self.ym2203_buf.push(self.ym2203.step_sample());
+                self.ym2203_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
             }
         } else {
             self.ym2203.step_timers_only(n_opn);
@@ -2265,9 +2268,10 @@ impl ArcadeDriver for Dec0Driver {
 
         if render_audio {
             self.mixer.begin_frame(stereo_frames);
-            self.mixer.mix_resampled_mono(&self.core.audio.ym2203_buf, 190);
-            self.mixer.mix_resampled_mono(&self.core.audio.ym3812_buf, 110);
-            self.mixer.mix_resampled_mono(&self.core.audio.oki_buf, 195);
+            let (opl, oki) = if self.core.audio.is_slyspy { (0.35, 0.80) } else { (0.32, 0.66) };
+            self.mixer.mix_resampled_mono(&self.core.audio.ym2203_buf, DOUBLE);
+            self.mixer.mix_resampled_mono(&self.core.audio.ym3812_buf, route(opl, OPL));
+            self.mixer.mix_resampled_mono(&self.core.audio.oki_buf, route(oki, MSM6295));
             let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

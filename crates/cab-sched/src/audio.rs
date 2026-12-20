@@ -16,6 +16,8 @@ pub struct AudioMixer {
     /// Resampled sources in the order the frame mixes them, and the next one's index.
     slots: Vec<Slot>,
     slot: usize,
+    /// A stereo source's two sides added together.
+    sum: Vec<i16>,
 }
 
 impl Default for AudioMixer {
@@ -36,6 +38,7 @@ impl AudioMixer {
             lp_state: [0; 2],
             slots: Vec::new(),
             slot: 0,
+            sum: Vec::new(),
         }
     }
 
@@ -106,6 +109,16 @@ impl AudioMixer {
             return;
         }
         self.mix_band_limited(src, 2, gain_q8);
+    }
+
+    /// Resamples an interleaved stereo source for a board with one speaker: both of its sides are
+    /// added, each at `gain_q8`, and go to left and right alike.
+    pub fn mix_resampled_sum(&mut self, src: &[i16], gain_q8: i32) {
+        let mut sum = std::mem::take(&mut self.sum);
+        sum.clear();
+        sum.extend(src.as_chunks::<2>().0.iter().map(|s| s[0].saturating_add(s[1])));
+        self.mix_resampled_mono(&sum, gain_q8);
+        self.sum = sum;
     }
 
     /// Resamples `src` (`channels` interleaved, 1 or 2) into the frame's stereo accumulation
@@ -403,6 +416,14 @@ mod tests {
             peak = mixer.finish_frame(false).iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
         }
         assert!(peak > 15_000, "peak {peak}");
+    }
+
+    #[test]
+    fn one_speaker_gets_both_sides_of_a_stereo_source() {
+        let mut mixer = AudioMixer::new(44_100);
+        mixer.begin_frame(2);
+        mixer.mix_resampled_sum(&[100, 20, -300, 40], 512);
+        assert_eq!(mixer.finish_frame(false), [240, 240, -520, -520]);
     }
 
     #[test]

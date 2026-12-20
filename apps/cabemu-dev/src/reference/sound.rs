@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+use super::whole;
+
 /// 16-bit stereo sound.
 pub struct Wav {
     pub rate: u32,
@@ -78,7 +80,7 @@ const BANDS: [(&str, f64, f64); 8] = [
     (">8000", 8000.0, 1e9),
 ];
 
-fn round(x: f64, d: i32) -> f64 {
+pub fn round(x: f64, d: i32) -> f64 {
     let p = 10f64.powi(d);
     (x * p).round() / p
 }
@@ -161,7 +163,7 @@ fn onset(w: &Wav, start_sec: f64, idle_ac: f64) -> Option<f64> {
 }
 
 /// Power spectrum of `x` (length a power of two), bins 0..len/2.
-fn power(x: &[f64]) -> Vec<f64> {
+pub fn power(x: &[f64]) -> Vec<f64> {
     let n = x.len();
     let mut re = x.to_vec();
     let mut im = vec![0.0; n];
@@ -313,8 +315,33 @@ fn figures(w: &Wav, split_sec: f64) -> Value {
     json!({"idle": idle, "ingame": ingame, "onset_ms": onset(w, split_sec, idle_ac), "spectral": spectral(w, split_sec)})
 }
 
-/// cabemu's sound against MAME's, before and after `attract` frames, and the symptoms.
-pub fn compare(cab: &Wav, mame: &Wav, attract: i64) -> Value {
+/// Where the two recordings are in step.
+pub struct Span {
+    /// Frames before the first input, and after it.
+    pub attract: i64,
+    pub play: i64,
+    /// cabemu's frame for MAME's frame 0.
+    pub offset: i64,
+}
+
+impl Span {
+    /// The whole attract mode and the whole of play, each over the same windows of both recordings.
+    fn whole(&self, cab: &Wav, mame: &Wav) -> Value {
+        let frames = self.attract + self.play + self.offset.max(0);
+        let frame = cab.left.len() as f64 / f64::from(cab.rate.max(1)) / frames.max(1) as f64;
+        let part = |from: i64, frames: i64| {
+            // Both start late enough for an offset either way.
+            let from = from.max(-self.offset);
+            let at = |f: i64| f as f64 * frame;
+            whole::compare(cab, at(from + self.offset), mame, at(from), at(frames - 1))
+        };
+        json!({"attract": part(0, self.attract + self.offset.min(0)), "play": part(self.attract, self.play)})
+    }
+}
+
+/// cabemu's sound against MAME's, before and after the first input, and the symptoms.
+pub fn compare(cab: &Wav, mame: &Wav, span: &Span) -> Value {
+    let attract = span.attract;
     let split = attract as f64 / 60.0;
     let c = figures(cab, split);
     let m = figures(mame, split);
@@ -345,12 +372,13 @@ pub fn compare(cab: &Wav, mame: &Wav, attract: i64) -> Value {
         "spectral_cosine_sim": cosine(&cb, &mb),
         "low_band_cosine_sim": cosine(&cb[..5], &mb[..5]),
     });
-    let symptoms = symptoms(&c, &m, &diff);
+    let whole = span.whole(cab, mame);
+    let symptoms = symptoms(&c, &m, &diff, &whole["play"]);
     json!({"cabemu_sample_rate": cab.rate, "mame_sample_rate": mame.rate, "split_sec": round(split, 2),
-        "cabemu": c, "mame": m, "diff": diff, "symptoms": symptoms})
+        "cabemu": c, "mame": m, "diff": diff, "whole": whole, "symptoms": symptoms})
 }
 
-fn symptoms(c: &Value, m: &Value, d: &Value) -> Vec<String> {
+fn symptoms(c: &Value, m: &Value, d: &Value, whole: &Value) -> Vec<String> {
     let g =
         |v: &Value, p: &[&str]| -> f64 { p.iter().fold(v, |v, k| &v[*k]).as_f64().unwrap_or(0.0) };
     let (ci, mi) = (&c["ingame"], &m["ingame"]);
@@ -399,22 +427,6 @@ fn symptoms(c: &Value, m: &Value, d: &Value) -> Vec<String> {
     if g(ci, &["ac_rms"]) >= 40.0 && g(mi, &["ac_rms"]) >= 40.0 {
         let active = g(c, &["spectral", "active_seconds"]) >= 1.5
             && g(m, &["spectral", "active_seconds"]) >= 1.5;
-        if let Some(r) = d["centroid_ratio"].as_f64() {
-            if r < 0.55 {
-                out.push(format!("AUDIO_PITCH_SLOW: spectral centroid {r:.2}x of MAME"));
-            } else if r > 1.85 {
-                let c_hf = g(c, &["spectral", "hf_energy_ratio"]);
-                let m_hf = g(m, &["spectral", "hf_energy_ratio"]);
-                let low_sim = d["low_band_cosine_sim"].as_f64().unwrap_or(0.0);
-                if c_hf > 0.45 && m_hf < 0.25 && low_sim >= 0.80 {
-                    out.push(format!(
-                        "AUDIO_BRIGHT: spectral centroid {r:.2}x (hf {c_hf:.2} vs MAME {m_hf:.2}, low-band sim {low_sim:.2})"
-                    ));
-                } else {
-                    out.push(format!("AUDIO_PITCH_FAST: spectral centroid {r:.2}x of MAME"));
-                }
-            }
-        }
         if let Some(r) = d["envelope_tempo_ratio"].as_f64().filter(|_| active) {
             if r < 0.55 {
                 out.push(format!("AUDIO_TEMPO_SLOW: envelope modulation {r:.2}x of MAME"));
@@ -422,12 +434,18 @@ fn symptoms(c: &Value, m: &Value, d: &Value) -> Vec<String> {
                 out.push(format!("AUDIO_TEMPO_FAST: envelope modulation {r:.2}x of MAME"));
             }
         }
-        if let Some(r) = d["ingame_ac_rms_ratio"].as_f64() {
-            if r < 0.20 {
-                out.push(format!("AUDIO_LEVEL_LOW: cabemu ingame ac_rms {r:.2}x of MAME"));
-            } else if r > 4.0 {
-                out.push(format!("AUDIO_LEVEL_HIGH: cabemu ingame ac_rms {r:.2}x of MAME"));
-            }
+    }
+    // The same windows of both recordings: a level and a tone that can be trusted.
+    if let Some(r) =
+        whole["level_ratio"].as_f64().filter(|_| whole["mame_level"].as_f64() >= Some(40.0))
+    {
+        if r < 0.7 {
+            out.push(format!("AUDIO_LEVEL_LOW: {r:.2}x of MAME over all of play"));
+        } else if r > 1.4 {
+            out.push(format!("AUDIO_LEVEL_HIGH: {r:.2}x of MAME over all of play"));
+        }
+        if let Some(t) = whole["tone_db"].as_f64().filter(|t| *t > 3.0) {
+            out.push(format!("AUDIO_TONE: third octaves {t:.1} dB apart beside the level"));
         }
     }
     out

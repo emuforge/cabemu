@@ -16,6 +16,7 @@
 //!   (`0xC800..=0xCAFF`), horizontal orientation (`ROT0`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::{CLOCKS_PER_SAMPLE as OPM_CLOCKS_PER_SAMPLE, Ym2151};
@@ -392,8 +393,8 @@ impl M80Sound {
                 self.ym_cycle_acc -= OPM_SAMPLE_CYCLES;
                 if render_audio {
                     let (yl, yr) = self.ym2151.step_sample();
-                    // Mix YM2151 stereo with 8-bit unsigned sample DAC (0.25 vs 0.50 ratio).
-                    let dac = i32::from(self.sample_dac.dac_i16()) >> 1;
+                    // MAME's routes: 0.5 for each side of the YM2151, 0.25 for the DAC.
+                    let dac = i32::from(self.sample_dac.dac_i16()) >> 2;
                     let l = (i32::from(yl) + dac).clamp(-32_768, 32_767) as i16;
                     let r = (i32::from(yr) + dac).clamp(-32_768, 32_767) as i16;
                     self.native_stereo.push(l);
@@ -415,7 +416,7 @@ impl M80Sound {
 
         self.mixer.begin_frame(out_frames);
         if render_audio && !self.native_stereo.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.native_stereo, 256);
+            self.mixer.mix_resampled_stereo(&self.native_stereo, route(0.50, YM2151));
         }
         self.mixer.finish_frame(render_audio)
     }

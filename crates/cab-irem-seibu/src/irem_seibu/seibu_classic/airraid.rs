@@ -1296,7 +1296,7 @@ impl ArcadeDriver for AirraidBoard {
         self.audio_rem = exact_samples - out_frames as f64;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.bus.sound.mix_into(&mut self.mixer, 256, 0);
+            self.bus.sound.mix_into(&mut self.mixer, 0.50, 0.0);
         }
         let samples = self.mixer.finish_frame(false);
         self.audio_out.clear();

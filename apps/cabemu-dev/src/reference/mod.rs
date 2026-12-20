@@ -11,6 +11,7 @@ mod smoke;
 mod sound;
 mod sync;
 mod vector;
+mod whole;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -426,11 +427,7 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
             r["sync"]["verdict"].as_str().unwrap_or("-"),
             r["pictures"]["verdict"].as_str().unwrap_or("-"),
             r["mame_cache"].as_str().unwrap_or("-"),
-            r["sound"]["symptoms"].as_array().map_or("-".into(), |s| if s.is_empty() {
-                "ok".into()
-            } else {
-                s.len().to_string() + " symptoms"
-            })
+            heard(&r["sound"])
         );
         results.push(r);
     }
@@ -929,7 +926,8 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
             cab.write(&out.join("cabemu.wav"))?;
             mw.write(&out.join("mame.wav"))?;
         }
-        r["sound"] = sound::compare(&cab, mw, o.attract);
+        let span = sound::Span { attract: o.attract, play: o.play, offset };
+        r["sound"] = sound::compare(&cab, mw, &span);
     } else {
         r["sound"] = json!({"symptoms": ["AUDIO_MISSING_WAV"]});
     }
@@ -1205,19 +1203,27 @@ fn visible(r: &Value) -> Vec<&'static str> {
         .unwrap_or_default();
     if symptoms.iter().any(|s| s.starts_with("AUDIO_SILENT")) {
         v.push("silent");
-    } else if symptoms
-        .iter()
-        .any(|s| !s.starts_with("AUDIO_MISSING_WAV") && !s.starts_with("AUDIO_BRIGHT"))
-    {
+    } else if symptoms.iter().any(|s| !s.starts_with("AUDIO_MISSING_WAV")) {
         v.push("sound");
-    } else if symptoms.iter().any(|s| s.starts_with("AUDIO_BRIGHT")) {
-        v.push("bright");
     }
     if v.is_empty() {
         let compared = matches!(pictures, "EXACT" | "SAME" | "CLOSE" | "PARTLY");
         v.push(if compared { "ok" } else { "unknown" });
     }
     v
+}
+
+/// A game's sound in a few words: its level and how far its third octaves are from MAME's.
+fn heard(sound: &Value) -> String {
+    let play = &sound["whole"]["play"];
+    let mut text = match (play["level_ratio"].as_f64(), play["off_db"].as_f64()) {
+        (Some(level), Some(off)) => format!("{level:.2}x {off:.1} dB"),
+        _ => "-".to_string(),
+    };
+    if let Some(first) = sound["symptoms"].as_array().and_then(|s| s.first()?.as_str()) {
+        text = format!("{text} {}", first.split(':').next().unwrap_or(first));
+    }
+    text
 }
 
 /// What fixing each kind of damage a player sees is worth in families.tsv's ranking.
@@ -1333,7 +1339,6 @@ fn report(out: &Path) -> Result<(), String> {
         "colours",
         "silent",
         "sound",
-        "bright",
         "ok",
         "unknown",
     ];
