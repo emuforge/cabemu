@@ -4202,6 +4202,15 @@ impl Early68kBoard {
 }
 
 impl ArcadeDriver for Early68kBoard {
+    /// Darius and The Ninja Warriors have three monitors side by side, Warrior Blade two.
+    fn monitors(&self) -> (u32, u32) {
+        match self.rom_set().screen.width {
+            864 => (3, 1),
+            640 => (2, 1),
+            _ => (1, 1),
+        }
+    }
+
     fn light_guns(&self) -> usize {
         match self.state.kind {
             BoardKind::Opwolf => 1,

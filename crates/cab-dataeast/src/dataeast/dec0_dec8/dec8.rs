@@ -2945,6 +2945,11 @@ impl Dec8Driver {
 }
 
 impl ArcadeDriver for Dec8Driver {
+    /// Every game here has a joystick.
+    fn left_stick_is_pad(&self) -> bool {
+        true
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.hw.desc
     }

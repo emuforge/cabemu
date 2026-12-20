@@ -310,7 +310,7 @@ impl Mame {
             args.extend(["-wavwrite".to_string(), format!("{root}/mame.wav")]);
         }
         let mut script = lua(total, spans, checkpoints, record, &root, start);
-        let zip = super::zip_of(roms, game);
+        let zip = roms.join(format!("{game}.zip"));
         if let Some(screen) = vector::screen(&zip, checkpoints.len()).filter(|_| record) {
             args.extend(screen.args());
             script = screen.script(&script);
@@ -408,7 +408,7 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
 
 /// A vector game's pictures cut to what cabemu shows of the screen.
 fn cut(mut run: Run, game: &str, roms: &Path, checkpoints: &[i64]) -> Run {
-    if let Some(screen) = vector::screen(&super::zip_of(roms, game), checkpoints.len()) {
+    if let Some(screen) = vector::screen(&roms.join(format!("{game}.zip")), checkpoints.len()) {
         run.frames = run.frames.into_iter().map(|(f, p)| (f, screen.cut(p))).collect();
     }
     run
@@ -670,7 +670,7 @@ impl Mame {
                 lua(to + 600, &schedule::shift(spans, 1), &[], false, &root, None)
             )
         };
-        let numbers = vector::numbers(&super::zip_of(roms, game));
+        let numbers = vector::numbers(&roms.join(format!("{game}.zip")));
         let script = numbers.unwrap_or_default() + &script + &slices();
         let seconds = (to / 20 + 30).to_string();
         let args = [

@@ -14,11 +14,12 @@ The boards of `crates/cab-early80s/`.
 ### The 8088
 
 `forge-v30`'s `I8088` counts the manual's clocks, four more for each word on its 8-bit bus, and the
-waits that a 4-byte prefetch queue causes. MAME counts the first only, so its 8088 is faster. On
-Mad Planets, Tylz, Q*bert's Qubes, Insector and The Three Stooges the two therefore start a
+waits that a 4-byte prefetch queue causes. MAME's takes fewer: it has no fetch waits, words cost more
+on the stack only, a near call takes no more than on an 8086, and an interrupt none at all. On Mad
+Planets, Tylz, Q*bert's Qubes, Insector, The Three Stooges and Video Vince the two therefore start a
 demo some frames apart, with other random numbers. With MAME's counts put into this core for a
-test, the first two are in step with it frame by frame, and the pictures of the others are the same.
-Video Vince unpacks its graphics at the start, and stays a little apart also then.
+test, every instruction of Video Vince's start has the same cycle, its work RAM is the same frame by
+frame, and the pictures of Mad Planets, Tylz, Insector and the last two are the same as MAME's.
 
 ### Q*bert's stick
 
@@ -31,13 +32,23 @@ The cabinet has a four-way stick turned by 45 degrees. The pad reads so:
   goes on as that corner;
 - L1, R1, L2 and R2 are the four hops by their place, and so are the four face buttons.
 
+Tylz has the same stick and the same reading, with the face buttons to fire.
+
+### The other controls
+
+Wiz Warz has a knob that walks the wizard along the wall and a stick that hurls bolts: the left stick
+or the D-pad is the knob, and the right stick or the face buttons the stick. Curve Ball has no start
+buttons: a batter's button starts a game for one, so Start is one.
+
 ### Speech and the knocker
 
 No dump of the SC-01's own ROM is used or asked for. `forge-votrax` has the 64 phonemes as sources,
 formants, closures and glides, fitted to what MAME's SC-01 says, watched from outside, for each of
 them and for many pairs. The second sound board's SP0250 is a port of MAME's. Where a phrase of Faster Harder More
-Challenging Q*bert drives MAME's SC-01 to its lowest level, where it stays for a second, this one
-speaks on.
+Challenging Q*bert drives MAME's SC-01 to its lowest level, where it stays for a second or longer,
+this one speaks on. When the program changes the clock and interrupts a phoneme at the same
+moment, MAME's chip asks for the next one later, by the interrupted one's rest; here the new
+phoneme takes its own time. Q*bert picks its curses by when the chip asks, so they differ from then on.
 
 The knocker in Q*bert's cabinet is a solenoid that hits the wood. MAME plays a recording if it
 has one; here it is a synthesized knock.
@@ -49,10 +60,12 @@ upper one shows the big portraits and the score, the lower one the ring with its
 
 - **2A03** (`forge-rp2a03`, with `forge-6502`): sounds only in the right channel, as the cabinet
   has an amplifier for each chip. An unused triangle generator rests at zero.
-- **VLM5030** (`forge-vlm5030`): its tables, speeds, phrase table and level were measured with speech
-  data made for it. The ten-bit output is used at full scale. A phrase is taken as ST falls, also
-  when ST rose before a reset, which Arm Wrestling's first coin needs. MAME repeats the last fade
-  in every silent frame; here it fades once.
+- **VLM5030** (`forge-vlm5030`): its tables, speeds, glides and phrase table were measured with speech
+  data made for it, and the games' own phrases give MAME's samples until the first noise, which MAME
+  draws at random. The ten-bit output is used at full scale, each sample held and smoothed by a
+  low-pass at 4.1 kHz, as MAME's output rolls off. A phrase is taken as ST falls, also when ST rose
+  before a reset, which Arm Wrestling's first coin needs. In MAME the last fade sounds again in
+  every further frame of silence, and stops short at a phrase's end; here it is heard once, whole.
 - **Security**: Super Punch-Out!! has a Ricoh RP5C01 whose clock does not run, used as a RAM with
   bits missing, and a blank RP5H01 PROM behind a counter. The game keeps counters of play in it.
 

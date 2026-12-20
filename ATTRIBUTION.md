@@ -584,11 +584,14 @@ problems here, and not to them.
   - `src/mame/layout/astdelux.lay`, `bzone.lay`, `redbaron.lay` (`CC0-1.0`): the coloured sheets
 - Wave 5 Atari raster games (`crates/cab-atari/`):
   - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
-    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`
+    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`,
+    `eprom.cpp`, `atarig1.cpp`, `atarig1_v.cpp`, `batman.cpp`, `thunderj.cpp`, `offtwall.cpp`,
+    `skullxbo.cpp`, `badlands.cpp`, `badlands_v.cpp`, `badlands_m.cpp`, `cyberbal.cpp`
     (`BSD-3-Clause`, Aaron Giles),
     `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles)
-  - `src/mame/atari/atarimo.cpp`, `slapstic.cpp`, `atarijsa.cpp`, `atariscom.cpp`
-    (`BSD-3-Clause`, Aaron Giles): the motion objects, the slapstic and the sound boards
+  - `src/mame/atari/atarimo.cpp`, `atarirle.cpp`, `atarivad.cpp`, `slapstic.cpp`, `atarijsa.cpp`,
+    `atarisac.cpp`, `atariscom.cpp` (`BSD-3-Clause`, Aaron Giles): the motion objects, the VAD, the
+    slapstic and the sound boards
   - `src/devices/machine/eeprompar.cpp` (`BSD-3-Clause`, Aaron Giles) and `x2212.cpp`
     (`BSD-3-Clause`, smf, Barry Rodewald): the
     parallel EEPROMs and the X2212
@@ -658,6 +661,26 @@ problems here, and not to them.
   - `src/devices/sound/namco.cpp` (`BSD-3-Clause`, Nicola Salmoria, Aaron Giles): its voices;
     `src/devices/machine/adc0804.cpp` (`BSD-3-Clause`, AJR): its pedals
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
+  - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
+    `arabian.cpp` (`BSD-3-Clause`, Dan Boris)
+  - `src/mame/exidy/exidy.cpp`, `victory.cpp`, `victory_v.cpp` and `src/mame/shared/exidysound.cpp`
+    (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/exidy/circus.cpp`, `circus_v.cpp` and `circus_a.cpp` (`BSD-3-Clause`, Mike Coates), with
+    the coloured sheets of `src/mame/layout/circus.lay` and `crash.lay` (`CC0-1.0`)
+  - `src/mame/exidy/starfire.cpp`, `starfire_v.cpp` (`BSD-3-Clause`, Dan Boris, Olivier Galibert,
+    Aaron Giles, Ryan Holtz) and `nl_starfire.cpp` (`BSD-3-Clause`, Ryan Holtz)
+  - `src/mame/midw8080/8080bw.cpp`, `8080bw_v.cpp`, `8080bw_a.cpp` (`BSD-3-Clause`, Nicola Salmoria,
+    Tormod Tjaberg, Mirko Buffoni, Lee Taylor, Valerio Verrando, Zsolt Vasvari, Aaron Giles, Jonathan
+    Gevaryahu, hap, Robbbert), `mw8080bw.cpp`, `mw8080bw_v.cpp` and `mw8080bw_a.cpp` (`BSD-3-Clause`,
+    the first six of them, and Derrick Renaud)
+  - `src/mame/nintendo/n8080.cpp` and `n8080_a.cpp` (`BSD-3-Clause`, Pierpaolo Prazzoli)
+  - `src/mame/nintendo/mmagic.cpp` (`GPL-2.0-or-later`, Dirk Best)
+  - `src/mame/universal/cosmic.cpp` and `cosmic_v.cpp` (`BSD-3-Clause`, Nicola Salmoria, Lee Taylor)
+  - `src/mame/universal/cheekyms.cpp` (`BSD-3-Clause`, Lee Taylor, Chris Moore), `cheekyms_a.cpp`
+    (`BSD-3-Clause`, Vas Crabb) and `nl_cheekyms.cpp` (`CC0-1.0`, Vas Crabb)
+  - `src/devices/sound/disc_wav`, `disc_flt`, `disc_mth` and `disc_dev` (`.hxx` and `.h`,
+    `BSD-3-Clause`, K. Wilkins, Derrick Renaud, Frank Palazzolo, Couriersud): the parts of the analog
+    sounds
 - Wave 5 More 1980s boards (`crates/cab-eighties/`):
 - Wave 5 More 1990s boards (`crates/cab-nineties/`):
 
