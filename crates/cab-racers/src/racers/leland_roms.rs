@@ -517,7 +517,7 @@ romset! { STRKZONE, "strkzone", None, "Strike Zone Baseball", "1988", "Leland Co
     ];
 } }
 
-romset! { ALLEYMAS, "alleymas", Some("upyoural"), "Alley Master", "1985", "Cinematronics", DRIVER_ID, [320, 240, 65.955_653_9, Rotate270], 2, 2, false, true, {
+romset! { ALLEYMAS, "alleymas", None, "Alley Master", "1985", "Cinematronics", DRIVER_ID, [320, 240, 65.955_653_9, Rotate270], 2, 2, false, true, {
     "master", 0x40000, 0x00, [
         ["02-13509-00.u101", 0x2000, 0x4273e260, 0x0, NONE]
         ["02-13510-00.u102", 0x4000, 0xeb6575aa, 0x28000, NONE]

@@ -393,7 +393,8 @@ impl CentipedExtDriver {
         let stick_y = if ly.abs() >= ry.abs() { ly } else { ry };
 
         let mut analog_dx_fp = if stick_x.abs() > 3000 { (stick_x * 6) >> 7 } else { 0 };
-        let mut analog_dy_fp = if stick_y.abs() > 3000 { (stick_y * 6) >> 7 } else { 0 };
+        // The ball counts up when it rolls down, and an axis is above zero when the stick is up.
+        let mut analog_dy_fp = if stick_y.abs() > 3000 { -((stick_y * 6) >> 7) } else { 0 };
 
         // Shoulder/D-pad fallback for trackball-only games or fine control
         let p1 = self.input.pads[0];
@@ -411,10 +412,10 @@ impl CentipedExtDriver {
                 analog_dx_fp += 768;
             }
             if p1.has(ArcadePad::UP) {
-                analog_dy_fp += 768;
+                analog_dy_fp -= 768;
             }
             if p1.has(ArcadePad::DOWN) {
-                analog_dy_fp -= 768;
+                analog_dy_fp += 768;
             }
         }
 
