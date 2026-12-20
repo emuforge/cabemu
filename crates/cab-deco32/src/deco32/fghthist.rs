@@ -449,7 +449,7 @@ fn slasher_sprites(flat: &[u8]) -> Vec<u8> {
 }
 
 /// Swaps the middle quarters of a 2 MiB tile ROM, which puts its planes as the other boards' are.
-fn swap_middle(rom: &mut [u8]) {
+pub fn swap_middle(rom: &mut [u8]) {
     let quarter = rom.len() / 4;
     let (low, high) = rom.split_at_mut(quarter * 2);
     low[quarter..].swap_with_slice(&mut high[..quarter]);

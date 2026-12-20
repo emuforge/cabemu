@@ -2,6 +2,7 @@
 //!
 //! - [`captaven`]: Captain America and The Avengers.
 //! - [`fghthist`]: Fighter's History and Night Slashers, with [`ace_mix`] for the latter's picture.
+//! - [`deco156`]: Osman, Magical Drop, Joe & Mac Returns, Heavy Smash and the like.
 //!
 //! What they share: the processor's run and memory ([`arm`]), the beam ([`beam`]), input words
 //! ([`inputs`]), sound ([`sound`]) and picture helpers ([`video`]). The tilemap, sprite,
@@ -16,6 +17,8 @@ pub mod arm;
 pub mod beam;
 pub mod captaven;
 mod captaven_roms;
+pub mod deco156;
+mod deco156_roms;
 pub mod fghthist;
 mod fghthist_roms;
 pub mod inputs;
@@ -38,6 +41,16 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Data East Night Slashers",
         create: fghthist::create_nslasher,
     },
+    DriverFactory {
+        driver_id: deco156::SIMPLE_ID,
+        family_name: "Data East 156 and Mitchell MT5601",
+        create: deco156::create_driver,
+    },
+    DriverFactory {
+        driver_id: deco156::HVYSMSH_ID,
+        family_name: "Data East Heavy Smash",
+        create: deco156::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -49,5 +62,9 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    captaven_roms::ROM_SETS.iter().chain(fghthist_roms::ROM_SETS).collect()
+    captaven_roms::ROM_SETS
+        .iter()
+        .chain(fghthist_roms::ROM_SETS)
+        .chain(deco156_roms::ROM_SETS)
+        .collect()
 }
