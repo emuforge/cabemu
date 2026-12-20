@@ -223,6 +223,10 @@ impl Lines<'_> {
             match page.wrapping_sub(devices) {
                 1 => self.ram.scroll_x = value,
                 2 => self.ram.scroll_y = value,
+                3 => {
+                    let at = self.sound_at();
+                    self.sound.speak(value, at);
+                }
                 _ => {}
             }
         }
@@ -287,6 +291,7 @@ struct Snk {
     prom: Vec<u8>,
     palette: Vec<[u8; 4]>,
     music: Vec<u8>,
+    speech: Option<Vec<u8>>,
     cpu: Cpu,
     ram: Ram,
     crtc: Crtc,
@@ -324,6 +329,7 @@ impl Snk {
             tiles(&gfx, half / 8, 0, half)
         };
         let music = take(set, "snk6502")?;
+        let speech = set.region("speech").map(<[u8]>::to_vec);
         let mut s = Self {
             map,
             rom: take(set, "maincpu")?,
@@ -331,8 +337,9 @@ impl Snk {
             front: tiles(&[], 256, 0, 0),
             prom: take(set, "proms")?,
             palette: vec![[0, 0, 0, 0xFF]; 64],
-            sound: sound(map, &music),
+            sound: sound(map, &music, speech.as_deref()),
             music,
+            speech,
             cpu: m6502::power_on(),
             ram: Ram::new(map),
             crtc: crtc(map),
@@ -364,7 +371,7 @@ fn crtc(map: Map) -> Crtc {
     Crtc::new(if map.old() { 1 } else { 2 }, 1, false)
 }
 
-fn sound(map: Map, music: &[u8]) -> Sound {
+fn sound(map: Map, music: &[u8], speech: Option<&[u8]>) -> Sound {
     let (kind, note) = match map {
         Map::Sasuke => (Kind::Sasuke, std::f64::consts::LN_2 * 19e3 * 1e-6),
         Map::Satan => (Kind::Satan, std::f64::consts::LN_2 * 37e3 * 1e-6),
@@ -372,7 +379,7 @@ fn sound(map: Map, music: &[u8]) -> Sound {
         Map::Fantasy => (Kind::Fantasy, 1.0 / 41.6),
         Map::Balloon => (Kind::Fantasy, 1.0 / 40.3),
     };
-    Sound::new(kind, music.to_vec(), note)
+    Sound::new(kind, music.to_vec(), speech.map(<[u8]>::to_vec), note)
 }
 
 impl Board for Snk {
@@ -381,6 +388,7 @@ impl Board for Snk {
             Map::Sasuke => "3x SN76477",
             Map::Satan => "SN76477",
             Map::Vanguard => "2x SN76477, HD38880 speech",
+            _ if self.speech.is_some() => "SN76477, HD38880 speech",
             _ => "SN76477",
         };
         let mhz = if self.map.old() { "0.7" } else { "1.4" };
@@ -464,7 +472,7 @@ impl Board for Snk {
         self.cpu = m6502::power_on();
         self.ram = Ram::new(self.map);
         self.crtc = crtc(self.map);
-        self.sound = sound(self.map, &self.music);
+        self.sound = sound(self.map, &self.music, self.speech.as_deref());
     }
 
     fn set_speed(&mut self, frame: Frame) {
