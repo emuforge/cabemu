@@ -87,9 +87,6 @@ struct Shared {
     /// When the second Z80 was let out of reset.
     second_at: u64,
     psg: Psg,
-    /// Which of the PSG's ports are outputs, as bits 6 and 7.
-    port_out: u8,
-    port: [u8; 2],
     sound_cpu: Side,
     sound: Sound,
 }
@@ -99,50 +96,28 @@ impl Shared {
         self.sound_cpu.run("audiocpu", &mut On(&mut self.sound), at);
     }
 
-    /// A port of the PSG has a new value: A calls the third Z80, and B has the sample's number.
-    fn port_changed(&mut self, port: usize) {
-        let on = self.port_out >> (6 + port) & 1 != 0;
-        let v = if on { self.port[port] } else { 0xFF };
-        if port == 1 {
-            self.sound.latch = v;
-            return;
+    /// The PSG's ports have new values: A calls the third Z80, and B has the sample's number.
+    fn ports_changed(&mut self, ports: [Option<u8>; 2]) {
+        if let Some(v) = ports[0] {
+            self.sound.lines.once |= v & 1 != 0;
+            if self.kid {
+                self.sound.bank = if v & 0xFE != 0 { 0 } else { 0x1_0000 };
+            }
         }
-        self.sound.lines.once |= v & 1 != 0;
-        if self.kid {
-            self.sound.bank = if v & 0xFE != 0 { 0 } else { 0x1_0000 };
+        if let Some(v) = ports[1] {
+            self.sound.latch = v;
         }
     }
 
     fn psg_write(&mut self, value: u8, at: u64) {
         self.sound_to(at);
-        self.psg.write(value, at / 2);
-        match self.psg.latched() {
-            7 => {
-                let changed = self.port_out ^ value;
-                self.port_out = value;
-                for port in 0..2 {
-                    if changed >> (6 + port) & 1 != 0 {
-                        self.port_changed(port);
-                    }
-                }
-            }
-            r @ (14 | 15) => {
-                let port = usize::from(r - 14);
-                self.port[port] = value;
-                if self.port_out >> (6 + port) & 1 != 0 {
-                    self.port_changed(port);
-                }
-            }
-            _ => {}
-        }
+        let changed = self.psg.write_ports(value, at / 2);
+        self.ports_changed(changed);
     }
 
     fn psg_reset(&mut self, at: u64) {
         self.psg.reset(at / 2);
-        self.port_out = 0;
-        self.port = [0; 2];
-        self.port_changed(0);
-        self.port_changed(1);
+        self.ports_changed([Some(0xFF); 2]);
     }
 
     fn set_latch(&mut self, bit: u16, on: bool, at: u64) {
@@ -373,8 +348,6 @@ impl Board for Taiyo {
                 nmi: [false; 2],
                 second_at: 0,
                 psg: Psg::ay(CLOCK / 2),
-                port_out: 0,
-                port: [0; 2],
                 sound_cpu: held(),
                 sound: Sound {
                     rom: fixed(region(set, "audiocpu")?),
@@ -473,8 +446,6 @@ impl Board for Taiyo {
             s.nmi.state(io);
             s.second_at.state(io);
             s.psg.state(io);
-            s.port_out.state(io);
-            s.port.state(io);
             s.sound_cpu.state(io);
             let s = &mut s.sound;
             s.ram.state(io);

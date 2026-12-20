@@ -46,6 +46,9 @@ pub struct Psg {
     ay: bool,
     /// The latched register.
     address: u8,
+    /// Register 7, whose highest bits make ports A and B outputs, and what those registers hold.
+    enable: u8,
+    ports: [u8; 2],
     done: u64,
     out: Stream,
 }
@@ -64,7 +67,17 @@ impl Psg {
     }
 
     fn with(chip: Ym2149, half: u32, clock: u64, ay: bool) -> Self {
-        Self { chip, gain: 1.0, half, ay, address: 0, done: 0, out: stream(clock, PSG_SAMPLE) }
+        Self {
+            chip,
+            gain: 1.0,
+            half,
+            ay,
+            address: 0,
+            enable: 0,
+            ports: [0; 2],
+            done: 0,
+            out: stream(clock, PSG_SAMPLE),
+        }
     }
 
     /// Runs it to clock `at`.
@@ -92,6 +105,7 @@ impl Psg {
             self.address(register);
             self.write(0, at);
         }
+        (self.enable, self.ports) = (0, [0; 2]);
     }
 
     /// Latches a register's number.
@@ -113,6 +127,28 @@ impl Psg {
         }
     }
 
+    /// As [`Psg::write`], and returns what ports A and B give anew: `$FF` when one turns to an input.
+    pub fn write_ports(&mut self, value: u8, at: u64) -> [Option<u8>; 2] {
+        self.write(value, at);
+        let mut changed = 0;
+        match self.address {
+            7 => {
+                changed = self.enable ^ value;
+                self.enable = value;
+            }
+            r @ (14 | 15) => {
+                self.ports[usize::from(r - 14)] = value;
+                changed = self.enable & 0x40 << (r - 14);
+            }
+            _ => {}
+        }
+        std::array::from_fn(|n| {
+            let bit = 0x40 << n;
+            let now = if self.enable & bit != 0 { self.ports[n] } else { 0xFF };
+            (changed & bit != 0).then_some(now)
+        })
+    }
+
     /// Reads the latched register.
     #[must_use]
     pub fn read(&self) -> u8 {
@@ -130,6 +166,8 @@ impl Stateful for Psg {
         self.chip.state(io);
         self.gain.state(io);
         self.address.state(io);
+        self.enable.state(io);
+        self.ports.state(io);
         self.done.state(io);
         self.out.state(io);
     }
@@ -406,6 +444,24 @@ impl Opl {
     pub fn write(&mut self, port: u8, value: u8, at: u64) {
         self.run_to(at);
         self.chip.write_port(port, value);
+    }
+
+    /// Reads its status at clock `at`.
+    pub fn status(&mut self, at: u64) -> u8 {
+        self.run_to(at);
+        self.chip.read_status()
+    }
+
+    /// Its interrupt line at clock `at`.
+    pub fn irq(&mut self, at: u64) -> bool {
+        self.run_to(at);
+        self.chip.irq()
+    }
+
+    /// The clock at which the line may next change by itself.
+    #[must_use]
+    pub const fn next(&self) -> u64 {
+        self.done + OPL_SAMPLE
     }
 
     /// Adds the samples.

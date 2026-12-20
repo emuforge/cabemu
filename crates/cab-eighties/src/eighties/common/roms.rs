@@ -52,3 +52,9 @@ pub fn fixed<const N: usize>(rom: &[u8]) -> Box<[u8; N]> {
     out[..n].copy_from_slice(&rom[..n]);
     out
 }
+
+/// `value` with its bits in the order of `lines`, the highest first.
+#[must_use]
+pub fn wired(value: usize, lines: &[u32]) -> usize {
+    lines.iter().fold(0, |out, line| out << 1 | value >> line & 1)
+}

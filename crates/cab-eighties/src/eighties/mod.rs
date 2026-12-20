@@ -27,6 +27,7 @@ mod pitnrun;
 mod retofinv;
 mod sauro;
 mod shangkid;
+mod suna8;
 mod suprloco;
 mod tceptor;
 mod toypop;
@@ -56,6 +57,7 @@ static DRIVERS: &[DriverFactory] = &[
     retofinv::DRIVER,
     sauro::DRIVER,
     shangkid::DRIVER,
+    suna8::DRIVER,
     suprloco::DRIVER,
     tceptor::DRIVER,
     toypop::DRIVER,
@@ -92,6 +94,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         retofinv::ROM_SETS,
         sauro::ROM_SETS,
         shangkid::ROM_SETS,
+        suna8::ROM_SETS,
         suprloco::ROM_SETS,
         tceptor::ROM_SETS,
         toypop::ROM_SETS,
