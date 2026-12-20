@@ -21,6 +21,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{MSM6295, OPL, YMF278B, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -2967,13 +2968,13 @@ impl ArcadeDriver for LordgunBoard {
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
             match self.state.kind {
                 BoardKind::LordGun => {
-                    self.mixer.mix_resampled_mono(&self.state.ym3812_buf, 180);
-                    self.mixer.mix_resampled_mono(&self.state.oki1_buf, 180);
+                    self.mixer.mix_resampled_mono(&self.state.ym3812_buf, route(1.0, OPL));
+                    self.mixer.mix_resampled_mono(&self.state.oki1_buf, route(1.0, MSM6295));
                 }
                 BoardKind::AlienChallenge => {
-                    self.mixer.mix_resampled_stereo(&self.state.ymf_stereo_buf, 160);
-                    self.mixer.mix_resampled_mono(&self.state.oki1_buf, 128);
-                    self.mixer.mix_resampled_mono(&self.state.oki2_buf, 128);
+                    self.mixer.mix_resampled_sum(&self.state.ymf_stereo_buf, route(0.50, YMF278B));
+                    self.mixer.mix_resampled_mono(&self.state.oki1_buf, route(0.50, MSM6295));
+                    self.mixer.mix_resampled_mono(&self.state.oki2_buf, route(0.50, MSM6295));
                 }
             }
             let _ = self.mixer.finish_frame(false);

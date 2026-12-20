@@ -19,6 +19,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{YM2413, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_ym2413::Opll;
@@ -1004,7 +1005,7 @@ impl ArcadeDriver for IqblockBoard {
 
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
-            self.mixer.mix_resampled_mono(self.state.opll.samples(), 256);
+            self.mixer.mix_resampled_mono(self.state.opll.samples(), route(1.0, YM2413));
             self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);
