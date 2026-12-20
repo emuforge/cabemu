@@ -15,6 +15,7 @@
 //! - Screen: `256 x 224` visible (`384 x 264` raster, `59.185606 Hz`, `Rotate90`)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{UPD7759, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309Cpu, cc as hd6309_cc};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
@@ -349,7 +350,7 @@ impl BladestlDriver {
             k007420: K007420::new(0x3FF),
             k051733: K051733::new(),
             hw_palette: KonamiPalette::new(48, KonamiPalFormat::Xbgr555Be),
-            ym: Ym2203Runner::new(YM2203_CLOCK_HZ),
+            ym: Ym2203Runner::new(YM2203_CLOCK_HZ, 0.45, 0.45),
             upd: Upd7759Runner::new(Upd7759Mode::Standalone, UPD7759_CLOCK_HZ),
             rom_bank: 0,
             sprite_bank: 0,
@@ -538,8 +539,8 @@ impl ArcadeDriver for BladestlDriver {
             self.render_video();
         }
         if render_audio {
-            self.st.ym.mix_into(&mut self.mixer, 180);
-            self.st.upd.mix_into(&mut self.mixer, 170);
+            self.st.ym.mix_into(&mut self.mixer);
+            self.st.upd.mix_into(&mut self.mixer, route(0.60, UPD7759));
         }
         self.mixer.finish_frame(false);
     }

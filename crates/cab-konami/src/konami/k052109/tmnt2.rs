@@ -13,6 +13,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K053260, MSM6295, YM2151, route};
 use forge_konami_snd::K053260;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -1595,29 +1596,21 @@ impl ArcadeDriver for Tmnt2Driver {
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
             if self.state.board == Tmnt2Board::Sunsetbl {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 224);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
             } else if self.state.board == Tmnt2Board::Punkshot {
                 // Punk Shot routes both YM2151 outputs (1.0 each) and both K053260 outputs
                 // (0.70 each) into a mono speaker.
-                for pair in self.ym_buf.as_chunks_mut::<2>().0 {
-                    let sum = (i32::from(pair[0]) + i32::from(pair[1]))
-                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
-                        as i16;
-                    pair[0] = sum;
-                    pair[1] = sum;
-                }
-                for pair in self.pcm_buf.as_chunks_mut::<2>().0 {
-                    let sum = (i32::from(pair[0]) + i32::from(pair[1]))
-                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
-                        as i16;
-                    pair[0] = sum;
-                    pair[1] = sum;
-                }
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 320);
-                self.mixer.mix_resampled_stereo(&self.pcm_buf, 256);
+                self.mixer.mix_resampled_sum(&self.ym_buf, route(1.0, YM2151));
+                self.mixer.mix_resampled_sum(&self.pcm_buf, route(0.70, K053260));
             } else {
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 176);
-                self.mixer.mix_resampled_stereo(&self.pcm_buf, 160);
+                let (ym, pcm) = match self.state.board {
+                    Tmnt2Board::Blswhstl => (0.70, 0.50),
+                    Tmnt2Board::Thndrx2 => (0.25, 0.50),
+                    Tmnt2Board::Tmnt2 => (1.0, 0.75),
+                    _ => (1.0, 0.70),
+                };
+                self.mixer.mix_resampled_stereo(&self.ym_buf, route(ym, YM2151));
+                self.mixer.mix_resampled_stereo(&self.pcm_buf, route(pcm, K053260));
             }
             self.mixer.finish_frame(false);
         }

@@ -11,6 +11,7 @@
 //! (`src/mame/taito/taito_z.cpp`, `taito_z.h`, `taito_z_v.cpp` [BSD-3-Clause]).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, YM2610_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -20,7 +21,7 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 use crate::cps1::eeprom::Eeprom93c46;
 use crate::drive::{Drive, LowHigh, Shifter};
 use crate::taito::chips::{
-    PaletteFormat, Tc0100Scn, Tc0110Pcr, Tc0140Syt, Tc0150Rod, Tc0220Ioc, Tc0480Scp,
+    OpnbGains, PaletteFormat, Tc0100Scn, Tc0110Pcr, Tc0140Syt, Tc0150Rod, Tc0220Ioc, Tc0480Scp,
     blit_indexed_to_fb, combine_64bit_words, decode_8x8_4bpp_packed_msb,
     decode_16x16_4bpp_packed_lsb, state_u16_slice,
 };
@@ -95,7 +96,7 @@ fn spec_for(shortname: &str) -> ZBoardSpec {
             has_eeprom: false,
             default_dsw_a: 0xFF,
             default_dsw_b: if shortname == "contcircj" { 0xEF } else { 0xCF },
-            pan_gain: 1,
+            pan_gain: 2,
             sub_slices: 1,
         },
         "enforce" | "enforcej" | "enforceja" => ZBoardSpec {
@@ -1983,19 +1984,20 @@ impl TaitoZState {
         // Taito Z 4-VCA pan matrix:
         // pan[0] = 2610.1.r (L -> R), pan[1] = 2610.1.l (L -> L),
         // pan[2] = 2610.2.r (R -> R), pan[3] = 2610.2.l (R -> L).
-        let gain = self.spec.pan_gain;
-        let p0 = i32::from(self.pan[0]);
-        let p1 = i32::from(self.pan[1]);
-        let p2 = i32::from(self.pan[2]);
-        let p3 = i32::from(self.pan[3]);
+        // On the boards with a front and a rear speaker those are the left and the right, and the
+        // subwoofer, which plays the SSG, goes to both.
+        let g = |i: usize| i32::from(self.pan[i]) * self.spec.pan_gain * 256 / 255;
+        let subwoofer = matches!(
+            self.spec.variant,
+            ZVariant::Contcirc | ZVariant::Chasehq | ZVariant::Nightstr
+        );
+        let ssg = if subwoofer { 0.60 } else { 0.75 };
+        let gains =
+            OpnbGains { left: [g(1), g(3)], right: [g(0), g(2)], ssg: [route(ssg, YM2610_SSG); 2] };
         for _ in 0..samples {
-            let (l, r) = self.ym2610.step_sample(&self.adpcm_a, b_rom);
-            let li = i32::from(l);
-            let ri = i32::from(r);
-            let out_l = ((li * p1 + ri * p3) * gain / 255).clamp(-32768, 32767) as i16;
-            let out_r = ((li * p0 + ri * p2) * gain / 255).clamp(-32768, 32767) as i16;
-            self.stereo_buf.push(out_l);
-            self.stereo_buf.push(out_r);
+            let parts = self.ym2610.step_sample_parts(&self.adpcm_a, b_rom, true, 36);
+            let (l, r) = gains.mix(&parts);
+            self.stereo_buf.extend([l, r]);
         }
     }
 
@@ -2860,7 +2862,7 @@ impl ArcadeDriver for TaitoZBoard {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_stereo(&self.state.stereo_buf, 220);
+            self.mixer.mix_resampled_stereo(&self.state.stereo_buf, DOUBLE);
             let _ = self.mixer.finish_frame(false);
         }
     }

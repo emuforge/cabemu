@@ -21,6 +21,7 @@
 //! `src/mame/taito/taitoio.cpp`, `src/mame/shared/taitosnd.cpp`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM5205, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
 use forge_msm5205::{BitWidth, ChipVariant, Msm5205};
@@ -29,7 +30,7 @@ use forge_ym2203::Ym2203;
 use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
-use crate::taito::chips::{Tc0140Syt, Tc0220Ioc};
+use crate::taito::chips::{Tc0140Syt, Tc0220Ioc, opnb};
 use crate::taito::ports::Ports;
 
 /// The input ports `taito_l_input_ports.tsv` lists, in its column order.
@@ -2278,7 +2279,7 @@ impl TaitoLDriver {
             upd4701: Upd4701::default(),
             mcu,
             ym2203: Ym2203::new(),
-            ym2610: Ym2610::new(),
+            ym2610: opnb(0.375),
             msm: Msm5205::with_variant(ChipVariant::Msm5205),
             adpcm_pos: 0,
             adpcm_data: -1,
@@ -2337,8 +2338,11 @@ impl TaitoLDriver {
             let count = self.ym_sample_rem.floor() as u32;
             self.ym_sample_rem -= f64::from(count);
             if render_audio {
+                let ssg = if self.state.variant == BoardVariant::Evilston { 0.25 } else { 0.20 };
+                let (fm, ssg) = (route(0.80, YM2203_FM), route(ssg, YM2203_SSG));
                 for _ in 0..count {
-                    self.ym_buf_mono.push(self.state.ym2203.step_sample());
+                    let s = self.state.ym2203.step_sample_mixed(fm, ssg);
+                    self.ym_buf_mono.push(half(s));
                 }
             } else {
                 self.state.ym2203.step_timers_only(count);
@@ -2500,12 +2504,12 @@ impl ArcadeDriver for TaitoLDriver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if self.state.variant.uses_ym2610() {
-                self.mixer.mix_resampled_stereo(&self.ym2610_buf_stereo, 240);
+                self.mixer.mix_resampled_sum(&self.ym2610_buf_stereo, 256);
             } else {
-                self.mixer.mix_resampled_mono(&self.ym_buf_mono, 240);
+                self.mixer.mix_resampled_mono(&self.ym_buf_mono, DOUBLE);
             }
             if self.state.variant.uses_msm5205() {
-                self.mixer.mix_resampled_mono(&self.msm_buf_mono, 180);
+                self.mixer.mix_resampled_mono(&self.msm_buf_mono, route(0.80, MSM5205));
             }
         }
         let _ = self.mixer.finish_frame(false);

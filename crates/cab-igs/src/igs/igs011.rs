@@ -28,6 +28,7 @@ use crate::igs::pgm_ics2115::PgmIcs2115;
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{ICS2115, MSM6295, OPL, YM2413, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -3380,18 +3381,18 @@ impl ArcadeDriver for Igs011Driver {
             self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
             match self.profile.sound {
                 SoundConfig::OkiOnly => {
-                    self.mixer.mix_resampled_mono(&self.oki_buf, 256);
+                    self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
                 }
                 SoundConfig::OkiYm3812 => {
-                    self.mixer.mix_resampled_mono(&self.oki_buf, 192);
-                    self.mixer.mix_resampled_mono(&self.ym3812_buf, 224);
+                    self.mixer.mix_resampled_mono(&self.oki_buf, route(0.95, MSM6295));
+                    self.mixer.mix_resampled_mono(&self.ym3812_buf, route(1.9, OPL));
                 }
                 SoundConfig::OkiYm2413 => {
-                    self.mixer.mix_resampled_mono(&self.oki_buf, 192);
-                    self.mixer.mix_resampled_mono(self.ym2413.samples(), 320);
+                    self.mixer.mix_resampled_mono(&self.oki_buf, route(0.95, MSM6295));
+                    self.mixer.mix_resampled_mono(self.ym2413.samples(), route(1.9, YM2413));
                 }
                 SoundConfig::Ics2115 => {
-                    self.mixer.mix_resampled_stereo(&self.ics_buf, 256);
+                    self.mixer.mix_resampled_stereo(&self.ics_buf, route(0.375, ICS2115));
                 }
             }
             self.mixer.finish_frame(false);

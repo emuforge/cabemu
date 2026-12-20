@@ -10,6 +10,7 @@
 //! - NMK palette (`RRRRGGGGBBBBRGBx`), tile decoding, and 16-bit sprite renderer (`nmk16spr.cpp`)
 #![forbid(unsafe_code)]
 
+use cab_sched::levels::{YM2203_FM, YM2203_SSG, half, route};
 use forge_oki6295::Oki6295;
 use forge_opl::Opl;
 use forge_state::{StateIo, Stateful};
@@ -702,11 +703,9 @@ impl Nmk004 {
         self.ym_phase -= f64::from(ym_samples);
         if render_audio {
             for _ in 0..ym_samples {
-                let (fm, ssg) = self.ym2203.step_sample_parts();
-                // MAME routes SSG at 0.50 each and FM at 1.20 -> balanced mono mix.
-                let mix = ((i32::from(fm) * 6) / 5 + (i32::from(ssg) * 5) / 8).clamp(-32768, 32767)
-                    as i16;
-                self.ym_buf.push(mix);
+                self.ym_buf.push(half(
+                    self.ym2203.step_sample_mixed(route(1.20, YM2203_FM), route(0.50, YM2203_SSG)),
+                ));
             }
         } else if ym_samples > 0 {
             self.ym2203.step_timers_only(ym_samples);

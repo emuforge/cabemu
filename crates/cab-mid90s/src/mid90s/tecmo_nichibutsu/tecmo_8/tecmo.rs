@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, OPL, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_msm5205::{BitWidth, Msm5205};
 use forge_opl::Opl;
@@ -1263,11 +1264,11 @@ impl ArcadeDriver for TecmoBoard {
         self.audio_mixer.begin_frame(target_samples);
         if render_audio {
             if !self.opl_scratch.is_empty() {
-                let opl_gain = if self.hw.is_ym3812 { 220 } else { 256 };
-                self.audio_mixer.mix_resampled_mono(&self.opl_scratch, opl_gain);
+                let opl = if self.hw.is_ym3812 { 0.33 } else { 1.0 };
+                self.audio_mixer.mix_resampled_mono(&self.opl_scratch, route(opl, OPL));
             }
             if !self.msm_scratch.is_empty() {
-                self.audio_mixer.mix_resampled_mono(&self.msm_scratch, 160);
+                self.audio_mixer.mix_resampled_mono(&self.msm_scratch, route(0.50, MSM5205));
             }
         }
         self.audio_mixer.finish_frame(false);

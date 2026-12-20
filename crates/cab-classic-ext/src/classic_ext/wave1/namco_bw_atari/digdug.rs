@@ -16,6 +16,7 @@
 //!   and resampled to `44,100 Hz` stereo via `AudioMixer::mix_resampled_mono`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_WSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_namco_wsg::NamcoWsg;
 use forge_state::{StateIo, Stateful};
@@ -684,7 +685,7 @@ impl ArcadeDriver for DigDugDriver {
 
         if render_audio {
             self.mixer.begin_frame(NAMCO_AUDIO_SAMPLES_PER_FRAME);
-            self.mixer.mix_resampled_mono(&self.wsg_buf, 224);
+            self.mixer.mix_resampled_mono(&self.wsg_buf, route(0.90 * 10.0 / 16.0, NAMCO_WSG));
             let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

@@ -13,6 +13,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K007232, OPL, route};
 use forge_konami_snd::K007232;
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809, cc};
 use forge_opl::Opl;
@@ -671,9 +672,9 @@ impl ArcadeDriver for SpyDriver {
         }
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_mono(&self.opl_buf, 192);
-            self.mixer.mix_resampled_stereo(&self.pcm_buf[0], 110);
-            self.mixer.mix_resampled_stereo(&self.pcm_buf[1], 110);
+            self.mixer.mix_resampled_mono(&self.opl_buf, route(1.0, OPL));
+            self.mixer.mix_resampled_sum(&self.pcm_buf[0], route(0.20, K007232));
+            self.mixer.mix_resampled_sum(&self.pcm_buf[1], route(0.20, K007232));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

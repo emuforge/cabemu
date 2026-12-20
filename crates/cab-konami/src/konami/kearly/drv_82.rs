@@ -11,6 +11,7 @@
 //! and `src/mame/shared/timeplt_a.{h,cpp}`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DAC, DOUBLE, SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6809::Bus as M6809Bus;
 use forge_mcs48::{Bus as Mcs48Bus, Cpu as Mcs48Cpu, Model as Mcs48Model};
@@ -761,7 +762,7 @@ impl ArcadeDriver for TimepltDriver {
             }
         }
 
-        self.audio.step_samples(sample_count, &mut self.mixer, 256, render_audio);
+        self.audio.step_samples(sample_count, &mut self.mixer, render_audio);
         let _ = self.mixer.finish_frame(false);
     }
 
@@ -1151,7 +1152,7 @@ impl ArcadeDriver for PooyanDriver {
             self.cpu.run(&mut bus, target);
         }
 
-        self.audio.step_samples(sample_count, &mut self.mixer, 256, render_audio);
+        self.audio.step_samples(sample_count, &mut self.mixer, render_audio);
         let _ = self.mixer.finish_frame(false);
     }
 
@@ -1567,7 +1568,7 @@ impl ArcadeDriver for TutankhmDriver {
         if render_video {
             self.render_frame();
         }
-        self.audio.step_samples(sample_count, &mut self.mixer, 256, render_audio);
+        self.audio.step_samples(sample_count, &mut self.mixer, render_audio);
         let _ = self.mixer.finish_frame(false);
     }
 
@@ -1959,8 +1960,9 @@ impl JunofrstDriver {
                 for ch in 0..3 {
                     ay_sum += self.filters[ch].step(ay8910_channel_f32(&self.ay, ch));
                 }
-                let ay_ac = self.ay_dc.step(ay_sum) * 7_500.0;
-                let dac_ac = self.dac_dc.step((f32::from(self.dac_val) - 128.0) * 90.0);
+                let ay_ac = self.ay_dc.step(ay_sum) * 0.30 * SSG as f32;
+                let dac_ac =
+                    self.dac_dc.step((f32::from(self.dac_val) - 128.0) * route(0.25, DAC) as f32);
                 let mixed = (ay_ac + dac_ac).clamp(-32767.0, 32767.0) as i16;
                 self.sample_buf.push(mixed);
             }
@@ -2555,7 +2557,7 @@ impl ArcadeDriver for RocnropeDriver {
         if render_video {
             self.render_frame();
         }
-        self.audio.step_samples(sample_count, &mut self.mixer, 256, render_audio);
+        self.audio.step_samples(sample_count, &mut self.mixer, render_audio);
         let _ = self.mixer.finish_frame(false);
     }
 
@@ -3031,7 +3033,8 @@ impl GyrussDriver {
             self.audio_ay_acc %= ay_step_denom;
 
             if render_audio {
-                let dac_f = (f32::from(self.dac_val) - 128.0) / 160.0;
+                // What the resistors of MAME's `gyruss.cpp` leave of each chip.
+                let dac = (f32::from(self.dac_val) - 128.0) * 64.0;
                 for _ in 0..ay_ticks {
                     for chip in &mut self.ay {
                         chip.clock_many(8);
@@ -3053,15 +3056,11 @@ impl GyrussDriver {
                         + ay8910_channel_f32(&self.ay[4], 1)
                         + ay8910_channel_f32(&self.ay[4], 2);
 
-                    r_sum += (ay3 + ay4) * 0.65;
-                    l_sum += ay5 * 0.65 + dac_f;
-
-                    let l_out = (self.dc_l.step_with_r(l_sum, 0.9992) * 8_000.0)
-                        .clamp(-32767.0, 32767.0) as i16;
-                    let r_out = (self.dc_r.step_with_r(r_sum, 0.9992) * 8_000.0)
-                        .clamp(-32767.0, 32767.0) as i16;
-                    self.stereo_buf.push(l_out);
-                    self.stereo_buf.push(r_out);
+                    let ssg = SSG as f32;
+                    let r = (r_sum * 0.611 + (ay3 + ay4) * 0.403) * ssg;
+                    let l = (l_sum * 0.668 + ay5 * 0.441) * ssg + dac;
+                    self.stereo_buf.push(half(self.dc_l.step_with_r(l, 0.9992) as i32));
+                    self.stereo_buf.push(half(self.dc_r.step_with_r(r, 0.9992) as i32));
                 }
             } else if ay_ticks > 0 {
                 for chip in &mut self.ay {
@@ -3070,7 +3069,7 @@ impl GyrussDriver {
             }
         }
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.stereo_buf, 256);
+            self.mixer.mix_resampled_stereo(&self.stereo_buf, DOUBLE);
         }
     }
 }

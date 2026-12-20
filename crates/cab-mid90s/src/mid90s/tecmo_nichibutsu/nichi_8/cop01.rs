@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{OPL, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_opl::Opl;
 use forge_state::{StateIo, Stateful};
@@ -743,10 +744,10 @@ impl ArcadeDriver for Cop01Board {
         self.mixer.begin_frame(samples_this_frame);
         if render_audio {
             if self.main.is_mightguy {
-                self.mixer.mix_resampled_mono(&self.opl_buf, 256);
+                self.mixer.mix_resampled_mono(&self.opl_buf, route(1.0, OPL));
                 self.mixer.mix_mono(&self.dac_buf, 128);
             } else {
-                self.mixer.mix_mono(&self.audio_buf, 256);
+                self.mixer.mix_mono(&self.audio_buf, route(0.25, ssg(4_500.0)));
             }
         }
         self.mixer.finish_frame(false);

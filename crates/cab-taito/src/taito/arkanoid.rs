@@ -17,6 +17,7 @@
 //!   `START`, and `COIN`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
 use forge_state::{StateIo, Stateful};
@@ -1018,8 +1019,13 @@ impl ArkanoidBoard {
             if step > 0 {
                 self.psg.clock_many(step as u32);
             }
-            // Output is 0.0..=3.0 (3 channels); center & scale for crisp cabinet volume.
-            let sample = ((self.psg.output() * 6_500.0) as i32).clamp(-32768, 32767) as i16;
+            // Three channels of 10,000 each.
+            let level = if self.variant == BoardVariant::Hexa {
+                self.psg.output()
+            } else {
+                self.psg.output_tied()
+            };
+            let sample = (level * 10_000.0) as i16;
             self.mono_scratch.push(sample);
         }
     }
@@ -1144,7 +1150,9 @@ impl ArcadeDriver for ArkanoidBoard {
         if render_audio {
             let n = self.mono_scratch.len();
             self.audio_mixer.begin_frame(n);
-            self.audio_mixer.mix_mono(&self.mono_scratch, 256);
+            // MAME `arkanoid.cpp`: 0.66, and *Hexa*'s AY-3-8910 at 0.50.
+            let r = if self.variant == BoardVariant::Hexa { 0.50 } else { 0.66 };
+            self.audio_mixer.mix_mono(&self.mono_scratch, route(r, ssg(10_000.0)));
             let _ = self.audio_mixer.finish_frame(false);
         }
         self.frame_count += 1;

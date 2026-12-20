@@ -13,6 +13,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K053260, OPL, route};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309, Variant};
 use forge_konami_snd::K053260;
 use forge_opl::Opl;
@@ -458,8 +459,8 @@ impl ArcadeDriver for RollergDriver {
         }
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_mono(&self.opl_buf, 192);
-            self.mixer.mix_resampled_stereo(&self.pcm_buf, 160);
+            self.mixer.mix_resampled_mono(&self.opl_buf, route(1.0, OPL));
+            self.mixer.mix_resampled_sum(&self.pcm_buf, route(0.70, K053260));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

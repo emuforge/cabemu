@@ -251,9 +251,15 @@ Single MC68000 paired with `PC090OJ` sprites, `PC080SN` or `TC0100SCN` tilemaps,
   and takes an interrupt at each vertical blank, held until it is acknowledged (`irq0_line_hold`
   in MAME `opwolf.cpp`). Its interrupt reads the inputs and counts coins; without it, or with the
   ports read as a joystick, coins never count right and the level's background is never drawn.
+  *Rastan* has one MSM5205 at 8 kHz that a counter feeds from the `adpcm` region: a write at
+  `0xB000` sets its high byte, `0xC000` starts the voice and `0xD000` stops it.
 - **Operation Thunderbolt / Darius / Ninja Warriors / Warrior Blade** (`taito_othunder`,
   `taito_darius`, `taito_ninjaw`, `taito_warriorb`): Single or dual MC68000, wide
   `PC080SN` or `TC0100SCN` tilemaps, zooming sprites, and `YM2610` / `YM2203` Z80 sound.
+  *Darius* plays its samples with a second Z80 (4 MHz, ROM and ports only) that the MSM5205's
+  clock interrupts, and mixes with the two YM2203s' ports (a volume in each nibble, 32 dB in 15
+  steps) and five pan registers at `0xC000` to `0xD000`. The YM2610 boards here pan each FM output
+  to both sides with the four registers at `0xE400`.
   *Operation Thunderbolt*'s two potentiometer guns go through an ADC0808 at
   `0x500000`: a write starts a conversion of channel 0-3 (P1 X, P1 Y, P2 X, P2 Y) and
   IRQ 6 comes at its end, 72 ADC clocks (500 kHz) later. The game acknowledges

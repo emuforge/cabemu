@@ -24,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MULTI_PCM, RF5C68, YM3438, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_multipcm::{MultiPcm, NATIVE_SAMPLE_RATE as MULTIPCM_RATE};
 use forge_state::{StateIo, Stateful};
@@ -2503,10 +2504,16 @@ impl SegaS32Driver {
                         self.board.rf5c68.step_sample()
                     };
                 }
-                let l = ((i32::from(self.ym_last.0) * 5 + i32::from(self.pcm_last.0) * 6) >> 3)
-                    .clamp(-32768, 32767) as i16;
-                let r = ((i32::from(self.ym_last.1) * 5 + i32::from(self.pcm_last.1) * 6) >> 3)
-                    .clamp(-32768, 32767) as i16;
+                // MAME's `segas32.cpp`: System 32's two YM3438s at 0.30 each, whose mean is here, and
+                // its RF5C68 at 0.40, the first a fifth louder as measured; Multi 32's YM3438 at 0.15 and its MultiPCM at 0.35.
+                let (ym, pcm) = if is_multi {
+                    (route(0.15, YM3438), route(0.35, MULTI_PCM))
+                } else {
+                    (route(0.72, YM3438), route(0.40, RF5C68))
+                };
+                let at = |y: i16, p: i16| half(i32::from(y) * ym / 256 + i32::from(p) * pcm / 256);
+                let l = at(self.ym_last.0, self.pcm_last.0);
+                let r = at(self.ym_last.1, self.pcm_last.1);
                 self.audio_scratch.push(l);
                 self.audio_scratch.push(r);
             }
@@ -2637,7 +2644,7 @@ impl ArcadeDriver for SegaS32Driver {
 
         if render_audio {
             self.audio_mixer.begin_frame(SAMPLES_PER_FRAME);
-            self.audio_mixer.mix_stereo(&self.audio_scratch, 256);
+            self.audio_mixer.mix_stereo(&self.audio_scratch, DOUBLE);
             self.audio_mixer.finish_frame(false);
         } else {
             self.audio_mixer.begin_frame(0);

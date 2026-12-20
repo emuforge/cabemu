@@ -10,6 +10,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K054539, YM2151, route};
 use forge_konami_snd::K054539;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -662,9 +663,9 @@ impl ArcadeDriver for XmenDriver {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
             if !self.state.system_muted {
                 let (gl, gr) = self.state.k054321.stereo_gains_q8();
-                let master = ((gl + gr) / 2).clamp(128, 384);
-                let ym_gain = (80 * master) >> 8;
-                let pcm_gain = (224 * master) >> 8;
+                let master = (gl + gr) / 2;
+                let ym_gain = (route(0.20, YM2151) * master) >> 8;
+                let pcm_gain = (route(1.0, K054539) * master) >> 8;
                 self.mixer.mix_resampled_stereo(&self.ym_buf, ym_gain);
                 self.mixer.mix_resampled_stereo(&self.pcm_buf, pcm_gain);
             }

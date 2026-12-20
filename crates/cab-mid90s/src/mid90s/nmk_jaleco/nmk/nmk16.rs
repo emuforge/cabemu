@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, OPL, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -2422,6 +2423,13 @@ impl Nmk16Driver {
         }
     }
 
+    /// Gains of the YM2203's FM and SSG: 1.2 and 0.5 but for Power Instinct's 2.0.
+    fn opn_gains(&self) -> (i32, i32) {
+        let (fm, ssg) =
+            if self.params.mem == MemLayout::Powerins { (2.0, 2.0) } else { (1.20, 0.50) };
+        (route(fm, YM2203_FM), route(ssg, YM2203_SSG))
+    }
+
     fn step_audio_scanline(&mut self, dur_secs: f64, render_audio: bool) {
         match self.params.audio {
             AudioArch::Nmk004 { .. } => {
@@ -2476,11 +2484,9 @@ impl Nmk16Driver {
                     let ym_n = self.ym_phase as u32;
                     self.ym_phase -= f64::from(ym_n);
                     if render_audio {
+                        let (fm, ssg) = self.opn_gains();
                         for _ in 0..ym_n {
-                            let (fm, ssg) = self.ym2203.step_sample_parts();
-                            let mix = ((i32::from(fm) * 6) / 5 + (i32::from(ssg) * 5) / 8)
-                                .clamp(-32768, 32767) as i16;
-                            self.ym_buf.push(mix);
+                            self.ym_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
                         }
                     } else if ym_n > 0 {
                         self.ym2203.step_timers_only(ym_n);
@@ -2533,11 +2539,9 @@ impl Nmk16Driver {
                 let ym_n = self.ym_phase as u32;
                 self.ym_phase -= f64::from(ym_n);
                 if render_audio {
+                    let (fm, ssg) = self.opn_gains();
                     for _ in 0..ym_n {
-                        let (fm, ssg) = self.ym2203.step_sample_parts();
-                        let mix = ((i32::from(fm) * 6) / 5 + (i32::from(ssg) * 5) / 8)
-                            .clamp(-32768, 32767) as i16;
-                        self.ym_buf.push(mix);
+                        self.ym_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
                     }
                 } else if ym_n > 0 {
                     self.ym2203.step_timers_only(ym_n);
@@ -2577,11 +2581,9 @@ impl Nmk16Driver {
                 let ym_n = self.ym_phase as u32;
                 self.ym_phase -= f64::from(ym_n);
                 if render_audio {
+                    let (fm, ssg) = self.opn_gains();
                     for _ in 0..ym_n {
-                        let (fm, ssg) = self.ym2203.step_sample_parts();
-                        let mix = ((i32::from(fm) * 6) / 5 + (i32::from(ssg) * 5) / 8)
-                            .clamp(-32768, 32767) as i16;
-                        self.ym_buf.push(mix);
+                        self.ym_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
                     }
                 } else if ym_n > 0 {
                     self.ym2203.step_timers_only(ym_n);
@@ -2657,8 +2659,9 @@ impl Nmk16Driver {
                     let ym_n = self.ym_phase as u32;
                     self.ym_phase -= f64::from(ym_n);
                     if render_audio {
+                        let (fm, ssg) = self.opn_gains();
                         for _ in 0..ym_n {
-                            self.ym_buf.push(self.ym2203.step_sample());
+                            self.ym_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
                         }
                     } else if ym_n > 0 {
                         self.ym2203.step_timers_only(ym_n);
@@ -2761,32 +2764,42 @@ impl Nmk16Driver {
         match self.params.audio {
             AudioArch::Nmk004 { .. } => {
                 if let Some(ref n) = self.nmk004 {
-                    self.mixer.mix_resampled_mono(&n.ym_buf, 180);
-                    self.mixer.mix_resampled_mono(&n.oki_buf[0], 96);
-                    self.mixer.mix_resampled_mono(&n.oki_buf[1], 96);
+                    self.mixer.mix_resampled_mono(&n.ym_buf, DOUBLE);
+                    self.mixer.mix_resampled_mono(&n.oki_buf[0], route(0.10, MSM6295));
+                    self.mixer.mix_resampled_mono(&n.oki_buf[1], route(0.10, MSM6295));
                 }
             }
             AudioArch::Seibu { .. } => {
                 if let Some(ref s) = self.seibu_audio {
-                    self.mixer.mix_resampled_mono(&s.ym_buf, 200);
-                    self.mixer.mix_resampled_mono(&s.oki_buf, 140);
+                    self.mixer.mix_resampled_mono(&s.ym_buf, route(1.0, OPL));
+                    self.mixer.mix_resampled_mono(&s.oki_buf, route(0.40, MSM6295));
                 }
             }
             AudioArch::Z80AfegaYm2151 => {
-                self.mixer.mix_resampled_stereo(&self.ym2151_buf, 110);
-                self.mixer.mix_resampled_mono(&self.oki_buf[0], 190);
+                self.mixer.mix_resampled_sum(&self.ym2151_buf, route(0.15, YM2151));
+                self.mixer.mix_resampled_mono(&self.oki_buf[0], route(0.70, MSM6295));
             }
-            AudioArch::Z80AfegaDualOki | AudioArch::DirectDualOkiNmk112 { .. } => {
-                self.mixer.mix_resampled_mono(&self.oki_buf[0], 140);
-                self.mixer.mix_resampled_mono(&self.oki_buf[1], 140);
+            AudioArch::Z80AfegaDualOki => {
+                self.mixer.mix_resampled_mono(&self.oki_buf[0], route(1.0, MSM6295));
+                self.mixer.mix_resampled_mono(&self.oki_buf[1], route(1.0, MSM6295));
+            }
+            AudioArch::DirectDualOkiNmk112 { .. } => {
+                self.mixer.mix_resampled_mono(&self.oki_buf[0], route(0.20, MSM6295));
+                self.mixer.mix_resampled_mono(&self.oki_buf[1], route(0.20, MSM6295));
             }
             AudioArch::DirectSingleOki { .. } | AudioArch::Z80Ssmissin { .. } => {
-                self.mixer.mix_resampled_mono(&self.oki_buf[0], 200);
+                self.mixer.mix_resampled_mono(&self.oki_buf[0], route(1.0, MSM6295));
             }
             _ => {
-                self.mixer.mix_resampled_mono(&self.ym_buf, 180);
-                self.mixer.mix_resampled_mono(&self.oki_buf[0], 100);
-                self.mixer.mix_resampled_mono(&self.oki_buf[1], 100);
+                let (ym, oki) = match self.params.audio {
+                    AudioArch::Z80Gunnailb { opl2: true, .. } => (route(0.50, OPL), 0.50),
+                    AudioArch::Z80Gunnailb { .. } => (DOUBLE, 0.80),
+                    _ if matches!(self.params.mem, MemLayout::Powerins) => (DOUBLE, 0.15),
+                    _ => (DOUBLE, 0.10),
+                };
+                self.mixer.mix_resampled_mono(&self.ym_buf, ym);
+                self.mixer.mix_resampled_mono(&self.oki_buf[0], route(oki, MSM6295));
+                self.mixer.mix_resampled_mono(&self.oki_buf[1], route(oki, MSM6295));
             }
         }
         let _ = self.mixer.finish_frame(false);

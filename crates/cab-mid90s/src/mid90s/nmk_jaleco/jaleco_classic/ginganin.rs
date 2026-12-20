@@ -12,6 +12,7 @@
 //!   `RGBx_444` palette RAM.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{OPL, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -868,8 +869,8 @@ impl ArcadeDriver for GinganinDriver {
         let out_frames = frame_audio_samples(DEFAULT_SAMPLE_RATE, REFRESH_HZ, &mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.board.psg.buf, 48);
-            self.mixer.mix_resampled_mono(&self.board.y8950.buf, 220);
+            self.mixer.mix_resampled_mono(&self.board.psg.buf, route(0.10, ssg(10_000.0)));
+            self.mixer.mix_resampled_mono(&self.board.y8950.buf, route(1.0, OPL));
         }
         let _ = self.mixer.finish_frame(false);
     }

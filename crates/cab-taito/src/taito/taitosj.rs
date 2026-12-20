@@ -18,6 +18,7 @@
 //!   detection registers (`$D400..=$D403`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, SSG, half};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
 use forge_state::{StateIo, Stateful};
@@ -1377,15 +1378,16 @@ impl TaitoSjBoard {
                 }
             }
             let sample = if self.sound_enable {
-                let ay_mix = self.ay[0].output() * 0.15
-                    + self.ay[1].output() * 0.50
-                    + self.ay[2].output() * 0.50
-                    + self.ay[3].output() * 0.80;
+                // The first chip has mixing resistors, the others have their outputs tied.
+                let ay_mix = self.ay[0].output() * 0.15 * 0.73
+                    + self.ay[1].output_tied() * 0.50
+                    + self.ay[2].output_tied() * 0.50
+                    + self.ay[3].output_tied();
                 // 8-bit R-2R DAC scaled by inverted 8-bit volume ladder.
                 let dac_centered = (f32::from(self.dac_data) - 128.0) / 128.0;
                 let vol_scale = f32::from(self.dac_vol) / 255.0;
-                let dac_out = dac_centered * vol_scale * 0.35;
-                ((ay_mix * 3_200.0 + dac_out * 10_000.0) as i32).clamp(-32768, 32767) as i16
+                let dac_out = dac_centered * vol_scale * 0.15 * 32_768.0;
+                half((ay_mix * SSG as f32 + dac_out) as i32)
             } else {
                 0
             };
@@ -1706,7 +1708,7 @@ impl ArcadeDriver for TaitoSjBoard {
         if render_audio {
             let n = self.mono_scratch.len();
             self.audio_mixer.begin_frame(n);
-            self.audio_mixer.mix_mono(&self.mono_scratch, 256);
+            self.audio_mixer.mix_mono(&self.mono_scratch, DOUBLE);
             let _ = self.audio_mixer.finish_frame(false);
         }
         self.frame_count += 1;

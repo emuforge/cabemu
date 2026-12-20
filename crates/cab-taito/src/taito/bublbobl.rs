@@ -29,6 +29,7 @@
 //!   big-endian `RGBx_444` palette RAM (`$F800..=$F9FF`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6800::{Bus as M6800Bus, Cpu as M6800Cpu, Variant as M6800Variant};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
@@ -1427,8 +1428,10 @@ impl BublboblBoard {
         self.fm_clock_accum %= fm_cps;
         if fm_steps > 0 {
             if render_audio {
+                let (fm, ssg) = if self.variant.has_ym3526() { (0.25, 0.25) } else { (1.0, 0.08) };
+                let (fm, ssg) = (route(fm, YM2203_FM), route(ssg, YM2203_SSG));
                 for _ in 0..fm_steps {
-                    self.ym2203_buf.push(self.ym2203.step_sample());
+                    self.ym2203_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
                 }
             } else {
                 self.ym2203.step_timers_only(fm_steps);
@@ -1893,10 +1896,10 @@ impl ArcadeDriver for BublboblBoard {
             self.audio_mixer.begin_frame(out_samples);
             if self.variant.has_ym3526() {
                 // Balanced 0.25 : 0.50 (1:2) YM2203 : YM3526 gain ratio matching MAME bublbobl.cpp.
-                self.audio_mixer.mix_resampled_mono(&self.ym2203_buf, 128);
-                self.audio_mixer.mix_resampled_mono(&self.ym3526_buf, 256);
+                self.audio_mixer.mix_resampled_mono(&self.ym2203_buf, DOUBLE);
+                self.audio_mixer.mix_resampled_mono(&self.ym3526_buf, route(0.50, OPL));
             } else {
-                self.audio_mixer.mix_resampled_mono(&self.ym2203_buf, 256);
+                self.audio_mixer.mix_resampled_mono(&self.ym2203_buf, DOUBLE);
             }
             let _ = self.audio_mixer.finish_frame(false);
         } else {

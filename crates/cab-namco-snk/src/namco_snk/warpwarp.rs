@@ -973,7 +973,8 @@ impl ArcadeDriver for WarpwarpDriver {
                 }
                 self.snd_buf.truncate(decimated_len);
             }
-            self.mixer.mix_resampled_mono(&self.snd_buf, 224);
+            let gain = if self.variant.is_color_board() { 270 } else { 182 };
+            self.mixer.mix_resampled_mono(&self.snd_buf, gain);
             self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

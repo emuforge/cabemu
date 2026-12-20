@@ -28,6 +28,7 @@
 //! BSD-3-Clause, Bryan McPhail, Acho A. Tang, Nicola Salmoria, Angelo Salese).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{OPL, UPD7759, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_opl::Opl;
@@ -1336,9 +1337,9 @@ impl ArcadeDriver for Snk68Board {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             // MAME routes: YM3812 @ 1.0, uPD7759 @ 0.50.
-            self.mixer.mix_resampled_mono(&self.state.audio.ym_buf, 224);
+            self.mixer.mix_resampled_mono(&self.state.audio.ym_buf, route(1.0, OPL));
             if self.state.profile.has_upd {
-                self.mixer.mix_resampled_mono(&self.state.audio.upd_buf, 112);
+                self.mixer.mix_resampled_mono(&self.state.audio.upd_buf, route(0.50, UPD7759));
             }
         }
         let _ = self.mixer.finish_frame(false);

@@ -14,6 +14,7 @@
 use std::cell::Cell;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -24,7 +25,8 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::cps1::eeprom::Eeprom93c46;
 use crate::taito::chips::{
-    PaletteFormat, Tc0110Pcr, Tc0140Syt, Tc0180Vcu, Tc0220Ioc, pal4bit, pal5bit, state_u16_slice,
+    PaletteFormat, Tc0110Pcr, Tc0140Syt, Tc0180Vcu, Tc0220Ioc, opnb, pal4bit, pal5bit,
+    state_u16_slice,
 };
 use crate::taito::ports::Ports;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
@@ -176,6 +178,46 @@ fn decode_taitob_color(val: u16, is_5bit: bool) -> [u8; 4] {
     }
 }
 
+/// The MB87078's electronic volume, four channels of which the boards use the second: 0 to -31.5 dB in
+/// steps of 0.5 dB, or -32 dB, or nothing.
+#[derive(Clone, Copy, Default)]
+struct Mb87078 {
+    /// The channel chosen and its control bits.
+    select: u8,
+    level: [u8; 4],
+    control: [u8; 4],
+}
+
+impl Mb87078 {
+    fn write(&mut self, select: bool, data: u8) {
+        let ch = usize::from(if select { data } else { self.select } & 3);
+        if select {
+            self.select = data;
+            self.control[ch] = data & 0x1C;
+        } else {
+            self.level[ch] = data & 0x3F;
+        }
+    }
+
+    fn state(&mut self, io: &mut StateIo) {
+        self.select.state(io);
+        io.bytes(&mut self.level);
+        io.bytes(&mut self.control);
+    }
+
+    /// The gain of the sound chip in 1/256.
+    fn gain(&self) -> i32 {
+        let [_, control, ..] = self.control;
+        let steps = match control {
+            c if c & 0x04 == 0 => return 0,
+            c if c & 0x08 != 0 => 0,
+            c if c & 0x10 != 0 => 64,
+            _ => 0x3F - self.level[1],
+        };
+        (256.0 * 10.0_f64.powf(-0.5 * f64::from(steps) / 20.0)) as i32
+    }
+}
+
 struct TaitoBState {
     spec: BoardSpec,
     main_rom: Vec<u8>,
@@ -187,6 +229,7 @@ struct TaitoBState {
     eeprom: Eeprom93c46,
     eep_latch: u16,
     p34_coin_ctrl: u16,
+    volume: Mb87078,
 
     // Hit the Ice optional pixel overlay RAM (512x512 bytes) + 3 scroll words.
     pixel_ram: Vec<u16>,
@@ -257,12 +300,13 @@ impl TaitoBState {
             eeprom: Eeprom93c46::new(true),
             eep_latch: 0,
             p34_coin_ctrl: 0,
+            volume: Mb87078::default(),
             pixel_ram,
             pixel_scroll: [0; 4],
             z80_rom,
             z80_ram: vec![0u8; 0x2000],
             z80_bank: 0,
-            ym2610: Ym2610::new(),
+            ym2610: opnb(0.375),
             ym2203: Ym2203::new(),
             oki: Oki6295::new(true),
             adpcm_a,
@@ -311,6 +355,7 @@ impl TaitoBState {
         self.eeprom.reset_bus();
         self.eep_latch = 0;
         self.p34_coin_ctrl = 0;
+        self.volume = Mb87078::default();
         self.pixel_ram.fill(0);
         self.pixel_scroll = [0; 4];
         self.z80_ram.fill(0);
@@ -875,6 +920,9 @@ impl TaitoBState {
                 0x50_0028 => {
                     self.p34_coin_ctrl = (self.p34_coin_ctrl & !mask) | (data & mask);
                 }
+                0x60_0000..=0x60_0002 if (mask & 0xFF00) != 0 => {
+                    self.volume.write((a & 2) != 0, (data >> 8) as u8);
+                }
                 0x70_0000..=0x70_0002 => self.write_syt(a - 0x70_0000, data, mask),
                 0x80_0000..=0x80_1FFE => {
                     self.palette.direct_w(((a - 0x80_0000) >> 1) as usize, data, mask);
@@ -906,6 +954,9 @@ impl TaitoBState {
                 }
                 0x40_0000..=0x47_FFFE => self.vcu.write_word(a - 0x40_0000, data, mask),
                 0x60_0000..=0x60_0002 => self.write_syt(a - 0x60_0000, data, mask),
+                0x70_0000..=0x70_0002 if (mask & 0xFF00) != 0 => {
+                    self.volume.write((a & 2) != 0, (data >> 8) as u8);
+                }
                 0x80_0000..=0x80_1FFE => {
                     self.palette.direct_w(((a - 0x80_0000) >> 1) as usize, data, mask);
                 }
@@ -994,6 +1045,10 @@ impl TaitoBState {
                     }
                 }
             } else {
+                let gain = match self.spec.variant {
+                    BoardVariant::Pbobble | BoardVariant::Qzshowby => self.volume.gain(),
+                    _ => 256,
+                };
                 for _ in 0..samples {
                     let (l, r) = match self.spec.sound {
                         SoundTopology::Ym2610 => {
@@ -1002,11 +1057,16 @@ impl TaitoBState {
                             self.ym2610.step_sample(&self.adpcm_a, b_rom)
                         }
                         SoundTopology::Ym2203 | SoundTopology::Ym2203Oki => {
-                            self.ym2203.step_sample_stereo()
+                            let s = half(self.ym2203.step_sample_mixed(
+                                route(0.80, YM2203_FM),
+                                route(0.25, YM2203_SSG),
+                            ));
+                            (s, s)
                         }
                     };
-                    self.stereo_buf.push(l);
-                    self.stereo_buf.push(r);
+                    let at = |s: i16| ((i32::from(s) * gain) >> 8) as i16;
+                    self.stereo_buf.push(at(l));
+                    self.stereo_buf.push(at(r));
                 }
             }
         }
@@ -1378,9 +1438,10 @@ impl ArcadeDriver for TaitoBBoard {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_stereo(&self.state.stereo_buf, 220);
+            // One speaker. The YM2203's samples are there twice, at half size.
+            self.mixer.mix_resampled_sum(&self.state.stereo_buf, 256);
             if !self.state.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.state.oki_buf, 160);
+                self.mixer.mix_resampled_mono(&self.state.oki_buf, route(0.50, MSM6295));
             }
             let _ = self.mixer.finish_frame(false);
         }
@@ -1413,7 +1474,7 @@ impl ArcadeDriver for TaitoBBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TAIB", 2, |io, v| {
+        io.section(*b"TAIB", 3, |io, v| {
             self.m68k.state(io);
             self.z80.state(io);
             io.bytes(&mut self.state.main_ram);
@@ -1424,6 +1485,9 @@ impl ArcadeDriver for TaitoBBoard {
             self.state.eeprom.state(io);
             self.state.eep_latch.state(io);
             self.state.p34_coin_ctrl.state(io);
+            if v >= 3 {
+                self.state.volume.state(io);
+            }
             if !self.state.pixel_ram.is_empty() {
                 state_u16_slice(io, &mut self.state.pixel_ram);
                 state_u16_slice(io, &mut self.state.pixel_scroll);

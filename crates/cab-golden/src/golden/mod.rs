@@ -8,6 +8,7 @@ pub mod galaxian;
 pub mod galaxian_galaga_roms;
 pub mod invaders;
 pub mod invaders_roms;
+pub mod konami_amp;
 pub mod namco52;
 pub mod namco54;
 pub mod namco_wsg;

@@ -23,7 +23,7 @@ use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 
-use crate::dataeast::shared::deco_audio::{Commands, SLICES, deco_oki};
+use crate::dataeast::shared::deco_audio::{Commands, SLICES};
 use crate::dataeast::shared::{
     Deco16Ic, Deco16Layer, Deco16Size, DecoAce, DecoProtChip, DecoScreen, DecoSpr, DecodedGfx,
     DrawFlags, alpha_blend_rgba, deco_audio::oki_bank_slice, deco56_decrypt_gfx, deco56_remap_gfx,
@@ -546,8 +546,8 @@ impl BoogwingSound {
             rom,
             ram: vec![0u8; 0x2000],
             ym2151: Ym2151::new(),
-            oki1: deco_oki(true),
-            oki2: deco_oki(true),
+            oki1: Oki6295::new(true),
+            oki2: Oki6295::new(true),
             oki1_rom,
             oki2_rom,
             oki1_bank: 0,

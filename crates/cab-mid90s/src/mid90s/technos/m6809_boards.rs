@@ -16,6 +16,9 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{
+    DAC, DOUBLE, MSM5205, MSM6295, OPL, SSG, YM2151, YM2203_FM, YM2203_SSG, half, route,
+};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_6502::{Bus as M6502Bus, Cpu as M6502Cpu, Variant as M6502Variant};
 use forge_m6800::{Bus as M6800Bus, Cpu as M6800Cpu, Variant as M6800Variant, tcsr as m6800_tcsr};
@@ -766,8 +769,8 @@ impl ArcadeDriver for RenegadeDriver {
         let out_frames = next_audio_frames(&mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ym_buf, 220);
-            self.mixer.mix_resampled_mono(&self.msm_buf, 180);
+            self.mixer.mix_resampled_mono(&self.ym_buf, route(1.0, OPL));
+            self.mixer.mix_resampled_mono(&self.msm_buf, route(1.0, MSM5205));
         }
         let _ = self.mixer.finish_frame(false);
     }
@@ -1438,9 +1441,9 @@ impl ArcadeDriver for MatmaniaDriver {
                         ay1.clock_many(32);
                         ay2.clock_many(32);
                         if render_audio {
-                            let s1 = (ay1.output() * 9000.0) as i32;
-                            let s2 = (ay2.output() * 9000.0) as i32;
-                            let dac = (i32::from(self.board.dac_val) - 128) * 96;
+                            let s1 = (ay1.output() * (SSG * 0.3) as f32) as i32;
+                            let s2 = (ay2.output() * (SSG * 0.3) as f32) as i32;
+                            let dac = (i32::from(self.board.dac_val) - 128) * route(0.4, DAC);
                             self.audio_buf.push((s1 + s2 + dac).clamp(-32768, 32767) as i16);
                         }
                     }
@@ -1463,7 +1466,7 @@ impl ArcadeDriver for MatmaniaDriver {
                         *opl_clk_rem -= 72;
                         if render_audio {
                             let fm = i32::from(opl.step_sample());
-                            let dac = (i32::from(self.board.dac_val) - 128) * 96;
+                            let dac = (i32::from(self.board.dac_val) - 128) * route(0.4, DAC);
                             self.audio_buf.push((fm + dac).clamp(-32768, 32767) as i16);
                         } else {
                             opl.step_timers_only(1);
@@ -1479,7 +1482,7 @@ impl ArcadeDriver for MatmaniaDriver {
         let out_frames = next_audio_frames(&mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.audio_buf, 240);
+            self.mixer.mix_resampled_mono(&self.audio_buf, 256);
         }
         let _ = self.mixer.finish_frame(false);
     }
@@ -2339,7 +2342,11 @@ impl ArcadeDriver for XainDriver {
             while self.ym1_clk_rem >= cps1 {
                 self.ym1_clk_rem -= cps1;
                 if render_audio {
-                    self.ym1_buf.push(self.board.ym1.step_sample());
+                    self.ym1_buf.push(half(
+                        self.board
+                            .ym1
+                            .step_sample_mixed(route(0.40, YM2203_FM), route(0.50, YM2203_SSG)),
+                    ));
                 } else {
                     self.board.ym1.step_timers_only(1);
                 }
@@ -2349,7 +2356,11 @@ impl ArcadeDriver for XainDriver {
             while self.ym2_clk_rem >= cps2 {
                 self.ym2_clk_rem -= cps2;
                 if render_audio {
-                    self.ym2_buf.push(self.board.ym2.step_sample());
+                    self.ym2_buf.push(half(
+                        self.board
+                            .ym2
+                            .step_sample_mixed(route(0.40, YM2203_FM), route(0.50, YM2203_SSG)),
+                    ));
                 } else {
                     self.board.ym2.step_timers_only(1);
                 }
@@ -2363,8 +2374,8 @@ impl ArcadeDriver for XainDriver {
         let out_frames = next_audio_frames(&mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ym1_buf, 160);
-            self.mixer.mix_resampled_mono(&self.ym2_buf, 160);
+            self.mixer.mix_resampled_mono(&self.ym1_buf, DOUBLE);
+            self.mixer.mix_resampled_mono(&self.ym2_buf, DOUBLE);
         }
         let _ = self.mixer.finish_frame(false);
     }
@@ -3042,8 +3053,8 @@ impl ArcadeDriver for VballDriver {
         let out_frames = next_audio_frames(&mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 160);
-            self.mixer.mix_resampled_mono(&self.oki_buf, 220);
+            self.mixer.mix_resampled_stereo(&self.ym_buf, route(0.60, YM2151));
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
         }
         let _ = self.mixer.finish_frame(false);
     }
@@ -3982,8 +3993,8 @@ impl ArcadeDriver for SpdodgebDriver {
         let out_frames = next_audio_frames(&mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ym_buf, 200);
-            self.mixer.mix_resampled_mono(&self.msm_buf, 180);
+            self.mixer.mix_resampled_mono(&self.ym_buf, route(1.0, OPL));
+            self.mixer.mix_resampled_mono(&self.msm_buf, route(0.50, MSM5205 * 2.0));
         }
         let _ = self.mixer.finish_frame(false);
     }

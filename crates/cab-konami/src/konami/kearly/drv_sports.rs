@@ -17,6 +17,7 @@
 //!   `shaolinb`) with MC6809E + dual SN76489A and 3-PROM RGB444 palette.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DAC, DOUBLE, SN76489, VLM5030, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6800::{Bus as M6800Bus, Cpu as M6800Cpu, Variant as M6800Variant};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
@@ -682,23 +683,20 @@ impl KonamiSportsAudio {
                 0
             };
 
-            let dac_centered = (f32::from(self.dac_val) - 128.0) * 110.0;
+            let dac_centered = (f32::from(self.dac_val) - 128.0) * route(0.40, DAC) as f32;
             let dac_ac = self.dac_dc.step(dac_centered);
 
             if render_audio {
-                let mixed = (dac_ac as i32)
-                    .saturating_add((i32::from(speech) * 3) >> 2)
-                    .clamp(-32767, 32767) as i16;
-                self.dac_speech_buf.push(mixed);
+                self.dac_speech_buf.push(half(dac_ac as i32 + i32::from(speech)));
             }
         }
     }
 
-    fn finish_frame(&mut self, mixer: &mut AudioMixer, gain_q8: i32, render_audio: bool) {
+    fn finish_frame(&mut self, mixer: &mut AudioMixer, render_audio: bool) {
         self.sn.run_to(self.sn_clock_pos);
         if render_audio {
-            mixer.mix_resampled_stereo(self.sn.samples(), (gain_q8 * 3) >> 2);
-            mixer.mix_mono(&self.dac_speech_buf, gain_q8);
+            mixer.mix_resampled_stereo(self.sn.samples(), route(1.0, SN76489));
+            mixer.mix_mono(&self.dac_speech_buf, DOUBLE);
         }
         self.sn.clear();
     }
@@ -1763,11 +1761,11 @@ impl ArcadeDriver for TrackfldBoard {
         }
 
         match &mut self.sound {
-            TrackfldSound::SubBoard(sb) => sb.finish_frame(&mut self.mixer, 230, render_audio),
+            TrackfldSound::SubBoard(sb) => sb.finish_frame(&mut self.mixer, render_audio),
             TrackfldSound::Direct { sn, vlm_buf, .. } => {
-                sn.finish_frame_exact(25_344, &mut self.mixer, 192, render_audio);
+                sn.finish_frame_exact(25_344, &mut self.mixer, route(1.0, SN76489), render_audio);
                 if render_audio {
-                    self.mixer.mix_mono(vlm_buf, 192);
+                    self.mixer.mix_mono(vlm_buf, route(1.0, VLM5030));
                 }
             }
         }
@@ -2429,7 +2427,7 @@ impl ArcadeDriver for HypersptBoard {
             }
         }
 
-        self.sound.finish_frame(&mut self.mixer, 230, render_audio);
+        self.sound.finish_frame(&mut self.mixer, render_audio);
         if render_audio {
             let _ = self.mixer.finish_frame(false);
         }
@@ -2910,9 +2908,14 @@ impl ArcadeDriver for YiearBoard {
             }
         }
 
-        self.sn.finish_frame_exact(u64::from(base_cycles), &mut self.mixer, 150, render_audio);
+        self.sn.finish_frame_exact(
+            u64::from(base_cycles),
+            &mut self.mixer,
+            route(1.0, SN76489),
+            render_audio,
+        );
         if render_audio {
-            self.mixer.mix_mono(&self.vlm_buf, 150);
+            self.mixer.mix_mono(&self.vlm_buf, route(1.0, VLM5030));
             let _ = self.mixer.finish_frame(false);
         }
         if render_video {
@@ -3596,7 +3599,7 @@ impl ArcadeDriver for PingpongBoard {
         self.sn.finish_frame_exact(
             self.sn_base_clocks_per_frame,
             &mut self.mixer,
-            200,
+            route(1.0, SN76489),
             render_audio,
         );
         if render_audio {
@@ -4058,8 +4061,18 @@ impl ArcadeDriver for ShaolinsBoard {
             cycles_done = cycles_done.saturating_add(ran);
         }
 
-        self.sn1.finish_frame_exact(u64::from(base_cycles), &mut self.mixer, 144, render_audio);
-        self.sn2.finish_frame_exact(u64::from(base_cycles) * 2, &mut self.mixer, 144, render_audio);
+        self.sn1.finish_frame_exact(
+            u64::from(base_cycles),
+            &mut self.mixer,
+            route(1.0, SN76489),
+            render_audio,
+        );
+        self.sn2.finish_frame_exact(
+            u64::from(base_cycles) * 2,
+            &mut self.mixer,
+            route(1.0, SN76489),
+            render_audio,
+        );
         if render_audio {
             let _ = self.mixer.finish_frame(false);
         }

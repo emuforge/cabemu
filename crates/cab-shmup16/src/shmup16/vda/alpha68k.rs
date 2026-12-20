@@ -28,6 +28,7 @@ mod alpha68k_roms;
 use std::sync::Arc;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DAC, DOUBLE, YM2203_FM, YM2203_SSG, YM2413, half, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs48::{Bus as Mcs48Bus, Cpu as Mcs48Cpu, Model as Mcs48Model};
@@ -2035,7 +2036,11 @@ impl ArcadeDriver for Alpha68kDriver {
                 while self.board.ym1_clk_accum >= step_clks {
                     self.board.ym1_clk_accum -= step_clks;
                     if render_audio {
-                        let s = self.board.ym1.step_sample();
+                        let s = half(
+                            self.board
+                                .ym1
+                                .step_sample_mixed(route(0.65, YM2203_FM), route(0.65, YM2203_SSG)),
+                        );
                         self.board.ym1_buf.push(s);
                     } else {
                         self.board.ym1.step_timers_only(1);
@@ -2043,7 +2048,7 @@ impl ArcadeDriver for Alpha68kDriver {
                 }
 
                 if render_audio {
-                    let raw = (i32::from(self.board.dac_val) - 128) * 192;
+                    let raw = (i32::from(self.board.dac_val) - 128) * 256;
                     let s = self.board.dac_dc.process(raw);
                     self.board.dac_buf.push(s);
                 }
@@ -2062,10 +2067,9 @@ impl ArcadeDriver for Alpha68kDriver {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            // MAME relative gains: ym1=0.65, ym2=1.0, dac=0.75.
-            self.mixer.mix_resampled_mono(&self.board.ym1_buf, 150);
-            self.mixer.mix_resampled_mono(self.board.ym2.samples(), 230);
-            self.mixer.mix_resampled_mono(&self.board.dac_buf, 175);
+            self.mixer.mix_resampled_mono(&self.board.ym1_buf, DOUBLE);
+            self.mixer.mix_resampled_mono(self.board.ym2.samples(), route(1.0, YM2413));
+            self.mixer.mix_resampled_mono(&self.board.dac_buf, route(0.75, DAC));
             self.mixer.finish_frame(false);
         }
         self.board.ym2.clear();
@@ -3563,7 +3567,11 @@ impl ArcadeDriver for Alpha68kNDriver {
                 while self.board.ym_clk_accum >= ym_step {
                     self.board.ym_clk_accum -= ym_step;
                     if render_audio {
-                        let s = self.board.ym.step_sample();
+                        let s = half(
+                            self.board
+                                .ym
+                                .step_sample_mixed(route(0.30, YM2203_FM), route(0.30, YM2203_SSG)),
+                        );
                         self.board.ym_buf.push(s);
                     } else {
                         self.board.ym.step_timers_only(1);
@@ -3577,11 +3585,11 @@ impl ArcadeDriver for Alpha68kNDriver {
                     self.board.ay2.clock_many(32);
                     if render_audio {
                         let a1 =
-                            self.board.ay1_dc.process((self.board.ay1.output() * 8192.0) as i32);
+                            self.board.ay1_dc.process((self.board.ay1.output() * 10_000.0) as i32);
                         let a2 =
-                            self.board.ay2_dc.process((self.board.ay2.output() * 8192.0) as i32);
+                            self.board.ay2_dc.process((self.board.ay2.output() * 10_000.0) as i32);
                         let d =
-                            self.board.dac_dc.process((i32::from(self.board.dac_val) - 128) * 192);
+                            self.board.dac_dc.process((i32::from(self.board.dac_val) - 128) * 256);
                         self.board.ay1_buf.push(a1);
                         self.board.ay2_buf.push(a2);
                         self.board.dac_buf.push(d);
@@ -3597,10 +3605,14 @@ impl ArcadeDriver for Alpha68kNDriver {
         if render_audio {
             self.mixer.begin_frame(out_frames);
             // MAME route balance: ym=0.30, ay1=0.30, ay2=0.45..0.60, dac=0.50.
-            self.mixer.mix_resampled_mono(&self.board.ym_buf, 110);
-            self.mixer.mix_resampled_mono(&self.board.ay1_buf, 110);
-            self.mixer.mix_resampled_mono(&self.board.ay2_buf, 160);
-            self.mixer.mix_resampled_mono(&self.board.dac_buf, 140);
+            self.mixer.mix_resampled_mono(&self.board.ym_buf, DOUBLE);
+            self.mixer.mix_resampled_mono(&self.board.ay1_buf, route(0.30, ssg(10_000.0)));
+            let ay2 = match self.board.variant {
+                Alpha68kNVariant::SuperStingray => 0.45,
+                _ => 0.60,
+            };
+            self.mixer.mix_resampled_mono(&self.board.ay2_buf, route(ay2, ssg(10_000.0)));
+            self.mixer.mix_resampled_mono(&self.board.dac_buf, route(0.50, DAC));
             self.mixer.finish_frame(false);
         }
         if render_video {
@@ -4152,9 +4164,9 @@ impl ArcadeDriver for MeijinsnDriver {
                 // AY-3-8910 @ 2 MHz = Z80 / 2 -> ~32.5 clocks per sub-slice (32 clocks).
                 self.board.ay.clock_many(32);
                 if render_audio {
-                    let ay_s = self.board.ay_dc.process((self.board.ay.output() * 8192.0) as i32);
+                    let ay_s = self.board.ay_dc.process((self.board.ay.output() * 10_000.0) as i32);
                     let dac_s =
-                        self.board.dac_dc.process((i32::from(self.board.dac_val) - 32) * 512);
+                        self.board.dac_dc.process((i32::from(self.board.dac_val) - 32) * 1024);
                     self.board.ay_buf.push(ay_s);
                     self.board.dac_buf.push(dac_s);
                 }
@@ -4164,8 +4176,8 @@ impl ArcadeDriver for MeijinsnDriver {
         if render_audio {
             // 60.0 Hz exact -> 44_100 / 60 = 735 stereo samples/frame.
             self.mixer.begin_frame((DEFAULT_SAMPLE_RATE / 60) as usize);
-            self.mixer.mix_resampled_mono(&self.board.ay_buf, 110);
-            self.mixer.mix_resampled_mono(&self.board.dac_buf, 170);
+            self.mixer.mix_resampled_mono(&self.board.ay_buf, route(0.25, ssg(10_000.0)));
+            self.mixer.mix_resampled_mono(&self.board.dac_buf, route(0.50, DAC));
             self.mixer.finish_frame(false);
         }
         if render_video {

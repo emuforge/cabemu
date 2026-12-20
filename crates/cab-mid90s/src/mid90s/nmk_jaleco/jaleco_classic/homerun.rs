@@ -12,6 +12,7 @@
 //!   scanline-by-scanline, 64-entry RGB332 resistor-weighted palette RAM.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::DOUBLE;
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_upd7759::{Mode as UpdMode, Upd7759};
@@ -167,7 +168,7 @@ pub fn create_driver(
         sample: 0,
         irq_pending: false,
         scanline: 0,
-        ym: Ym2203Runner::new(YM2203_CLOCK_HZ),
+        ym: Ym2203Runner::new(YM2203_CLOCK_HZ, 0.50, 0.50),
         upd7756: Upd7759::new(UpdMode::Standalone),
         upd_clock_accum: 0,
         upd_sample_accum: 0,
@@ -615,7 +616,7 @@ impl ArcadeDriver for HomerunDriver {
         let out_frames = frame_audio_samples(DEFAULT_SAMPLE_RATE, REFRESH_HZ, &mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ym.buf, 140);
+            self.mixer.mix_resampled_mono(&self.ym.buf, DOUBLE);
             self.mixer.mix_resampled_mono(&self.upd_buf, 192);
         }
         let _ = self.mixer.finish_frame(false);

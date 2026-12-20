@@ -16,6 +16,7 @@
 //!   generating VSYNC interrupts and scanline readback.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{SN76489, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6800::{Bus as Bus6800, Cpu as Cpu6800, Variant as Variant6800};
 use forge_m6805::{Bus as Bus6805, Cpu as Cpu6805, Model as Model6805, port as port6805};
@@ -1500,8 +1501,8 @@ impl ArcadeDriver for QixDriver {
             if self.hw.variant.is_slither() {
                 self.hw.sn[0].run_to(self.hw.sn_clock);
                 self.hw.sn[1].run_to(self.hw.sn_clock);
-                self.mixer.mix_resampled_stereo(self.hw.sn[0].samples(), 160);
-                self.mixer.mix_resampled_stereo(self.hw.sn[1].samples(), 160);
+                self.mixer.mix_resampled_stereo(self.hw.sn[0].samples(), route(0.50, SN76489));
+                self.mixer.mix_resampled_stereo(self.hw.sn[1].samples(), route(0.50, SN76489));
                 self.hw.sn[0].clear();
                 self.hw.sn[1].clear();
             } else {
@@ -1510,7 +1511,7 @@ impl ArcadeDriver for QixDriver {
                     self.dac_buf.push(l);
                     self.dac_buf.push(r);
                 }
-                self.mixer.mix_stereo(&self.dac_buf, 256);
+                self.mixer.mix_stereo(&self.dac_buf, 215);
             }
             self.mixer.finish_frame(false);
         } else if self.hw.variant.is_slither() {

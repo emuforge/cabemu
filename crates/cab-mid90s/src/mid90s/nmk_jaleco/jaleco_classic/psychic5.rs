@@ -13,6 +13,7 @@
 //!   greyscale effect, and title-screen clip wipe (`psychic5`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::DOUBLE;
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
@@ -138,6 +139,7 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     let variant = Psychic5Variant::from_shortname(rom_set.desc.shortname);
+    let (fm, ssg) = if variant == Psychic5Variant::Bombsa { (1.0, 0.30) } else { (0.50, 0.15) };
     let main_rom = rom_set.require_region("maincpu")?.to_vec();
     let bank_rom = rom_set.require_region("bankrom")?.to_vec();
     let audio_rom = rom_set.require_region("audiocpu")?.to_vec();
@@ -188,8 +190,8 @@ pub fn create_driver(
         palette_rgb: [[0, 0, 0, 0xFF]; 768],
         palette_alpha: [0; 768],
         soundlatch: 0,
-        ym1: Ym2203Runner::new(YM2203_CLOCK_HZ),
-        ym2: Ym2203Runner::new(YM2203_CLOCK_HZ),
+        ym1: Ym2203Runner::new(YM2203_CLOCK_HZ, fm, ssg),
+        ym2: Ym2203Runner::new(YM2203_CLOCK_HZ, fm, ssg),
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         fb: Framebuffer::new(VIS_W, VIS_H),
         config: *config,
@@ -986,8 +988,8 @@ impl ArcadeDriver for Psychic5Driver {
         let out_frames = frame_audio_samples(DEFAULT_SAMPLE_RATE, REFRESH_HZ, &mut self.audio_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ym1.buf, 140);
-            self.mixer.mix_resampled_mono(&self.ym2.buf, 140);
+            self.mixer.mix_resampled_mono(&self.ym1.buf, DOUBLE);
+            self.mixer.mix_resampled_mono(&self.ym2.buf, DOUBLE);
         }
         let _ = self.mixer.finish_frame(false);
     }

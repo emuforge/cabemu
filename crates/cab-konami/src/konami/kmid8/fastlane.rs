@@ -10,6 +10,7 @@
 //! Derived from audited MAME `mame0289` `fastlane.cpp` (`BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K007232, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309};
 use forge_state::{StateIo, Stateful};
@@ -456,8 +457,8 @@ impl ArcadeDriver for FastlaneDriver {
             self.render_video();
         }
         if render_audio {
-            self.bus.k007232[0].mix_into(&mut self.mixer, 160);
-            self.bus.k007232[1].mix_into(&mut self.mixer, 160);
+            self.bus.k007232[0].mix_sum_into(&mut self.mixer, route(0.50, K007232));
+            self.bus.k007232[1].mix_sum_into(&mut self.mixer, route(0.50, K007232));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

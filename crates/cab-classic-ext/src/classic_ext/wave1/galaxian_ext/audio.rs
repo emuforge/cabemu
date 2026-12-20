@@ -10,11 +10,13 @@
 //! - [`Ppi8255`]: Intel 8255 Programmable Peripheral Interface (Mode 0 + BSR).
 
 use cab_sched::DEFAULT_SAMPLE_RATE;
+use cab_sched::levels::{SSG, half};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 use forge_z80::{Bus, Cpu};
 
 use crate::golden::frogger_scramble::{frogger_sound_timer, konami_sound_timer};
+use crate::golden::konami_amp::KonamiAmp;
 
 /// Konami sound Z80 and AY-3-8910 clock (`14.318181 MHz / 8 = 1,789,772 Hz`).
 pub const KONAMI_SOUND_CLOCK_HZ: f64 = 1_789_772.0;
@@ -736,6 +738,7 @@ pub struct KonamiSoundBus {
     pub dac2_active: bool,
     /// Simple 1-pole DC blocker state for crisp AC-coupled AY output.
     pub dc_prev_in: f64,
+    amp: KonamiAmp,
     /// Previous DC blocker output.
     pub dc_prev_out: f64,
 }
@@ -777,6 +780,7 @@ impl KonamiSoundBus {
             dac2: 0x80,
             dac2_active: false,
             dc_prev_in: 0.0,
+            amp: KonamiAmp::new(KONAMI_AY_NATIVE_RATE_HZ),
             dc_prev_out: 0.0,
         }
     }
@@ -802,6 +806,7 @@ impl KonamiSoundBus {
         self.dac2 = 0x80;
         self.dac2_active = false;
         self.dc_prev_in = 0.0;
+        self.amp.reset();
         self.dc_prev_out = 0.0;
     }
 
@@ -930,6 +935,8 @@ impl Bus for KonamiSoundBus {
                 let a = address & 0x7FFF;
                 if (0x4000..=0x5FFF).contains(&a) {
                     self.ram[usize::from(a & 0x03FF)] = value;
+                } else if a >= 0x6000 {
+                    self.amp.write(a);
                 }
             }
             KonamiSoundKind::CheckmanSingleAy => {
@@ -953,6 +960,8 @@ impl Bus for KonamiSoundBus {
             _ => {
                 if (address & 0x9000) == 0x8000 {
                     self.ram[usize::from(address & 0x03FF)] = value;
+                } else if address & 0x9000 == 0x9000 {
+                    self.amp.write(address);
                 }
             }
         }
@@ -1128,8 +1137,9 @@ pub struct KonamiSoundBoard {
     pub cpu: Cpu,
     /// Sound bus (ROM, RAM, latches, AY-3-8910s).
     pub bus: KonamiSoundBus,
-    /// Gain of the mean of the AY outputs in native samples.
-    mean_gain: f64,
+    /// Gain of the sum of the AY outputs in native samples, or none with the filters and the
+    /// amplifier of Konami's boards.
+    sum_gain: Option<f64>,
 }
 
 impl KonamiSoundBoard {
@@ -1137,15 +1147,12 @@ impl KonamiSoundBoard {
     #[must_use]
     pub fn new(kind: KonamiSoundKind, rom: Vec<u8>) -> Self {
         let bus = KonamiSoundBus::new(kind, rom);
-        Self { cpu: crate::z80::power_on(), bus, mean_gain: 28_000.0 }
+        Self { cpu: crate::z80::power_on(), bus, sum_gain: None }
     }
 
-    /// Sets each AY-3-8910's speaker route as `scramble.cpp` gives it: a channel there swings
-    /// half of full scale (`ay8910.cpp`, legacy output levels) times `route`, before the board
-    /// mixer's 220/256.
+    /// Sets the AY-3-8910s' speaker route of a board that has neither filters nor amplifier in MAME.
     pub fn set_ay_route(&mut self, route: f64) {
-        let channels = self.bus.ay_count.max(1) as f64;
-        self.mean_gain = channels * route * 0.5 * 32_767.0 * 256.0 / 220.0;
+        self.sum_gain = Some(route * SSG);
     }
 
     /// Resets sound CPU and bus.
@@ -1160,21 +1167,22 @@ impl KonamiSoundBoard {
         self.cpu.run(&mut self.bus, target);
         self.bus.sound_cycles = self.cpu.cycles();
 
-        let n = self.bus.ay_count.max(1) as f64;
         let dac2_val =
-            if self.bus.dac2_active { (f64::from(self.bus.dac2) - 128.0) * 180.0 } else { 0.0 };
+            if self.bus.dac2_active { (f64::from(self.bus.dac2) - 128.0) * 256.0 } else { 0.0 };
         for _ in 0..ay_ticks {
-            let mut sum = 0.0f64;
-            for i in 0..self.bus.ay_count {
-                self.bus.ay[i].clock_many(8);
-                sum += f64::from(self.bus.ay[i].output());
-            }
-            let x = (sum / n) * self.mean_gain + dac2_val;
+            let chips = &mut self.bus.ay[..self.bus.ay_count];
+            chips.iter_mut().for_each(|ay| ay.clock_many(8));
+            let sound = if let Some(gain) = self.sum_gain {
+                chips.iter().map(|ay| f64::from(ay.output())).sum::<f64>() * gain
+            } else {
+                let levels = chips.iter().take(2);
+                f64::from(self.bus.amp.mix(levels.flat_map(|ay| (0..3).map(|ch| ay.channel(ch)))))
+            };
+            let x = sound + dac2_val;
             let y = x - self.bus.dc_prev_in + 0.9992 * self.bus.dc_prev_out;
             self.bus.dc_prev_in = x;
             self.bus.dc_prev_out = y;
-            let sample = y.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
-            out.push(sample);
+            out.push(half(y as i32));
         }
     }
 }
@@ -1202,6 +1210,7 @@ impl Stateful for KonamiSoundBoard {
         self.bus.dac2_active.state(io);
         state_f64(&mut self.bus.dc_prev_in, io);
         state_f64(&mut self.bus.dc_prev_out, io);
+        self.bus.amp.state(io);
     }
 }
 
@@ -1361,7 +1370,8 @@ impl SfxSampleBoard {
             let target = start + cycles * (i as u64 + 1) / n.max(1);
             self.cpu.run(&mut self.bus, target);
             if self.bus.dac_active {
-                let x = (f64::from(self.bus.dac) - 128.0) * 180.0;
+                // At half size, as the board's other samples.
+                let x = (f64::from(self.bus.dac) - 128.0) * 128.0;
                 let y = x - self.dc_in + 0.9992 * self.dc_out;
                 self.dc_in = x;
                 self.dc_out = y;
@@ -1477,11 +1487,16 @@ mod konami_level_tests {
     use super::{KonamiSoundBoard, KonamiSoundKind};
 
     #[test]
-    fn scramble_route_sets_a_channel_swing_of_route_halves() {
+    fn a_channel_at_route_0_16_swings_by_0_16_of_an_ay_3_8910s_full_level() {
         let mut board = KonamiSoundBoard::new(KonamiSoundKind::HaremTripleAy, vec![0; 0x1000]);
         board.set_ay_route(0.16);
-        // One channel of three at full level, after the board mixer's 220/256.
-        let swing = board.mean_gain / 3.0 * 220.0 / 256.0;
-        assert!((swing - 0.08 * 32_767.0).abs() < 1.0, "{swing}");
+        for (reg, value) in [(7, 0x3E), (0, 0xFF), (1, 0x0F), (8, 15)] {
+            board.bus.ay[0].write(reg, value);
+        }
+        let mut out = Vec::new();
+        board.step_slice(0, 40_000, &mut out);
+        let swing = i32::from(*out.iter().max().unwrap()) - i32::from(*out.iter().min().unwrap());
+        // Half size, and the coupling adds to it.
+        assert!((1_200..2_700).contains(&swing), "{swing}");
     }
 }

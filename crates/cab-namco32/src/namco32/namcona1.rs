@@ -1429,7 +1429,7 @@ impl ArcadeDriver for NamcoNa1Driver {
                 self.c219_buf.push(l);
             }
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_stereo(&self.c219_buf, 256);
+            self.mixer.mix_stereo(&self.c219_buf, 543);
             self.mixer.finish_frame(false);
         }
     }

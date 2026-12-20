@@ -5,6 +5,7 @@
 //! - `seta_classic` (`speedatk`, `hanaawas`, `hanadojo`, `albazc`, `albazg`, `rmhaihai`, `vsmjtria`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, X1_010, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as Bus68k, Cpu as Cpu68k};
 use forge_msm5205::{BitWidth, Msm5205};
@@ -432,7 +433,7 @@ impl ArcadeDriver for ChampbwlDriver {
         self.audio_frac_out %= 60;
         self.mixer.begin_frame(out_frames);
         if render_audio && !self.hw.x1_buf.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.hw.x1_buf, 180);
+            self.mixer.mix_resampled_stereo(&self.hw.x1_buf, route(1.0, X1_010));
         }
         let _ = self.mixer.finish_frame(false);
     }
@@ -984,8 +985,8 @@ impl ArcadeDriver for Srmp2Driver {
         self.audio_frac_out %= 60;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ay_buf, 160);
-            self.mixer.mix_resampled_mono(&self.msm_buf, 180);
+            self.mixer.mix_resampled_mono(&self.ay_buf, route(0.30, ssg(14_000.0)));
+            self.mixer.mix_resampled_mono(&self.msm_buf, route(0.45, MSM5205));
         }
         let _ = self.mixer.finish_frame(false);
     }
@@ -2372,9 +2373,9 @@ impl ArcadeDriver for ClassicDriver {
         self.audio_frac_out %= 60;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ay_buf, 160);
+            self.mixer.mix_resampled_mono(&self.ay_buf, route(0.30, ssg(14_000.0)));
             if !self.msm_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.msm_buf, 160);
+                self.mixer.mix_resampled_mono(&self.msm_buf, route(0.45, MSM5205));
             }
         }
         let _ = self.mixer.finish_frame(false);

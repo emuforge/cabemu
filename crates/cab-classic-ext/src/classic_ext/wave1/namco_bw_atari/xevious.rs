@@ -17,6 +17,7 @@
 //!   resampled via `AudioMixer::mix_resampled_mono`, mixed with Namco 54xx discrete output.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_WSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_namco_wsg::NamcoWsg;
 use forge_state::{StateIo, Stateful};
@@ -1001,7 +1002,7 @@ impl ArcadeDriver for XeviousDriver {
         self.shared.n54.mix_mono(&mut self.n54_buf);
         if render_audio {
             self.mixer.begin_frame(NAMCO_AUDIO_SAMPLES_PER_FRAME);
-            self.mixer.mix_resampled_mono(&self.wsg_buf, 160);
+            self.mixer.mix_resampled_mono(&self.wsg_buf, route(0.90 * 10.0 / 16.0, NAMCO_WSG));
             self.mixer.mix_mono(&self.n54_buf, 256);
             let _ = self.mixer.finish_frame(false);
         } else {

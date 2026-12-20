@@ -8,6 +8,7 @@
 //! - Shogun Warriors / B.Rap Boys (68k + CALC3 MCU HLE + VU002 + VIEW2 + 2x OKI6295 + CALC1)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -1540,12 +1541,12 @@ impl Kaneko16Board {
                 self.st.ym2149[0].clock_many(16);
                 self.st.ym2149[1].clock_many(16);
                 if render_audio {
-                    let s = (self.st.ym2149[0].output() + self.st.ym2149[1].output()) * 14_000.0;
-                    self.ym2149_tmp.push(s.clamp(-32767.0, 32767.0) as i16);
+                    let s = (self.st.ym2149[0].output() + self.st.ym2149[1].output()) * 5_000.0;
+                    self.ym2149_tmp.push(s as i16);
                 }
             }
             if render_audio && !self.ym2149_tmp.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym2149_tmp, 160);
+                self.mixer.mix_resampled_mono(&self.ym2149_tmp, route(0.50, ssg(5_000.0)));
             }
         }
 
@@ -1564,7 +1565,7 @@ impl Kaneko16Board {
                 }
             }
             if render_audio && !self.oki0_tmp.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki0_tmp, 180);
+                self.mixer.mix_resampled_mono(&self.oki0_tmp, route(0.50, MSM6295));
             }
         }
 
@@ -1583,12 +1584,17 @@ impl Kaneko16Board {
                 }
             }
             if render_audio && !self.oki1_tmp.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki1_tmp, 180);
+                self.mixer.mix_resampled_mono(&self.oki1_tmp, route(0.50, MSM6295));
             }
         }
 
         if self.st.variant.has_z80() && render_audio && !self.ym2151_tmp.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.ym2151_tmp, 150);
+            // One speaker and two chips with *Wing Force*, two speakers with the others.
+            if self.st.has_oki0 {
+                self.mixer.mix_resampled_sum(&self.ym2151_tmp, route(0.20, YM2151));
+            } else {
+                self.mixer.mix_resampled_stereo(&self.ym2151_tmp, route(1.0, YM2151));
+            }
         }
 
         self.mixer.finish_frame(false);

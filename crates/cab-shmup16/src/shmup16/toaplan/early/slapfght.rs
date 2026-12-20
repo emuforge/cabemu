@@ -19,6 +19,7 @@
 //!   256-entry RGB-444 color PROM palette.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
 use forge_state::{StateIo, Stateful};
@@ -982,7 +983,7 @@ impl SlapfghtDriver {
                             self.dc_prev_out = y;
                             y
                         };
-                    let sample = ((ac * 7_000.0) as i32).clamp(-32768, 32767) as i16;
+                    let sample = ((ac * 5_000.0) as i32).clamp(-32768, 32767) as i16;
                     self.ay_mono_buf.push(sample);
                 }
             }
@@ -1496,7 +1497,7 @@ impl ArcadeDriver for SlapfghtDriver {
 
         if render_audio {
             self.audio_mixer.begin_frame(out_frames);
-            self.audio_mixer.mix_resampled_mono(&self.ay_mono_buf, 256);
+            self.audio_mixer.mix_resampled_mono(&self.ay_mono_buf, route(0.25, ssg(5_000.0)));
             self.audio_mixer.finish_frame(false);
         } else {
             self.audio_mixer.begin_frame(0);

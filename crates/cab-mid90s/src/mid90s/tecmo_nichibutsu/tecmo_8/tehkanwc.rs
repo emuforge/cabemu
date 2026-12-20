@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_msm5205::{BitWidth, Msm5205};
 use forge_state::{StateIo, Stateful};
@@ -1187,9 +1188,9 @@ impl ArcadeDriver for TehkanwcBoard {
         if render_audio {
             let out_samples = self.frame_audio_samples();
             self.audio_mixer.begin_frame(out_samples);
-            self.audio_mixer.mix_resampled_mono(&self.state.ay1.buf, 110);
-            self.audio_mixer.mix_resampled_mono(&self.state.ay2.buf, 110);
-            self.audio_mixer.mix_resampled_mono(&self.state.msm_buf, 128);
+            self.audio_mixer.mix_resampled_mono(&self.state.ay1.buf, route(0.25, ssg(9_000.0)));
+            self.audio_mixer.mix_resampled_mono(&self.state.ay2.buf, route(0.25, ssg(9_000.0)));
+            self.audio_mixer.mix_resampled_mono(&self.state.msm_buf, route(0.45, MSM5205));
             let _ = self.audio_mixer.finish_frame(false);
         }
 

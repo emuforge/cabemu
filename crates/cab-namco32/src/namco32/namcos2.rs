@@ -28,6 +28,7 @@ use cab_board::drive::{self, Shifter};
 use cab_board::m68k::reset as reset_m68k;
 use cab_board::{ArcadeDriver, ControlHint, DriverConfig, FrameInput, VideoFrame};
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{C140, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -170,8 +171,8 @@ fn game_config_for(short_name: &str) -> S2GameConfig {
         finalap2_tmap: false,
         finallap_sprites: false,
         update_before_posirq: false,
-        ym_gain: 512,
-        c140_gain: 224,
+        ym_gain: route(0.80, YM2151),
+        c140_gain: route(0.75, C140),
     };
 
     match short_name {
@@ -209,23 +210,23 @@ fn game_config_for(short_name: &str) -> S2GameConfig {
         "assault" => {
             cfg.game = S2GameType::Assault;
             cfg.input = S2InputProfile::Assault;
-            cfg.c140_gain = 272;
+            cfg.c140_gain = route(1.0, C140);
         }
         "assaultj" => {
             cfg.game = S2GameType::AssaultJp;
             cfg.input = S2InputProfile::Assault;
-            cfg.c140_gain = 272;
+            cfg.c140_gain = route(1.0, C140);
         }
         "assaultp" => {
             cfg.game = S2GameType::AssaultPlus;
             cfg.input = S2InputProfile::Assault;
-            cfg.c140_gain = 272;
+            cfg.c140_gain = route(1.0, C140);
         }
         "metlhawk" | "metlhawkj" => {
             cfg.board = S2BoardKind::MetalHawk;
             cfg.game = S2GameType::MetalHawk;
             cfg.input = S2InputProfile::MetalHawk;
-            cfg.c140_gain = 272;
+            cfg.c140_gain = route(1.0, C140);
         }
         "ordyne" | "ordyneje" | "ordynej" => {
             cfg.game = S2GameType::Ordyne;
@@ -235,27 +236,27 @@ fn game_config_for(short_name: &str) -> S2GameConfig {
         }
         "phelios" | "pheliosj" => {
             cfg.game = S2GameType::Phelios;
-            cfg.c140_gain = 272;
+            cfg.c140_gain = route(1.0, C140);
         }
         "dirtfoxj" => {
             cfg.game = S2GameType::DirtFoxJp;
             cfg.input = S2InputProfile::DirtFox;
-            cfg.c140_gain = 272;
+            cfg.c140_gain = route(1.0, C140);
         }
         "valkyrie" => {
             cfg.game = S2GameType::Valkyrie;
-            cfg.ym_gain = 640;
-            cfg.c140_gain = 160;
+            cfg.ym_gain = route(1.0, YM2151);
+            cfg.c140_gain = route(0.45, C140);
         }
         "finehour" => {
             cfg.game = S2GameType::FinestHour;
-            cfg.c140_gain = 272;
+            cfg.c140_gain = route(1.0, C140);
         }
         "burnforc" | "burnforco" => {
             cfg.game = S2GameType::BurningForce;
             cfg.update_before_posirq = true;
-            cfg.ym_gain = 640;
-            cfg.c140_gain = 160;
+            cfg.ym_gain = route(1.0, YM2151);
+            cfg.c140_gain = route(0.45, C140);
         }
         "marvland" | "marvlandup" => {
             cfg.game = S2GameType::MarvelLand;
@@ -266,8 +267,8 @@ fn game_config_for(short_name: &str) -> S2GameConfig {
         }
         "dsaber" | "dsabera" | "dsaberj" => {
             cfg.game = S2GameType::DragonSaber;
-            cfg.ym_gain = 640;
-            cfg.c140_gain = 160;
+            cfg.ym_gain = route(1.0, YM2151);
+            cfg.c140_gain = route(0.45, C140);
         }
         "gollygho" => {
             cfg.game = S2GameType::GollyGhost;
@@ -279,8 +280,8 @@ fn game_config_for(short_name: &str) -> S2GameConfig {
         }
         "rthun2" | "rthun2j" => {
             cfg.game = S2GameType::RollingThunder2;
-            cfg.ym_gain = 640;
-            cfg.c140_gain = 160;
+            cfg.ym_gain = route(1.0, YM2151);
+            cfg.c140_gain = route(0.45, C140);
         }
         "sgunner" | "sgunnerj" => {
             cfg.board = S2BoardKind::SteelGunner;

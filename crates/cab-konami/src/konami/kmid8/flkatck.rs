@@ -10,6 +10,7 @@
 //! Derived from audited MAME `mame0289` `flkatck.cpp` (`BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K007232, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309};
 use forge_state::{StateIo, Stateful};
@@ -541,8 +542,8 @@ impl ArcadeDriver for FlkatckDriver {
             self.render_video();
         }
         if render_audio {
-            self.sound.ym2151.mix_into(&mut self.mixer, 176);
-            self.sound.k007232.mix_into(&mut self.mixer, 112);
+            self.sound.ym2151.mix_into(&mut self.mixer, route(0.60, YM2151));
+            self.sound.k007232.mix_sum_into(&mut self.mixer, route(0.30, K007232));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

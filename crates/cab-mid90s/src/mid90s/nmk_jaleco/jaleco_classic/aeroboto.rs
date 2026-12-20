@@ -14,6 +14,7 @@
 //!   strip on `y < 40`, transparency enabled for tile colors `>= 0x33`), and 64 8x16 3bpp sprites.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6809::{Bus as Bus6809, Cpu as Cpu6809};
 use forge_state::{StateIo, Stateful};
@@ -826,10 +827,10 @@ impl ArcadeDriver for AerobotoBoard {
 
         if render_audio {
             if !self.ay1.buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ay1.buf, 150);
+                self.mixer.mix_resampled_mono(&self.ay1.buf, route(0.25, ssg(10_000.0)));
             }
             if !self.ay2.buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ay2.buf, 150);
+                self.mixer.mix_resampled_mono(&self.ay2.buf, route(0.25, ssg(10_000.0)));
             }
         }
         let _ = self.mixer.finish_frame(false);

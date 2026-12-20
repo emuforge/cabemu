@@ -721,7 +721,7 @@ impl ArcadeDriver for GaplusDriver {
 
             let target = ((slice + 1) * wsg_frame) / SLICES_PER_FRAME;
             while wsg_done < target {
-                let raw = self.shared.wsg.tick_mono() * 28 + self.shared.tick_bang_24khz();
+                let raw = self.shared.wsg.tick_mono() * 32 + self.shared.tick_bang_24khz();
                 if render_audio {
                     self.wsg_buf.push(raw.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16);
                 }

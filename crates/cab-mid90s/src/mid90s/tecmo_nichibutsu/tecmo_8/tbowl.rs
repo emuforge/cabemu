@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, OPL, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_msm5205::{BitWidth, Msm5205};
 use forge_opl::Opl;
@@ -946,10 +947,10 @@ impl ArcadeDriver for TbowlBoard {
         if render_audio {
             let out_samples = self.frame_audio_samples();
             self.audio_mixer.begin_frame(out_samples);
-            self.audio_mixer.mix_resampled_mono(&self.state.ym1.buf, 115);
-            self.audio_mixer.mix_resampled_mono(&self.state.ym2.buf, 115);
-            self.audio_mixer.mix_resampled_mono(&self.state.msm_buf[0], 96);
-            self.audio_mixer.mix_resampled_mono(&self.state.msm_buf[1], 96);
+            self.audio_mixer.mix_resampled_mono(&self.state.ym1.buf, route(0.80, OPL));
+            self.audio_mixer.mix_resampled_mono(&self.state.ym2.buf, route(0.80, OPL));
+            self.audio_mixer.mix_resampled_mono(&self.state.msm_buf[0], route(0.50, MSM5205));
+            self.audio_mixer.mix_resampled_mono(&self.state.msm_buf[1], route(0.50, MSM5205));
             let _ = self.audio_mixer.finish_frame(false);
         }
 

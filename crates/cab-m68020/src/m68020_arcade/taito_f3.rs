@@ -24,6 +24,7 @@
 use cab_board::frame;
 use cab_cps1::cps1::eeprom::Eeprom93c46;
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68020::{Bus as M68020Bus, Cpu as M68020Cpu, Model};
 use forge_oki6295::Oki6295;
@@ -991,7 +992,7 @@ impl TaitoF3Driver {
                         self.raw_audio.push(r);
                     }
                     self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
-                    self.mixer.mix_resampled_stereo(&self.raw_audio, 320);
+                    self.mixer.mix_resampled_stereo(&self.raw_audio, 256);
                     self.mixer.finish_frame(false);
                 } else {
                     for _ in 0..samples {
@@ -1012,7 +1013,7 @@ impl TaitoF3Driver {
                         self.raw_audio.push(s);
                     }
                     self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
-                    self.mixer.mix_resampled_stereo(&self.raw_audio, 320);
+                    self.mixer.mix_resampled_stereo(&self.raw_audio, route(1.0, MSM6295));
                     self.mixer.finish_frame(false);
                 } else {
                     for _ in 0..samples {

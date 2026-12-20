@@ -6,6 +6,7 @@
 //! `src/mame/atlus/patapata.cpp`, `BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -460,7 +461,7 @@ impl ArcadeDriver for OhMyGodBoard {
         self.audio_phase -= out_n as f64;
         self.mixer.begin_frame(out_n);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.oki_buf, 220);
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
         }
         self.mixer.finish_frame(false);
     }
@@ -907,8 +908,8 @@ impl ArcadeDriver for PataPataBoard {
         self.audio_phase -= out_n as f64;
         self.mixer.begin_frame(out_n);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.oki_buf[0], 140);
-            self.mixer.mix_resampled_mono(&self.oki_buf[1], 140);
+            self.mixer.mix_resampled_mono(&self.oki_buf[0], route(0.40, MSM6295));
+            self.mixer.mix_resampled_mono(&self.oki_buf[1], route(0.40, MSM6295));
         }
         self.mixer.finish_frame(false);
     }

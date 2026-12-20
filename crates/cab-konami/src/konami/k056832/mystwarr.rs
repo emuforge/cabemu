@@ -20,6 +20,7 @@
 //! `k054338.h`, `k055555.h`, `devices/sound/k054539.cpp`, all `BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K054539, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -115,6 +116,18 @@ impl MystwarrVariant {
             Self::Martchmp
         } else {
             Self::Mystwarr
+        }
+    }
+
+    /// The gains of each chip's voices, 256 being none, as MAME's `mystwarr.cpp` sets them.
+    const fn voice_gains(self) -> [[i32; 8]; 2] {
+        const ONE: [i32; 8] = [256; 8];
+        match self {
+            Self::Mystwarr => [[205, 205, 205, 205, 512, 512, 512, 512], [128; 8]],
+            Self::Viostorm | Self::Dadandrn => [[256, 256, 256, 256, 512, 512, 512, 512], ONE],
+            Self::Metamrph => [[205, 205, 205, 205, 461, 461, 461, 461], [205; 8]],
+            Self::Martchmp => [[256, 256, 256, 256, 358, 358, 358, 358], ONE],
+            Self::Gaiapols => [[256, 256, 256, 256, 256, 512, 512, 512], ONE],
         }
     }
 
@@ -808,8 +821,18 @@ impl MystwarrBoard {
             current_scanline: 0,
             frame_count: 0,
             k054321: K054321::new(),
-            k054539_1: K054539Port::new(),
-            k054539_2: K054539Port::new(),
+            k054539_1: {
+                let mut port = K054539Port::new();
+                let gains = variant.voice_gains();
+                (0..8).for_each(|ch| port.chip.set_channel_gain(ch, gains[0][ch]));
+                port
+            },
+            k054539_2: {
+                let mut port = K054539Port::new();
+                let gains = variant.voice_gains();
+                (0..8).for_each(|ch| port.chip.set_channel_gain(ch, gains[1][ch]));
+                port
+            },
             sound_ctrl: 2,
             sound_nmi_pending: false,
             sound_irq_pending: false,
@@ -2929,8 +2952,8 @@ impl ArcadeDriver for MystwarrDriver {
                 };
                 if render_audio {
                     // MAME swaps K054539 stereo routes (channel 0 -> right, channel 1 -> left).
-                    let raw_l = i32::from(r1) + (i32::from(r2) * 3) / 4;
-                    let raw_r = i32::from(l1) + (i32::from(l2) * 3) / 4;
+                    let raw_l = i32::from(r1) + i32::from(r2);
+                    let raw_r = i32::from(l1) + i32::from(l2);
                     let out_l = ((raw_l * eff_l) >> 8)
                         .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
                         as i16;
@@ -2954,7 +2977,7 @@ impl ArcadeDriver for MystwarrDriver {
 
         self.mixer.begin_frame(OUT_SAMPLES_PER_FRAME);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.k539_buf, 192);
+            self.mixer.mix_resampled_stereo(&self.k539_buf, route(1.0, K054539));
         }
         self.mixer.finish_frame(false);
     }

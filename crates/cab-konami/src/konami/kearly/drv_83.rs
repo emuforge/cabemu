@@ -16,6 +16,7 @@
 //!   VLM5030 + R-2R DAC, 256x224 `Rotate90`, 3-PROM RGB444 palette (`sbasketb.cpp`)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DAC, DOUBLE, SN76489, SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_m6809::{Bus as M6809Bus, cc as m6809_cc};
 use forge_mcs48::{Bus as Mcs48Bus, Cpu as Mcs48Cpu, Model as Mcs48Model};
@@ -927,8 +928,9 @@ impl ArcadeDriver for MegaZoneDriver {
                     let raw = ay8910_channel_f32(&self.ay, ch);
                     ay_sum += self.filters[ch].step(raw);
                 }
-                let ay_ac = self.ay_dc.step(ay_sum) * 9_500.0;
-                let dac_ac = self.dac_dc.step((f32::from(self.dac_val) - 128.0) * 90.0);
+                let ay_ac = self.ay_dc.step(ay_sum) * 0.30 * SSG as f32;
+                let dac_ac =
+                    self.dac_dc.step((f32::from(self.dac_val) - 128.0) * route(0.25, DAC) as f32);
                 self.audio_buf.push((ay_ac + dac_ac).clamp(-32767.0, 32767.0) as i16);
             }
         }
@@ -1787,8 +1789,9 @@ impl ArcadeDriver for PandorasDriver {
                 let ay_raw = ay8910_channel_f32(&self.ay, 0)
                     + ay8910_channel_f32(&self.ay, 1)
                     + ay8910_channel_f32(&self.ay, 2);
-                let ay_ac = self.ay_dc.step(ay_raw) * 8_000.0;
-                let dac_ac = self.dac_dc.step((f32::from(self.dac_val) - 128.0) * 60.0);
+                let ay_ac = self.ay_dc.step(ay_raw) * 0.40 * SSG as f32;
+                let dac_ac =
+                    self.dac_dc.step((f32::from(self.dac_val) - 128.0) * route(0.12, DAC) as f32);
                 self.audio_buf.push((ay_ac + dac_ac).clamp(-32767.0, 32767.0) as i16);
             }
         }
@@ -2545,7 +2548,7 @@ impl ArcadeDriver for Tp84Driver {
         if render_audio {
             self.mixer.begin_frame(sample_count);
             for chip in &self.sn {
-                self.mixer.mix_resampled_stereo(chip.samples(), 110);
+                self.mixer.mix_resampled_stereo(chip.samples(), route(0.75, SN76489));
             }
             let _ = self.mixer.finish_frame(false);
         } else {
@@ -3104,7 +3107,7 @@ impl ArcadeDriver for CircuscDriver {
             }
 
             if render_audio {
-                let dac_ac = self.dac_dc.step((f32::from(self.dac_val) - 128.0) * 110.0);
+                let dac_ac = self.dac_dc.step((f32::from(self.dac_val) - 128.0) * 128.0);
                 self.dac_buf.push(dac_ac.clamp(-32767.0, 32767.0) as i16);
             }
         }
@@ -3114,8 +3117,9 @@ impl ArcadeDriver for CircuscDriver {
         }
         if render_audio {
             self.mixer.begin_frame(sample_count);
-            self.mixer.mix_resampled_stereo(self.sn[0].samples(), 130);
-            self.mixer.mix_resampled_stereo(self.sn[1].samples(), 130);
+            // What the resistors of MAME's `circusc.cpp` leave of each chip, times its 10.
+            self.mixer.mix_resampled_stereo(self.sn[0].samples(), route(2.26, SN76489));
+            self.mixer.mix_resampled_stereo(self.sn[1].samples(), route(2.26, SN76489));
             self.mixer.mix_mono(&self.dac_buf, 256);
             let _ = self.mixer.finish_frame(false);
         } else {
@@ -3714,8 +3718,8 @@ impl ArcadeDriver for MikieDriver {
         self.sn2.run_to(self.sn2_clock_pos);
         if render_audio {
             self.mixer.begin_frame(sample_count);
-            self.mixer.mix_resampled_stereo(self.sn1.samples(), 140);
-            self.mixer.mix_resampled_stereo(self.sn2.samples(), 140);
+            self.mixer.mix_resampled_stereo(self.sn1.samples(), route(0.60, SN76489));
+            self.mixer.mix_resampled_stereo(self.sn2.samples(), route(0.60, SN76489));
             let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);
@@ -4269,11 +4273,9 @@ impl ArcadeDriver for SbasketbDriver {
                 0
             };
             if render_audio {
-                let dac_ac = self.dac_dc.step((f32::from(self.dac_val) - 128.0) * 110.0);
-                let mixed = (dac_ac as i32)
-                    .saturating_add((i32::from(vlm_sample) * 3) >> 2)
-                    .clamp(-32767, 32767) as i16;
-                self.dac_vlm_buf.push(mixed);
+                let dac_ac =
+                    self.dac_dc.step((f32::from(self.dac_val) - 128.0) * route(0.40, DAC) as f32);
+                self.dac_vlm_buf.push(half(dac_ac as i32 + i32::from(vlm_sample)));
             }
         }
 
@@ -4283,8 +4285,8 @@ impl ArcadeDriver for SbasketbDriver {
         self.sn.run_to(self.sn_clock_pos);
         if render_audio {
             self.mixer.begin_frame(sample_count);
-            self.mixer.mix_resampled_stereo(self.sn.samples(), 192);
-            self.mixer.mix_mono(&self.dac_vlm_buf, 256);
+            self.mixer.mix_resampled_stereo(self.sn.samples(), route(1.0, SN76489));
+            self.mixer.mix_mono(&self.dac_vlm_buf, DOUBLE);
             let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

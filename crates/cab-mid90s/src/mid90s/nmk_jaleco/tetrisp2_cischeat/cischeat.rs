@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -1902,9 +1903,9 @@ impl CisCheatDriver {
         }
 
         // Mix YM2151 (stereo, ~54.7 kHz) + 2x OKI6295 (mono, ~30.3 kHz) into 44.1 kHz stereo.
-        self.mixer.mix_resampled_stereo(&self.ym_buf, 160);
-        self.mixer.mix_resampled_mono(&self.oki_buf[0], 96);
-        self.mixer.mix_resampled_mono(&self.oki_buf[1], 96);
+        self.mixer.mix_resampled_stereo(&self.ym_buf, route(0.50, YM2151));
+        self.mixer.mix_resampled_mono(&self.oki_buf[0], route(0.25, MSM6295));
+        self.mixer.mix_resampled_mono(&self.oki_buf[1], route(0.25, MSM6295));
         let _ = self.mixer.finish_frame(false);
     }
 }

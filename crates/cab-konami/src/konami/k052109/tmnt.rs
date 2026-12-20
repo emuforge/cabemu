@@ -10,6 +10,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K007232, UPD7759, YM2151, route};
 use forge_konami_snd::K007232;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -873,15 +874,16 @@ impl ArcadeDriver for TmntDriver {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
             if self.state.variant == TmntVariant::Cuebrick {
                 // Cue Brick routes both YM2151 outputs to a mono speaker.
-                self.mixer.mix_resampled_mono(&self.ym_buf, 512);
+                self.mixer.mix_resampled_mono(&self.ym_buf, route(1.0, YM2151));
             } else {
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 160);
+                let ym = if self.state.variant == TmntVariant::Tmnt { 0.40 } else { 0.75 };
+                self.mixer.mix_resampled_sum(&self.ym_buf, route(ym, YM2151));
             }
             if has_z80 {
-                self.mixer.mix_resampled_stereo(&self.k7232_buf, 128);
+                self.mixer.mix_resampled_sum(&self.k7232_buf, route(0.15, K007232));
             }
             if self.state.variant == TmntVariant::Tmnt {
-                self.mixer.mix_resampled_mono(&self.upd_buf, 128);
+                self.mixer.mix_resampled_mono(&self.upd_buf, route(0.30, UPD7759));
                 if self.state.title_playing && !self.state.title_pcm.is_empty() {
                     // 20 kHz title theme resampled directly into 44.1 kHz frame
                     let step_q16: u64 = (20_000u64 << 16) / 44_100;
@@ -895,7 +897,7 @@ impl ArcadeDriver for TmntDriver {
                             self.state.title_pos_q16 += step_q16;
                         }
                     }
-                    self.mixer.mix_mono(&self.title_buf, 96);
+                    self.mixer.mix_mono(&self.title_buf, 37);
                 }
             }
             self.mixer.finish_frame(false);

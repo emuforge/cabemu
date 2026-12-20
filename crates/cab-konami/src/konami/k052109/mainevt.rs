@@ -13,6 +13,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K007232, UPD7759, YM2151, route};
 use forge_hd6309::{Bus as Hd6309Bus, Cpu as Hd6309, Variant};
 use forge_konami_snd::K007232;
 use forge_state::{StateIo, Stateful};
@@ -703,11 +704,11 @@ impl ArcadeDriver for MainEvtDriver {
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
             if self.sound.is_devstors {
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 160);
-                self.mixer.mix_resampled_stereo(&self.pcm_buf, 110);
+                self.mixer.mix_resampled_sum(&self.ym_buf, route(0.30, YM2151));
+                self.mixer.mix_resampled_sum(&self.pcm_buf, route(0.20, K007232));
             } else {
-                self.mixer.mix_resampled_stereo(&self.pcm_buf, 130);
-                self.mixer.mix_resampled_mono(&self.upd_buf, 160);
+                self.mixer.mix_resampled_sum(&self.pcm_buf, route(0.20, K007232));
+                self.mixer.mix_resampled_mono(&self.upd_buf, route(0.50, UPD7759));
             }
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));

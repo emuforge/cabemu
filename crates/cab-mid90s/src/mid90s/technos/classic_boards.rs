@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::SSG;
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant, flag as flag6502};
 use forge_m6809::{Bus as Bus6809, Cpu as Cpu6809, cc as cc6809};
@@ -395,7 +396,7 @@ impl ClassicPsgDacSynth {
         let step_clks = u32::from(self.clocks_per_step);
         let inv_count = 1.0 / f32::from(self.steps_per_sample);
         let dac_sample = if self.has_dac {
-            ((f32::from(self.dac_level) - 128.0) / 128.0) * self.dac_gain
+            (f32::from(self.dac_level) - 128.0) * 256.0 * self.dac_gain
         } else {
             0.0
         };
@@ -403,7 +404,7 @@ impl ClassicPsgDacSynth {
         for _ in 0..steps {
             self.ay[0].clock_many(step_clks);
             self.ay[1].clock_many(step_clks);
-            let psg = (self.ay[0].output() + self.ay[1].output()) * self.psg_gain;
+            let psg = (self.ay[0].output() + self.ay[1].output()) * SSG as f32 * self.psg_gain;
             self.step_acc += psg + dac_sample;
             self.step_count += 1;
             if self.step_count >= self.steps_per_sample {
@@ -413,7 +414,7 @@ impl ClassicPsgDacSynth {
                 let hp = avg - self.dc_prev_x + 0.995 * self.dc_prev_y;
                 self.dc_prev_x = avg;
                 self.dc_prev_y = hp;
-                let pcm = (hp * 11_000.0).clamp(-32_768.0, 32_767.0) as i16;
+                let pcm = hp.clamp(-32_768.0, 32_767.0) as i16;
                 self.mono_buf.push(pcm);
             }
         }
@@ -1949,7 +1950,7 @@ fn create_tagteam(
         p2_in: 0xFF,
         dsw1: 0x0F,
         dsw2: 0x01,
-        synth: ClassicPsgDacSynth::new(PsgChip::Ay38910, CLOCK_1_5_MHZ, 0.25, true, 0.50),
+        synth: ClassicPsgDacSynth::new(PsgChip::Ay38910, CLOCK_1_5_MHZ, 0.25, true, 0.25),
         fb: Framebuffer::new(256, 240),
     };
     board.reset();
@@ -3586,7 +3587,7 @@ fn create_ssozumo(
         p2_in: 0xFF,
         dsw1: 0x1F,
         dsw2: 0xFD,
-        synth: ClassicPsgDacSynth::new(PsgChip::Ym2149, CLOCK_1_5_MHZ, 0.30, true, 0.50),
+        synth: ClassicPsgDacSynth::new(PsgChip::Ym2149, CLOCK_1_5_MHZ, 0.30, true, 0.30),
         fb: Framebuffer::new(256, 240),
     };
     board.reset();

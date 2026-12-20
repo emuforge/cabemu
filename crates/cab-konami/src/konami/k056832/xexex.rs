@@ -15,6 +15,7 @@
 //! - NVRAM: ER5911 128-byte Microwire serial EEPROM.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K054539, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -1145,8 +1146,10 @@ impl ArcadeDriver for XexexDriver {
                 }
             }
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_stereo(&self.ym_scratch, 160);
-            self.mixer.mix_resampled_stereo(&self.pcm_scratch, 224);
+            // Both outputs of both chips go to both speakers, the FM through a gain that the
+            // K054539 sets, 1.29 times 0.71 in the middle.
+            self.mixer.mix_resampled_sum(&self.ym_scratch, route(0.20 * 0.91, YM2151));
+            self.mixer.mix_resampled_sum(&self.pcm_scratch, route(0.40, K054539));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {

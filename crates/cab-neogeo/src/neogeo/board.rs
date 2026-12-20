@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2610_ADPCM_A, YM2610_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_ng_bios::{build_mvs_aes_bios, build_sfix, build_sm1, cd_svc};
@@ -166,7 +167,13 @@ impl NeoGeoBoard {
             m68k: M68kCpu::new(),
             z80: crate::z80::power_on(),
             lspc: Lspc2::new(),
-            ym: Ym2610::new(),
+            ym: {
+                // MAME's `neogeo.cpp`: the SSG at 0.84, the rest at 0.98.
+                let mut ym = Ym2610::new();
+                ym.set_ssg_level(route(0.84 / 0.98, YM2610_SSG));
+                ym.set_adpcm_a_level(route(1.0, YM2610_ADPCM_A));
+                ym
+            },
             rtc: Upd4990a::new(),
             work_ram: Box::new([0u8; 0x1_0000]),
             z80_ram: Box::new([0u8; 0x0800]),
@@ -938,7 +945,7 @@ impl ArcadeDriver for NeoGeoBoard {
         self.audio_sample_rem %= M68K_CLOCK_HZ;
         if render_audio {
             self.audio_mixer.begin_frame(out_frames);
-            self.audio_mixer.mix_resampled_stereo(&self.ym_buf, 256);
+            self.audio_mixer.mix_resampled_stereo(&self.ym_buf, route(0.98, 1.0));
             let _ = self.audio_mixer.finish_frame(false);
         } else {
             self.audio_mixer.begin_frame(0);

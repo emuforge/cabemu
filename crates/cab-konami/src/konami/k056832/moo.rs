@@ -15,6 +15,7 @@
 //!   ER5911 128-byte serial EEPROM (`0x80` bytes), and 4-player cabinet controls.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K054539, MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_konami_snd::K054539;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -1154,11 +1155,11 @@ impl ArcadeDriver for MooDriver {
         if render_audio {
             if self.board.variant != MooVariant::MooBl {
                 let (gl, gr) = self.board.k054321.stereo_gains_q8();
-                let ym_gain = (((gl + gr) / 2) * 90) >> 8;
-                self.mixer.mix_resampled_stereo(&self.ym_buf, ym_gain.max(64));
-                self.mixer.mix_resampled_stereo(&self.k539_buf, 160);
+                let ym_gain = (((gl + gr) / 2) * route(0.30, YM2151)) >> 8;
+                self.mixer.mix_resampled_stereo(&self.ym_buf, ym_gain);
+                self.mixer.mix_resampled_stereo(&self.k539_buf, route(0.50, K054539));
             } else {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 224);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
             }
         }
         self.mixer.finish_frame(false);

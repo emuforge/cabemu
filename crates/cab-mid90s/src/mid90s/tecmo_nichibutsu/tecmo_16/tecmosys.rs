@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YMF262, YMZ280B, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -254,9 +255,9 @@ impl TecmoSysAudio {
         self.sample_frac_q16 &= 0xFFFF;
         self.mixer.begin_frame(frames);
         if self.render_audio {
-            self.mixer.mix_resampled_stereo(&self.ymf_buf, 160);
-            self.mixer.mix_resampled_mono(&self.oki_buf, 96);
-            self.mixer.mix_resampled_stereo(&self.ymz_buf, 128);
+            self.mixer.mix_resampled_stereo(&self.ymf_buf, route(0.50, YMF262));
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(0.25, MSM6295));
+            self.mixer.mix_resampled_stereo(&self.ymz_buf, route(0.30, YMZ280B));
         }
         let _ = self.mixer.finish_frame(false);
     }

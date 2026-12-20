@@ -8,6 +8,7 @@
 //! all `BSD-3-Clause`).
 
 use cab_sched::Framebuffer;
+use cab_sched::levels::{YM2203_FM, YM2203_SSG, YM2610_ADPCM_A, YM2610_SSG, half, route};
 use forge_msm5205::{BitWidth, Msm5205};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
@@ -15,6 +16,41 @@ use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 use forge_ym2610::Ym2610;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
+
+/// Gains in 1/256 from a YM2610's two FM and ADPCM outputs and its SSG to the board's two speakers.
+#[derive(Clone, Copy, Debug)]
+pub struct OpnbGains {
+    /// From the left and the right output to the left speaker.
+    pub left: [i32; 2],
+    /// From the left and the right output to the right speaker.
+    pub right: [i32; 2],
+    /// From the SSG to the left and the right speaker.
+    pub ssg: [i32; 2],
+}
+
+impl OpnbGains {
+    /// One sample for the two speakers at half size, to be mixed at `cab_sched::levels::DOUBLE`.
+    #[must_use]
+    pub fn mix(&self, p: &forge_ym2610::Parts) -> (i16, i16) {
+        let side = |i: usize| {
+            let a = (p.adpcm_a[i] * route(1.0, YM2610_ADPCM_A)) >> 8;
+            (p.fm[i] + a + p.adpcm_b[i]).clamp(-32_768, 32_767)
+        };
+        let (l, r) = (side(0), side(1));
+        let out = |from: [i32; 2], ssg: i32| half((l * from[0] + r * from[1] + p.ssg * ssg) >> 8);
+        (out(self.left, self.ssg[0]), out(self.right, self.ssg[1]))
+    }
+}
+
+/// A YM2610 at MAME's levels, with its SSG routed at `ssg` of the rest: 0.75, but half that on a
+/// board with one speaker, where both sides with the SSG in each come together.
+#[must_use]
+pub fn opnb(ssg: f64) -> Ym2610 {
+    let mut ym = Ym2610::new();
+    ym.set_ssg_level(route(ssg, YM2610_SSG));
+    ym.set_adpcm_a_level(route(1.0, YM2610_ADPCM_A));
+    ym
+}
 
 /// Serializes or deserializes a slice of `u16` values via `forge-state`.
 pub fn state_u16_slice(io: &mut StateIo, data: &mut [u16]) {
@@ -3529,7 +3565,7 @@ impl TaitoZ80Sound {
             rom,
             ram: vec![0; 0x2000],
             bank: 0,
-            ym2610: Ym2610::new(),
+            ym2610: opnb(0.75),
             ym2151: Ym2151::new(),
             ym2203: Ym2203::new(),
             oki: Oki6295::new(true),
@@ -3672,7 +3708,13 @@ impl TaitoZ80Sound {
                             self.ym2610.step_sample(&self.adpcm_a_rom, b_rom)
                         }
                         TaitoSoundChip::Ym2151 => self.ym2151.step_sample(),
-                        TaitoSoundChip::Ym2203 => self.ym2203.step_sample_stereo(),
+                        TaitoSoundChip::Ym2203 => {
+                            let s = half(self.ym2203.step_sample_mixed(
+                                route(0.60, YM2203_FM),
+                                route(0.20, YM2203_SSG),
+                            ));
+                            (s, s)
+                        }
                     };
                     self.stereo_buf.push(l);
                     self.stereo_buf.push(r);

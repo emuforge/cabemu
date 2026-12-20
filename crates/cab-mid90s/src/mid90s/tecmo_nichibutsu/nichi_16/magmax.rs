@@ -286,7 +286,7 @@ impl MagmaxState {
         let a3 = (self.ay_ch_level(2, 1) + self.ay_ch_level(2, 2))
             * if (g & 0x08) != 0 { 4.545_454 } else { 2.272_727 };
 
-        let mixed = ((a0 + a1 + a2 + a3) / 16.545_454) * 18_000.0;
+        let mixed = ((a0 + a1 + a2 + a3) / 16.545_454) * 14_000.0;
         self.dc_blocker.process(mixed as i32)
     }
 

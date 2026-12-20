@@ -10,6 +10,7 @@
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
+use cab_sched::levels::{K007232, YM2151, route};
 use forge_konami_snd::K007232;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -737,8 +738,8 @@ impl ArcadeDriver for Gradius3Driver {
 
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 192);
-            self.mixer.mix_resampled_stereo(&self.k7232_buf, 112);
+            self.mixer.mix_resampled_stereo(&self.ym_buf, route(1.0, YM2151));
+            self.mixer.mix_resampled_sum(&self.k7232_buf, route(0.20, K007232));
             self.mixer.finish_frame(false);
         }
     }

@@ -17,6 +17,7 @@ use cab_board::frame;
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68020::{self as m020, Model};
 use forge_oki6295::Oki6295;
@@ -1658,7 +1659,7 @@ impl DreamwldDriver {
                 self.raw_audio.push(s.clamp(-32768, 32767) as i16);
             }
             self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
-            self.mixer.mix_resampled_mono(&self.raw_audio, 256);
+            self.mixer.mix_resampled_mono(&self.raw_audio, route(1.0, MSM6295));
             self.mixer.finish_frame(false);
         } else {
             for _ in 0..samples {

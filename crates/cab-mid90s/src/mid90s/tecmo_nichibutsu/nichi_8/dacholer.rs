@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, SSG};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_msm5205::{BitWidth, Msm5205};
 use forge_state::{StateIo, Stateful};
@@ -730,9 +731,9 @@ impl ArcadeDriver for DacholerBoard {
                 let ay_sum = self.shared.ay[0].output()
                     + self.shared.ay[1].output()
                     + self.shared.ay[2].output();
-                let mut raw = ay_sum * 4_200.0;
+                let mut raw = ay_sum * (SSG * 0.15) as f32;
                 if !self.shared.game.is_itaten() {
-                    raw += f32::from(self.shared.msm.output()) / 3.0;
+                    raw += f32::from(self.shared.msm.output()) * (MSM5205 * 0.30) as f32;
                 }
                 let mixed =
                     self.dc_blocker.process(raw).clamp(f32::from(i16::MIN), f32::from(i16::MAX))

@@ -14,6 +14,7 @@
 mod dooyong_roms;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -1096,12 +1097,12 @@ impl DooyongAudio {
         self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
         match &self.hw {
             SoundHardware::DualYm2203 { ym1_buf, ym2_buf, .. } => {
-                self.mixer.mix_resampled_mono(ym1_buf, 176);
-                self.mixer.mix_resampled_mono(ym2_buf, 176);
+                self.mixer.mix_resampled_mono(ym1_buf, DOUBLE);
+                self.mixer.mix_resampled_mono(ym2_buf, DOUBLE);
             }
             SoundHardware::Ym2151Oki { ym_buf, oki_buf, .. } => {
-                self.mixer.mix_resampled_stereo(ym_buf, 192);
-                self.mixer.mix_resampled_mono(oki_buf, 176);
+                self.mixer.mix_resampled_sum(ym_buf, route(0.35, YM2151));
+                self.mixer.mix_resampled_mono(oki_buf, route(0.42, MSM6295));
             }
         }
         let _ = self.mixer.finish_frame(false);
@@ -1195,7 +1196,9 @@ impl AudioZ80Bus<'_> {
                 while *ym1_accum >= step1 {
                     *ym1_accum -= step1;
                     if self.render_audio {
-                        ym1_buf.push(ym1.step_sample());
+                        ym1_buf.push(half(
+                            ym1.step_sample_mixed(route(0.40, YM2203_FM), route(0.40, YM2203_SSG)),
+                        ));
                     } else {
                         ym1.step_timers_only(1);
                     }
@@ -1206,7 +1209,9 @@ impl AudioZ80Bus<'_> {
                 while *ym2_accum >= step2 {
                     *ym2_accum -= step2;
                     if self.render_audio {
-                        ym2_buf.push(ym2.step_sample());
+                        ym2_buf.push(half(
+                            ym2.step_sample_mixed(route(0.40, YM2203_FM), route(0.40, YM2203_SSG)),
+                        ));
                     } else {
                         ym2.step_timers_only(1);
                     }

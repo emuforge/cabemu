@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, SEGA_PCM, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
@@ -1576,7 +1577,15 @@ impl HangOnState {
                 if self.render_audio_now {
                     while self.fm_cycle + step <= z80_at {
                         self.fm_cycle += step;
-                        let s = if self.sound_mute { 0 } else { self.ym2203.step_sample() };
+                        let s =
+                            if self.sound_mute {
+                                0
+                            } else {
+                                half(self.ym2203.step_sample_mixed(
+                                    route(0.15, YM2203_FM),
+                                    route(0.05, YM2203_SSG),
+                                ))
+                            };
                         if self.sound_mute {
                             self.ym2203.step_timers_only(1);
                         }
@@ -2425,12 +2434,12 @@ impl ArcadeDriver for SegaHangOnBoard {
             self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
             match self.state.sound_kind {
                 HangOnSoundKind::Ym2203Discrete => {
-                    self.mixer.mix_resampled_mono(&self.state.fm_mono_buf, 110);
-                    self.mixer.mix_resampled_stereo(&self.state.pcm_buf, 180);
+                    self.mixer.mix_resampled_mono(&self.state.fm_mono_buf, DOUBLE);
+                    self.mixer.mix_resampled_stereo(&self.state.pcm_buf, route(0.40, SEGA_PCM));
                 }
                 HangOnSoundKind::Ym2151Pcm512 => {
-                    self.mixer.mix_resampled_stereo(&self.state.fm_stereo_buf, 128);
-                    self.mixer.mix_resampled_stereo(&self.state.pcm_buf, 200);
+                    self.mixer.mix_resampled_stereo(&self.state.fm_stereo_buf, route(0.30, YM2151));
+                    self.mixer.mix_resampled_stereo(&self.state.pcm_buf, route(0.70, SEGA_PCM));
                 }
             }
             self.mixer.finish_frame(false);

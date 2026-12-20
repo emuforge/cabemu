@@ -16,6 +16,7 @@
 //!   `puzzli2`, `py2k2`, `puzlstar`, `oldsplus`, `pgm3in1`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{ICS2115, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_pgm_bios::{PgmBiosConfig, PgmRegion, build_pgm_bios};
@@ -985,7 +986,7 @@ impl ArcadeDriver for PgmBoard {
         self.audio_mixer.begin_frame(out_frames);
         if render_audio && !self.ics_buf.is_empty() {
             // Gain 256 (unity) over ICS2115's already headroom-scaled 32-voice stereo output.
-            self.audio_mixer.mix_resampled_stereo(&self.ics_buf, 256);
+            self.audio_mixer.mix_resampled_stereo(&self.ics_buf, route(0.10, ICS2115));
         }
         let _ = self.audio_mixer.finish_frame(false);
     }

@@ -7,6 +7,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{X1_010, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as Bus68k, Cpu as Cpu68k};
 use forge_state::{StateIo, Stateful};
@@ -481,7 +482,7 @@ impl ArcadeDriver for KiwameDriver {
 
         self.mixer.begin_frame(out_frames);
         if render_audio && !self.hw.x1_buf.is_empty() {
-            self.mixer.mix_resampled_stereo(&self.hw.x1_buf, 220);
+            self.mixer.mix_resampled_stereo(&self.hw.x1_buf, route(1.0, X1_010));
         }
         let _ = self.mixer.finish_frame(false);
     }

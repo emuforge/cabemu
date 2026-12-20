@@ -11,6 +11,7 @@
 //!   resistor-weighted 12-bit RGB PROM palette.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_15XX, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6800::{
     Bus as M6800Bus, Cpu as M6800, Variant as M6800Variant, cc as m6800_cc, tcsr as m6800_tcsr,
@@ -614,7 +615,7 @@ impl ArcadeDriver for BaradukeDriver {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_mono(&self.wsg_buf, 256);
+            self.mixer.mix_resampled_mono(&self.wsg_buf, route(2.0, NAMCO_15XX));
             self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

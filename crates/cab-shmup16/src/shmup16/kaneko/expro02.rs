@@ -17,6 +17,7 @@
 use std::sync::Arc;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -902,7 +903,7 @@ impl ArcadeDriver for Expro02Board {
             let out_frames = ((DEFAULT_SAMPLE_RATE as f64) / REFRESH_HZ).round() as usize;
             self.mixer.begin_frame(out_frames);
             if !self.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 230);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
             }
             self.mixer.finish_frame(false);
         }

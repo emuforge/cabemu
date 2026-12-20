@@ -11,6 +11,7 @@ mod vsystem_roms;
 mod vsystem_video;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, OPL, UPD7759, YM2151, YM2610_ADPCM_A, YM2610_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -333,6 +334,8 @@ struct VsProfile {
     oki_bank_base: usize,
     pal_format: VsPalFormat,
     pal_entries: usize,
+    /// MAME's routes of the YM2610's SSG and its other two outputs to one speaker.
+    opnb_mono: Option<(f64, f64)>,
     vis_x: usize,
     vis_y: usize,
     addr_mask: u32,
@@ -352,6 +355,7 @@ impl VsProfile {
             oki_bank_base: 0,
             pal_format: VsPalFormat::Xrgb555,
             pal_entries: 1024,
+            opnb_mono: None,
             vis_x: 0,
             vis_y: 0,
             addr_mask: 0x00FF_FFFF,
@@ -481,6 +485,7 @@ impl VsProfile {
             VSystemMachine::Welltris => {
                 p.z80_clock_hz = 4_000_000;
                 p.sound_type = VsSoundType::Ym2610Welltris;
+                p.opnb_mono = Some((0.75, 0.75));
                 p.pal_entries = 2048;
                 p.vis_x = 15;
                 p.vis_y = 8;
@@ -488,6 +493,7 @@ impl VsProfile {
             VSystemMachine::Quiz18k => {
                 p.z80_clock_hz = 4_000_000;
                 p.sound_type = VsSoundType::Ym2610Welltris;
+                p.opnb_mono = Some((0.75, 0.75));
                 p.pal_entries = 2048;
                 p.vis_x = 15;
             }
@@ -497,6 +503,7 @@ impl VsProfile {
                 p.sound_type = VsSoundType::Ym2610Crshrace;
                 p.pal_format = VsPalFormat::Xgbr555;
                 p.pal_entries = 4096;
+                p.opnb_mono = Some((0.50, 0.25));
             }
         }
         p
@@ -517,6 +524,8 @@ struct VsAudioState {
     latch_pending: bool,
     nmi_edge: bool,
     ym2610: Ym2610,
+    /// The YM2610's gain on a board with one speaker.
+    opnb_gain: Option<i32>,
     ym2151: Ym2151,
     ym3812: Opl,
     oki: Oki6295,
@@ -566,6 +575,13 @@ impl VsAudioState {
         let mut upd = Upd7759::new(UpdMode::Standalone);
         upd.reset();
 
+        // Each side has the SSG, so on one speaker it comes twice.
+        let ssg = profile.opnb_mono.map_or(0.75, |(ssg, fm)| ssg / (2.0 * fm));
+        let mut ym2610 = Ym2610::new();
+        ym2610.set_ssg_level(route(ssg, YM2610_SSG));
+        ym2610.set_adpcm_a_level(route(1.0, YM2610_ADPCM_A));
+        let opnb_gain = profile.opnb_mono.map(|(_, fm)| route(fm, 1.0));
+
         Self {
             sound_type: profile.sound_type,
             z80_rom,
@@ -575,7 +591,8 @@ impl VsAudioState {
             latch: 0,
             latch_pending: false,
             nmi_edge: false,
-            ym2610: Ym2610::new(),
+            ym2610,
+            opnb_gain,
             ym2151: Ym2151::new(),
             ym3812: Opl::ym3812(),
             oki,
@@ -795,16 +812,25 @@ impl VsAudioState {
 
     fn mix_into(&self, mixer: &mut AudioMixer) {
         if !self.ym_stereo_buf.is_empty() {
-            mixer.mix_resampled_stereo(&self.ym_stereo_buf, 224);
+            match (self.sound_type, self.opnb_gain) {
+                (VsSoundType::Ym2151UpdRpunch | VsSoundType::Ym2151Spikes91, _) => {
+                    mixer.mix_resampled_sum(&self.ym_stereo_buf, route(0.50, YM2151));
+                }
+                (_, Some(gain)) => mixer.mix_resampled_sum(&self.ym_stereo_buf, gain),
+                _ => mixer.mix_resampled_stereo(&self.ym_stereo_buf, 256),
+            }
         }
         if !self.opl_mono_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.opl_mono_buf, 224);
+            mixer.mix_resampled_mono(&self.opl_mono_buf, route(1.0, OPL));
         }
         if !self.oki_mono_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.oki_mono_buf, 240);
+            let gain = if self.sound_type == VsSoundType::Ym3812OkiWbbc97 { 0.50 } else { 1.0 };
+            mixer.mix_resampled_mono(&self.oki_mono_buf, route(gain, MSM6295));
         }
         if !self.upd_mono_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.upd_mono_buf, 200);
+            let rpunch = self.sound_type == VsSoundType::Ym2151UpdRpunch;
+            let gain = if rpunch { 0.50 } else { 1.0 };
+            mixer.mix_resampled_mono(&self.upd_mono_buf, route(gain, UPD7759));
         }
     }
 }

@@ -13,6 +13,7 @@
 //!   ER5911 128-byte Microwire serial EEPROM.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{K053260, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_konami_snd::K053260;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -764,8 +765,8 @@ impl ArcadeDriver for AsterixDriver {
 
         if render_audio && out_frames > 0 {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_stereo(&self.ym_scratch, 224);
-            self.mixer.mix_resampled_stereo(&self.pcm_scratch, 192);
+            self.mixer.mix_resampled_stereo(&self.ym_scratch, route(1.0, YM2151));
+            self.mixer.mix_resampled_stereo(&self.pcm_scratch, route(0.75, K053260));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         } else {
