@@ -196,10 +196,9 @@ The three interrupt pins (the network's at line 226, the raster's at the line th
 224) give vectors 0xF0, 0xE8 and 0xE0. The i960 clears each line by a write to the board's registers.
 
 The C75, an M37702 with its own program in the chip, reads the controls and plays the C352. Its program is not
-here, so the board does its part for the i960: a sign of life in the shared RAM, set but for a moment in each of
-the C75's cycles (60 a second, from its own timer); the buttons, and the pedals and wheel when low, as bits held
-and newly pressed; the eight converters; and the coins so far. The game's own part of the C75 program puts them
-there in MAME, at the same places. The C352 stays silent, and Final Lap R's shifter is not read.
+here, and nothing stands in for it yet: its part of the RAM it shares with the i960 stays as it is at power on,
+so the games take no coins or controls and the C352 stays silent. A stand-in is to come. The board was compared
+with MAME 0.289 running its sets, the i960 instruction by instruction.
 
 ## American Speedway (`amspdwy.rs`)
 
