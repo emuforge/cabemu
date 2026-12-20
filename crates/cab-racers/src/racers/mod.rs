@@ -19,6 +19,7 @@ mod lockon_roms;
 mod machine;
 mod namco_io;
 pub mod namcofl;
+mod namcofl_c75;
 mod namcofl_roms;
 pub mod polepos;
 mod polepos_roms;

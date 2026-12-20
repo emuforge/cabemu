@@ -722,7 +722,10 @@ problems here, and not to them.
     McPhail, Angelo Salese) and `src/devices/machine/cxd1095.cpp` (`BSD-3-Clause`, AJR): Tatsumi's
     ABA-011 board
   - `src/mame/namco/namcofl.cpp` (`BSD-3-Clause`, R. Belmont, ElSemi) and `namco_c169roz.cpp`
-    (`BSD-3-Clause`, David Haywood, Phil Stroffolino): Namco System FL and its C169
+    (`BSD-3-Clause`, David Haywood, Phil Stroffolino): Namco System FL and its C169, and the map and
+    wiring of its C75. The stand-in for the C75 (`namcofl_c75.rs`) rests on that and on Final Lap R's and
+    Speed Racer's own i960 programs; the C75's program was neither read nor watched, in the chip or in
+    MAME
   - `src/mame/misc/amspdwy.cpp` (`BSD-3-Clause`, Luca Elia): American Speedway
   - `src/mame/atari/sprint4.cpp` (`BSD-3-Clause`, Stefan Jokisch) and `sprint4_a.cpp` (`BSD-3-Clause`,
     Derrick Renaud): Sprint 4
