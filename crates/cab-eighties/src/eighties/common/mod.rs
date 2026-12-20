@@ -87,8 +87,19 @@ impl Frame<'_> {
 
     /// Runs the main CPU to `until`, at the speed the player chose.
     pub fn run(&self, cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u64) {
+        self.run_as(crate::trace::MAIN, cpu, bus, until);
+    }
+
+    /// As [`Frame::run`], for a main CPU that MAME calls `tag`.
+    pub fn run_as(
+        &self,
+        tag: &str,
+        cpu: &mut forge_z80::Cpu,
+        bus: &mut impl forge_z80::Bus,
+        until: u64,
+    ) {
         if self.percent == 100 {
-            crate::trace::run_z80(cpu, bus, until);
+            crate::trace::run_z80_as(tag, cpu, bus, until);
         } else {
             let from = cpu.cycles();
             cpu.run(bus, from + until.saturating_sub(from) * self.percent / 100);

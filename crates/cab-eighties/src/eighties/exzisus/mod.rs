@@ -25,8 +25,9 @@ pub const DRIVER: DriverFactory =
 
 const CLOCK: u64 = 6_000_000;
 const SOUND_CLOCK: u64 = 4_000_000;
-/// The three Z80s' turns in a frame.
-const TURNS: u64 = 256;
+/// The three Z80s' turns in a frame: about a hundred cycles, as they hand each other flags right at
+/// the vertical blank.
+const TURNS: u64 = 1024;
 
 struct Sound {
     rom: Box<[u8; 0x8000]>,
@@ -294,7 +295,7 @@ impl Board for Exzisus {
                 let mut view = View { which, rom, shared: &mut self.shared, lines };
                 let mut bus = On(&mut view);
                 match which {
-                    0 => io.run(&mut self.cpu, &mut bus, self.now),
+                    0 => io.run_as("cpua", &mut self.cpu, &mut bus, self.now),
                     1 => self.others[0].run("cpub", &mut bus, self.now),
                     _ => self.others[1].run("cpuc", &mut bus, self.now),
                 }
