@@ -25,6 +25,7 @@ The boards of `crates/cab-nineties/`.
 | `jchan` | Kaneko | Jackie Chan, Jackie Chan in Fists of Fire |
 | `playmark` | Playmark | Hard Times, World Beach Volley |
 | `sslam` | Playmark | Super Slam |
+| `silvmil` | Para | Silver Millennium |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -267,3 +268,10 @@ three maps and sprites of one or four 8x8 tiles. Words at 458 and 45a read back 
 0xB1. The 87C751 that plays the MSM6295 is protected and not dumped; as in MAME, each command plays the sample of
 a table on a free voice, or starts a piece of music whose samples a sequencer at 250 Hz plays in turn from a
 second table. Past a scroll of 0x8C8 the middle map is cut at the right instead of wrapping.
+
+## Para
+
+**Silver Millennium**: a 68000 at 12 MHz with interrupt 6 at vertical blank, two maps of 64x32 tiles of 16x16
+whose codes come from four of 32 banks of 1,024 that registers choose, and Data East's sprite chip as its bootlegs
+have it: no rounding of a column's first code, and offsets of 5 and 7. A Z80 at 4.096 MHz polls the command latch
+and plays a YM2151 and an MSM6295 at 1.024 MHz. Each tile ROM holds four parts that lie apart in the tiles' space.

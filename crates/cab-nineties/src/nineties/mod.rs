@@ -42,6 +42,8 @@ pub mod shangha3;
 mod shangha3_roms;
 pub mod silkroad;
 mod silkroad_roms;
+pub mod silvmil;
+mod silvmil_roms;
 pub mod slapshot;
 mod slapshot_roms;
 pub mod sslam;
@@ -165,6 +167,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Playmark Super Slam",
         create: sslam::create_driver,
     },
+    DriverFactory {
+        driver_id: silvmil::DRIVER_ID,
+        family_name: "Para Silver Millennium",
+        create: silvmil::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -198,6 +205,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         jchan_roms::ROM_SETS,
         playmark_roms::ROM_SETS,
         sslam_roms::ROM_SETS,
+        silvmil_roms::ROM_SETS,
     ]
     .concat()
 }

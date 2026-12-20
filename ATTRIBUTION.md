@@ -650,6 +650,8 @@ problems here, and not to them.
   - `src/mame/kaneko/jchan.cpp` (`BSD-3-Clause`, David Haywood)
   - `src/mame/playmark/playmark.cpp`, `playmark_v.cpp` (`BSD-3-Clause`, Nicola Salmoria, Pierpaolo
     Prazzoli, Quench), `sslam.cpp`, `sslam_v.cpp` (`BSD-3-Clause`, Pierpaolo Prazzoli, Quench)
+  - `src/mame/f32/silvmil.cpp` (`BSD-3-Clause`, David Haywood) and the bootleg sprites of
+    `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,
