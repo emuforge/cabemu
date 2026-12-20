@@ -17,6 +17,8 @@ use crate::registry::DriverFactory;
 
 pub mod ace_mix;
 pub mod arm;
+pub mod backfire;
+mod backfire_roms;
 pub mod beam;
 pub mod bsmt;
 pub mod captaven;
@@ -68,6 +70,11 @@ static DRIVERS: &[DriverFactory] = &[
         create: deco156::create_driver,
     },
     DriverFactory {
+        driver_id: backfire::DRIVER_ID,
+        family_name: "Data East Backfire!",
+        create: backfire::create_driver,
+    },
+    DriverFactory {
         driver_id: dragngun::DRAGNGUN_ID,
         family_name: "Data East Dragon Gun",
         create: dragngun::create_driver,
@@ -102,6 +109,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         .iter()
         .chain(fghthist_roms::ROM_SETS)
         .chain(deco156_roms::ROM_SETS)
+        .chain(backfire_roms::ROM_SETS)
         .chain(dragngun_roms::ROM_SETS)
         .chain(mlc_roms::ROM_SETS)
         .collect()
