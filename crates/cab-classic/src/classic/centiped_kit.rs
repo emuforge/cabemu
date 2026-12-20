@@ -144,8 +144,11 @@ impl Stateful for Beam {
     }
 }
 
-/// The counters as the power comes on. Any count is as good, and MAME's ports at rest read these.
+/// The counters as the power comes on. Any count is as good, and MAME's ports at rest read these:
+/// on a board with one ball, and with a second for the cocktail table.
 pub const BALLS_AT_POWER_ON: [u8; 4] = [0xFF, 0, 0xFF, 0xFF];
+/// See [`BALLS_AT_POWER_ON`].
+pub const BALLS_AT_POWER_ON_TWO_BALLS: [u8; 4] = [0xFF, 0, 0, 0xFF];
 
 /// The most that a ball turns in a frame: the program reads the counters, of four bits, four
 /// times in one.

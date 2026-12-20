@@ -31,8 +31,8 @@ use forge_ym2149::{AY_CLOCKS_PER_STEP, Ym2149};
 
 use crate::classic::centiped::Er2055;
 use crate::classic::centiped_kit::{
-    BALLS_AT_POWER_ON, Balls, Beam, Object, PARTS, Planes, START, Tile, chosen, draw_object,
-    draw_tiles, object_clip,
+    BALLS_AT_POWER_ON, BALLS_AT_POWER_ON_TWO_BALLS, Balls, Beam, Object, PARTS, Planes, START,
+    Tile, chosen, draw_object, draw_tiles, object_clip,
 };
 use crate::mos6502::{self, Side};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
@@ -411,7 +411,7 @@ impl CentipedExtDriver {
     fn balls_at_power_on(&self) -> [u8; 4] {
         match self.desc.shortname {
             "centiped" => BALLS_AT_POWER_ON,
-            _ => [0xFF, 0, 0, 0xFF],
+            _ => BALLS_AT_POWER_ON_TWO_BALLS,
         }
     }
 
@@ -666,7 +666,8 @@ impl CentipedExtDriver {
             } else if pad.has(ArcadePad::DOWN) {
                 val = 0x40;
             }
-            if p == 0 {
+            // The second player's stick faces the first's, on the other side of the cocktail table.
+            if p == 1 {
                 val = 0xFE - val;
             }
         }

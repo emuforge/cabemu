@@ -641,7 +641,11 @@ impl ArcadeDriver for CentipedBoard {
         self.earom.write_control(0);
         (self.beam, self.pokey_at) = (Beam::default(), START);
         self.balls = Balls::default();
-        self.balls.at = super::centiped_kit::BALLS_AT_POWER_ON;
+        self.balls.at = if self.rom_set.shortname == "centiped" {
+            super::centiped_kit::BALLS_AT_POWER_ON
+        } else {
+            super::centiped_kit::BALLS_AT_POWER_ON_TWO_BALLS
+        };
         self.pokey.reset();
         self.cpu.reset();
         self.framebuffer.clear([0, 0, 0, 0xFF]);
