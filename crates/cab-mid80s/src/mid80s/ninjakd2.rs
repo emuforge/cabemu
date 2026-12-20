@@ -799,7 +799,7 @@ impl Board for Upl {
         };
         let sprites = |bitmap: &mut Bitmap| {
             let base = if fine { 0x200 } else { 0x100 };
-            for (y, line) in self.ram.sprites.chunks_exact(256).enumerate() {
+            for (y, line) in self.ram.sprites.as_chunks::<256>().0.iter().enumerate() {
                 for (o, &p) in bitmap.row(y + 32).iter_mut().zip(line) {
                     if p & 15 != 15 {
                         *o = base + u16::from(p);

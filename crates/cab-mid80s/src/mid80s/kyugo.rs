@@ -343,7 +343,7 @@ impl Kyugo {
         let mut rom = take(set, "gfx3")?;
         if name == "airwolf" {
             // Its 32 KiB sprite ROMs have the middle address lines the other way round.
-            for plane in rom.chunks_exact_mut(0x8000) {
+            for plane in rom.as_chunks_mut::<0x8000>().0 {
                 let (a, b) = plane[0x2000..0x6000].split_at_mut(0x2000);
                 a.swap_with_slice(b);
             }
@@ -391,7 +391,7 @@ impl Board for Kyugo {
         for line in 0..LINES {
             // The frame starts at line 240; the second CPU is interrupted at lines 32, 96, 160
             // and 224.
-            if (line + 240) % LINES & 0x3F == 0x20 {
+            if ((line + 240) % LINES) & 0x3F == 0x20 {
                 self.ram.irq = true;
             }
             let until = frame.part(CLOCK, line + 1, LINES);

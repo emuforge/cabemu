@@ -682,7 +682,7 @@ impl Board for Castle {
             })
         });
         let front = if self.high_in_front { 8 } else { 0 };
-        for (y, over) in self.over.chunks_exact(256).enumerate() {
+        for (y, over) in self.over.as_chunks::<256>().0.iter().enumerate() {
             for (o, &s) in bitmap.row(y).iter_mut().zip(over) {
                 if s & 0x1FF != 0 && *o & 8 != front {
                     *o = s;
@@ -749,8 +749,7 @@ impl Board for Castle {
 /// Indoor Soccer's second stick for each player, as bits of its port.
 fn right_sticks(pads: &FrameInput) -> u8 {
     let mut held = 0;
-    for p in 0..2 {
-        let [_, _, x, y] = pads.axes[p];
+    for (p, &[_, _, x, y]) in pads.axes.iter().enumerate().take(2) {
         let of = |on: bool, bit: u8| if on { bit << (p * 4) } else { 0 };
         held |= of(x > 12_000, 1) | of(y > 12_000, 2) | of(x < -12_000, 4) | of(y < -12_000, 8);
     }

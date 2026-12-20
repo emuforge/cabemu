@@ -95,11 +95,6 @@ impl Opn {
         self.chip.irq()
     }
 
-    /// The chip itself, for its I/O ports.
-    pub fn chip(&mut self) -> &mut Ym2203 {
-        &mut self.chip
-    }
-
     /// Writes the address (`port` even) or the data at input clock `at`.
     pub fn write(&mut self, port: u16, value: u8, at: u64) {
         self.run_to(at);

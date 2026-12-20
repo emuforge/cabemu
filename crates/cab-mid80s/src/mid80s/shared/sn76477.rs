@@ -2,8 +2,6 @@
 //! make: ported from MAME's `src/devices/sound/sn76477.cpp` (BSD-3-Clause, Zsolt Vasvari and
 //! Derrick Renaud), with its measured voltages and rates.
 
-use forge_state::{StateIo, Stateful};
-
 /// Samples a second.
 pub const RATE: u64 = 48_000;
 
@@ -220,12 +218,6 @@ impl Sn76477 {
             self.one_shot_runs = true;
         }
         self.inhibited = high;
-    }
-
-    /// Other parts, such as a voltage that a board changes while the chip plays.
-    pub fn set_parts(&mut self, parts: Parts) {
-        self.parts = parts;
-        self.rates = Rates::new(&parts);
     }
 
     fn next_noise(&mut self) -> bool {

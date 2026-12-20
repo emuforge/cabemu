@@ -24,12 +24,6 @@ pub fn level<const N: usize>(weights: &[f64; N], bits: u8) -> u8 {
     (v + 0.5) as u8
 }
 
-/// Level `v` of 0 to 15 spread over 0 to 255.
-#[must_use]
-pub const fn pal4(v: u8) -> u8 {
-    (v & 15) * 17
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

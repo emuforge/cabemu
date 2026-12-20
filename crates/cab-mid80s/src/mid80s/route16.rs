@@ -179,7 +179,7 @@ impl Bus for First<'_> {
                 // Each control stops the ramp after its own time; MAME's guess at the circuit,
                 // with the times that the game's own test wants.
                 let us = at.saturating_sub(self.ram.ramp) * 1_000_000 / CLOCK;
-                !(u8::from(us > 0x3000) * 5 | u8::from(us > 0x2000) * 2)
+                !((u8::from(us > 0x3000) * 5) | (u8::from(us > 0x2000) * 2))
             }
             _ => 0,
         }
@@ -304,9 +304,11 @@ struct Route16 {
     voice: Option<Voice>,
 }
 
+type Patch = (usize, &'static [u8]);
+
 /// What MAME changes in Route 16's program to pass the checks of its MB8841, whose ROM is not
 /// dumped: the address and the bytes.
-const PATCHES: [(&str, [(usize, &[u8]); 4]); 2] = [
+const PATCHES: [(&str, [Patch; 4]); 2] = [
     (
         "route16",
         [(0x105, &[0, 0, 0]), (0x731, &[0, 0, 0]), (0x0E9, &[0x3A]), (0x747, &[0xC3, 0x56, 0x07])],
@@ -416,7 +418,9 @@ impl Board for Route16 {
         let [first, second] = &self.ram.bitmaps;
         for y in bitmap.clip.y0 as usize..=bitmap.clip.y1 as usize {
             let (a, b) = (&first[y * 64..][..64], &second[y * 64..][..64]);
-            for (out, (&a, &b)) in bitmap.row(y).chunks_exact_mut(4).zip(a.iter().zip(b)) {
+            for (out, (&a, &b)) in
+                bitmap.row(y).as_chunks_mut::<4>().0.iter_mut().zip(a.iter().zip(b))
+            {
                 for (i, pen) in out.iter_mut().enumerate() {
                     let of = |v: u8| usize::from(v >> i & 1 | (v >> i >> 3) & 2);
                     *pen = colors[of(a) | of(b) << 2];

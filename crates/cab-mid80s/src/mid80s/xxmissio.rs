@@ -190,7 +190,7 @@ impl Bus for Lines<'_> {
         }
         match address {
             0x4000..=0x7FFF => {
-                let at = usize::from(self.ram.bank) * 0x4000 | a & 0x3FFF;
+                let at = (usize::from(self.ram.bank) * 0x4000) | (a & 0x3FFF);
                 self.banks.get(at).copied().unwrap_or(0)
             }
             0xC000..=0xC7FF => self.ram.front[a & 0x7FF],

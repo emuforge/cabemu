@@ -48,12 +48,6 @@ impl Gfx {
         Self { w: l.w, h: l.h, mask, count: l.count, pix, empty }
     }
 
-    /// The number of tiles.
-    #[must_use]
-    pub fn count(&self) -> usize {
-        self.count
-    }
-
     #[inline]
     fn index(&self, code: usize) -> usize {
         if self.mask == usize::MAX { code % self.count } else { code & self.mask }
@@ -102,8 +96,6 @@ pub enum Skip {
     Nothing,
     /// Those of one value.
     Pen(u8),
-    /// Those whose bit is set.
-    Mask(u32),
 }
 
 /// One tile to draw.
@@ -150,13 +142,6 @@ impl Bitmap {
     #[inline]
     pub fn row(&mut self, y: usize) -> &mut [u16] {
         &mut self.pens[y * self.w..(y + 1) * self.w]
-    }
-
-    /// The pen at `x`, `y`.
-    #[inline]
-    #[must_use]
-    pub fn at(&self, x: usize, y: usize) -> u16 {
-        self.pens[y * self.w + x]
     }
 
     /// Draws a tile inside `clip`.
@@ -222,13 +207,6 @@ fn put<'a>(dst: &mut [u16], src: impl Iterator<Item = &'a u8>, base: u16, skip: 
                 }
             }
         }
-        Skip::Mask(m) => {
-            for (o, &p) in dst.iter_mut().zip(src) {
-                if (m >> (p & 31)) & 1 == 0 {
-                    *o = base + u16::from(p);
-                }
-            }
-        }
     }
 }
 
@@ -282,8 +260,8 @@ mod tests {
         b.draw(&gfx, CLIP, d);
         assert_eq!(b.row(0), [17, 18, 19, 9, 9, 9, 17, 9, 9, 9]);
         b.fill(9);
-        b.draw(&gfx, CLIP, Draw { flip_x: true, x: 4, skip: Skip::Mask(0b1001), ..d });
-        assert_eq!(b.row(0), [9, 9, 9, 9, 17, 9, 9, 9, 9, 18]);
+        b.draw(&gfx, CLIP, Draw { flip_x: true, x: 4, skip: Skip::Pen(3), ..d });
+        assert_eq!(b.row(0), [9, 9, 9, 9, 17, 16, 16, 16, 9, 18]);
     }
 
     #[test]
