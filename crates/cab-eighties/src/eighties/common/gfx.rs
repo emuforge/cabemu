@@ -26,6 +26,24 @@ pub const fn steps<const N: usize>(from: u32, by: u32) -> [u32; N] {
     out
 }
 
+/// The tiles of 8 and of 16 dots square of Taito's boards of the mid 1980s: two bit planes in each
+/// half of `rom`, whose outputs are inverted.
+#[must_use]
+pub fn taito_sheets(rom: &[u8]) -> [Sheet; 2] {
+    let rom: Vec<u8> = rom.iter().map(|b| !b).collect();
+    let half = rom.len() as u32 * 4;
+    let planes = [half, half + 4, 0, 4];
+    let x: [u32; 16] = std::array::from_fn(|i| {
+        let i = i as u32;
+        (3 - (i & 3)) + (i >> 2 & 1) * 8 + (i >> 3) * 128
+    });
+    let y: [u32; 16] = std::array::from_fn(|i| (i as u32 & 7) * 16 + (i as u32 >> 3) * 256);
+    [(8, 128), (16, 512)].map(|(n, step)| {
+        let layout = Layout { planes: &planes, x: &x[..n], y: &y[..n], step };
+        Sheet::decode(&rom, rom.len() * 8 / step as usize / 2, &layout)
+    })
+}
+
 /// Decoded tiles of one size.
 #[derive(Clone, Debug, Default)]
 pub struct Sheet {

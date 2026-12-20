@@ -13,6 +13,7 @@ mod gladiatr;
 mod gsword;
 mod halleys;
 mod kikikai;
+mod lsasquad;
 mod nycaptor;
 mod retofinv;
 mod tceptor;
@@ -29,6 +30,7 @@ static DRIVERS: &[DriverFactory] = &[
     gsword::DRIVER,
     halleys::DRIVER,
     kikikai::DRIVER,
+    lsasquad::DRIVER,
     nycaptor::DRIVER,
     retofinv::DRIVER,
     tceptor::DRIVER,
@@ -52,6 +54,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         gsword::ROM_SETS,
         halleys::ROM_SETS,
         kikikai::ROM_SETS,
+        lsasquad::ROM_SETS,
         nycaptor::ROM_SETS,
         retofinv::ROM_SETS,
         tceptor::ROM_SETS,

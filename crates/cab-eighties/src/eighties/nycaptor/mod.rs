@@ -14,7 +14,7 @@ use forge_state::{StateIo, Stateful};
 use forge_z80::Cpu;
 pub use roms::ROM_SETS;
 
-use super::common::gfx::{ALL, Clip, Layout, Picture, Sheet, Tile, rgb444, steps};
+use super::common::gfx::{ALL, Clip, Picture, Sheet, Tile, rgb444, taito_sheets};
 use super::common::mcu::Taito68705;
 use super::common::roms::fixed;
 use super::common::sound::Psg;
@@ -252,16 +252,7 @@ impl Board for Captor {
     const PORTS: &'static [&'static str] = &["DSWA", "DSWB", "DSWC", "IN0", "IN1"];
 
     fn new(set: &LoadedRomSet) -> Result<Self, String> {
-        let gfx: Vec<u8> = region(set, "gfx")?.iter().map(|b| !b).collect();
-        let half = gfx.len() as u32 * 4;
-        let planes = [half, half + 4, 0, 4];
-        let x: [u32; 16] = std::array::from_fn(|i| {
-            let i = i as u32;
-            (3 - (i & 3)) + (i >> 2 & 1) * 8 + (i >> 3) * 128
-        });
-        let y: [u32; 16] = std::array::from_fn(|i| (i as u32 & 7) * 16 + (i as u32 >> 3) * 256);
-        let tile = Layout { planes: &planes, x: &x[..8], y: &steps::<8>(0, 16), step: 128 };
-        let sprite = Layout { planes: &planes, x: &x, y: &y, step: 512 };
+        let [chars, sprites] = taito_sheets(region(set, "gfx")?);
         let sound = TaitoSound::new(
             taito_sound::Map::Captor,
             region(set, "audiocpu")?,
@@ -295,8 +286,8 @@ impl Board for Captor {
                 sound,
             },
             now: 0,
-            chars: Sheet::decode(&gfx, gfx.len() / 32, &tile),
-            sprites: Sheet::decode(&gfx, gfx.len() / 128, &sprite),
+            chars,
+            sprites,
             picture: Picture::new(256, 256),
         })
     }
