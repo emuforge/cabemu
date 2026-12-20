@@ -1,6 +1,7 @@
-# Parent sets that cabemu runs but that no lab sweeps and no database lists:
+# Sets that cabemu runs or would list but that no lab sweeps and no database lists:
 # games that are, or could be, pornographic (nudity as the reward, strip mahjong
-# and poker). Keep them out of games.tsv and cabemu-compatibility's titles.json.
+# and poker). Keep them out of games.tsv and cabemu-compatibility's titles.json; `cabemu-dev
+# mame-listed` adds none of them, nor any clone of a parent here, as a revision.
 # Fields: shortname	name
 akiss	Mahjong Angel Kiss
 bnstars1	Vs. Janshi Brandnew Stars
@@ -80,3 +81,12 @@ totmejan	Tottemo E Jong
 vsmjtria	VS Mahjong Triangle
 wownfant	WOW New Fantasia
 zipzap	Zip & Zap
+lastforte	Last Fortress - Toride (China, Rev C)
+lastfortea	Last Fortress - Toride (China, Rev A)
+lastfortk	Last Fortress - Toride (Korea)
+lastfortg	Last Fortress - Toride (Germany)
+toride2gg	Toride II Adauchi Gaiden (German)
+moegonta	Moeyo Gonta!! (Japan)
+bjtwinp	Bombjack Twin (prototype? with adult pictures, set 1)
+bjtwinpa	Bombjack Twin (prototype? with adult pictures, set 2)
+hotbubl	Hot Bubble (Korea, with adult pictures)

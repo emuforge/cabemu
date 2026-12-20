@@ -77,6 +77,15 @@ pub fn cmd(args: &[String]) -> Result<(), DevErr> {
     Ok(())
 }
 
+/// Whether `shortname` is in `apps/cabemu-lab/not-listed.tsv`: a set, or a parent whose clones, that
+/// are not listed.
+fn not_listed(shortname: &str) -> bool {
+    include_str!("../../cabemu-lab/not-listed.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .any(|l| l.split('\t').next() == Some(shortname))
+}
+
 fn read_mame(dir: &Path) -> Result<Mame, DevErr> {
     let mut files = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
@@ -420,6 +429,10 @@ fn generate(mame: &Mame) -> (String, String) {
         let Some(parent) = game.parent.as_deref() else { continue };
         let Some(&parent_desc) = by_name.get(parent) else { continue };
         if by_name.contains_key(game.name.as_str()) {
+            continue;
+        }
+        if not_listed(&game.name) || not_listed(parent) {
+            *skipped.entry("not listed (apps/cabemu-lab/not-listed.tsv)").or_default() += 1;
             continue;
         }
         let Some(tokens) = mame.roms.get(&game.name) else {
