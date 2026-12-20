@@ -146,7 +146,7 @@ pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     let settings = CoreSettings { save_nvram: true, crosshair: false, ..settings_for(zip) };
     let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
         cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
-        for f in 0..super::WARM {
+        for _ in 0..super::WARM {
             console.step_frame_opts(&RawInput::default(), false, false);
         }
         console.battery().map(<[u8]>::to_vec)
