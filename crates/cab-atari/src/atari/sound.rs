@@ -53,6 +53,8 @@ pub struct Parts {
     pub samples: Vec<u8>,
     /// The YM2151's two outputs go to the other sides.
     pub swapped: bool,
+    /// The board's outputs go to one speaker together.
+    pub mono: bool,
     /// How loud the whole board is, 256 for the levels of its own mixer.
     pub level: i32,
 }
@@ -61,6 +63,8 @@ pub struct Parts {
 struct Chips {
     kind: Kind,
     swapped: bool,
+    /// Both outputs go to one speaker.
+    joined: bool,
     level: i32,
     ym: Ym2151,
     pokey: Option<Pokey>,
@@ -133,15 +137,24 @@ impl Chips {
                 }
                 voice = i32::from(oki.output());
             }
-            let voice = i64::from(self.filter.run(voice)) * voice_gain;
-            let mix = |v: i16| ((i64::from(v) * ym_gain + voice) >> 16).clamp(-32768, 32767) as i16;
+            let voice = i64::from(self.filter.run(voice)) * voice_gain * self.sides();
+            let mix = |v: i32| ((i64::from(v) * ym_gain + voice) >> 16).clamp(-32768, 32767) as i16;
+            let (l, r) = (i32::from(l), i32::from(r));
+            let (l, r) = if self.joined { (l + r, l + r) } else { (l, r) };
             self.stereo.push(mix(l));
             self.stereo.push(mix(r));
         }
     }
 
+    /// How often the speech and the POKEY come out of one speaker: a JSA I gives them to both of
+    /// its outputs.
+    const fn sides(&self) -> i64 {
+        if self.joined && matches!(self.kind, Kind::Jsa1) { 2 } else { 1 }
+    }
+
     /// Runs the POKEY to cycle `now`.
     fn run_pokey(&mut self, now: u64) {
+        let sides = self.sides();
         let Some(pokey) = &mut self.pokey else { return };
         let cycles = now.saturating_sub(self.pokey_at) as u32;
         if cycles == 0 {
@@ -152,7 +165,7 @@ impl Chips {
         let gated = self.kind == Kind::Gauntlet || self.ym.ct1();
         let base = if self.kind == Kind::Gauntlet { 0.32 } else { 0.40 };
         let gain = if gated {
-            (base * f64::from(self.volume_pokey)) as i64 * i64::from(self.level) / 256
+            (base * f64::from(self.volume_pokey)) as i64 * i64::from(self.level) / 256 * sides
         } else {
             0
         };
@@ -516,6 +529,7 @@ impl SoundBoard {
         let chips = Chips {
             kind: parts.kind,
             swapped: parts.swapped,
+            joined: parts.mono,
             level: parts.level,
             ym: Ym2151::new(),
             pokey: parts.pokey.then(pokey),
@@ -923,6 +937,7 @@ mod tests {
             speech: voice,
             samples: Vec::new(),
             swapped: false,
+            mono: false,
             level: 256,
         })
     }

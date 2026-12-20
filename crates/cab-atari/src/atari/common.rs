@@ -350,6 +350,12 @@ pub trait Machine: Bus + Send {
     /// The tag of its savestate section, and the section's version.
     const STATE: ([u8; 4], u32);
 
+    /// How many pieces a line is cut in when the board has more than one 68000.
+    const SLICES: u64 = 1;
+
+    /// Runs the board's other 68000 to cycle `until`.
+    fn run_second(&mut self, _until: u64) {}
+
     /// The parts around the 68000.
     fn common(&mut self) -> &mut Common;
 
@@ -482,8 +488,15 @@ impl<M: Machine> ArcadeDriver for Cabinet<M> {
                 self.board.line(y, at);
                 self.cpu.invalidate_irq_cache();
             }
-            let until = frame::at(start, (n + 1) * t.line).min(end);
-            trace::run_m68k(&mut self.cpu, &mut self.board, until, |_| true);
+            let mut until = at;
+            for slice in 1..=M::SLICES {
+                until = frame::at(start, n * t.line + t.line * slice / M::SLICES).min(end);
+                trace::run_m68k(&mut self.cpu, &mut self.board, until, |_| true);
+                if M::SLICES > 1 {
+                    self.board.run_second(until);
+                    self.cpu.invalidate_irq_cache();
+                }
+            }
             let common = self.board.common();
             common.catch_up(until);
             let level = common.sound_level;

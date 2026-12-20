@@ -13,6 +13,8 @@ mod blstroid_roms;
 pub mod common;
 pub mod dial;
 pub mod eeprom;
+pub mod eprom;
+mod eprom_roms;
 pub mod foodf;
 mod foodf_roms;
 pub mod gauntlet;
@@ -26,6 +28,7 @@ mod roms;
 pub mod skate;
 pub mod slapstic;
 pub mod sound;
+pub mod sticks;
 pub mod sy2sound;
 pub mod tiles;
 pub mod toobin;
@@ -48,6 +51,7 @@ static DRIVERS: &[DriverFactory] = &[
     board(atarisy2::DRIVER_ID, atarisy2::FAMILY_NAME, atarisy2::create_driver),
     board(atetris::DRIVER_ID, atetris::FAMILY_NAME, atetris::create_driver),
     board(blstroid::DRIVER_ID, blstroid::FAMILY_NAME, blstroid::create_driver),
+    board(eprom::DRIVER_ID, eprom::FAMILY_NAME, eprom::create_driver),
     board(foodf::DRIVER_ID, foodf::FAMILY_NAME, foodf::create_driver),
     board(gauntlet::DRIVER_ID, gauntlet::FAMILY_NAME, gauntlet::create_driver),
     board(klax::DRIVER_ID, klax::FAMILY_NAME, klax::create_driver),
@@ -70,6 +74,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         atarisy2::ROM_SETS,
         atetris::ROM_SETS,
         blstroid::ROM_SETS,
+        eprom::ROM_SETS,
         foodf::ROM_SETS,
         gauntlet::ROM_SETS,
         klax::ROM_SETS,

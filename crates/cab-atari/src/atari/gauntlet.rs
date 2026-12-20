@@ -443,6 +443,7 @@ pub fn create_driver(
         speech: true,
         samples: Vec::new(),
         swapped: true,
+        mono: false,
         level: 256,
     });
     let board = Board {

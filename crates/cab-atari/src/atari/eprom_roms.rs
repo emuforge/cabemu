@@ -1,0 +1,156 @@
+//! Escape from the Planet of the Robot Monsters' ROM sets, from MAME 0.289's `atari/eprom.cpp` (BSD-3-Clause, Aaron Giles).
+
+use cab_rom::{RomFlags, RomRegionDesc};
+
+use super::roms::{region, rom};
+
+pub static EPROM: &[RomRegionDesc] = &[
+    region(
+        "maincpu",
+        0xA0000,
+        0x00,
+        &[
+            rom("136069-3025.50a", 0x10000, 0x08888dec, 0x0, RomFlags::SKIP_1),
+            rom("136069-3024.40a", 0x10000, 0x29cb1e97, 0x1, RomFlags::SKIP_1),
+            rom("136069-4027.50b", 0x10000, 0x702241c9, 0x20000, RomFlags::SKIP_1),
+            rom("136069-4026.40b", 0x10000, 0xfecbf9e2, 0x20001, RomFlags::SKIP_1),
+            rom("136069-4029.50d", 0x10000, 0x0f2f1502, 0x40000, RomFlags::SKIP_1),
+            rom("136069-4028.40d", 0x10000, 0xbc6f6ae8, 0x40001, RomFlags::SKIP_1),
+            rom("136069-2033.40k", 0x10000, 0x130650f6, 0x60000, RomFlags::SKIP_1),
+            rom("136069-2032.50k", 0x10000, 0x1da21ed8, 0x60001, RomFlags::SKIP_1),
+        ],
+    ),
+    region(
+        "extra",
+        0x80000,
+        0x00,
+        &[
+            rom("136069-2035.10s", 0x10000, 0xdeff6469, 0x0, RomFlags::SKIP_1),
+            rom("136069-2034.10u", 0x10000, 0x5d7afca2, 0x1, RomFlags::SKIP_1),
+        ],
+    ),
+    region(
+        "jsa:cpu",
+        0x10000,
+        0x00,
+        &[rom("136069-1040.7b", 0x10000, 0x86e93695, 0x0, RomFlags::NONE)],
+    ),
+    region(
+        "spr_tiles",
+        0x100000,
+        0x00,
+        &[
+            rom("136069-1020.47s", 0x10000, 0x0de9d98d, 0x0, RomFlags::NONE),
+            rom("136069-1013.43s", 0x10000, 0x8eb106ad, 0x10000, RomFlags::NONE),
+            rom("136069-1018.38s", 0x10000, 0xbf3d0e18, 0x20000, RomFlags::NONE),
+            rom("136069-1023.32s", 0x10000, 0x48fb2e42, 0x30000, RomFlags::NONE),
+            rom("136069-1016.76s", 0x10000, 0x602d939d, 0x40000, RomFlags::NONE),
+            rom("136069-1011.70s", 0x10000, 0xf6c973af, 0x50000, RomFlags::NONE),
+            rom("136069-1017.64s", 0x10000, 0x9cd52e30, 0x60000, RomFlags::NONE),
+            rom("136069-1022.57s", 0x10000, 0x4e2c2e7e, 0x70000, RomFlags::NONE),
+            rom("136069-1012.47u", 0x10000, 0xe7edcced, 0x80000, RomFlags::NONE),
+            rom("136069-1010.43u", 0x10000, 0x9d3e144d, 0x90000, RomFlags::NONE),
+            rom("136069-1015.38u", 0x10000, 0x23f40437, 0xA0000, RomFlags::NONE),
+            rom("136069-1021.32u", 0x10000, 0x2a47ff7b, 0xB0000, RomFlags::NONE),
+            rom("136069-1008.76u", 0x10000, 0xb0cead58, 0xC0000, RomFlags::NONE),
+            rom("136069-1009.70u", 0x10000, 0xfbc3934b, 0xD0000, RomFlags::NONE),
+            rom("136069-1014.64u", 0x10000, 0x0e07493b, 0xE0000, RomFlags::NONE),
+            rom("136069-1019.57u", 0x10000, 0x34f8f0ed, 0xF0000, RomFlags::NONE),
+        ],
+    ),
+    region(
+        "chars",
+        0x4000,
+        0x00,
+        &[rom("136069-1007.125d", 0x4000, 0x409d818e, 0x0, RomFlags::NONE)],
+    ),
+    region(
+        "plds",
+        0xC00,
+        0x00,
+        &[
+            rom("gal16v8-136069.100t", 0x117, 0xfd9d472e, 0x0, RomFlags::OPTIONAL),
+            rom("gal16v8-136069.100v", 0x117, 0xcd472121, 0x200, RomFlags::OPTIONAL),
+            rom("gal16v8-136069.50f", 0x117, 0xdb013b25, 0x400, RomFlags::OPTIONAL),
+            rom("gal16v8-136069.50p", 0x117, 0x4a765b00, 0x600, RomFlags::OPTIONAL),
+            rom("gal16v8-136069.55p", 0x117, 0x48abc939, 0x800, RomFlags::OPTIONAL),
+            rom("gal16v8-136069.70j", 0x117, 0x3b4ebe41, 0xA00, RomFlags::OPTIONAL),
+        ],
+    ),
+];
+pub static GUTS: &[RomRegionDesc] = &[
+    region(
+        "maincpu",
+        0xA0000,
+        0x00,
+        &[
+            rom("guts-hi0.50a", 0x10000, 0x3afca24a, 0x0, RomFlags::SKIP_1),
+            rom("guts-lo0.40a", 0x10000, 0xce86cf23, 0x1, RomFlags::SKIP_1),
+            rom("guts-hi1.50b", 0x10000, 0xa231f65d, 0x20000, RomFlags::SKIP_1),
+            rom("guts-lo1.40b", 0x10000, 0xdbdd4910, 0x20001, RomFlags::SKIP_1),
+        ],
+    ),
+    region(
+        "jsa:cpu",
+        0x10000,
+        0x00,
+        &[rom("guts-snd.10c", 0x10000, 0x9fe065d7, 0x0, RomFlags::NONE)],
+    ),
+    region(
+        "sprites",
+        0x100000,
+        0x00,
+        &[
+            rom("guts-mo0.bin", 0x10000, 0xb8d8d8da, 0x0, RomFlags::NONE),
+            rom("guts-mo1.bin", 0x10000, 0xd01b5a7f, 0x10000, RomFlags::NONE),
+            rom("guts-mo2.bin", 0x10000, 0x4577b807, 0x20000, RomFlags::NONE),
+            rom("guts-mo3.bin", 0x10000, 0x4ab03c84, 0x30000, RomFlags::NONE),
+            rom("guts-mo4.bin", 0x10000, 0x04cae4fb, 0x40000, RomFlags::NONE),
+            rom("guts-mo5.bin", 0x10000, 0xc65322ec, 0x50000, RomFlags::NONE),
+            rom("guts-mo6.bin", 0x10000, 0x92602a5f, 0x60000, RomFlags::NONE),
+            rom("guts-mo7.bin", 0x10000, 0x71a1911d, 0x70000, RomFlags::NONE),
+            rom("guts-mo8.bin", 0x10000, 0xaa273234, 0x80000, RomFlags::NONE),
+            rom("guts-mo9.bin", 0x10000, 0xe85a12ef, 0x90000, RomFlags::NONE),
+            rom("guts-moa.bin", 0x10000, 0xda1cc76f, 0xA0000, RomFlags::NONE),
+            rom("guts-mob.bin", 0x10000, 0x246e7955, 0xB0000, RomFlags::NONE),
+            rom("guts-moc.bin", 0x10000, 0x1764c272, 0xC0000, RomFlags::NONE),
+            rom("guts-mod.bin", 0x10000, 0x8220f2f6, 0xD0000, RomFlags::NONE),
+            rom("guts-moe.bin", 0x10000, 0xee372eac, 0xE0000, RomFlags::NONE),
+            rom("guts-mof.bin", 0x10000, 0x028ec56e, 0xF0000, RomFlags::NONE),
+        ],
+    ),
+    region(
+        "chars",
+        0x4000,
+        0x00,
+        &[rom("guts-alpha.bin", 0x4000, 0xee965058, 0x0, RomFlags::NONE)],
+    ),
+    region(
+        "tiles",
+        0x100000,
+        0x00,
+        &[
+            rom("guts-pf0.bin", 0x10000, 0x1669fdb3, 0x0, RomFlags::NONE),
+            rom("guts-pf1.bin", 0x10000, 0x135c41bd, 0x10000, RomFlags::NONE),
+            rom("guts-pf2.bin", 0x10000, 0xc0408d39, 0x20000, RomFlags::NONE),
+            rom("guts-pf4.bin", 0x10000, 0x577f25a6, 0x40000, RomFlags::NONE),
+            rom("guts-pf5.bin", 0x10000, 0x43cbc0e3, 0x50000, RomFlags::NONE),
+            rom("guts-pf6.bin", 0x10000, 0x03c096f4, 0x60000, RomFlags::NONE),
+            rom("guts-pf8.bin", 0x10000, 0x2f078b09, 0x80000, RomFlags::NONE),
+            rom("guts-pf9.bin", 0x10000, 0x7cb7302d, 0x90000, RomFlags::NONE),
+            rom("guts-pfa.bin", 0x10000, 0xa3919dae, 0xA0000, RomFlags::NONE),
+            rom("guts-pfc.bin", 0x10000, 0x7c571ee8, 0xC0000, RomFlags::NONE),
+            rom("guts-pfd.bin", 0x10000, 0x979af5b2, 0xD0000, RomFlags::NONE),
+            rom("guts-pfe.bin", 0x10000, 0xbf384e4d, 0xE0000, RomFlags::NONE),
+        ],
+    ),
+    region(
+        "jsa:oki1",
+        0x40000,
+        0x00,
+        &[
+            rom("guts-adpcm0.1f", 0x10000, 0x92e9c35d, 0x0, RomFlags::NONE),
+            rom("guts-adpcm1.1e", 0x10000, 0x0afddd3a, 0x10000, RomFlags::NONE),
+        ],
+    ),
+];
