@@ -102,6 +102,8 @@ struct Main {
     audio: Audio,
     /// Bytes of the Z80's program the 386 has sent since it last touched its reset.
     sent: u32,
+    /// The 386's cycle count as the line began: the EEPROM's time.
+    now: u64,
     /// Player and system switches, 0 when closed.
     inputs: u32,
     system: u32,
@@ -152,7 +154,7 @@ impl Main {
             0x608 => u32::MAX,
             0x60c => match &self.keeper {
                 Keeper::Clock(_) => self.system,
-                Keeper::Eeprom(e) => self.system & !0x40 | u32::from(e.output()) << 6,
+                Keeper::Eeprom(e) => self.system & !0x40 | u32::from(e.output_at(self.now)) << 6,
             },
             0x680 if mask & 0xff != 0 => match &mut self.audio {
                 Audio::Z80(s) if self.model == Model::Cartridge => u32::from(s.board.to_main.pop()),
@@ -281,7 +283,7 @@ impl Main {
             }
             if let Keeper::Eeprom(e) = &mut self.keeper {
                 let on = |bit: u8| byte >> bit & 1 != 0;
-                e.wire(on(5), on(6), on(7));
+                e.wire_at(on(5), on(6), on(7), self.now);
             }
         }
         if mask >> 24 != 0
@@ -411,7 +413,8 @@ pub fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn Arcad
         }
         _ => {
             // The games wait to see the chip busy after a write.
-            let mut e = Eeprom93c46::with_programming_time(2000);
+            let mut e = Eeprom93c46::new();
+            e.set_write_time(clocks.cpu / 500);
             e.load(set.region("eeprom").unwrap_or(&[]));
             Keeper::Eeprom(e)
         }
@@ -426,6 +429,7 @@ pub fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn Arcad
         keeper,
         audio,
         sent: 0,
+        now: 0,
         // Bit 15 is the flip screen switch, which is closed in the normal position.
         inputs: !0x8000,
         system: u32::MAX,
@@ -540,11 +544,11 @@ impl ArcadeDriver for SpiDriver {
         for line in 1..=LINES {
             let n = first * LINES + line;
             let before = self.cpu.cycles();
+            self.main.now = before;
             self.cpu.run(&mut self.main, frame::line_end(n, clock, VIDEO_HZ, LINE));
             let ran = self.cpu.cycles() - before;
-            match &mut self.main.keeper {
-                Keeper::Clock(c) => c.advance(ran, clock),
-                Keeper::Eeprom(e) => e.advance((ran * 1_000_000 / clock) as u32),
+            if let Keeper::Clock(c) = &mut self.main.keeper {
+                c.advance(ran, clock);
             }
             match &mut self.main.audio {
                 Audio::Z80(s) => s.run(frame::line_end(n, self.clocks.z80, VIDEO_HZ, LINE)),
