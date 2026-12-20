@@ -8,7 +8,6 @@
 //! Speech synthesis uses clean-room `forge-hc55516` (Harris HC-55516 CVSD)
 //! and FM music on Joust 2 uses `forge-ym2151` (Yamaha YM2151 OPM).
 
-use cab_sched::levels::{HC55516, route};
 use forge_hc55516::Hc55516;
 use forge_m6809::{Bus as Bus6809, Cpu as Cpu6809};
 use forge_state::{StateIo, Stateful};
@@ -310,7 +309,7 @@ impl WilliamsExtSoundBoard {
             let cy = cx - self.cvsd_dc_prev_in + ((self.cvsd_dc_prev_out * 255) >> 8);
             self.cvsd_dc_prev_in = cx;
             self.cvsd_dc_prev_out = cy;
-            dy + ((cy * route(0.80, HC55516)) >> 8)
+            dy + ((cy * 224) >> 8)
         } else {
             dy
         };

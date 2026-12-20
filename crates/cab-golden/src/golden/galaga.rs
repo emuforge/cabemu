@@ -16,6 +16,7 @@
 //!   Namco 54xx explosion synthesis.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_WSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus, Cpu};
@@ -1217,6 +1218,11 @@ impl ArcadeDriver for GalagaDriver {
 
         if render_audio {
             self.shared.wsg.render_mono(DEFAULT_SAMPLE_RATE, &mut self.scratch_mono);
+            // MAME's `galaga.cpp`.
+            let gain = route(0.90 * 10.0 / 16.0, NAMCO_WSG);
+            for s in &mut self.scratch_mono {
+                *s = ((i32::from(*s) * gain) >> 8) as i16;
+            }
             self.shared.n54.mix_mono(&mut self.scratch_mono);
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
             self.mixer.mix_mono(&self.scratch_mono, 256);

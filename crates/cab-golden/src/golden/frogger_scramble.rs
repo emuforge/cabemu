@@ -832,11 +832,11 @@ impl FroggerScrambleDriver {
             }
 
             let chips = if two_chips { 2 } else { 1 };
-            let levels = [&self.ay0, &self.ay1]
+            let volumes = [&self.ay0, &self.ay1]
                 .into_iter()
                 .take(chips)
-                .flat_map(|ay| (0..3).map(|ch| ay.channel_output(ch)));
-            let x = self.amp.mix(levels);
+                .flat_map(|ay| (0..3).map(|ch| ay.channel(ch)));
+            let x = self.amp.mix(volumes);
             let raw = if self.shared.sound_muted { 0.0 } else { x };
 
             // The coupling capacitor: 0.15 microfarads into 100 kilohms.

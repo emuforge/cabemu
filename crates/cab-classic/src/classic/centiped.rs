@@ -12,7 +12,7 @@
 //!   axes (`axes[0][0..2]`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
-use cab_sched::levels::{POKEY, route};
+use cab_sched::levels::{POKEY_CENTIPEDE, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_pokey::Pokey;
@@ -769,7 +769,7 @@ impl ArcadeDriver for CentipedBoard {
         }
         if render_audio {
             self.audio_mixer.begin_frame(SAMPLES_PER_FRAME);
-            self.audio_mixer.mix_resampled_mono(self.pokey.audio(), route(0.50, POKEY));
+            self.audio_mixer.mix_resampled_mono(self.pokey.audio(), route(0.50, POKEY_CENTIPEDE));
             let _ = self.audio_mixer.finish_frame(false);
         }
         self.frame_count += 1;

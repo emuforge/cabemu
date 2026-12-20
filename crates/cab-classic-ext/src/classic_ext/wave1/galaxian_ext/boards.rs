@@ -2893,6 +2893,9 @@ impl ArcadeDriver for GalaxianExtDriver {
                     }
                     SoundMode::MainAy => {
                         let two_ay = self.main.profile.mem_map == MemMapKind::Fantastc;
+                        // *Triple Punch* and *Mariner* have it at 1.0, the others at 0.5.
+                        let route =
+                            if self.desc.driver_id == SCRAMBLE_EXT_DRIVER_ID { 1.0 } else { 0.50 };
                         for _ in 0..ticks {
                             self.main.main_ay[0].clock_many(8);
                             let x = if two_ay {
@@ -2902,7 +2905,7 @@ impl ArcadeDriver for GalaxianExtDriver {
                                     * 0.25
                                     * SSG
                             } else {
-                                f64::from(self.main.main_ay[0].output()) * 0.50 * SSG
+                                f64::from(self.main.main_ay[0].output()) * route * SSG
                             };
                             let y = x - self.main_ay_dc_in + 0.9992 * self.main_ay_dc_out;
                             self.main_ay_dc_in = x;

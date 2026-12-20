@@ -992,7 +992,7 @@ impl TaitoF3Driver {
                         self.raw_audio.push(r);
                     }
                     self.mixer.begin_frame(AUDIO_FRAMES_PER_VIDEO_FRAME);
-                    self.mixer.mix_resampled_stereo(&self.raw_audio, 320);
+                    self.mixer.mix_resampled_stereo(&self.raw_audio, 256);
                     self.mixer.finish_frame(false);
                 } else {
                     for _ in 0..samples {

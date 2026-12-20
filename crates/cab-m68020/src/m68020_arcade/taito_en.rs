@@ -657,8 +657,9 @@ impl TaitoEn {
         }
 
         let (wet_l, wet_r) = self.inner.esp.process_sample(dry_l, dry_r);
-        let gain_l = i32::from(self.inner.vol_gain[2]);
-        let gain_r = i32::from(self.inner.vol_gain[3]);
+        // MAME's `taito_en.cpp` has the volume on the ES5505 and on the ES5510 both: it counts twice.
+        let gain = |ch: usize| (i32::from(self.inner.vol_gain[ch]).pow(2) * 7) >> 9;
+        let (gain_l, gain_r) = (gain(2), gain(3));
         let out_l = ((i32::from(wet_l) * gain_l) >> 8).clamp(-32768, 32767) as i16;
         let out_r = ((i32::from(wet_r) * gain_r) >> 8).clamp(-32768, 32767) as i16;
         (out_l, out_r)

@@ -20,7 +20,7 @@
 //!   for `bullsdrt`), ER2055 EAROM, 32x30 playfield + 16 8x16 sprites.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
-use cab_sched::levels::{POKEY, route};
+use cab_sched::levels::{POKEY, POKEY_CENTIPEDE, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_pokey::Pokey;
@@ -1858,7 +1858,8 @@ impl ArcadeDriver for CentipedExtDriver {
                 }
                 BoardVariant::Warlords | BoardVariant::CentipedeStd => {
                     let warlords = self.variant == BoardVariant::Warlords;
-                    let gain = route(if warlords { 1.0 } else { 0.50 }, POKEY);
+                    let gain =
+                        if warlords { route(1.0, POKEY) } else { route(0.50, POKEY_CENTIPEDE) };
                     self.mixer.mix_resampled_mono(self.pokey1.audio(), gain);
                 }
             }

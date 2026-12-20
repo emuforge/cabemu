@@ -24,7 +24,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
-use cab_sched::levels::{DOUBLE, RF5C68, YM3438, half, route};
+use cab_sched::levels::{DOUBLE, MULTI_PCM, RF5C68, YM3438, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_multipcm::{MultiPcm, NATIVE_SAMPLE_RATE as MULTIPCM_RATE};
 use forge_state::{StateIo, Stateful};
@@ -2505,11 +2505,11 @@ impl SegaS32Driver {
                     };
                 }
                 // MAME's `segas32.cpp`: System 32's two YM3438s at 0.30 each, whose mean is here, and
-                // its RF5C68 at 0.40; Multi 32's YM3438 at 0.15 and its MultiPCM at 0.35.
+                // its RF5C68 at 0.40, the first a fifth louder as measured; Multi 32's YM3438 at 0.15 and its MultiPCM at 0.35.
                 let (ym, pcm) = if is_multi {
-                    (route(0.15, YM3438), 192)
+                    (route(0.15, YM3438), route(0.35, MULTI_PCM))
                 } else {
-                    (route(0.60, YM3438), route(0.40, RF5C68))
+                    (route(0.72, YM3438), route(0.40, RF5C68))
                 };
                 let at = |y: i16, p: i16| half(i32::from(y) * ym / 256 + i32::from(p) * pcm / 256);
                 let l = at(self.ym_last.0, self.pcm_last.0);

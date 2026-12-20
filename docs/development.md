@@ -206,6 +206,11 @@ as it goes:
   itself: it is kept for old reports, and moves by a tenth when nothing has changed. With `--wavs`, the sweep keeps both
   sounds, as `cabemu.wav` and `mame.wav` in the game's folder, for comparing single effects.
 
+A chip's gain in a board's mix is MAME's route times the chip's own scale: `cab_sched::levels` has
+the scales, each measured once against MAME, and `route(gain, scale)`. A board whose sum can be
+louder than 16 bits before its gain keeps its samples at half size (`half`) and mixes them at
+`DOUBLE`.
+
 MAME runs one processor until its next timer ends, and then the others: where two talk to each
 other, one may wait milliseconds for an answer that the hardware gives in microseconds, and the
 game starts later. With `--mame-slice 20` they take turns at least every 20 microseconds (MAME is

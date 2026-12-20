@@ -3,14 +3,30 @@
 //! 5 kilohms to the amplifier that adds them up.
 
 use forge_state::{StateIo, Stateful};
+use forge_ym2149::Ym2149;
 
 /// What a channel at full volume is at the board's output, in samples.
-const CHANNEL: f32 = 48_000.0;
-/// The resistance that charges the capacitors: the output's own and the series resistor, 1 kilohm
-/// each, beside the 5 kilohms to the amplifier.
-const SOURCE: f64 = 1.0 / (1.0 / 2_000.0 + 1.0 / 5_000.0);
+const CHANNEL: f64 = 29_500.0;
+/// Between the output and the capacitors, and between those and the amplifier.
+const TO_CAPS: f64 = 1_000.0;
+const TO_AMP: f64 = 5_000.0;
 /// One analog switch.
 const SWITCH: f64 = 270.0;
+/// An AY-3-8910's output at full volume is this resistance to the supply, and `LOAD` is what a
+/// kilohm is to it: from how three outputs tied together load each other in MAME 0.289.
+const FULL: f64 = 1_000.0 / LOAD;
+const LOAD: f64 = 0.307;
+
+/// How a channel behaves at one volume with one setting of the switches.
+#[derive(Clone, Copy, Debug, Default)]
+struct Point {
+    /// Where the capacitor goes, as a share of a full channel at the amplifier.
+    target: f32,
+    /// How much of the way it goes in a sample.
+    step: f32,
+    /// What the amplifier hears of the capacitor, and not of the output directly.
+    held: f32,
+}
 
 /// The filters of two AY-3-8910s.
 #[derive(Clone, Debug)]
@@ -18,22 +34,38 @@ pub struct KonamiAmp {
     /// Two bits a channel, the first for 0.22 and the second for 0.047 microfarads.
     caps: u16,
     charge: [f32; 6],
-    /// For each setting, how far a capacitor goes in a sample and what the switch leaves of the
-    /// rest.
-    table: [(f32, f32); 4],
+    table: [[Point; 16]; 4],
 }
 
 impl KonamiAmp {
     /// The filters for samples at `rate` a second.
     #[must_use]
     pub fn new(rate: f64) -> Self {
+        let mut ay = Ym2149::ay38910();
+        ay.write(7, 0x3F);
+        let full = TO_AMP / (FULL + TO_CAPS + TO_AMP);
         let table = [0.0, 0.22e-6, 0.047e-6, 0.267e-6].map(|farads: f64| {
-            if farads == 0.0 {
-                return (1.0, 0.0);
-            }
-            let switch = if farads > 0.25e-6 { SWITCH / 2.0 } else { SWITCH };
-            let time = (SOURCE + switch) * farads;
-            ((1.0 - (-1.0 / (rate * time)).exp()) as f32, (switch / (SOURCE + switch)) as f32)
+            std::array::from_fn(|volume| {
+                ay.write(8, volume as u8);
+                let level = f64::from(ay.channel_output(0));
+                let into = if level == 0.0 {
+                    0.0
+                } else {
+                    1.0 / (FULL * (1.0 + LOAD * (1.0 - level)) / level + TO_CAPS)
+                };
+                let out = 1.0 / TO_AMP;
+                let target = into / (into + out) / full;
+                if farads == 0.0 {
+                    return Point { target: target as f32, step: 1.0, held: 0.0 };
+                }
+                let switch = if farads > 0.25e-6 { SWITCH / 2.0 } else { SWITCH };
+                let time = (switch + 1.0 / (into + out)) * farads;
+                Point {
+                    target: target as f32,
+                    step: (1.0 - (-1.0 / (rate * time)).exp()) as f32,
+                    held: (1.0 / switch / (into + out + 1.0 / switch)) as f32,
+                }
+            })
         });
         Self { caps: 0, charge: [0.0; 6], table }
     }
@@ -50,17 +82,16 @@ impl KonamiAmp {
         self.charge = [0.0; 6];
     }
 
-    /// One sample of up to six channels, each from 0 to 1.
+    /// One sample of one or two chips, each channel by its present volume, 0 to 15.
     #[inline]
-    pub fn mix(&mut self, levels: impl Iterator<Item = f32>) -> f32 {
+    pub fn mix(&mut self, volumes: impl Iterator<Item = u8>) -> f32 {
         let mut sum = 0.0;
-        for (i, (x, charge)) in levels.zip(&mut self.charge).enumerate() {
-            let (step, rest) = self.table[usize::from(self.caps >> (2 * i) & 3)];
-            let away = x - *charge;
-            sum += *charge + away * rest + away * step * (1.0 - rest);
-            *charge += away * step;
+        for (i, (volume, charge)) in volumes.zip(&mut self.charge).enumerate() {
+            let p = self.table[usize::from(self.caps >> (2 * i) & 3)][usize::from(volume & 15)];
+            *charge += (p.target - *charge) * p.step;
+            sum += p.target + (*charge - p.target) * p.held;
         }
-        sum * CHANNEL
+        sum * CHANNEL as f32
     }
 }
 
@@ -85,14 +116,16 @@ mod tests {
             let mut amp = KonamiAmp::new(44_100.0);
             amp.write(address);
             let out: Vec<f32> = (0..8_000)
-                .map(|n| amp.mix(std::iter::once(f32::from(u8::from(n / (period / 2) % 2 == 0)))))
+                .map(|n| {
+                    amp.mix(std::iter::once(15 * u8::from((n / (period / 2)).is_multiple_of(2))))
+                })
                 .skip(4_000)
                 .collect();
             let mean = out.iter().sum::<f32>() / out.len() as f32;
             (out.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / out.len() as f32).sqrt()
         };
         // The first chip's channel A with 0.22 microfarads.
-        assert!((rms(0x000, 20) - CHANNEL / 2.0).abs() < 100.0);
+        assert!((rms(0x000, 20) - CHANNEL as f32 / 2.0).abs() < 100.0);
         assert!(rms(0x040, 20) < rms(0x000, 20) * 0.5);
         assert!(rms(0x040, 2_000) > rms(0x000, 2_000) * 0.9);
         assert!(rms(0x080, 20) > rms(0x040, 20));

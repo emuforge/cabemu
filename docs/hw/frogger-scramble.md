@@ -64,6 +64,10 @@ Konami rearranged the main CPU address lines and swapped data lines on Frogger's
 4. **River Background Split**: Hardware fills the upper half of the portrait playfield (`x < 128` in unrotated coordinates) with dark blue water (`RGB(0, 0, 0x47)`) and the lower road half with black, with bullets and stars omitted.
 5. **PCB Variants**: Sega's `froggers` and `froggrs` boards run on the `theend_map` main memory layout with 1x AY-3-8910 audio and no nibble-swap (`froggrs` keeps the graphics D0/D1 swap); `frogf` relocates VRAM/OBJRAM to `0x8800`/`0x9000` and shifts PPI registers to `(address >> 3) & 3`; `froggert` runs on the Turtles PCB layout with 2x AY-3-8910 audio.
 
+## Konami Hardware Sound Filters
+
+Each output of the AY-3-8910s goes through 1 kilohm to two capacitors, 0.22 and 0.047 microfarads, and through 5 kilohms to the amplifier that adds them up (`KonamiAmp`). The sound CPU switches the capacitors by the address of a write at `0x9000` - `0x9FFF` (Frogger `0x6000` - `0x6FFF`): bits 6 to 11 are two for each output of the first chip and bits 0 to 5 those of the second. The relatives in `galaxian_ext` that have the same board have them too.
+
 ## Konami Hardware Sound Timer
 
 Both Scramble and Frogger time music and effects by polling AY-3-8910 #0 Port B (while reading the Main CPU command latch on Port A). A cascade of LS393, LS93, and LS90 counters divides the `14.318181 MHz` sound crystal by `40,960` (`8` master clocks per Sound Z80 T-state), presenting counter bits 11, 13, 14, and the final divide-by-2 output on Port B bits 4 - 7. On Frogger PCBs, Port B bits 3 and 5 are wired swapped relative to Scramble.

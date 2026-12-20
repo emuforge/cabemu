@@ -40,7 +40,8 @@ impl Wav {
                 } else {
                     // Two speakers and a subwoofer, which both sides hear.
                     if channels == 3 {
-                        let side = |i: usize| s.chunks_exact(3).map(|f| f[i] + f[2]).collect();
+                        let side =
+                            |i: usize| s.as_chunks::<3>().0.iter().map(|f| f[i] + f[2]).collect();
                         return Some(Wav { rate, left: side(0), right: side(1) });
                     }
                     let side = |first: usize| {

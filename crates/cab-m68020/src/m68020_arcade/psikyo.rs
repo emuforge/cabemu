@@ -15,7 +15,7 @@
 
 use cab_board::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 use cab_rom::{LoadedRomSet, RomSetDesc};
-use cab_sched::levels::{MSM6295, YM2610_ADPCM_A, YM2610_SSG, YMF278B, route};
+use cab_sched::levels::{MSM6295, YM2610_ADPCM_A, YM2610_SSG, YMF278B_PCM, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68020::{Bus as M68020Bus, Cpu as M68020Cpu, Model as M68020Model};
 use forge_oki6295::Oki6295;
@@ -2267,7 +2267,7 @@ impl ArcadeDriver for PsikyoDriver {
                     route(1.0, 1.0)
                 }
                 PsikyoSoundChip::Ym2610(_) => route(0.55, 1.0),
-                PsikyoSoundChip::Ymf278b(_) => route(1.0, YMF278B),
+                PsikyoSoundChip::Ymf278b(_) => route(1.0, YMF278B_PCM),
                 // Both sides are there twice at half size.
                 PsikyoSoundChip::BootlegOki { .. } => route(1.0, MSM6295),
             };

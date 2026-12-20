@@ -1176,9 +1176,7 @@ impl KonamiSoundBoard {
                 chips.iter().map(|ay| f64::from(ay.output())).sum::<f64>() * gain
             } else {
                 let levels = chips.iter().take(2);
-                f64::from(
-                    self.bus.amp.mix(levels.flat_map(|ay| (0..3).map(|ch| ay.channel_output(ch)))),
-                )
+                f64::from(self.bus.amp.mix(levels.flat_map(|ay| (0..3).map(|ch| ay.channel(ch)))))
             };
             let x = sound + dac2_val;
             let y = x - self.bus.dc_prev_in + 0.9992 * self.bus.dc_prev_out;
