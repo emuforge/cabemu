@@ -8,6 +8,7 @@ mod astrof;
 mod beezer;
 mod blockade;
 mod ccastles;
+mod champbas;
 mod cheekyms;
 mod circus;
 mod cosmic;
@@ -34,6 +35,7 @@ static DRIVERS: &[DriverFactory] = &[
     beezer::DRIVER,
     blockade::DRIVER,
     ccastles::DRIVER,
+    champbas::DRIVER,
     cheekyms::DRIVER,
     circus::DRIVER,
     cosmic::DRIVER,
@@ -71,6 +73,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         beezer::ROM_SETS,
         blockade::ROM_SETS,
         ccastles::ROM_SETS,
+        champbas::ROM_SETS,
         cheekyms::ROM_SETS,
         circus::ROM_SETS,
         cosmic::ROM_SETS,
