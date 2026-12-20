@@ -133,9 +133,9 @@ voices. A person who knows the games judged the speech good.
 
 The program writes the chip's port at `$3400` on Vanguard and `$2400` on Fantasy: four bits of data
 and the two strobes. It reads nothing back. A start that comes while the chip talks is not taken, as
-in MAME. Vanguard needs that when it starts a phrase in every picture for as long as the ship touches
-the energy pod. It also loses a laugh that the program starts a moment before the end of "Bleak
-Zone", so the chip may do something else there.
+in MAME. Vanguard needs that when it starts a phrase in every picture for as long as the ship
+touches the energy pod. It also loses a laugh that the program starts a moment before the end of
+"Bleak Zone", so the chip may do something else there.
 
 The music of these boards fills half of the output's range by MAME's gains, and the speech would
 drown in it and clip. Where the board speaks, its other sounds are at half of MAME's level.

@@ -201,6 +201,7 @@ dependencies = [
  "forge-pokey",
  "forge-state",
  "forge-t11",
+ "forge-tms32010",
  "forge-tms5220",
  "forge-ym2151",
  "forge-ym2413",
@@ -760,9 +761,20 @@ name = "cab-nineties"
 version = "0.1.0"
 dependencies = [
  "cab-board",
+ "cab-gaelco",
+ "cab-konami",
+ "cab-midway",
  "cab-rom",
  "cab-sched",
+ "forge-m68000",
+ "forge-m68020",
+ "forge-opl",
  "forge-state",
+ "forge-tms34010",
+ "forge-ym2151",
+ "forge-ym2203",
+ "forge-ymf278b",
+ "forge-z80",
 ]
 
 [[package]]
@@ -773,6 +785,10 @@ dependencies = [
  "cab-rom",
  "cab-sched",
  "forge-state",
+ "forge-v30",
+ "forge-ym2149",
+ "forge-z80",
+ "forge-z8000",
 ]
 
 [[package]]
@@ -1913,6 +1929,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-tms32010"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-tms34010"
 version = "0.1.0"
 dependencies = [
@@ -2075,6 +2098,13 @@ dependencies = [
 
 [[package]]
 name = "forge-z80"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-z8000"
 version = "0.1.0"
 dependencies = [
  "forge-state",
