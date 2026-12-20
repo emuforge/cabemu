@@ -949,7 +949,7 @@ mod tests {
     fn the_d_pad_turns_with_the_treads_apart() {
         let mut input = FrameInput::default();
         assert_eq!(treads(&input), [0x80; 4]);
-        input.axes[0] = [0, 0, 32767, -32767];
+        input.axes[0] = [0, 0, 32767, 32767];
         assert_eq!(treads(&input), [0x80, 0x80, 0x10, 0xF0]);
         input.axes[0] = [0; 4];
         input.pads[0] = ArcadePad(ArcadePad::RIGHT);

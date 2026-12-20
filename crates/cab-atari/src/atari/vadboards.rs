@@ -728,7 +728,7 @@ fn paddle(dial: &mut Dial, input: &FrameInput, p: usize) -> i32 {
     let across = (x, way(ArcadePad::LEFT, ArcadePad::RIGHT));
     // Turned to the right, the first paddle goes down, and the other two the other way.
     let down = if p == 0 { 1 } else { -1 };
-    let up_down = (y * down, way(ArcadePad::UP, ArcadePad::DOWN) * down);
+    let up_down = (-y * down, way(ArcadePad::UP, ArcadePad::DOWN) * down);
     let (push, held) =
         if up_down.1 != 0 || across.1 == 0 && y.abs() > x.abs() { up_down } else { across };
     let mouse = if p == 0 { input.pointer.dx } else { 0.0 };

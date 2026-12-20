@@ -7,6 +7,7 @@
 //! `src/mame/shared/decospr.cpp`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_huc6280::irq as huc_irq;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -20,8 +21,8 @@ use super::common::{
     read_word_ram, require_region, stereo_frames_per_video_frame, write_word_ram,
 };
 use crate::dataeast::shared::{
-    Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoIrq, DecoProtChip, DecoScreen,
-    DecoSpr, DecodedGfx, DrawFlags, deco56_decrypt_gfx, oki_bank_slice,
+    Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoIrq, DecoMix, DecoProtChip,
+    DecoScreen, DecoSpr, DecodedGfx, DrawFlags, deco56_decrypt_gfx, oki_bank_slice,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -396,10 +397,10 @@ impl BootlegZ80Sound {
 
         if render_audio {
             if !self.ym_buf.is_empty() {
-                mixer.mix_resampled_stereo(&self.ym_buf, 220);
+                mixer.mix_resampled_sum(&self.ym_buf, route(0.45, YM2151));
             }
             if !self.oki_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.oki_buf, 220);
+                mixer.mix_resampled_mono(&self.oki_buf, route(0.75, MSM6295));
             }
         }
     }
@@ -492,9 +493,7 @@ impl CninjaAudio {
     fn step_frame(&mut self, refresh_hz: f64, render_audio: bool, mixer: &mut AudioMixer) {
         match self {
             Self::Huc(h) => {
-                h.set_oki2_bank(usize::from(h.ym2151.ct1()));
                 h.step_frame(refresh_hz, render_audio, mixer);
-                h.set_oki2_bank(usize::from(h.ym2151.ct1()));
             }
             Self::Z80(z) => z.step_frame(refresh_hz, render_audio, mixer),
         }
@@ -691,6 +690,7 @@ pub fn create_driver(
                 soundlatch_irq_mask: huc_irq::IRQ1,
                 soundlatch_triggers_nmi: false,
                 enable_psg: false,
+                mix: DecoMix { mono: true, ym2203: 0.60, ym2151: 0.45, oki: [0.75, 0.60] },
                 ym2203_base: 0,
                 ym2151_base: 0x11_0000,
                 oki1_base: 0x12_0000,
@@ -698,6 +698,7 @@ pub fn create_driver(
                 latch_base: 0x14_0000,
                 ram_base: 0x1F_0000,
                 ct2_switches_oki1_bank: false,
+                ct1_switches_oki2_bank: true,
             };
             CninjaAudio::Huc(DecoHucSoundBoard::new(cfg, audio_rom, oki1_rom, oki2_rom))
         }
@@ -715,6 +716,7 @@ pub fn create_driver(
                 soundlatch_irq_mask: huc_irq::IRQ1,
                 soundlatch_triggers_nmi: false,
                 enable_psg: false,
+                mix: DecoMix { mono: true, ym2203: 0.60, ym2151: 0.45, oki: [0.75, 0.60] },
                 ym2203_base: 0x10_0000,
                 ym2151_base: 0x11_0000,
                 oki1_base: 0x12_0000,
@@ -722,6 +724,7 @@ pub fn create_driver(
                 latch_base: 0x14_0000,
                 ram_base: 0x1F_0000,
                 ct2_switches_oki1_bank: false,
+                ct1_switches_oki2_bank: true,
             };
             CninjaAudio::Huc(DecoHucSoundBoard::new(cfg, audio_rom, oki1_rom, oki2_rom))
         }

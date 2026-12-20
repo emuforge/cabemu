@@ -4,7 +4,30 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
-static DRIVERS: &[DriverFactory] = &[];
+mod cheekyms;
+mod circus;
+mod cosmic;
+mod exidy;
+mod mmagic;
+mod n8080;
+mod starfire;
+mod sun;
+mod taito8080;
+mod victory;
+
+static DRIVERS: &[DriverFactory] = &[
+    cheekyms::DRIVER,
+    circus::DRIVER,
+    cosmic::DRIVER,
+    exidy::DRIVER,
+    mmagic::DRIVER,
+    n8080::DRIVER,
+    starfire::DRIVER,
+    sun::arabian::DRIVER,
+    sun::kangaroo::DRIVER,
+    taito8080::DRIVER,
+    victory::DRIVER,
+];
 
 /// This family's board drivers.
 #[must_use]
@@ -15,5 +38,17 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    Vec::new()
+    [
+        cheekyms::ROM_SETS,
+        circus::ROM_SETS,
+        cosmic::ROM_SETS,
+        exidy::ROM_SETS,
+        mmagic::ROM_SETS,
+        n8080::ROM_SETS,
+        starfire::ROM_SETS,
+        sun::ROM_SETS,
+        taito8080::ROM_SETS,
+        victory::ROM_SETS,
+    ]
+    .concat()
 }

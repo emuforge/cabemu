@@ -11,6 +11,7 @@
 //!   (direct or `sprtable` multi-part sprites), 2048-color xBGR555 palette, raster split IRQ.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_irem_ga20::IremGa20;
 use forge_state::{StateIo, Stateful};
@@ -1247,14 +1248,14 @@ impl ArcadeDriver for M107Driver {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 170);
+            self.mixer.mix_resampled_stereo(&self.ym_buf, route(0.40, YM2151));
             self.ga20_buf.resize(out_frames, 0);
             self.state.ga20.step_samples(
                 &self.state.ga20_rom,
                 DEFAULT_SAMPLE_RATE,
                 &mut self.ga20_buf,
             );
-            self.mixer.mix_mono(&self.ga20_buf, 220);
+            self.mixer.mix_mono(&self.ga20_buf, 256);
         } else {
             for _ in 0..out_frames {
                 let _ = self.state.ga20.step_sample(&self.state.ga20_rom, DEFAULT_SAMPLE_RATE);

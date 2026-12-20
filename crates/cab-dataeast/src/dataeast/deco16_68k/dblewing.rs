@@ -11,6 +11,7 @@
 //! Derived from audited MAME `mame0289` (`BSD-3-Clause`): `dblewing.cpp`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -181,10 +182,10 @@ impl DblewingAudio {
         self.mixer.begin_frame(frames);
         if self.render_audio {
             if !self.ym_buf.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 220);
+                self.mixer.mix_resampled_sum(&self.ym_buf, route(1.0, YM2151));
             }
             if !self.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 220);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
             }
         }
         let _ = self.mixer.finish_frame(false);

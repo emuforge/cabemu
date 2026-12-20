@@ -21,6 +21,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_deco16::{
     Bus as Deco16Bus, Config as Deco16Config, Cpu as Deco16Cpu, CustomOpAction, DecryptorConfig,
@@ -1107,7 +1108,9 @@ impl ExprraidHw {
             }
             self.ym1_clk_acc -= cps;
             if render_audio {
-                self.ym1_buf.push(self.ym1.step_sample());
+                self.ym1_buf.push(half(
+                    self.ym1.step_sample_mixed(route(0.30, YM2203_FM), route(0.30, YM2203_SSG)),
+                ));
             } else {
                 self.ym1.step_timers_only(1);
             }
@@ -1567,8 +1570,8 @@ impl ArcadeDriver for ExprraidDriver {
             frame_audio_samples(self.hw.mixer.sample_rate(), REFRESH_HZ, &mut self.hw.audio_frac);
         self.hw.mixer.begin_frame(out_frames);
         if render_audio {
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym1_buf, 90);
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym2_buf, 170);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym1_buf, DOUBLE);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym2_buf, route(0.60, OPL));
         }
         self.hw.mixer.finish_frame(false);
     }

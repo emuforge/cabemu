@@ -16,7 +16,7 @@ pub use decbac06::DecoBac06;
 pub use deckarn::DecoKarnSprites;
 pub use decmxc06::DecoMxc06;
 pub use deco_ace::DecoAce;
-pub use deco_audio::{DecoHucSoundBoard, DecoHucSoundConfig, oki_bank_slice};
+pub use deco_audio::{DecoHucSoundBoard, DecoHucSoundConfig, DecoMix, oki_bank_slice};
 pub use deco_crypt::{
     bitswap8, bitswap16, deco56_decrypt_gfx, deco56_remap_gfx, deco74_decrypt_gfx,
     deco102_decrypt_cpu,
@@ -26,15 +26,35 @@ pub use deco_prot::{DecoProtChip, DecoProtVariant};
 pub use deco16ic::{Deco16Ic, Deco16Layer, Deco16Size, DecoLine, DecoLineStyle, DrawFlags};
 pub use decospr::DecoSpr;
 pub use gfx::{
-    DecoScreen, DecodedGfx, RotaryStick, TrackballState, alpha_blend_rgba, deco_rmc3_channel,
-    deco_rmc3_rgba, deco_xbgr888_rgba, init_rmc3_palette_from_prom, xbgr888_u32_to_rgba,
+    DecoScreen, DecodedGfx, TrackballState, alpha_blend_rgba, deco_rmc3_channel, deco_rmc3_rgba,
+    deco_xbgr888_rgba, init_rmc3_palette_from_prom, xbgr888_u32_to_rgba,
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ArcadePad, FrameInput};
     use forge_state::{StateIo, Stateful};
+
+    #[test]
+    fn commands_of_one_frame_reach_the_sound_cpu_one_after_the_other() {
+        let mut line = deco_audio::Commands::default();
+        let (mut latch, mut pending) = (0, false);
+        for data in [1, 2, 3, 4] {
+            line.send(data, &mut latch, &mut pending);
+        }
+        let mut read = Vec::new();
+        for _ in 0..2 {
+            line.deliver(&mut latch, &mut pending);
+            read.push(latch);
+            pending = false;
+        }
+        assert_eq!(read, [1, 2]);
+        line.finish(&mut latch, &mut pending);
+        assert_eq!((latch, pending), (4, true));
+        pending = false;
+        line.deliver(&mut latch, &mut pending);
+        assert!(!pending);
+    }
 
     #[test]
     fn deco_rmc3_resistor_weighting_matches_hardware() {
@@ -94,22 +114,6 @@ mod tests {
         assert_eq!(irq.active_ipl(3, 4, 5), 5);
         irq.vblank_irq_ack_w();
         assert_eq!(irq.active_ipl(3, 4, 5), 0);
-    }
-
-    #[test]
-    fn rotary_stick_supports_shoulders_and_right_analog_stick() {
-        let mut rot = RotaryStick::new();
-        let mut inp = FrameInput::default();
-        inp.pads[0] = ArcadePad(ArcadePad::BTN6); // CW
-        rot.update(&inp, 0);
-        assert_eq!(rot.pos, 1);
-
-        // Right stick straight down (-Y) -> position 6 (180 degrees)
-        inp.pads[0] = ArcadePad(0);
-        inp.axes[0] = [0, 0, 0, -30_000];
-        rot.update(&inp, 0);
-        assert_eq!(rot.pos, 6);
-        assert_eq!(rot.active_low_mask(), !(1u16 << 6) & 0x0FFF);
     }
 
     #[test]

@@ -39,6 +39,9 @@ const START: u64 = 2;
 /// The roller turns the ship and walks Rex: a full push runs.
 const FEEL: DialFeel = DialFeel { full: 32 * 256, least: 256, tap: 8 * 256, mouse: 4000 };
 
+/// Cycles that the second processor's NMI line is held: long enough for it to see the edge.
+const NMI_HELD: u64 = 4;
+
 /// The byte each processor leaves for the other, and whether it was sent and taken.
 #[derive(Clone, Copy, Debug, Default)]
 struct Mail {
@@ -107,7 +110,7 @@ impl Gamma {
                 let (n, r) = Self::pokey(a);
                 if r == 10
                     && a & 0x7C0 == 0
-                    && let Some(v) = cab_board::trace::number()
+                    && let Some(v) = cab_board::trace::number(self.cycle, FRAME / 2)
                 {
                     return v;
                 }
@@ -187,7 +190,7 @@ impl Bus for Gamma {
 
     #[inline(always)]
     fn nmi(&mut self) -> bool {
-        self.cycle < self.nmi_until
+        (self.nmi_until.saturating_sub(NMI_HELD)..self.nmi_until).contains(&self.cycle)
     }
 
     #[inline(always)]
@@ -297,7 +300,7 @@ impl Alpha {
         }
     }
 
-    /// Runs the second processor up to now.
+    /// Runs the second processor up to now, as far as it has whole instructions.
     fn catch_up(&mut self) {
         let until = self.cycle / 2;
         if self.gamma_held {
@@ -307,7 +310,7 @@ impl Alpha {
             }
             return;
         }
-        mos6502::run("gamma", &mut self.gamma_cpu, &mut self.gamma, until);
+        mos6502::run_within("gamma", &mut self.gamma_cpu, &mut self.gamma, until);
     }
 
     /// Where an address of work RAM lies in [`Self::ram`].
@@ -387,7 +390,8 @@ impl Alpha {
                 g.mail.gamma_took = false;
                 g.mail.alpha_sent = true;
                 g.mail.to_gamma = v;
-                g.nmi_until = g.cycle + 4;
+                // It may stand a little later already, when it began with an interrupt.
+                g.nmi_until = g.cycle.max(self.cycle / 2) + NMI_HELD;
             }
             _ => {}
         }

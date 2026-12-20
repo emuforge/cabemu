@@ -16,6 +16,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_deco16::{Bus as Deco16Bus, Config as Deco16Config, Cpu as Deco16Cpu, DecryptorConfig};
@@ -762,7 +763,9 @@ impl ShootoutHw {
             }
             self.ym_clk_acc -= cps;
             if render_audio {
-                self.ym_buf.push(self.ym.step_sample());
+                self.ym_buf.push(half(
+                    self.ym.step_sample_mixed(route(1.0, YM2203_FM), route(1.0, YM2203_SSG)),
+                ));
             } else {
                 self.ym.step_timers_only(1);
             }
@@ -1147,7 +1150,7 @@ impl ArcadeDriver for ShootoutDriver {
             frame_audio_samples(self.hw.mixer.sample_rate(), REFRESH_HZ, &mut self.hw.audio_frac);
         self.hw.mixer.begin_frame(out_frames);
         if render_audio {
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym_buf, 220);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym_buf, DOUBLE);
         }
         self.hw.mixer.finish_frame(false);
     }

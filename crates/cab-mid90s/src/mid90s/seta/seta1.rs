@@ -3,7 +3,7 @@
 //! Covers all Seta 1 PCB variants:
 //! - *Daioh* (`daioh`, `daioha`, `daiohp`, `daiohp2`, `daiohp3`): M68000 (16 MHz) + X1-001 + 2x X1-012 + X1-010
 //! - *Blandia* (`blandia`, `blandiap`): M68000 (16 MHz) + X1-001 + 2x X1-012 (6bpp + palette effect) + banked X1-010
-//! - *Gundhara* (`gundhara`, `gundharac`): M68000 + PIT8254 + X1-001 + 2x X1-012 (6bpp) + X1-010 + modern rotary assist
+//! - *Gundhara* (`gundhara`, `gundharac`): M68000 + PIT8254 + X1-001 + 2x X1-012 (6bpp) + X1-010; the right stick aims and shoots
 //! - *Krazy Bowl* (`krzybowl`): M68000 (14.318 MHz) + X1-001 + 2x uPD4701A trackballs + X1-010
 //! - *Zing Zing Zip*, *Eight Forces*, *Extreme Downhill*, *J.J. Squawkers*, *Mad Shark*,
 //!   *Mobile Suit Gundam*, *Masked Riders Club Battle Race*, *Magical Speed*, *Rezon*,
@@ -27,10 +27,11 @@ use super::chips::{
     Adc0834, ClipRect, CoinImpulse, Pit8254, TileSet, TrackballState, Upd4701, X1001, X1001Config,
     X1010Wrap, X1012, decode_seta_16x16_4bpp_split, decode_seta_tilemap_4bpp,
     decode_seta_tilemap_6bpp, decode_tiles_bitplanes, interleave_24bit_byte_word_swap,
-    interleave_24bit_three_bytes, right_stick_to_rotary12, xrgb555_to_rgba,
+    interleave_24bit_three_bytes, xrgb555_to_rgba,
 };
 use super::seta1_roms::{self, ContinueChunk};
 use crate::registry::DriverFactory;
+use crate::rotary::{Facing, stick_way};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Driver identifier matching [`seta1_roms::DRIVER_ID`].
@@ -2722,41 +2723,10 @@ impl Seta1Driver {
         let mut p1 = pack_joy(input.pads[0], spec.joy_type1);
         let mut p2 = pack_joy(input.pads[1], spec.joy_type1);
 
-        // Gundhara: modern gamepad twin-stick / rotary assist alongside native 8-way + 3 buttons!
-        // Deflecting Right Stick steers firing/facing direction while firing (BTN1) or aim-locking,
-        // and L1/R1 (BTN5/BTN6) provide quick diagonal aim/lock support without breaking standard play.
         if spec.is_gundhara {
-            for (player, out_port) in [(0usize, &mut p1), (1usize, &mut p2)] {
-                let rx = input.axes[player][2];
-                let ry = input.axes[player][3];
-                if let Some(dir12) = right_stick_to_rotary12(rx, ry) {
-                    // Map 12-way right stick to 8-way aim + fire on Gundhara
-                    let (u, d, l, r) = match dir12 {
-                        0 => (true, false, false, false),
-                        1 => (true, false, false, true),
-                        2 | 3 => (false, false, false, true),
-                        4 | 5 => (false, true, false, true),
-                        6 => (false, true, false, false),
-                        7 | 8 => (false, true, true, false),
-                        9 => (false, false, true, false),
-                        _ => (true, false, true, false),
-                    };
-                    if (*out_port & 0x0F) == 0x0F {
-                        if l {
-                            *out_port &= !0x01;
-                        }
-                        if r {
-                            *out_port &= !0x02;
-                        }
-                        if u {
-                            *out_port &= !0x04;
-                        }
-                        if d {
-                            *out_port &= !0x08;
-                        }
-                    }
-                    *out_port &= !0x10; // fire while aiming with right stick
-                }
+            for (player, port) in [&mut p1, &mut p2].into_iter().enumerate() {
+                let facing = GUNDHARA_FACING.in_bytes(&self.hw.main_ram, player);
+                *port = gundhara_twin_stick(*port, input, player, facing);
             }
         }
 
@@ -3367,6 +3337,30 @@ impl ArcadeDriver for Seta1Driver {
             MapKind::Setaroul | MapKind::Jockeyc | MapKind::Inttoote => &mut hw.nvram[..0x4000],
             _ => &mut hw.main_ram,
         })
+    }
+}
+
+/// Where Gundhara keeps the way each player faces, in the main RAM, in eighths of a turn.
+const GUNDHARA_FACING: Facing = Facing::new([0x1_CC70, 0x1_CC74], 5);
+
+/// Gundhara's port with the right stick as a second joystick that shoots. The player faces where he walks,
+/// but for as long as fire is held, when he walks any way and shoots the same way. So to aim elsewhere the
+/// fire button is let go and the joystick pushed that way until he faces it, and then fire is held and
+/// the joystick is the player's again.
+pub(super) fn gundhara_twin_stick(
+    port: u16,
+    input: &FrameInput,
+    player: usize,
+    facing: Option<u8>,
+) -> u16 {
+    /// The joystick's switches for each way, clockwise from up.
+    const WAYS: [u16; 8] = [0x04, 0x06, 0x02, 0x0A, 0x08, 0x09, 0x01, 0x05];
+    const STICK: u16 = 0x0F;
+    const FIRE: u16 = 0x10;
+    match stick_way(input, player, 8, facing) {
+        None => port,
+        Some(way) if facing == Some(way) => port & !FIRE,
+        Some(way) => (port | STICK | FIRE) & !WAYS[usize::from(way)],
     }
 }
 

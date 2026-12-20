@@ -5,7 +5,7 @@
 
 use forge_state::{StateIo, Stateful};
 
-use super::{ClipRect, GfxBank, KonamiPalette, KonamiSurface};
+use super::{ClipRect, GfxBank, KonamiPalette, KonamiSurface, zoomed};
 
 /// Bitplane order configuration for `K051960` sprites.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -575,9 +575,7 @@ pub(crate) fn blit_16x16_scaled(
         let use_lut = span_w <= 512;
         if use_lut {
             for (k, slot) in tx_lut[..span_w].iter_mut().enumerate() {
-                let dx = x0 + (k as i32);
-                let tx = ((dx * 16) / zw).clamp(0, 15) as u8;
-                *slot = if flipx { 15 - tx } else { tx };
+                *slot = zoomed(x0 + (k as i32), zw, flipx) as u8;
             }
         }
 
@@ -585,9 +583,7 @@ pub(crate) fn blit_16x16_scaled(
             let tx_slice = &tx_lut[..span_w];
             for dy in y0..y1 {
                 let py = (dst_y + dy) as usize;
-                let ty =
-                    if zh == 16 { dy as usize } else { ((dy * 16) / zh).clamp(0, 15) as usize };
-                let src_y = if flipy { 15 - ty } else { ty };
+                let src_y = zoomed(dy, zh, flipy);
                 let tile_row = &tile[src_y * 16..src_y * 16 + 16];
                 let row_off = py * surf_w + dst_x0;
                 let dst_rgba = &mut fb_pixels[row_off..row_off + span_w];
@@ -614,9 +610,7 @@ pub(crate) fn blit_16x16_scaled(
         } else {
             for dy in y0..y1 {
                 let py = (dst_y + dy) as usize;
-                let ty =
-                    if zh == 16 { dy as usize } else { ((dy * 16) / zh).clamp(0, 15) as usize };
-                let src_y = if flipy { 15 - ty } else { ty };
+                let src_y = zoomed(dy, zh, flipy);
                 let tile_row = &tile[src_y * 16..src_y * 16 + 16];
                 let row_off = py * surf_w + dst_x0;
                 let dst_rgba = &mut fb_pixels[row_off..row_off + span_w];
@@ -626,8 +620,7 @@ pub(crate) fn blit_16x16_scaled(
                     let src_x = if use_lut {
                         usize::from(tx_lut[k])
                     } else {
-                        let tx = (((x0 + (k as i32)) * 16) / zw).clamp(0, 15) as usize;
-                        if flipx { 15 - tx } else { tx }
+                        zoomed(x0 + (k as i32), zw, flipx)
                     };
                     let pen = tile_row[src_x];
                     if pen == 0 {

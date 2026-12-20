@@ -615,6 +615,13 @@ problems here, and not to them.
   - `src/mame/seibu/seibu_crtc.cpp` (`LGPL-2.1+`, Angelo Salese): the CRTC's registers
   - `src/devices/machine/ds2404.cpp` (`BSD-3-Clause`, Aaron Giles): the clock chip's registers
   - `src/devices/machine/7200fifo.cpp` (`BSD-3-Clause`, hap): the FIFOs' flags
+- Wave 5 1990s boards (`crates/cab-nineties/`):
+  - `src/mame/rare/btoads.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/fuuki/fuukifg2.cpp` (`BSD-3-Clause`, Luca Elia, Paul Priest), `fuukifg3.cpp`
+    (`BSD-3-Clause`, Paul Priest, David Haywood, Luca Elia), `fuukitmap.cpp` and `fuukispr.cpp`
+    (`BSD-3-Clause`, Luca Elia, David Haywood)
+  - `src/mame/konami/rungun.cpp` (`BSD-3-Clause`, R. Belmont), `tmnt2.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,
@@ -653,9 +660,50 @@ problems here, and not to them.
   - `src/mame/misc/esd16.cpp` (`BSD-3-Clause`, Luca Elia, David Haywood),
     `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
 - Wave 5 Sega G80, Cinematronics and other vector boards (`crates/cab-vector/`):
-- Wave 5 Racing and sports boards (`crates/cab-racers/`):
+- Wave 5 racing and sports boards (`crates/cab-racers/`):
+  - `src/mame/namco/polepos.cpp`, `polepos_v.cpp` (`BSD-3-Clause`, Ernesto Corvi, Juergen
+    Buchmueller, Alex Pasadyn, Aaron Giles, Nicola Salmoria), `polepos_a.cpp` (`BSD-3-Clause`,
+    Derrick Renaud), `namco06.cpp`, `namco51.cpp` (`BSD-3-Clause`, Mike Harris, Aaron Giles),
+    `namco52.cpp`, `namco53.cpp`, `namco54.cpp` (`BSD-3-Clause`, Aaron Giles): Pole Position's
+    boards and what their custom chips are told
+  - `src/devices/sound/namco.cpp` (`BSD-3-Clause`, Nicola Salmoria, Aaron Giles): its voices;
+    `src/devices/machine/adc0804.cpp` (`BSD-3-Clause`, AJR): its pedals
+  - `src/mame/tatsumi/tx1.cpp`, `tx1.h`, `tx1_a.cpp`, `tx1_m.cpp` and `tx1_v.cpp` (`BSD-3-Clause`,
+    Philip Bennett): TX-1, Buggy Boy and their arithmetic units; `src/emu/video/resnet.cpp`
+    (`BSD-3-Clause`, Couriersud): what a TTL output gives into a resistor
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
+  - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
+    `arabian.cpp` (`BSD-3-Clause`, Dan Boris)
+  - `src/mame/exidy/exidy.cpp`, `victory.cpp`, `victory_v.cpp` and `src/mame/shared/exidysound.cpp`
+    (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/exidy/circus.cpp`, `circus_v.cpp` and `circus_a.cpp` (`BSD-3-Clause`, Mike Coates), with
+    the coloured sheets of `src/mame/layout/circus.lay` and `crash.lay` (`CC0-1.0`)
+  - `src/mame/exidy/starfire.cpp`, `starfire_v.cpp` (`BSD-3-Clause`, Dan Boris, Olivier Galibert,
+    Aaron Giles, Ryan Holtz) and `nl_starfire.cpp` (`BSD-3-Clause`, Ryan Holtz)
+  - `src/mame/midw8080/8080bw.cpp`, `8080bw_v.cpp`, `8080bw_a.cpp` (`BSD-3-Clause`, Nicola Salmoria,
+    Tormod Tjaberg, Mirko Buffoni, Lee Taylor, Valerio Verrando, Zsolt Vasvari, Aaron Giles, Jonathan
+    Gevaryahu, hap, Robbbert), `mw8080bw.cpp`, `mw8080bw_v.cpp` and `mw8080bw_a.cpp` (`BSD-3-Clause`,
+    the first six of them, and Derrick Renaud)
+  - `src/mame/nintendo/n8080.cpp` and `n8080_a.cpp` (`BSD-3-Clause`, Pierpaolo Prazzoli)
+  - `src/mame/nintendo/mmagic.cpp` (`GPL-2.0-or-later`, Dirk Best)
+  - `src/mame/universal/cosmic.cpp` and `cosmic_v.cpp` (`BSD-3-Clause`, Nicola Salmoria, Lee Taylor)
+  - `src/mame/universal/cheekyms.cpp` (`BSD-3-Clause`, Lee Taylor, Chris Moore), `cheekyms_a.cpp`
+    (`BSD-3-Clause`, Vas Crabb) and `nl_cheekyms.cpp` (`CC0-1.0`, Vas Crabb)
+  - `src/devices/sound/disc_wav`, `disc_flt`, `disc_mth` and `disc_dev` (`.hxx` and `.h`,
+    `BSD-3-Clause`, K. Wilkins, Derrick Renaud, Frank Palazzolo, Couriersud): the parts of the analog
+    sounds
 - Wave 5 More 1980s boards (`crates/cab-eighties/`):
+  - `src/mame/taito/kikikai.cpp` (`BSD-3-Clause`, Ernesto Corvi), `src/mame/taito/flstory.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria), `src/mame/taito/chaknpop.cpp` (`BSD-3-Clause`, BUT)
+  - `src/mame/shared/taito68705.cpp` (`BSD-3-Clause`, David Haywood, Vas Crabb): Taito's 68705
+    interface; `src/devices/sound/ta7630.cpp` (`BSD-3-Clause`, Angelo Salese): the volume control
+  - `src/mame/taito/nycaptor.cpp` (`BSD-3-Clause`, Tomasz Slanina), `buggychl.cpp` (`BSD-3-Clause`,
+    Ernesto Corvi, Nicola Salmoria), `msisaac.cpp` and `40love.cpp` (`GPL-2.0+`, Jarek Burczynski):
+    the maps of their sound halves
+  - `src/mame/namco/toypop.cpp` (`BSD-3-Clause`, Angelo Salese): Libble Rabble; `namcoio.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria): the 56XX and 58XX input chips
+  - `src/mame/namco/tceptor.cpp`, `tceptor_v.cpp` (`BSD-3-Clause`, BUT), `namco_c45road.cpp`
+    (`BSD-3-Clause`, Phil Stroffolino, Aaron Giles, Alex W. Jackson): Thunder Ceptor and the C45 road
 - Wave 5 More 1990s boards (`crates/cab-nineties/`):
 
 ## Others

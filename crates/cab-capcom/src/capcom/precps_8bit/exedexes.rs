@@ -13,6 +13,7 @@
 //!   with per-sprite priority behind/in front of FG, 256-entry RGB444 PROM palette + CLUT PROMs.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{SN76489, SSG_8000, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_sn76489::{Kind as SnKind, Psg as Sn76489};
 use forge_state::{StateIo, Stateful};
@@ -749,10 +750,10 @@ impl ArcadeDriver for ExedExesBoard {
         self.sn2.run_to(now);
         if render_audio {
             if !self.ay_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ay_buf, 96);
+                self.mixer.mix_resampled_mono(&self.ay_buf, route(0.10, SSG_8000));
             }
-            self.mixer.mix_resampled_stereo(self.sn1.samples(), 180);
-            self.mixer.mix_resampled_stereo(self.sn2.samples(), 180);
+            self.mixer.mix_resampled_stereo(self.sn1.samples(), route(0.36, SN76489));
+            self.mixer.mix_resampled_stereo(self.sn2.samples(), route(0.36, SN76489));
         }
         self.sn1.clear();
         self.sn2.clear();

@@ -27,6 +27,16 @@ if cpu[2].state["R0F"] then
   for _, r in ipairs({ "dp", "ir0", "ir1", "bk", "sp", "st", "rc" }) do regs[#regs + 1] = r end
   fmt = 'tracelog "%06X ' .. string.rep("%08X ", #regs) .. '%d ",pc,' .. table.concat(regs, ",")
     .. ",totalcycles"
+elseif cpu[2].state["FCW"] and cpu[2].state["R0"] then
+  -- Z8002: PC, FCW and R0 to R15.
+  local regs = { "pc", "fcw" }
+  for i = 0, 15 do regs[#regs + 1] = "r" .. i end
+  fmt = 'tracelog "' .. string.rep("%04X ", #regs) .. '%d ",' .. table.concat(regs, ",")
+    .. ",totalcycles"
+elseif cpu[2].state["AX"] and cpu[2].state["IP"] then
+  -- 8086 family: the address, the general registers, ES, SS and DS. MAME has no name for FLAGS.
+  fmt = 'tracelog "%05X %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %d ",'
+    .. '(cs * 10 + ip) & fffff,ax,cx,dx,bx,sp,bp,si,di,es,ss,ds,totalcycles'
 elseif cpu[2].state["R0"] and cpu[2].state["PSW"] and not cpu[2].state["AP"] then
   -- DEC T-11: PC, PSW, R0 to R5 and SP.
   fmt = 'tracelog "%04X %02X %04X %04X %04X %04X %04X %04X %04X %d ",'
@@ -56,6 +66,14 @@ elseif cpu[2].state["DP"] and cpu[2].state["U"] then
   -- 6809 family: PC, A and B, X, Y, U, S, CC, DP.
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %02X %02X %d ",'
     .. 'pc,a,b,x,y,u,s,cc,dp,totalcycles'
+elseif cpu[2].state["B14"] and cpu[2].state["ST"] then
+  -- TMS34010/34020: PC, ST, A0..A14, B0..B14, SP. A long PIXBLT or FILL has a line each time it goes on.
+  local regs = { "pc", "st" }
+  for i = 0, 14 do regs[#regs + 1] = "a" .. i end
+  for i = 0, 14 do regs[#regs + 1] = "b" .. i end
+  regs[#regs + 1] = "sp"
+  fmt = 'tracelog "' .. string.rep("%08X ", #regs) .. '%d ",' .. table.concat(regs, ",")
+    .. ",totalcycles"
 elseif cpu[2].state["D0"] then
   fmt = 'tracelog "%06X %04X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X '
     .. '%08X %08X %08X %d ",pc,sr,d0,d1,d2,d3,d4,d5,d6,d7,a0,a1,a2,a3,a4,a5,a6,'
@@ -65,6 +83,12 @@ elseif cpu[2].state["EA"] and cpu[2].state["TMM"] then
   -- uPD7810 family: PC, V and A, BC, DE, HL, EA, SP, PSW.
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %02X %d ",'
     .. 'pc,v,a,bc,de,hl,ea,sp,psw,totalcycles'
+elseif cpu[2].state["CC"] and cpu[2].state["B"] then
+  -- 6800 family: PC, A, B, X, S, CC.
+  fmt = 'tracelog "%04X %02X %02X %04X %04X %02X %d ",pc,a,b,x,s,cc,totalcycles'
+elseif cpu[2].state["CC"] then
+  -- 6805 family: PC, A, X, S, CC.
+  fmt = 'tracelog "%04X %02X %02X %02X %02X %d ",pc,a,x,s,cc,totalcycles'
 else
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %04X %d ",'
     .. 'pc,a,f,bc,de,hl,ix,iy,sp,totalcycles'

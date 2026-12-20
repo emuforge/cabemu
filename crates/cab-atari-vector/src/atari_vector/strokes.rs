@@ -76,6 +76,16 @@ impl Strokes {
         self.flush();
     }
 
+    /// A new list starts. What is there of one that a reset cut short is a picture of its own until
+    /// the new one ends, and what a list that still runs has drawn joins the picture (`runs`).
+    pub fn start(&mut self, runs: bool) {
+        if runs {
+            self.flush();
+        } else if !self.drawing.is_empty() {
+            self.end();
+        }
+    }
+
     /// What was drawn so far joins the picture, and a new list starts.
     pub fn flush(&mut self) {
         let room = MOST - self.whole.len().min(MOST);
@@ -171,5 +181,22 @@ mod tests {
         assert_eq!(s.whole().len(), 2);
         assert_eq!((s.whole()[0].from, s.whole()[0].to), ((100, 150), (200, 150)));
         assert_eq!((s.whole()[1].from, s.whole()[1].to), ((200, 250), (100, 100)));
+    }
+
+    #[test]
+    fn a_list_cut_short_by_a_reset_does_not_show_in_the_next() {
+        let mut s = Strokes::new();
+        let draw = |s: &mut Strokes, n: i32| {
+            for k in 0..n {
+                s.to((k << 16, 0), [255; 3], 100, 0);
+            }
+        };
+        draw(&mut s, 30);
+        // A reset: no end of the list.
+        s.start(false);
+        assert_eq!(s.whole().len(), 30);
+        draw(&mut s, 20);
+        s.end();
+        assert_eq!(s.whole().len(), 20);
     }
 }

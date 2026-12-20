@@ -13,6 +13,7 @@
 //!   buffered DMA sprites with layer sorting, 8192-color xBGR555 palette, raster split IRQ.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_irem_ga20::IremGa20;
 use forge_oki6295::Oki6295;
@@ -1617,9 +1618,7 @@ impl ArcadeDriver for M92Driver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if self.sound_cpu.is_some() {
-                // MAME mixes both YM2151 outputs into one speaker at 0.4 each and both GA20
-                // outputs at 1.0 each (`m92.cpp`): 0.8 and 2.0 on each channel here.
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 205);
+                self.mixer.mix_resampled_sum(&self.ym_buf, route(0.40, YM2151));
                 self.ga20_buf.resize(out_frames, 0);
                 self.state.ga20.step_samples(
                     &self.state.ga20_rom,

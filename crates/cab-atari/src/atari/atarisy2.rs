@@ -509,7 +509,8 @@ impl System2 {
                     let (x, y) = if x.is_some() || y.is_some() {
                         (x.unwrap_or(0), y.unwrap_or(0))
                     } else {
-                        (sx, sy)
+                        // An axis is above zero when the stick is pushed up.
+                        (sx, sy.saturating_neg())
                     };
                     self.skate.follow(x, y, input.pointer.dx);
                     self.places[..2].copy_from_slice(&self.skate.counters);

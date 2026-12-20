@@ -15,8 +15,8 @@ use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
 
 use crate::dataeast::shared::{
-    Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoProtChip, DecoScreen, DecoSpr,
-    DecodedGfx, DrawFlags, deco74_decrypt_gfx,
+    Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoMix, DecoProtChip, DecoScreen,
+    DecoSpr, DecodedGfx, DrawFlags, deco74_decrypt_gfx,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -602,6 +602,7 @@ pub fn create_driver(
         soundlatch_irq_mask: huc_irq::IRQ1,
         soundlatch_triggers_nmi: false,
         enable_psg: false,
+        mix: DecoMix { mono: false, ym2203: 0.00, ym2151: 0.45, oki: [0.50, 0.00] },
         ym2203_base: 0,
         ym2151_base: 0x11_0000,
         oki1_base: 0x12_0000,
@@ -609,6 +610,7 @@ pub fn create_driver(
         latch_base: 0x14_0000,
         ram_base: 0x1F_0000,
         ct2_switches_oki1_bank: false,
+        ct1_switches_oki2_bank: false,
     };
 
     let (dsw_variant, dsw_base) = match rom_set.desc.shortname {

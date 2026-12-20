@@ -593,6 +593,11 @@ impl XmenDriver {
 }
 
 impl ArcadeDriver for XmenDriver {
+    /// The six-player cabinet has two monitors side by side.
+    fn monitors(&self) -> (u32, u32) {
+        if self.rom_set().screen.width > 400 { (2, 1) } else { (1, 1) }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

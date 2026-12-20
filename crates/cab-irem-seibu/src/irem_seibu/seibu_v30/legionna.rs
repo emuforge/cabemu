@@ -995,8 +995,8 @@ impl LegionnaDriver {
             invert_coins: false,
             coin_impulse_frames: if variant == LegionnaVariant::Denjinmk { 2 } else { 4 },
             godzilla_oki_bank_io: variant == LegionnaVariant::Godzilla,
-            fm_gain_q8: 256,
-            oki_gain_q8: 110,
+            fm_route: if variant.fm_kind() == SeibuFmKind::Ym2151 { 0.50 } else { 1.0 },
+            oki_route: 0.40,
         };
         let sound = SeibuSound::new(sound_cfg, audio_rom, oki_rom.to_vec(), Vec::new());
 

@@ -368,6 +368,21 @@ fn with_screens(script: String, game: &str) -> String {
     else {
         return script;
     };
+    if tags.contains('|') {
+        let pixels: Vec<String> = tags
+            .split('|')
+            .map(|t| format!("{{ manager.machine.screens[\":{t}\"]:pixels() }}"))
+            .collect();
+        let beside = format!(
+            "local px, w, h\n  do\n    local all, lines = {{ {} }}, {{}}\n    \
+             w, h = 0, all[1][3]\n    for _, s in ipairs(all) do w = w + s[2] end\n    \
+             for y = 0, h - 1 do\n      for _, s in ipairs(all) do\n        \
+             lines[#lines + 1] = s[1]:sub(y * s[2] * 4 + 1, (y + 1) * s[2] * 4)\n      end\n    \
+             end\n    px = table.concat(lines)\n  end\n",
+            pixels.join(", ")
+        );
+        return script.replace("local px, w, h = screen:pixels()\n", &beside);
+    }
     let pixels: Vec<String> =
         tags.split(',').map(|t| format!("manager.machine.screens[\":{t}\"]:pixels()")).collect();
     let stacked = format!(
@@ -641,21 +656,26 @@ impl Mame {
         cache: &Cache,
     ) -> Result<String, String> {
         let (root, rom_path) = self.roots(roms, work);
+        let (nvram, file) = if spans.is_empty() {
+            (root.clone(), "trace.lua")
+        } else {
+            (format!("{root}/nvram"), "driver.lua")
+        };
         let script = include_str!("trace.lua")
             .replace("@CPU@", cpu)
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
             .replace("@ROOT@", &root);
-        // Without buttons the script is the same as before there were any: so is its cache key.
+        let numbers = vector::numbers(&roms.join(format!("{game}.zip")));
         let script = if spans.is_empty() {
             script
         } else {
-            format!(
-                "{}\n{script}",
-                lua(to + 600, &schedule::shift(spans, 1), &[], false, &root, None)
-            )
+            // The debugger ends a frame of its own at power on. Without buttons the script, and
+            // so its cache key, is the same as before there were any.
+            lua(to + 100, spans, &[], false, &root, None)
+                .replace("local frame = 0", "local frame = -1")
+                + &script
         };
-        let numbers = vector::numbers(&roms.join(format!("{game}.zip")));
         let script = numbers.unwrap_or_default() + &script + &slices();
         let seconds = (to / 20 + 30).to_string();
         let args = [
@@ -672,7 +692,7 @@ impl Mame {
             "-nothrottle",
             "-skip_gameinfo",
             "-nvram_directory",
-            &root,
+            &nvram,
             "-cfg_directory",
             &root,
             "-debug",
@@ -681,17 +701,22 @@ impl Mame {
             "-autoboot_delay",
             "0",
             "-autoboot_script",
-            &format!("{root}/trace.lua"),
+            &format!("{root}/{file}"),
             "-seconds_to_run",
             &seconds,
         ]
         .map(String::from)
         .to_vec();
-        let calls = [Call { args, script }];
+        let mut calls = Vec::new();
+        if !spans.is_empty() {
+            calls.push(self.call(game, roms, work, super::WARM, &[], &[], false, None));
+        }
+        calls.push(Call { args, script });
         let job = Job { mame: self, game, roms, work, kind: "trace", calls: &calls };
         let files = cache.get_or_run(&job, || {
-            fs::create_dir_all(work).map_err(|e| e.to_string())?;
-            self.execute(roms, work, &calls, "trace.lua")
+            fs::create_dir_all(work.join("nvram")).map_err(|e| e.to_string())?;
+            fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
+            self.execute(roms, work, &calls, file)
         })?;
         files.get("mame.tr").map(|b| String::from_utf8_lossy(b).to_string()).ok_or_else(|| {
             format!(

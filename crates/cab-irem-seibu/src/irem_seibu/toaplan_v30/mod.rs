@@ -19,6 +19,7 @@ pub mod v25_tables;
 use std::sync::OnceLock;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, OPL, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -2148,17 +2149,16 @@ impl ArcadeDriver for ToaplanV30Board {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if !self.state.ym_buf.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.state.ym_buf, 160);
+                self.mixer.mix_resampled_sum(&self.state.ym_buf, route(0.50, YM2151));
             }
             if !self.state.opl_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.state.opl_buf, 224);
+                self.mixer.mix_resampled_mono(&self.state.opl_buf, route(1.0, OPL));
             }
             if !self.state.oki1_buf.is_empty() {
-                let gain = if self.state.has_ym2151() { 144 } else { 224 };
-                self.mixer.mix_resampled_mono(&self.state.oki1_buf, gain);
+                self.mixer.mix_resampled_mono(&self.state.oki1_buf, route(0.50, MSM6295));
             }
             if !self.state.oki2_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.state.oki2_buf, 160);
+                self.mixer.mix_resampled_mono(&self.state.oki2_buf, route(0.50, MSM6295));
             }
         }
         let _ = self.mixer.finish_frame(false);

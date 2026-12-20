@@ -40,6 +40,7 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::capcom::precps_8bit::common::YM2413_PATCHES;
 use crate::registry::DriverFactory;
+use crate::rotary::Rotary;
 use crate::{
     ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, PointerInput, VideoFrame,
 };
@@ -111,10 +112,6 @@ const MEIJINSN_SCREEN_H: usize = 224;
 
 /// Analog stick digital threshold for 8-way joystick fallback.
 const STICK_DIGITAL_DEADZONE: i16 = 10_000;
-/// Right Stick radial deadzone for 12-way rotary aim.
-const ROTARY_STICK_DEADZONE: i32 = 8_192;
-/// Frames between repeated steps while holding L1 or R1 on a rotary stick.
-const ROTARY_HOLD_REPEAT_FRAMES: u8 = 6;
 
 /// Pre-decoded planar/chunky tile atlas (1 byte per pixel, row-major).
 #[derive(Clone, Debug)]
@@ -448,94 +445,10 @@ impl Stateful for DcBlocker {
     }
 }
 
-/// 12-way LS-30 rotary stick state with modern gamepad adaptation.
-///
-/// Hardware encoding matches `alpha68k.cpp` (`PORT_POSITIONS(12)` with
-/// `PORT_REVERSE`):
-/// - `0` = Up (12 o'clock)
-/// - `11` -> `10` -> `9` (Right / 3 o'clock) -> `6` (Down) -> `3` (Left) when
-///   rotating clockwise (`R1` / `ArcadePad::BTN6`).
-/// - `0` -> `1` -> `2` -> `3` (Left) when rotating counter-clockwise
-///   (`L1` / `ArcadePad::BTN5`).
-/// - Right Stick (`axes[p][2..4]`, `+X` = right, `+Y` = up) sets direct 12-way
-///   heading whenever deflected outside [`ROTARY_STICK_DEADZONE`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct RotaryStick {
-    /// Current hardware 12-way position (`0..12`).
-    pos: u8,
-    /// Auto-repeat countdown while L1 (`BTN5`) is held (`0` = not held).
-    ccw_hold: u8,
-    /// Auto-repeat countdown while R1 (`BTN6`) is held (`0` = not held).
-    cw_hold: u8,
-}
-
-impl RotaryStick {
-    fn reset(&mut self) {
-        self.pos = 0;
-        self.ccw_hold = 0;
-        self.cw_hold = 0;
-    }
-
-    /// Updates rotary position from `pad` (`BTN5` = L1 CCW, `BTN6` = R1 CW) and
-    /// Right Stick `axes` (`[right_x, right_y]`, right and up positive).
-    fn update(&mut self, pad: ArcadePad, right_x: i16, right_y: i16) {
-        // Right Stick direct 12-way heading takes immediate priority when deflected.
-        let rx = i32::from(right_x);
-        let ry = i32::from(right_y);
-        if rx * rx + ry * ry >= ROTARY_STICK_DEADZONE * ROTARY_STICK_DEADZONE {
-            // Clockwise angle from North (+Y): 0 = Up, pi/2 = Right, pi = Down, 3pi/2 = Left.
-            let mut angle_cw = f64::from(rx).atan2(f64::from(ry));
-            if angle_cw < 0.0 {
-                angle_cw += std::f64::consts::TAU;
-            }
-            let cw_sector =
-                ((angle_cw * (12.0 / std::f64::consts::TAU)).round() as i32).rem_euclid(12);
-            // Hardware uses PORT_REVERSE: CW rotation decreases position index.
-            self.pos = ((12 - cw_sector) % 12) as u8;
-            self.ccw_hold = 0;
-            self.cw_hold = 0;
-            return;
-        }
-
-        // L1 (BTN5) = rotate counter-clockwise (+1 in hardware index).
-        if pad.has(ArcadePad::BTN5) {
-            if self.ccw_hold == 0 {
-                self.pos = (self.pos + 1) % 12;
-                self.ccw_hold = ROTARY_HOLD_REPEAT_FRAMES;
-            } else {
-                self.ccw_hold -= 1;
-            }
-        } else {
-            self.ccw_hold = 0;
-        }
-
-        // R1 (BTN6) = rotate clockwise (-1 in hardware index).
-        if pad.has(ArcadePad::BTN6) {
-            if self.cw_hold == 0 {
-                self.pos = (self.pos + 11) % 12;
-                self.cw_hold = ROTARY_HOLD_REPEAT_FRAMES;
-            } else {
-                self.cw_hold -= 1;
-            }
-        } else {
-            self.cw_hold = 0;
-        }
-    }
-
-    /// Returns the 12-bit active-low switch mask (`!(1 << pos)`).
-    #[inline]
-    fn active_low_mask(self) -> u16 {
-        !(1u16 << (self.pos % 12))
-    }
-}
-
-impl Stateful for RotaryStick {
-    fn state(&mut self, io: &mut StateIo) {
-        self.pos.state(io);
-        self.ccw_hold.state(io);
-        self.cw_hold.state(io);
-    }
-}
+/// The notch in which Time Soldiers' players face up: one clockwise from position 0. Each further one is
+/// a twelfth of a turn, and the game takes any notch at once. The grip starts there, so that a player who
+/// never touches it shoots ahead.
+const TIMESOLD_UP: u8 = 1;
 
 /// Combines digital D-pad bits with Left Stick (`axes[0..2]`, `+X` right, `+Y` up).
 #[inline]
@@ -1055,7 +968,7 @@ struct Alpha68kBoard {
     in2: u8,
     in3: u8,
     in4: u8,
-    rotary: [RotaryStick; 2],
+    rotary: [Rotary; 2],
     free_play: bool,
     difficulty: Difficulty,
     cpu_speed_percent: u32,
@@ -1103,8 +1016,7 @@ impl Alpha68kBoard {
         self.in2 = 0x03;
         self.in3 = self.profile.default_in3;
         self.in4 = self.profile.default_in4;
-        self.rotary[0].reset();
-        self.rotary[1].reset();
+        self.rotary = [Rotary::at(TIMESOLD_UP); 2];
         self.nmi_accum = 0;
         self.mcu_irq_accum = 0;
         self.ym1_clk_accum = 0;
@@ -1123,8 +1035,9 @@ impl Alpha68kBoard {
         let p3 = pad_with_left_stick(input.pads[3], input.axes[3]);
 
         if self.profile.input_mode == AlphaInputMode::Rotary2Btn {
-            self.rotary[0].update(input.pads[0], input.axes[0][2], input.axes[0][3]);
-            self.rotary[1].update(input.pads[1], input.axes[1][2], input.axes[1][3]);
+            for (p, grip) in self.rotary.iter_mut().enumerate() {
+                grip.point(input, p, [ArcadePad::BTN5, ArcadePad::BTN6], TIMESOLD_UP);
+            }
         }
 
         match self.profile.input_mode {
@@ -1260,7 +1173,7 @@ impl Alpha68kBoard {
     #[inline]
     fn control_2_r(&self) -> u16 {
         let rot1 = if self.profile.input_mode == AlphaInputMode::Rotary2Btn {
-            self.rotary[0].active_low_mask()
+            !(1u16 << self.rotary[0].anticlockwise())
         } else {
             0xFFFF
         };
@@ -1271,7 +1184,7 @@ impl Alpha68kBoard {
     #[inline]
     fn control_3_r(&self) -> u16 {
         let rot2 = if self.profile.input_mode == AlphaInputMode::Rotary2Btn {
-            self.rotary[1].active_low_mask()
+            !(1u16 << self.rotary[1].anticlockwise())
         } else {
             0xFFFF
         };
@@ -1282,7 +1195,7 @@ impl Alpha68kBoard {
     #[inline]
     fn control_4_r(&self) -> u16 {
         let (rot1, rot2) = if self.profile.input_mode == AlphaInputMode::Rotary2Btn {
-            (self.rotary[0].active_low_mask(), self.rotary[1].active_low_mask())
+            (!(1u16 << self.rotary[0].anticlockwise()), !(1u16 << self.rotary[1].anticlockwise()))
         } else {
             (0xFFFF, 0xFFFF)
         };
@@ -1996,7 +1909,7 @@ fn create_alpha68k_driver(
         in2: 0x03,
         in3: profile.default_in3,
         in4: profile.default_in4,
-        rotary: [RotaryStick::default(); 2],
+        rotary: [Rotary::at(TIMESOLD_UP); 2],
         free_play: config.free_play,
         difficulty: config.difficulty,
         cpu_speed_percent: config.cpu_speed_percent.clamp(50, 400),
@@ -2187,7 +2100,7 @@ impl ArcadeDriver for Alpha68kDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"A68K", 1, |io, _| {
+        io.section(*b"A68K", 2, |io, v| {
             self.maincpu.state(io);
             self.soundcpu.state(io);
             self.board.shared_ram.state(io);
@@ -2215,8 +2128,15 @@ impl ArcadeDriver for Alpha68kDriver {
             self.board.dac_dc.state(io);
             self.board.z80_frame_start_cycle.state(io);
             self.board.opll_frame_start_clock.state(io);
-            self.board.rotary[0].state(io);
-            self.board.rotary[1].state(io);
+            for r in &mut self.board.rotary {
+                r.grip_state(io);
+                if v < 2 {
+                    // Version 1 counted the notches anticlockwise.
+                    *r = Rotary::at(r.anticlockwise());
+                } else {
+                    r.answer_state(io);
+                }
+            }
             self.board.nmi_accum.state(io);
             self.board.mcu_irq_accum.state(io);
             self.board.ym1_clk_accum.state(io);
@@ -4355,44 +4275,6 @@ mod tests {
                 assert!(seen.contains(p), "orphan clone {} -> {}", s.shortname, p);
             }
         }
-    }
-
-    #[test]
-    fn rotary_stick_supports_both_right_stick_heading_and_l1_r1_steps() {
-        let mut rot = RotaryStick::default();
-        assert_eq!(rot.pos, 0);
-
-        // Right Stick direct 12-way heading (+X = right, +Y = up).
-        rot.update(ArcadePad::default(), 0, 32767); // North / Up
-        assert_eq!(rot.pos, 0);
-        rot.update(ArcadePad::default(), 32767, 0); // East / Right (90 deg CW -> index 9)
-        assert_eq!(rot.pos, 9);
-        rot.update(ArcadePad::default(), 0, -32767); // South / Down (180 deg -> index 6)
-        assert_eq!(rot.pos, 6);
-        rot.update(ArcadePad::default(), -32767, 0); // West / Left (270 deg CW -> index 3)
-        assert_eq!(rot.pos, 3);
-
-        // Returning Right Stick inside deadzone preserves current heading.
-        rot.update(ArcadePad::default(), 1000, -1000);
-        assert_eq!(rot.pos, 3);
-
-        // L1 (BTN5) steps counter-clockwise (+1 in hardware PORT_REVERSE index).
-        rot.update(ArcadePad(ArcadePad::BTN5), 0, 0);
-        assert_eq!(rot.pos, 4);
-        // Release L1 and tap R1 (BTN6) to step clockwise (-1).
-        rot.update(ArcadePad::default(), 0, 0);
-        rot.update(ArcadePad(ArcadePad::BTN6), 0, 0);
-        assert_eq!(rot.pos, 3);
-
-        // Wraparound check at 0 with R1 -> 11, then L1 -> 0.
-        rot.pos = 0;
-        rot.update(ArcadePad::default(), 0, 0);
-        rot.update(ArcadePad(ArcadePad::BTN6), 0, 0);
-        assert_eq!(rot.pos, 11);
-        rot.update(ArcadePad::default(), 0, 0);
-        rot.update(ArcadePad(ArcadePad::BTN5), 0, 0);
-        assert_eq!(rot.pos, 0);
-        assert_eq!(rot.active_low_mask(), !1u16);
     }
 
     #[test]

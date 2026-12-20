@@ -16,6 +16,7 @@
 //! `tigeroad_v.cpp`, `tigeroad_spr.cpp`, `tigeroad_m.cpp`, BSD-3-Clause).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, YM2203_FM, YM2203_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -224,8 +225,12 @@ impl TigeroadState {
         }
         if self.render_audio_now {
             for _ in 0..samples {
-                self.ym1_buf.push(self.ym1.step_sample());
-                self.ym2_buf.push(self.ym2.step_sample());
+                self.ym1_buf.push(super::gfx::level(
+                    self.ym1.step_sample_mixed(route(0.25, YM2203_FM), route(0.25, YM2203_SSG)),
+                ));
+                self.ym2_buf.push(super::gfx::level(
+                    self.ym2.step_sample_mixed(route(0.25, YM2203_FM), route(0.25, YM2203_SSG)),
+                ));
             }
         } else {
             self.ym1.step_timers_only(samples as u32);
@@ -1178,9 +1183,13 @@ impl ArcadeDriver for TigeroadBoard {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym1_buf, 140);
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym2_buf, 140);
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.msm_buf, 180);
+            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym1_buf, 256);
+            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym2_buf, 256);
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.msm_buf,
+                route(1.0, MSM5205),
+            );
         }
         self.mixer.finish_frame(false);
         self.frame_count += 1;
