@@ -1768,7 +1768,7 @@ static TETRIST_REGIONS: &[RomRegionDesc] = &[
 
 static TETRIST_DESC: RomSetDesc = RomSetDesc {
     shortname: "tetrist",
-    parent: None,
+    parent: Some("tetris"),
     bios: None,
     description: "Tetris (Japan, Taito B-System, Nastar Conversion Kit)",
     year: "1988",
