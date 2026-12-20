@@ -297,7 +297,9 @@ impl Main {
             0x4320..=0x433F => {
                 self.draw();
                 let now = self.cycle * MASTER;
-                self.ports[1] | bit(0x40, self.avg.done(now)) | bit(0x80, now < self.matrix_until)
+                // A run that ends with the read's own cycle is still seen: data has to stand
+                // before the cycle's end (MC6809E data sheet, read data setup time).
+                self.ports[1] | bit(0x40, self.avg.done(now)) | bit(0x80, now <= self.matrix_until)
             }
             0x4340..=0x435F => self.ports[2],
             0x4360..=0x437F => self.ports[3],
@@ -320,7 +322,8 @@ impl Main {
             0x4500..=0x45FF => self.nvram[usize::from(a & 0xFF)],
             0x4700 => (self.matrix.quotient() >> 8) as u8,
             0x4701 => self.matrix.quotient() as u8,
-            0x4703 => cab_board::trace::number().unwrap_or_else(|| self.matrix.random(self.cycle)),
+            0x4703 => cab_board::trace::number(self.cycle, FRAME)
+                .unwrap_or_else(|| self.matrix.random(self.cycle)),
             _ => 0,
         }
     }
@@ -715,8 +718,6 @@ impl ArcadeDriver for StarWarsBoard {
             p.clear_audio();
         }
         m.audio.spoken.clear();
-        // An interrupt comes as a frame starts. In MAME it still sees the frame before's controls.
-        mc6809::run("maincpu", &mut self.cpu, m, self.frames * FRAME + TICK / 2);
         self.set_inputs(input);
         let m = &mut self.main;
         self.frames += 1;

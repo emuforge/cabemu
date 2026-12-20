@@ -329,8 +329,10 @@ part of MAME's screen, that part.
 
 **Random numbers from a chip.** What a POKEY's `RANDOM` gives depends on the cycle of the read, which
 MAME's scheduler moves about. `apps/cabemu-dev/src/reference/numbers.tsv` lists the games that use one,
-with the CPU and the addresses. MAME reads a fixed sequence there (`numbers.lua`), which starts again
-every frame, and cabemu's board takes the same one from `cab_board::trace::number`. A board that helps the
+with the CPU and the addresses. MAME reads a fixed sequence there (`numbers.lua`), which starts again with
+every frame by the time of the read, and cabemu's board takes the same one from
+`cab_board::trace::number`. `matrix.lua` does the like for Star Wars, where MAME's rounding decides
+whether a flag read in the cycle in which it changes is still set. A board that helps the
 player where MAME does not leaves its help out while `cab_board::trace::comparing` is true.
 
 **Buttons that differ.** A script's span may name cabemu's buttons and MAME's apart, when a board puts an
@@ -359,6 +361,9 @@ cycles it took differ, with those before it:
 cabemu-dev reference trace --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR \
   --out DIR --work-dir DIR GAME 0 60
 ```
+
+With `--inputs-json PATH` both start from the NVRAM that a first boot leaves and get the script's
+buttons, so that a difference in play can be traced too.
 
 `--cpu TAG` traces another CPU by its MAME tag (`audiocpu`, `slave`, `sub`, ...) when the
 board runs it through `cab_drivers::trace::run_z80_as` or `run_m68k_as` with that tag, or asks

@@ -17,36 +17,44 @@ static FRAME: AtomicU64 = AtomicU64::new(0);
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
 static SELECTED: Mutex<String> = Mutex::new(String::new());
 
-/// The numbers a comparison puts in place of a chip's random ones (0: none).
-static NUMBERS: AtomicU32 = AtomicU32::new(0);
+/// Whether a comparison puts numbers in place of a chip's random ones, the last one it gave, and
+/// the frame that its sequence belongs to.
+static COMPARING: AtomicBool = AtomicBool::new(false);
+static NUMBER: AtomicU32 = AtomicU32::new(0);
+static NUMBER_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
 
-/// Puts a fixed sequence for frame `frame` in place of the random numbers that a board asks [`number`]
-/// about, or (`None`) leaves the chips' own. What such a chip gives depends on the cycle it is
-/// read in, which MAME's scheduler moves about, so `cabemu-dev reference` gives both emulators
-/// these numbers.
-pub fn same_numbers(frame: Option<u32>) {
-    let seed = frame.map_or(0, |f| f.wrapping_mul(0x9E37_79B1) | 1);
-    NUMBERS.store(seed, Ordering::Relaxed);
+/// Puts fixed numbers in place of the random ones that a board asks [`number`] about, or leaves
+/// the chips' own. What such a chip gives depends on the cycle it is read in, which MAME's
+/// scheduler moves about, so `cabemu-dev reference` gives both emulators these numbers.
+pub fn same_numbers(on: bool) {
+    COMPARING.store(on, Ordering::Relaxed);
+    NUMBER_FRAME.store(u64::MAX, Ordering::Relaxed);
 }
 
 /// Whether a comparison gives both emulators the same numbers. A board that helps the player where
 /// MAME does not leaves its help out then.
 #[must_use]
 pub fn comparing() -> bool {
-    NUMBERS.load(Ordering::Relaxed) != 0
+    COMPARING.load(Ordering::Relaxed)
 }
 
-/// The frame's next number, when a comparison runs.
+/// The number for a read in `cycle`, when a comparison runs: the next one of the
+/// sequence of the frame, `frame` cycles long, in which that is.
 #[must_use]
-pub fn number() -> Option<u8> {
-    let mut s = NUMBERS.load(Ordering::Relaxed);
-    if s == 0 {
+pub fn number(cycle: u64, frame: u64) -> Option<u8> {
+    if !comparing() {
         return None;
     }
+    let at = cycle / frame;
+    let mut s = if NUMBER_FRAME.swap(at, Ordering::Relaxed) == at {
+        NUMBER.load(Ordering::Relaxed)
+    } else {
+        (at as u32).wrapping_mul(0x9E37_79B1) | 1
+    };
     s ^= s << 13;
     s ^= s >> 17;
     s ^= s << 5;
-    NUMBERS.store(s, Ordering::Relaxed);
+    NUMBER.store(s, Ordering::Relaxed);
     Some(s as u8)
 }
 

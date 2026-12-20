@@ -118,11 +118,13 @@ pub fn numbers(zip: &Path) -> Option<String> {
     let mut fields = line.split('\t').skip(1);
     let cpu = fields.next()?;
     let addresses: Vec<String> = fields.next()?.split(' ').map(|a| format!("0x{a}")).collect();
-    Some(
-        include_str!("numbers.lua")
-            .replace("@CPU@", cpu)
-            .replace("@ADDRESSES@", &addresses.join(", ")),
-    )
+    let mut script = include_str!("numbers.lua")
+        .replace("@CPU@", cpu)
+        .replace("@ADDRESSES@", &addresses.join(", "));
+    if set.driver_id == "atari_starwars" {
+        script += include_str!("matrix.lua");
+    }
+    Some(script)
 }
 
 /// Light that has to be found in the other picture, of 255.

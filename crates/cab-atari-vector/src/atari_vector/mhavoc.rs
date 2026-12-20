@@ -107,7 +107,7 @@ impl Gamma {
                 let (n, r) = Self::pokey(a);
                 if r == 10
                     && a & 0x7C0 == 0
-                    && let Some(v) = cab_board::trace::number()
+                    && let Some(v) = cab_board::trace::number(self.cycle, FRAME / 2)
                 {
                     return v;
                 }
