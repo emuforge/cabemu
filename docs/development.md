@@ -206,6 +206,10 @@ other, one may wait milliseconds for an answer that the hardware gives in micros
 game starts later. With `--mame-slice 20` they take turns at least every 20 microseconds (MAME is
 slower then). Use it when a game with more than one processor drifts from MAME in time.
 
+A clone that only its parent's merged archive holds is compared with `--cab-roms DIR`, where
+`DIR/GAME.zip` is a link to that archive: cabemu chooses the set by the file's name, and MAME finds
+it in `--rom-dir` by itself.
+
 Each game runs in a child process; one whose cabemu part takes longer than 3
 minutes is stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given
 only the buttons MAME finds on the game.

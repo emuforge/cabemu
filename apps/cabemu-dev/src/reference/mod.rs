@@ -28,6 +28,8 @@ const EVERY: i64 = 30;
 
 struct Opts {
     roms: PathBuf,
+    /// Where cabemu's archives are, when they are not in `roms`.
+    cab_roms: Option<PathBuf>,
     out: PathBuf,
     work: PathBuf,
     mame: Mame,
@@ -40,6 +42,13 @@ struct Opts {
     inputs: Vec<schedule::Span>,
     /// Keep the sounds compared as WAV files.
     wavs: bool,
+}
+
+impl Opts {
+    /// The archive that cabemu opens for `g`.
+    fn zip(&self, g: &str) -> PathBuf {
+        self.cab_roms.as_ref().unwrap_or(&self.roms).join(format!("{g}.zip"))
+    }
 }
 
 const USAGE: &str = "usage:
@@ -68,6 +77,8 @@ const USAGE: &str = "usage:
       both emulators' pictures at each FRAME with nothing pressed (or the script's
       buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
   sweep --wavs keeps the two sounds it compares as DIR/GAME/cabemu.wav and mame.wav
+  --cab-roms DIR: cabemu opens DIR/GAME.zip, and only MAME looks in --rom-dir: for a clone that
+      only its parent's merged archive holds, DIR/GAME.zip can be a link to that archive
   --mame-slice N: MAME's processors take turns at least every N microseconds (slower); without
       it one of them may wait milliseconds for another's answer
   --inputs-json PATH: the spans of `cabemu-dev run --inputs-json` (start, end, player,
@@ -195,6 +206,7 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut roms = None;
+    let mut cab_roms = None;
     let mut out = None;
     let mut work = None;
     let mut mame = None;
@@ -209,6 +221,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
             "--rom-dir" => roms = Some(PathBuf::from(val()?)),
+            "--cab-roms" => cab_roms = Some(PathBuf::from(val()?)),
             "--out" => out = Some(PathBuf::from(val()?)),
             "--work-dir" => work = Some(PathBuf::from(val()?)),
             "--mame-docker" => mame = Some(Mame::Docker(val()?)),
@@ -246,6 +259,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let cache = cache::Cache::new(cache_dir, refresh);
     Ok(Opts {
         roms: roms.ok_or(USAGE)?,
+        cab_roms,
         out,
         work,
         mame,
@@ -306,7 +320,7 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_dir_all(o.work.join(g));
-                let r = json!({"game": g, "driver": driver_of(&o.roms.join(format!("{g}.zip"))),
+                let r = json!({"game": g, "driver": driver_of(&o.zip(g)),
                     "sync": {"verdict": "TIMEOUT"}, "pictures": {"verdict": "TIMEOUT"},
                     "error": format!("stopped after {} s", LIMIT.as_secs())});
                 let _ = fs::create_dir_all(o.out.join(g));
@@ -359,8 +373,7 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
         return Err(format!("MAME {version}: the reference is {}", mame::VERSION));
     }
     fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
-    let games: Vec<String> =
-        o.games.iter().filter(|g| o.roms.join(format!("{g}.zip")).exists()).cloned().collect();
+    let games: Vec<String> = o.games.iter().filter(|g| o.zip(g).exists()).cloned().collect();
     println!("reference: {} games, MAME {version}, {} at a time", games.len(), o.jobs);
     let queue = Arc::new(Mutex::new(games.iter().cloned().collect::<VecDeque<_>>()));
     let (tx, rx) = mpsc::channel();
@@ -425,7 +438,7 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
 const SMOKE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn smoke_game(o: &Opts, g: &str) -> Value {
-    let zip = o.roms.join(format!("{g}.zip"));
+    let zip = o.zip(g);
     match smoke::run(&zip) {
         Ok(mut v) => {
             v["game"] = json!(g);
@@ -479,7 +492,7 @@ fn smoke_in_child(o: &Opts, options: &[String], g: &str) -> Value {
                 let _ = child.wait();
                 let r = json!({
                     "game": g,
-                    "driver": driver_of(&o.roms.join(format!("{g}.zip"))),
+                    "driver": driver_of(&o.zip(g)),
                     "verdict": "TIMEOUT",
                     "summary": "TIMEOUT",
                     "error": format!("stopped after {} s", SMOKE_LIMIT.as_secs()),
@@ -505,12 +518,7 @@ fn smoke_in_child(o: &Opts, options: &[String], g: &str) -> Value {
 
 fn discover_smoke_games(o: &Opts) -> Result<Vec<String>, String> {
     if !o.games.is_empty() {
-        return Ok(o
-            .games
-            .iter()
-            .filter(|g| o.roms.join(format!("{g}.zip")).exists())
-            .cloned()
-            .collect());
+        return Ok(o.games.iter().filter(|g| o.zip(g).exists()).cloned().collect());
     }
     let mut found = Vec::new();
     for entry in fs::read_dir(&o.roms).map_err(|e| e.to_string())?.flatten() {
@@ -631,7 +639,7 @@ fn next(queue: &Mutex<VecDeque<String>>) -> Option<String> {
 /// Prints MAME's and cabemu's value of each of `addrs` from frame `from` to `to`, on the frames
 /// where one of them changes.
 fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> Result<(), String> {
-    let zip = o.roms.join(format!("{g}.zip"));
+    let zip = o.zip(g);
     let work = o.work.join(g);
     let _ = fs::remove_dir_all(&work);
     let start = start_of(&zip);
@@ -734,7 +742,7 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
 
 /// Writes both pictures at each of `frames` side by side as `GAME-FRAME.png` in `o.out`.
 fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
-    let zip = o.roms.join(format!("{g}.zip"));
+    let zip = o.zip(g);
     let work = o.work.join(g);
     let total = frames.iter().max().copied().unwrap_or(0) + 2;
     let _ = fs::remove_dir_all(&work);
@@ -794,7 +802,7 @@ fn game(o: &Opts, g: &str) -> Value {
 }
 
 fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Result<(), String> {
-    let zip = o.roms.join(format!("{g}.zip"));
+    let zip = o.zip(g);
     match smoke::run(&zip) {
         Ok(sm) => {
             if let Some(d) = sm["driver"].as_str() {
@@ -1337,7 +1345,7 @@ fn trace(o: &Opts, g: &str, cpu: &str, from: i64, to: i64) -> Result<(), String>
     let mpath = o.out.join(format!("{g}.mame.tr"));
     let cpath = o.out.join(format!("{g}.cab.tr"));
     fs::write(&mpath, &mame).map_err(|e| e.to_string())?;
-    cab::trace(&o.roms.join(format!("{g}.zip")), &cpath, cpu, from, to)?;
+    cab::trace(&o.zip(g), &cpath, cpu, from, to)?;
     let cab = fs::read_to_string(&cpath).map_err(|e| e.to_string())?;
     let mut m: Vec<Step> = mame.lines().filter_map(step).collect();
     let mut c: Vec<Step> = cab.lines().filter_map(step).collect();
