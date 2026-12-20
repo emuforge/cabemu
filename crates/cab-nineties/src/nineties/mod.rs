@@ -3,6 +3,9 @@
 pub mod btoads;
 mod btoads_roms;
 mod btoads_sound;
+mod canvas;
+pub mod drgnmst;
+mod drgnmst_roms;
 pub mod exterm;
 mod exterm_roms;
 mod exterm_sound;
@@ -22,11 +25,18 @@ pub mod prmrsocr;
 mod prmrsocr_roms;
 pub mod rungun;
 mod rungun_roms;
+pub mod silkroad;
+mod silkroad_roms;
 pub mod slapshot;
 mod slapshot_roms;
+pub mod suna16;
+mod suna16_roms;
+mod suna_sound;
 mod taito_picture;
 #[cfg(test)]
 mod tests;
+pub mod unico;
+mod unico_roms;
 
 use cab_rom::RomSetDesc;
 
@@ -78,6 +88,26 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Taito Gunbuster",
         create: gunbustr::create_driver,
     },
+    DriverFactory {
+        driver_id: unico::DRIVER_ID,
+        family_name: "Unico Burglar X",
+        create: unico::create_driver,
+    },
+    DriverFactory {
+        driver_id: silkroad::DRIVER_ID,
+        family_name: "Unico Silkroad",
+        create: silkroad::create_driver,
+    },
+    DriverFactory {
+        driver_id: drgnmst::DRIVER_ID,
+        family_name: "Unico Dragon Master",
+        create: drgnmst::create_driver,
+    },
+    DriverFactory {
+        driver_id: suna16::DRIVER_ID,
+        family_name: "SunA 68000",
+        create: suna16::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -99,6 +129,10 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         exterm_roms::ROM_SETS,
         slapshot_roms::ROM_SETS,
         gunbustr_roms::ROM_SETS,
+        unico_roms::ROM_SETS,
+        silkroad_roms::ROM_SETS,
+        drgnmst_roms::ROM_SETS,
+        suna16_roms::ROM_SETS,
     ]
     .concat()
 }

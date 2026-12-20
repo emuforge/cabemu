@@ -212,6 +212,8 @@ pub struct FrameClock {
     pub hz: u64,
     /// Hundredths of a frame a second.
     pub refresh_x100: u64,
+    /// What the refresh rate is counted in: hundredths, if not told otherwise.
+    unit: u64,
     /// The clock with the speed setting applied.
     now: u64,
     /// What is left of a frame's 44.1 kHz samples, in samples a hundredth of a frame rate.
@@ -222,7 +224,13 @@ impl FrameClock {
     /// A clock of `hz` with `refresh_x100 / 100` frames a second.
     #[must_use]
     pub const fn new(hz: u64, refresh_x100: u64) -> Self {
-        Self { hz, refresh_x100, now: hz, rem: 0 }
+        Self { hz, refresh_x100, unit: 100, now: hz, rem: 0 }
+    }
+
+    /// A clock of `hz` with `refresh / unit` frames a second, for a rate with more places.
+    #[must_use]
+    pub const fn with_unit(hz: u64, refresh: u64, unit: u64) -> Self {
+        Self { hz, refresh_x100: refresh, unit, now: hz, rem: 0 }
     }
 
     /// Applies the processor speed setting.
@@ -245,7 +253,7 @@ impl FrameClock {
     #[must_use]
     pub fn bounds(&self, cycles: u64) -> (Option<u64>, u64) {
         const SECOND: u128 = 1_000_000_000_000_000_000;
-        let period = SECOND * 100 / u128::from(self.refresh_x100);
+        let period = SECOND * u128::from(self.unit) / u128::from(self.refresh_x100);
         let cycle = SECOND / u128::from(self.now);
         let edge = |k: u64| (u128::from(k) * period / cycle) as u64;
         let mut k = (u128::from(cycles) * cycle / period) as u64;
@@ -267,7 +275,7 @@ impl FrameClock {
 
     /// How many 44.1 kHz sample pairs this frame gets.
     pub fn out_samples(&mut self) -> usize {
-        let num = u64::from(DEFAULT_SAMPLE_RATE) * 100 + self.rem;
+        let num = u64::from(DEFAULT_SAMPLE_RATE) * self.unit + self.rem;
         self.rem = num % self.refresh_x100;
         (num / self.refresh_x100) as usize
     }

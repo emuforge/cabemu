@@ -9,7 +9,7 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 use forge_ym2151::Ym2151;
 
-use super::kit::Clocked;
+use super::kit::{Clocked, Level};
 
 /// Both 6502s' clock in Hz.
 pub const CLOCK: u64 = 2_000_000;
@@ -19,42 +19,6 @@ const NMI_WIDTH: u64 = 8;
 const BIN: u64 = 32;
 /// The loudest level of one AY channel.
 const AY_LEVEL: f32 = 6_900.0;
-
-/// A level that changes at any clock, as samples that are each the mean over [`BIN`] clocks.
-#[derive(Default)]
-struct Level {
-    now: i32,
-    at: u64,
-    sum: i64,
-    out: Vec<i16>,
-}
-
-impl Level {
-    /// Holds the level up to clock `to`.
-    fn run_to(&mut self, to: u64) {
-        while self.at < to {
-            let end = (self.at / BIN + 1) * BIN;
-            let until = end.min(to);
-            self.sum += i64::from(self.now) * (until - self.at) as i64;
-            self.at = until;
-            if until == end {
-                self.out.push((self.sum / BIN as i64) as i16);
-                self.sum = 0;
-            }
-        }
-    }
-}
-
-impl Stateful for Level {
-    fn state(&mut self, io: &mut StateIo) {
-        self.now.state(io);
-        self.at.state(io);
-        self.sum.state(io);
-        if io.loading() {
-            self.out.clear();
-        }
-    }
-}
 
 /// The 6502 with the DACs.
 struct DacSide {
@@ -252,7 +216,7 @@ impl Sound {
                 nmi: false,
                 volume: 0,
                 value: 0,
-                level: Level::default(),
+                level: Level::new(BIN),
             },
             fm_cpu: Cpu::new(Variant::Nmos),
             fm: FmSide {

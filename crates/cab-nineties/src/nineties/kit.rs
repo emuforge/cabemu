@@ -360,6 +360,51 @@ impl<C: Chip> Stateful for Clocked<C> {
     }
 }
 
+/// A level that changes at any clock, as samples that are each the mean over a number of
+/// clocks.
+pub struct Level {
+    /// The level from now on.
+    pub now: i32,
+    /// The samples since they were last taken.
+    pub out: Vec<i16>,
+    at: u64,
+    sum: i64,
+    bin: u64,
+}
+
+impl Level {
+    /// No sound, in samples of `bin` clocks.
+    #[must_use]
+    pub const fn new(bin: u64) -> Self {
+        Self { now: 0, out: Vec::new(), at: 0, sum: 0, bin }
+    }
+
+    /// Holds the level up to clock `to`.
+    pub fn run_to(&mut self, to: u64) {
+        while self.at < to {
+            let end = (self.at / self.bin + 1) * self.bin;
+            let until = end.min(to);
+            self.sum += i64::from(self.now) * (until - self.at) as i64;
+            self.at = until;
+            if until == end {
+                self.out.push((self.sum / self.bin as i64) as i16);
+                self.sum = 0;
+            }
+        }
+    }
+}
+
+impl Stateful for Level {
+    fn state(&mut self, io: &mut StateIo) {
+        self.now.state(io);
+        self.at.state(io);
+        self.sum.state(io);
+        if io.loading() {
+            self.out.clear();
+        }
+    }
+}
+
 /// Saves and loads each of `rams`, whose sizes do not change; `false` when a state is bad.
 pub fn rams(io: &mut StateIo, rams: &mut [&mut Vec<u16>]) -> bool {
     for words in rams.iter_mut() {
@@ -540,6 +585,91 @@ macro_rules! bus_020 {
     };
 }
 pub(crate) use bus_020;
+
+/// A 68000's bus for a board with `rom`, `ram` (both words), `irqs`, and `read_parts` and `write_parts` for
+/// all else, which get an even address: `self`, the board, where its
+/// work RAM is, and the interrupt levels whose lines the program lets go itself, a bit for each.
+macro_rules! bus_68000 {
+    ($self:ident, $board:ty, $ram:expr, $kept:expr) => {
+        impl $board {
+            #[inline(always)]
+            fn read_any(&mut $self, addr: u32, at: u64) -> u16 {
+                let addr = addr & 0xFF_FFFE;
+                if let Some(&w) = $self.rom.get(addr as usize >> 1) {
+                    return w;
+                }
+                match $self.ram.get((addr as usize).wrapping_sub($ram) >> 1) {
+                    Some(&w) => w,
+                    None => $self.read_parts(addr, at),
+                }
+            }
+
+            #[inline(always)]
+            fn write_any(&mut $self, addr: u32, val: u16, mask: u16, at: u64) {
+                let addr = addr & 0xFF_FFFE;
+                match $self.ram.get_mut((addr as usize).wrapping_sub($ram) >> 1) {
+                    Some(w) => cab_gaelco::gaelco::common::merge(w, val, mask),
+                    None => $self.write_parts(addr, val, mask, at),
+                }
+            }
+        }
+
+        impl forge_m68000::Bus for $board {
+            #[inline(always)]
+            fn read_byte(&mut $self, addr: u32, at: u64) -> u8 {
+                cab_gaelco::gaelco::common::byte_of($self.read_any(addr, at), addr)
+            }
+
+            #[inline(always)]
+            fn read_word(&mut $self, addr: u32, at: u64) -> u16 {
+                $self.read_any(addr, at)
+            }
+
+            #[inline(always)]
+            fn write_byte(&mut $self, addr: u32, val: u8, at: u64) {
+                let (val, mask) = cab_gaelco::gaelco::common::byte_lane(addr, val);
+                $self.write_any(addr, val, mask, at);
+            }
+
+            #[inline(always)]
+            fn write_word(&mut $self, addr: u32, val: u16, at: u64) {
+                $self.write_any(addr, val, 0xFFFF, at);
+            }
+
+            fn ipl(&mut $self, at: u64) -> u8 {
+                $self.irqs.ipl(at.saturating_sub(4))
+            }
+
+            fn ipl_sampled(&mut $self, sample: u64, _at: u64) -> u8 {
+                $self.irqs.ipl(sample)
+            }
+
+            fn next_interrupt(&mut $self, at: u64) -> u64 {
+                $self.irqs.next(at)
+            }
+
+            fn acknowledge_interrupt(&mut $self, level: u8, _at: u64) -> Option<u8> {
+                if $kept >> level & 1 == 0 {
+                    $self.irqs.clear(level);
+                }
+                None
+            }
+
+            #[inline(always)]
+            fn write_may_affect_ipl(&$self, addr: u32) -> bool {
+                let ram = (addr as usize & 0xFF_FFFF).wrapping_sub($ram) >> 1;
+                $kept != 0 && ram >= $self.ram.len()
+            }
+
+            #[inline(always)]
+            fn read_is_pure(&$self, addr: u32) -> bool {
+                let addr = addr as usize & 0xFF_FFFF;
+                addr >> 1 < $self.rom.len() || addr.wrapping_sub($ram) >> 1 < $self.ram.len()
+            }
+        }
+    };
+}
+pub(crate) use bus_68000;
 
 /// Frames of a whole number of the main processor's cycles.
 #[derive(Clone, Copy, Debug)]

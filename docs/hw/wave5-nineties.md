@@ -13,6 +13,10 @@ The boards of `crates/cab-nineties/`.
 | `exterm` | Premier Technology | Exterminator |
 | `slapshot` | Taito | Slap Shot, Operation Wolf 3 |
 | `gunbustr` | Taito | Gunbuster |
+| `unico` | Unico | Burglar X, Zero Point |
+| `drgnmst` | Unico | Dragon Master, Master's Fury |
+| `silkroad` | Unico | The Legend of Silkroad |
+| `suna16` | SunA | Back Street Soccer, Ultra Balloon, Best of Best |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -160,3 +164,27 @@ shows its monitor in a mirror, so the picture is turned over from left to right 
 interrupt 5. The shared RAM at c00000 goes to a second cabinet, which is not connected.
 
 The left stick walks and the right one aims.
+
+## Unico
+
+**Burglar X and Zero Point**: a 68000 at 16 MHz, three maps of 64x64 tiles of 16x16 in 256 colours, and sprites
+of 1 to 16 tiles across, each with one of four places among the maps. A YM3812 and an MSM6295 make the sound. Zero
+Point's inputs and switches are the other way round, and its guns are read across and down a byte each. The
+program takes a gun whose readings do not change at all for one that is not there, so the lowest bit changes
+each frame. The tiles' ROMs hold every bit the other way round.
+
+**Dragon Master and Master's Fury**: a 68000 at 12 MHz, maps of 8x8, 16x16 and 32x32 tiles in 16 colours, the
+16x16 one with a scroll for each line, and sprites of up to 16x16 tiles, which are in front of the maps and copied
+at vertical blank. A register orders the maps; what its bits mean is not known, only the values that the two
+games write. Dragon Master's sound is a PIC16C55, whose program the set has as Intel HEX text, with two MSM6295;
+Master's Fury has a YM2151 and an MSM6295 on the 68000's bus.
+
+**The Legend of Silkroad**: a 68EC020 at 16 MHz, three maps of 16x16 tiles in 64 colours, sprites as wide as 16
+tiles, a YM2151 and two MSM6295.
+
+## SunA
+
+A 68000 draws nothing but sprites, which are made of 8x8 tiles from a page in their RAM. A Z80 plays the music on
+a YM2151 (Best of Best: a YM3526 and an AY-3-8910), and one or two more Z80 without RAM send samples from their ROM
+to DACs of 4 bits. Back Street Soccer and Best of Best raise interrupt 1 at vertical blank and interrupt 2 at the
+top of the screen. Best of Best has two sprite chips, and its picture runs at 59.1734 Hz.
