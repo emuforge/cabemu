@@ -34,7 +34,7 @@ problems here, and not to them.
    `forge-ym2151`, `forge-oki6295`, `forge-ym2203`, `forge-ym2610`,
    `forge-ym2612`, `forge-opl`, `forge-qsound`, `forge-msm5205`,
    `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-ymz280b`,
-   `forge-namco-wsg`, `forge-hc55516`, `forge-vlm5030`, `forge-ics2115`,
+   `forge-namco-wsg`, `forge-hc55516`, `forge-hd38880`, `forge-vlm5030`, `forge-ics2115`,
    `forge-irem-ga20`, `forge-konami-snd`, `forge-x1-010`, `forge-es5505`,
    `forge-multipcm`, `forge-namco-c140`, `forge-namco-c352`, `forge-ymf278b`,
    `forge-ymf271`, `forge-ym2608`, `forge-eeprom`,

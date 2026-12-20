@@ -634,6 +634,7 @@ dependencies = [
  "cab-sched",
  "cab-sega16",
  "forge-6502",
+ "forge-hd38880",
  "forge-msm5205",
  "forge-sn76489",
  "forge-state",
@@ -1542,6 +1543,13 @@ dependencies = [
 
 [[package]]
 name = "forge-hc55516"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-hd38880"
 version = "0.1.0"
 dependencies = [
  "forge-state",

@@ -7,7 +7,7 @@ The boards of `crates/cab-mid80s/`.
 | `mrdo` | Mr. Do! | Z80 at 4.1 MHz | two SN76489 |
 | `ladybug` | Lady Bug, Snap Jack, Cosmic Avenger, Dorodon | Z80 at 4 MHz | two SN76489 |
 | `docastle` | Mr. Do's Castle, Do! Run Run, Super Pierrot, Mr. Do's Wild Ride, Jumping Jack, Kick Rider, Indoor Soccer | two Z80 at 4 MHz | four SN76489A, MSM5205 (Indoor Soccer) |
-| `snk6502` | Vanguard, Fantasy, Nibbler, Pioneer Balloon, Sasuke vs. Commander, Satan of Saturn | 6502 | counters that play from ROM, SN76477, filtered noise |
+| `snk6502` | Vanguard, Fantasy, Nibbler, Pioneer Balloon, Sasuke vs. Commander, Satan of Saturn | 6502 | counters that play from ROM, SN76477, filtered noise, HD38880 speech (Vanguard, Fantasy) |
 | `upl_ninjakd2` | Ninja-Kid II, Mutant Night, Ark Area, Atomic Robo-kid, Omega Fighter | Z80 at 6 and 5 MHz | two YM2203, PCM (Ninja-Kid II) |
 | `kyugo` | Gyrodine, Repulse, Flashgal, S.R.D. Mission, Legend, Airwolf | two Z80 at 3.072 MHz | two AY-3-8910 |
 | `sun_route16` | Route 16, Speak & Rescue, Stratovox | two Z80 at 2.5 MHz | AY-3-8910, SN76477 and a DAC on the games that speak |
@@ -94,9 +94,10 @@ half as wide as high.
 
 ## The speech of Vanguard and Fantasy
 
-It is not played yet. The chip is a Hitachi HD38880, a PARCOR synthesizer with ten stages, at 8 kHz
-as far as the data shows. MAME plays recordings and does not know the ROMs' format. What the ROMs
-show, the same in both games:
+The chip is a Hitachi HD38880, a PARCOR synthesizer with ten stages, at 8 kHz as far as the data
+shows. It speaks from the board's own ROMs with `forge-hd38880`, whose README says what is found and
+what is estimated. MAME plays recordings and does not know the ROMs' format. What the ROMs show, the
+same in both games:
 
 - The program gives the address of a phrase in five nibbles, the lowest first. Address `$4000` is
   the first byte of the first ROM.
@@ -128,4 +129,13 @@ clearly worse. The signal that the encoder saw was pre-emphasized with about 0.8
 | last | 1.00 | 0.75 | 0.77 | 0.52 | 0.59 | 0.42 | 0.68 | 0.48 | 0.39 | 0.25 |
 
 The pitch's period is taken as its value plus 20 samples at 8 kHz, which is an estimate by the
-voices.
+voices. A person who knows the games judged the speech good.
+
+The program writes the chip's port at `$3400` on Vanguard and `$2400` on Fantasy: four bits of data
+and the two strobes. It reads nothing back. A start that comes while the chip talks is not taken, as
+in MAME. Vanguard needs that when it starts a phrase in every picture for as long as the ship touches
+the energy pod. It also loses a laugh that the program starts a moment before the end of "Bleak
+Zone", so the chip may do something else there.
+
+The music of these boards fills half of the output's range by MAME's gains, and the speech would
+drown in it and clip. Where the board speaks, its other sounds are at half of MAME's level.
