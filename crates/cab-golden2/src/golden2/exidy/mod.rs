@@ -49,14 +49,17 @@ struct Model {
     two_bits: bool,
     /// Fixed colours.
     colours: Option<[u8; 3]>,
+    /// Frames of self-test.
+    test: usize,
 }
 
 fn model(name: &str) -> Model {
-    let m = Model { mask: 0, invert: 0, two_bits: false, colours: None };
+    let m = Model { mask: 0, invert: 0, two_bits: false, colours: None, test: 0 };
     match name {
-        "venture" => Model { mask: 0x04, invert: 0x04, ..m },
-        "mtrap" => Model { mask: 0x14, ..m },
-        "pepper2" | "hardhat" => Model { mask: 0x14, invert: 0x04, two_bits: true, ..m },
+        "venture" => Model { mask: 0x04, invert: 0x04, test: 1_740, ..m },
+        "mtrap" => Model { mask: 0x14, test: 1_980, ..m },
+        "pepper2" => Model { mask: 0x14, invert: 0x04, two_bits: true, test: 2_290, ..m },
+        "hardhat" => Model { mask: 0x14, invert: 0x04, two_bits: true, test: 2_070, ..m },
         // Switches on the board, jumpers on the two others.
         "sidetrac" => Model { colours: Some([0xB8, 0xDC, 0xF8]), ..m },
         "targ" => Model { colours: Some([0x6B, 0xEE, 0x54]), ..m },
@@ -464,6 +467,10 @@ fn dot(x: i32, y: i32) -> u32 {
 }
 
 impl Board for Exidy {
+    fn boot_frames(&self) -> usize {
+        self.game.model.test
+    }
+
     fn summary(&self) -> String {
         match &self.game.sound {
             Sound::Board(_) => {

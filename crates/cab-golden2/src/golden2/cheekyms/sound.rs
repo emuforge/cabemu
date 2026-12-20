@@ -1,6 +1,6 @@
 //! Cheeky Mouse's sound board: 555s, three operational amplifiers and a transistor for noise.
 //!
-//! Port of MAME 0.289's `src/mame/universal/nl_cheekyms.cpp` and `cheekyms_a.cpp` by Lord Nightmare
+//! Port of MAME 0.289's `src/mame/universal/nl_cheekyms.cpp` and `cheekyms_a.cpp` by Vas Crabb
 //! (the netlist is CC0-1.0, the rest BSD-3-Clause), with the circuits' equations in place of a
 //! solver.
 

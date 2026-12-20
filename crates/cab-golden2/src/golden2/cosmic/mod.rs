@@ -1,7 +1,7 @@
 //! Universal's Z80 boards: Space Panic, Cosmic Alien, Magical Spot, Devil Zone and No Man's Land.
 //!
-//! Port of MAME 0.289's `src/mame/universal/cosmic.cpp` and `cosmic_v.cpp` by Lee Taylor, Nicola
-//! Salmoria and Zsolt Vasvari (BSD-3-Clause). A Z80 with a picture of a bit a dot, whose colours a
+//! Port of MAME 0.289's `src/mame/universal/cosmic.cpp` and `cosmic_v.cpp` by Nicola
+//! Salmoria and Lee Taylor (BSD-3-Clause). A Z80 with a picture of a bit a dot, whose colours a
 //! PROM gives to blocks of 16x8 dots, and eight sprites of three colours. Cosmic Alien has stars
 //! behind it, Devil Zone a grid, and No Man's Land trees and water, all from PROMs.
 

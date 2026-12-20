@@ -1,5 +1,5 @@
-//! Polaris's analog sounds, after MAME 0.289's `src/mame/midw8080/8080bw_a.cpp` (D.R. and others,
-//! BSD-3-Clause), whose frequencies and some parts were measured on a board.
+//! Polaris's analog sounds, after MAME 0.289's `src/mame/midw8080/8080bw_a.cpp` (BSD-3-Clause), whose
+//! frequencies and some parts were measured on a board.
 
 use forge_state::{StateIo, Stateful};
 

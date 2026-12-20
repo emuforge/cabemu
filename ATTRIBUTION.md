@@ -592,6 +592,26 @@ problems here, and not to them.
 - Wave 5 Sega G80, Cinematronics and other vector boards (`crates/cab-vector/`):
 - Wave 5 Racing and sports boards (`crates/cab-racers/`):
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
+  - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
+    `arabian.cpp` (`BSD-3-Clause`, Dan Boris)
+  - `src/mame/exidy/exidy.cpp`, `victory.cpp`, `victory_v.cpp` and `src/mame/shared/exidysound.cpp`
+    (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/exidy/circus.cpp`, `circus_v.cpp` and `circus_a.cpp` (`BSD-3-Clause`, Mike Coates), with
+    the coloured sheets of `src/mame/layout/circus.lay` and `crash.lay` (`CC0-1.0`)
+  - `src/mame/exidy/starfire.cpp`, `starfire_v.cpp` (`BSD-3-Clause`, Dan Boris, Olivier Galibert,
+    Aaron Giles, Ryan Holtz) and `nl_starfire.cpp` (`BSD-3-Clause`, Ryan Holtz)
+  - `src/mame/midw8080/8080bw.cpp`, `8080bw_v.cpp`, `8080bw_a.cpp` (`BSD-3-Clause`, Nicola Salmoria,
+    Tormod Tjaberg, Mirko Buffoni, Lee Taylor, Valerio Verrando, Zsolt Vasvari, Aaron Giles, Jonathan
+    Gevaryahu, hap, Robbbert), `mw8080bw.cpp`, `mw8080bw_v.cpp` and `mw8080bw_a.cpp` (`BSD-3-Clause`,
+    the first six of them, and Derrick Renaud)
+  - `src/mame/nintendo/n8080.cpp` and `n8080_a.cpp` (`BSD-3-Clause`, Pierpaolo Prazzoli)
+  - `src/mame/nintendo/mmagic.cpp` (`GPL-2.0-or-later`, Dirk Best)
+  - `src/mame/universal/cosmic.cpp` and `cosmic_v.cpp` (`BSD-3-Clause`, Nicola Salmoria, Lee Taylor)
+  - `src/mame/universal/cheekyms.cpp` (`BSD-3-Clause`, Lee Taylor, Chris Moore), `cheekyms_a.cpp`
+    (`BSD-3-Clause`, Vas Crabb) and `nl_cheekyms.cpp` (`CC0-1.0`, Vas Crabb)
+  - `src/devices/sound/disc_wav.hxx`, `disc_flt.hxx`, `disc_mth.hxx` and `disc_dev.hxx`
+    (`BSD-3-Clause`, K. Wilkins, Derrick Renaud, Frank Palazzolo, Couriersud): the parts of the analog
+    sounds
 - Wave 5 More 1980s boards (`crates/cab-eighties/`):
 - Wave 5 More 1990s boards (`crates/cab-nineties/`):
 
