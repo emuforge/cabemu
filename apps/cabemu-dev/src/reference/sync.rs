@@ -161,11 +161,8 @@ pub fn map_columns(cab: &Rows, mame: &Rows, ranges: &[(u32, u32)]) -> Option<Map
         };
         if near.is_none_or(placed) {
             // A page that most others disagree with was found by contents that two places share.
-            let (cab, mame) = cc
-                .iter()
-                .zip(&mc)
-                .filter(|&(&c, &m)| near.is_none_or(|(p, _)| p + c == m))
-                .unzip();
+            let (cab, mame) =
+                cc.iter().zip(&mc).filter(|&(&c, &m)| near.is_none_or(|(p, _)| p + c == m)).unzip();
             return Some(Map { cab, mame, swap, how: "pages" });
         }
     }
