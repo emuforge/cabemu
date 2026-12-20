@@ -14,6 +14,7 @@ pixels run at half of it, the sound computer's 6502 at an eighth.
 | `atari_rampart` | Rampart | 68000 | MSM6295, YM2413 |
 | `atari_foodf` | Food Fight | 68000 at 6.048 MHz | three POKEYs |
 | `atari_tetris` | Atari Tetris | 6502 | two POKEYs |
+| `atari_system1` | Marble Madness, Peter Pack Rat, Indiana Jones and the Temple of Doom, Road Runner, RoadBlasters | 68010, 6502 | YM2151, POKEY, TMS5220C on three cartridges |
 | `atari_system2` | Paperboy, 720 Degrees, Super Sprint, Championship Sprint, APB | T-11 at 10 MHz, 6502 | YM2151, two POKEYs, TMS5220C |
 | `atari_eprom` | Escape from the Planet of the Robot Monsters, Guts n' Glory | two 68000s (one in Guts n' Glory), 6502 (JSA I, JSA II) | YM2151, TMS5220C or MSM6295 |
 | `atari_g1` | Pit-Fighter, Hydra | 68000 at 14.318 MHz, 6502 (JSA II) | YM2151, MSM6295 |
@@ -104,6 +105,32 @@ The X2212 keeps its four-bit words through a copy the program asks for.
 **Atari Tetris.** The controls are on the POKEYs' pot inputs, read all at once through `ALLPOT`. Its
 slapstic (137412-101) is the kind with an 8-bit bus.
 
+**System 1.** A motherboard with the processors and the video, and a cartridge with the game. The first
+32 KiB of the 68010's addresses are the motherboard's own program, and the characters' tiles are the
+motherboard's too; both are in a set of their own, `atarisy1`.
+
+The playfield is 64 by 64 tiles. A tile's upper byte and the playfield's bank go through two PROMs, which give
+the graphics ROMs, the number of planes (4, 5 or 6) and the colour. The motion objects' tiles go through the
+PROMs' other half. An object is one tile wide, and a list has at most 64 of them; the control register chooses
+one of eight lists. An object with priority changes the playfield's colours under it; one without is hidden by those of
+the playfield's first eight colours that a register names. The vertical counter takes a new value at once and goes on
+from it, and the next picture starts from the register.
+
+An object with tile `$FFFF` is not drawn. On the cartridges of Road Runner and RoadBlasters it interrupts the 68010 at the
+line before its top: RoadBlasters draws its road so, with a new scroll for every two lines.
+
+The slapstic hears the word that the 68010 fetches ahead, before what the running instruction reads.
+Indiana Jones chooses its banks with a sequence that counts on that order.
+
+The TMS5220C hangs on a 6522, whose port B has its two strobes and the speed of its clock. The ADC0809 on the
+cartridges of all but Marble Madness interrupts at the end of each conversion; the games start the next one then.
+
+- Marble Madness' trackballs stand at 45 degrees, so each counter adds up both ways. The left stick sets how
+  fast the ball turns, and the mouse or a finger on the picture turns it directly.
+- Road Runner's stick goes to the converter as it is: how far it is pushed sets the speed.
+- RoadBlasters' wheel reads `$01` to `$7F`, `$40` straight ahead.
+- Indiana Jones and Peter Pack Rat have a joystick of switches on the converter's inputs.
+
 **System 2.** The T-11 (a PDP-11 on one chip) has 64 KiB: its RAM, the registers, an 8 KiB window on
 the video memory, two on the banked ROMs, and 32 KiB of program. The slapstic chooses what the first
 window shows: characters and motion objects, or one half of the playfield. Its four interrupt lines
@@ -190,7 +217,10 @@ frame with three players in the game. What differs with the real times:
 - **Random numbers.** Vindicators, Klax and Atari Tetris stir theirs while they wait for the
   vertical blank, so a few cycles change what comes next.
 - **Colours.** MAME colours a whole picture with the colours at its end. Here each line has those of
-  its own time.
+  its own time. RoadBlasters writes the road's colours right after the picture, so MAME shows them a
+  picture early.
+- **Timer objects.** MAME looks for the next one in the order of the list, and can miss one that comes
+  before it on the screen. Here each interrupts at its line.
 - **Two processors.** MAME runs the T-11 until a timer ends and then the 6502, so an answer that
   takes 50 microseconds on the board may take 2.5 milliseconds there, and System 2's games start
   some frames later. With `cabemu-dev reference --mame-slice 20` the two keep time.

@@ -89,6 +89,9 @@ mod tests {
         assert_eq!(volts(&input, 0), (0x80, 0x10));
         input.pads[0] = ArcadePad(ArcadePad::RIGHT);
         assert_eq!(volts(&input, 0), (0xF0, 0x10));
+        input.axes[0] = [0; 4];
+        input.pads[0] = ArcadePad(ArcadePad::UP);
+        assert_eq!(volts(&input, 0), (0x80, 0x10), "the D-pad goes the same way");
     }
 
     #[test]
