@@ -9,6 +9,7 @@ mod ccastles;
 mod cheekyms;
 mod circus;
 mod cosmic;
+mod crbaloon;
 mod cvs;
 mod epos;
 mod exidy;
@@ -19,6 +20,7 @@ mod redalert;
 mod starfire;
 mod sun;
 mod taito8080;
+mod tankbatt;
 mod victory;
 
 static DRIVERS: &[DriverFactory] = &[
@@ -27,6 +29,7 @@ static DRIVERS: &[DriverFactory] = &[
     cheekyms::DRIVER,
     circus::DRIVER,
     cosmic::DRIVER,
+    crbaloon::DRIVER,
     cvs::DRIVER,
     epos::DRIVER,
     exidy::DRIVER,
@@ -38,6 +41,7 @@ static DRIVERS: &[DriverFactory] = &[
     sun::arabian::DRIVER,
     sun::kangaroo::DRIVER,
     taito8080::DRIVER,
+    tankbatt::DRIVER,
     victory::DRIVER,
 ];
 
@@ -56,6 +60,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         cheekyms::ROM_SETS,
         circus::ROM_SETS,
         cosmic::ROM_SETS,
+        crbaloon::ROM_SETS,
         cvs::ROM_SETS,
         epos::ROM_SETS,
         exidy::ROM_SETS,
@@ -66,6 +71,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         starfire::ROM_SETS,
         sun::ROM_SETS,
         taito8080::ROM_SETS,
+        tankbatt::ROM_SETS,
         victory::ROM_SETS,
     ]
     .concat()
