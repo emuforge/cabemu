@@ -178,17 +178,21 @@ impl Default for Sky {
 }
 
 impl Sky {
-    fn next(line: &mut u32, count: &mut u32) {
+    fn next(line: &mut u32, count: &mut u32, flip: bool) {
         *line += 1;
-        // Three frames of four are a line longer, so the waves move.
-        *line %= if *count % 4 == 2 { 256 } else { 257 };
+        // Three frames of four are a line longer, or shorter when flipped, so the waves move.
+        *line %= match (*count % 4, flip) {
+            (2, _) => 256,
+            (_, false) => 257,
+            (_, true) => 255,
+        };
         if *line == 128 {
             *count += 1;
         }
     }
 
     /// Vertical blank ends: the palette flashes, and the counter goes on.
-    fn frame(&mut self, n: u64, flash: bool) {
+    fn frame(&mut self, n: u64, flash: bool, flip: bool) {
         let star = self.stars[(n >> 1) as usize % 63];
         self.pens = std::array::from_fn(|i| {
             let (mut r, mut g, b) = (i & 1 != 0, i & 2 != 0, i & 4 != 0);
@@ -199,8 +203,10 @@ impl Sky {
             let on = |v: bool| if v { 255 } else { 0 };
             [on(r), on(g), on(b), 255]
         });
-        for _ in 0..256 {
-            Self::next(&mut self.line, &mut self.count);
+        if n > 0 {
+            for _ in 0..256 {
+                Self::next(&mut self.line, &mut self.count, flip);
+            }
         }
     }
 
@@ -289,7 +295,7 @@ impl Board8080 {
             let mut line = [BLACK; 256];
             if let Some(sky) = &self.sky {
                 sky.row(counter.0, &mut line);
-                Sky::next(&mut counter.0, &mut counter.1);
+                Sky::next(&mut counter.0, &mut counter.1, flip);
             }
             let from = if flip { 255 - y } else { y };
             for x in 0..32 {
@@ -383,7 +389,8 @@ impl Board for Board8080 {
             self.interrupt(0xD7);
         }
         if let Some(sky) = &mut self.sky {
-            sky.frame(n, self.main.latches[1] & 0x20 != 0);
+            let m = &self.main;
+            sky.frame(n, m.latches[1] & 0x20 != 0, m.control & 0x20 != 0);
         }
         self.run(start + BLANK + MIDDLE);
         self.interrupt(0xCF);

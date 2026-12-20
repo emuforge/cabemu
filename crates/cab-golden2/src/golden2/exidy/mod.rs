@@ -349,7 +349,7 @@ impl Exidy {
             };
             let at = (n >> 5) << 11 | (n & 31) << 3;
             for y in 0..8 {
-                let dots = g.characters[first + y & 0x7FF];
+                let dots = g.characters[(first + y) & 0x7FF];
                 let more = if g.model.two_bits { g.characters[0x800 | (first + y)] } else { 0 };
                 let out = &mut self.background[at + y * 256..][..8];
                 for (x, o) in out.iter_mut().enumerate() {

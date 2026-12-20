@@ -393,12 +393,12 @@ impl Kangaroo {
         let flip = |bit: u8| if m.control[9] & bit != 0 { 0xFF } else { 0 };
         let (flip_a, flip_b) = (flip(0x20), flip(0x10));
         let scroll_x = usize::from(m.control[7]);
-        let row_a = usize::from(m.control[6]) + (y ^ flip_a) & 0xFF;
+        let row_a = (usize::from(m.control[6]) + (y ^ flip_a)) & 0xFF;
         let row_b = y ^ flip_b;
         let row = |y: usize| &m.video[y * 64..][..64];
         let (row_a, row_b) = (row(row_a), row(row_b));
         for (x, two) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-            let xa = scroll_x + (x ^ flip_a) & 0xFF;
+            let xa = (scroll_x + (x ^ flip_a)) & 0xFF;
             let xb = (x ^ flip_b) & 0xFF;
             let a = (row_a[xa >> 2] >> ((xa & 3) * 8)) as u8 & 0x0F;
             let b = (row_b[xb >> 2] >> ((xb & 3) * 8)) as u8 & 0xF0;

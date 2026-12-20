@@ -359,6 +359,5 @@ mod tests {
         assert_eq!(s.busy(), 0x08);
         s.run_to(CLOCK, CLOCK);
         assert_eq!(s.busy(), 0x18, "a held latch makes one shot");
-        assert_eq!(BLACK[3], 255);
     }
 }

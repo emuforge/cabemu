@@ -340,8 +340,9 @@ impl Cosmic {
 
     fn stars(&self, out: &mut Picture, frame: u64) {
         let prom = &self.backdrop[0];
+        // The latch keeps its byte from one line to the next.
+        let mut map = 0;
         for (y, line) in out.iter_mut().enumerate() {
-            let mut map = 0;
             for (x, to) in line.iter_mut().enumerate() {
                 let moved = if self.main.flip {
                     (x as u8).wrapping_sub(frame as u8)
@@ -368,7 +369,7 @@ impl Cosmic {
             across.get(at - 1).copied().unwrap_or(0)
         };
         for y in 32..224 {
-            for x in 0..32 {
+            for (x, down) in down.iter().enumerate() {
                 if count == 0 {
                     count = next();
                 }
@@ -376,7 +377,7 @@ impl Cosmic {
                 if count == 0 {
                     data = next();
                 }
-                let dots = down[x] & data;
+                let dots = down & data;
                 for n in (0..8).filter(|n| dots >> (7 - n) & 1 == 0) {
                     put(out, self.main.flip, x * 8 + n, y, RGB3[4]);
                 }
@@ -532,7 +533,7 @@ impl Board for Cosmic {
         self.main.cues.run_to(end, self.main.clock);
         self.main.dac.run_to(end);
         if let Some(s) = screen {
-            self.draw(s, n + 1);
+            self.draw(s, n);
         }
     }
 

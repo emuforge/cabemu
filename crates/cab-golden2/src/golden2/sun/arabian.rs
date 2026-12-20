@@ -192,7 +192,7 @@ impl Main {
                 let at = usize::from(top.wrapping_add(j)) << 8 | x;
                 for (to, p) in self.video[at..at + 4].iter_mut().zip(four) {
                     if p != 8 {
-                        *to = *to & !layer | p * 0x11 & layer;
+                        *to = *to & !layer | (p * 0x11) & layer;
                     }
                 }
             }
