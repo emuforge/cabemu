@@ -75,8 +75,8 @@ impl Bsmt {
             let p = self.position[v];
             let at = (reg(5) << 16 | p >> 16) as usize;
             let s = i32::from(rom.get(at).copied().unwrap_or(0) as i8);
-            right += s * i32::from(reg(6) as u16 as i16) >> 8;
-            left += s * i32::from(reg(7) as u16 as i16) >> 8;
+            right += (s * i32::from(reg(6) as u16 as i16)) >> 8;
+            left += (s * i32::from(reg(7) as u16 as i16)) >> 8;
             let mut next = p.wrapping_add(rate << 5);
             let (end, start) = (reg(3), reg(4));
             if next >> 16 >= end {
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn the_serial_memory_writes_a_byte_and_reads_on_across_bytes() {
         let mut ram = SerialRam::new(None);
-        let mut send = |ram: &mut SerialRam, word: u32, bits: u32| {
+        let send = |ram: &mut SerialRam, word: u32, bits: u32| {
             for i in (0..bits).rev() {
                 let di = word >> i & 1 != 0;
                 ram.wire(true, false, di);

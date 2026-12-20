@@ -6,8 +6,7 @@
 
 use cab_board::{ArcadeDriver, CpuMode, Difficulty, DriverConfig, FrameInput, VideoFrame};
 use cab_dataeast::dataeast::shared::{
-    Deco16Ic, Deco16Size, DecoIrq, DecoLineStyle, DecoProtChip, DecoSpr, DecodedGfx,
-    deco56_decrypt_gfx,
+    Deco16Ic, Deco16Size, DecoLineStyle, DecoProtChip, DecoSpr, DecodedGfx, deco56_decrypt_gfx,
 };
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
@@ -17,6 +16,7 @@ use forge_state::{StateIo, Stateful};
 use super::arm::{self, Ram, merge, merge16, set_word, word};
 use super::beam::{Beam, Blank};
 use super::inputs;
+use super::raster::Raster;
 use super::sound::{CRYSTAL, Sound};
 use super::video::{HEIGHT, Line, Picture, ScrollRam, TOP, WIDTH, decode_pairs};
 
@@ -42,12 +42,10 @@ struct Hw {
     tiles: [Deco16Ic; 2],
     scroll: [ScrollRam; 4],
     priority: u32,
-    irq: DecoIrq,
+    irq: Raster,
     prot: DecoProtChip,
     sound: Sound,
     beam: Beam,
-    /// An interrupt register changed: the next raster interrupt has to be worked out again.
-    replan: bool,
     /// The input words at the 146's ports A, B and C, and the DIP switches' word.
     ports: [u16; 3],
     dips: u32,
@@ -171,20 +169,7 @@ impl Hw {
                 u32::from(self.prot.read_data((at as u16 & 0x1FFF) << 1 & 0x7FF, a, b, c).0)
             }
             0x13_0000..=0x13_1FFF => self.palette[at & 0x7FF],
-            0x14_8000..=0x14_800F => u32::from(match at & 3 {
-                1 => self.irq.scanline_r(),
-                2 => {
-                    self.replan = true;
-                    self.irq.raster_irq_ack_r()
-                }
-                3 => {
-                    let (line, along) = self.beam.position(now);
-                    let hblank = along >= 723;
-                    let vblank = !(8..VBLANK).contains(&line);
-                    0x80 | self.irq.status_r(vblank) | u8::from(hblank)
-                }
-                _ => 0,
-            }),
+            0x14_8000..=0x14_800F => u32::from(self.irq.read(at, &self.beam, now)),
             0x16_8000..=0x16_8003 => {
                 let busy = self.sound.busy(self.beam.ticks(now, CRYSTAL));
                 self.dips | if busy { 0x7F00_0000 } else { 0xFF00_0000 }
@@ -223,15 +208,7 @@ impl Hw {
                 let cell = &mut self.palette[at & 0x7FF];
                 *cell = merge(*cell, data, mask);
             }
-            0x14_8000..=0x14_800F if mask & 0xFF != 0 => {
-                match at & 3 {
-                    0 => self.irq.control_w(data as u8),
-                    1 => self.irq.scanline_w(data as u8),
-                    2 => self.irq.vblank_irq_ack_w(),
-                    _ => {}
-                }
-                self.replan = true;
-            }
+            0x14_8000..=0x14_800F if mask & 0xFF != 0 => self.irq.write(at, data as u8),
             0x17_8000..=0x17_8003 => self.priority = data,
             0x18_0000..=0x18_001F | 0x1C_0000..=0x1C_001F => {
                 self.catch_up_picture(now);
@@ -247,19 +224,6 @@ impl Hw {
             0x1E_4000..=0x1E_5FFF => self.scroll[3].write(at, data, mask),
             _ => {}
         }
-    }
-
-    /// The next cycle where the interrupt chip has something to do: its raster line, or the end
-    /// of the frame. `true` with it for a raster line.
-    fn next_event(&self, now: u64) -> (u64, bool) {
-        let line = u32::from(self.irq.raster_irq_scanline);
-        if !self.irq.raster_irq_masked && (8..VBLANK).contains(&line) {
-            let at = self.beam.line_start(line);
-            if at > now {
-                return (at, true);
-            }
-        }
-        (self.beam.end(), false)
     }
 }
 
@@ -311,12 +275,12 @@ impl Bus for Hw {
 
     #[inline(always)]
     fn irq(&self) -> bool {
-        self.irq.raster2_line || self.irq.vblank_line
+        self.irq.line()
     }
 
     #[inline(always)]
     fn wants_stop(&self) -> bool {
-        self.replan
+        self.irq.replan
     }
 
     #[inline(always)]
@@ -344,7 +308,7 @@ impl Captaven {
         deco56_decrypt_gfx(&mut tiles1);
         // Each 1 MiB ROM holds a quarter of four pairs of planes.
         let mut tiles2 = vec![0; 0x50_0000];
-        for (n, rom) in set.require_region("tiles2")?.chunks_exact(0x4_0000).enumerate() {
+        for (n, rom) in set.require_region("tiles2")?.as_chunks::<0x4_0000>().0.iter().enumerate() {
             tiles2[n % 4 * 0x14_0000 + n / 4 * 0x4_0000..][..0x4_0000].copy_from_slice(rom);
         }
         deco56_decrypt_gfx(&mut tiles2);
@@ -370,7 +334,7 @@ impl Captaven {
                 ],
                 scroll: [0x1000, 0x800, 0x1000, 0x800].map(ScrollRam::new),
                 priority: 0,
-                irq: DecoIrq::new(),
+                irq: Raster::default(),
                 prot: DecoProtChip::new_deco146(),
                 sound: Sound::new(
                     true,
@@ -379,7 +343,6 @@ impl Captaven {
                     [0.42, 1.0, 0.35],
                 ),
                 beam: Beam::new(CLOCK, (CLOCK, 442 * 274), 274, VBLANK, Blank::Lines(34)),
-                replan: false,
                 ports: [0xFFFF; 3],
                 dips: 0xFF_7FFF,
                 video: Video {
@@ -430,21 +393,19 @@ impl ArcadeDriver for Captaven {
         hw.video.layer_valid = false;
         hw.sound.set_render(render_audio);
         if hw.beam.begin() {
-            hw.irq.vblank_irq = true;
-            hw.irq.vblank_line = true;
+            hw.irq.vblank();
         }
         loop {
-            hw.replan = false;
-            let (at, raster) = hw.next_event(self.cpu.cycles());
+            hw.irq.replan = false;
+            let (at, line) = hw.irq.next_event(&hw.beam, self.cpu.cycles());
             arm::run(&mut self.cpu, hw, at);
             if self.cpu.cycles() < at {
                 continue;
             }
-            if !raster {
+            if !line {
                 break;
             }
-            let line = u16::from(hw.irq.raster_irq_scanline);
-            hw.irq.step_scanline(line, 8, VBLANK as u16 - 1);
+            hw.irq.event(&hw.beam, at);
         }
         if render_video {
             hw.finish_picture();
@@ -464,7 +425,7 @@ impl ArcadeDriver for Captaven {
         hw.tiles.iter_mut().for_each(Deco16Ic::reset);
         hw.scroll.iter_mut().for_each(ScrollRam::reset);
         hw.priority = 0;
-        hw.irq.reset();
+        hw.irq = Raster::default();
         hw.prot.reset();
         hw.sound.reset();
         hw.beam.reset();

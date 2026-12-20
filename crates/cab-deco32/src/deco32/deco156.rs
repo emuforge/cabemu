@@ -24,7 +24,7 @@ use super::arm::{self, Divider, Ram, merge, merge16, set_word, word};
 use super::beam::{Beam, Blank};
 use super::fghthist::decrypt_156;
 use super::inputs;
-use super::sound::{Adpcm, level};
+use super::sound::{Adpcm, level, linear};
 use super::video::{HEIGHT, Line, Picture, TOP, WIDTH, decode_pairs};
 
 /// Driver ID of the boards of `simpl156.cpp`.
@@ -189,8 +189,8 @@ impl Hw {
 
     fn run_sound(&mut self, now: u64) {
         let to = self.beam.ticks(now, CLOCK);
-        self.effects.run_to(to, self.volume, self.render_audio);
-        self.music.run_to(to, self.volume, self.render_audio);
+        self.effects.run_to(to, linear(self.volume), self.render_audio);
+        self.music.run_to(to, linear(self.volume), self.render_audio);
     }
 
     /// A read of the tilemap chip's window, the same on both kinds of board but for where its parts

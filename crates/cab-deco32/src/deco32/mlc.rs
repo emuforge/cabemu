@@ -24,7 +24,7 @@ use super::deco156::{descramble_sound, from_555, to_555};
 use super::fghthist::decrypt_156;
 use super::inputs;
 use super::mlc_video::{self, Sprites};
-use super::sound::Pcm;
+use super::sound::{Pcm, linear};
 use super::video::{HEIGHT, Picture, TOP, decode, steps};
 
 /// Driver ID of the ARM boards.
@@ -139,7 +139,7 @@ impl Hw {
 
     fn run_sound(&mut self, now: u64) {
         let to = self.beam.ticks(now, CRYSTAL);
-        self.pcm.run_to(to, self.volume, self.joined, self.render_audio);
+        self.pcm.run_to(to, linear(self.volume), self.joined, self.render_audio);
     }
 
     /// A register write; interrupts are asked for and answered here.
@@ -488,9 +488,8 @@ impl Mlc {
         let mut system = inputs::coins(input, 2);
         system = inputs::low(system, 2, inputs::service(input));
         system = inputs::low(system, 3, inputs::test(input));
-        for player in 2..4 {
-            let coin = input.pads[player].has(cab_board::ArcadePad::COIN);
-            system = inputs::low(system, player as u32 + 2, coin);
+        for (pad, bit) in input.pads[2..].iter().zip([4, 5]) {
+            system = inputs::low(system, bit, pad.has(cab_board::ArcadePad::COIN));
         }
         for (player, bit) in [(0, 8), (1, 11)] {
             let fourth = input.pads[player].has(cab_board::ArcadePad::BTN4);

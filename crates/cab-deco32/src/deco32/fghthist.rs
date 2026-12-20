@@ -25,7 +25,7 @@ use super::arm::{self, Divider, Ram, merge, merge16, set_word, word};
 use super::beam::{Beam, Blank};
 use super::bsmt::{self, SerialRam, SoundBoard};
 use super::inputs;
-use super::sound::{CRYSTAL, Sound};
+use super::sound::{CRYSTAL, Sound, linear};
 use super::video::{
     HEIGHT, Line, Picture, ScrollRam, TOP, WIDTH, decode, decode_pairs, steps, wide,
 };
@@ -362,7 +362,7 @@ impl Hw {
                     let volume = !(data >> 8) as u8;
                     let at = self.sound_time(now);
                     if let Audio::Own(sound) = &mut self.sound {
-                        sound.set_volume(volume, at);
+                        sound.set_volume(linear(volume), at);
                     }
                 }
             }
@@ -530,7 +530,7 @@ fn slasher_sprites(flat: &[u8]) -> Vec<u8> {
     for (to, rows) in parts {
         let (a, rest) = flat[from..].split_at(rows * 2);
         let (b, rest) = rest.split_at(rows * 2);
-        for (i, row) in out[to..].chunks_exact_mut(5).take(rows).enumerate() {
+        for (i, row) in out[to..].as_chunks_mut::<5>().0.iter_mut().take(rows).enumerate() {
             row.copy_from_slice(&[rest[i], b[i * 2 + 1], b[i * 2], a[i * 2 + 1], a[i * 2]]);
         }
         from += rows * 5;
@@ -543,8 +543,10 @@ fn slasher_sprites(flat: &[u8]) -> Vec<u8> {
 fn tattoo_sprites(flat: &[u8]) -> Vec<u8> {
     const ROM: usize = 0x8_0000;
     let mut out = vec![0; flat.len()];
-    for (set, out) in flat.chunks_exact(ROM * 5).zip(out.chunks_exact_mut(ROM * 5)) {
-        for (i, row) in out.chunks_exact_mut(5).enumerate() {
+    for (set, out) in
+        flat.as_chunks::<{ ROM * 5 }>().0.iter().zip(out.as_chunks_mut::<{ ROM * 5 }>().0)
+    {
+        for (i, row) in out.as_chunks_mut::<5>().0.iter_mut().enumerate() {
             row.copy_from_slice(&[4, 3, 2, 1, 0].map(|rom| set[rom * ROM + i]));
         }
     }

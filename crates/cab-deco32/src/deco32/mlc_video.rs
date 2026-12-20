@@ -22,8 +22,9 @@ pub struct Sprites<'a> {
     pub blocks: &'a [u32; 0x8000],
     /// Block and list ROM.
     pub lists: &'a [u8],
-    /// The tiles, and their planes.
+    /// The tiles.
     pub gfx: &'a DecodedGfx,
+    /// Their planes.
     pub planes: u32,
     /// Eight windows: first and last line, first and last column.
     pub clip: &'a [u32; 32],

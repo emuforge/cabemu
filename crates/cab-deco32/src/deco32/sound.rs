@@ -60,8 +60,8 @@ impl Adpcm {
         self.out.clear();
     }
 
-    /// Brings the chip up to time `to`, at `volume` of 255; its samples are kept when `render`.
-    pub fn run_to(&mut self, to: u64, volume: u8, render: bool) {
+    /// Brings the chip up to time `to`, at `volume` of [`FULL`]; its samples are kept when `render`.
+    pub fn run_to(&mut self, to: u64, volume: u32, render: bool) {
         while self.due <= to {
             self.due += self.period;
             let s = self.chip.step_sample(bank(&self.rom, self.bank));
@@ -127,9 +127,9 @@ impl Pcm {
         self.out.clear();
     }
 
-    /// Brings the chip up to time `to`, at `volume` of 255; its samples are kept when `render`.
+    /// Brings the chip up to time `to`, at `volume` of [`FULL`]; its samples are kept when `render`.
     /// `joined` puts both channels on both speakers.
-    pub fn run_to(&mut self, to: u64, volume: u8, joined: bool, render: bool) {
+    pub fn run_to(&mut self, to: u64, volume: u32, joined: bool, render: bool) {
         while self.due <= to {
             self.due += self.period;
             let (l, r) = self.chip.step_sample_stereo(&self.rom[..]);
@@ -172,10 +172,23 @@ fn bank(rom: &[u8], bank: u8) -> &[u8] {
     rom.get(at..).filter(|r| !r.is_empty()).map_or(rom, |r| &r[..r.len().min(0x4_0000)])
 }
 
-/// A sample at `volume` of 255.
+/// The volume that leaves samples as they are.
+pub const FULL: u32 = 255 << 8;
+
+/// The volume of step `step` of 255.
+#[must_use]
+pub const fn linear(step: u8) -> u32 {
+    (step as u32) << 8
+}
+
+/// A sample at `volume` of [`FULL`].
 #[inline(always)]
-fn scaled(s: i16, volume: u8) -> i16 {
-    if volume == 255 { s } else { (i32::from(s) * i32::from(volume) / 255) as i16 }
+fn scaled(s: i16, volume: u32) -> i16 {
+    if volume == FULL {
+        return s;
+    }
+    let v = i64::from(s) * i64::from(volume) / i64::from(FULL);
+    v.clamp(i16::MIN.into(), i16::MAX.into()) as i16
 }
 
 /// A mixer level from MAME's route gain (1.0 is full scale).
@@ -201,8 +214,12 @@ struct Board {
     oki: [Adpcm; 2],
     latch: u8,
     pending: bool,
-    /// Master volume, 0 to 255.
-    volume: u8,
+    /// Master volume, of [`FULL`].
+    volume: u32,
+    /// The second MSM6295's bank bit above the YM2151's.
+    bank_high: bool,
+    /// The second MSM6295 has 1 MiB of samples, and the board that bank bit.
+    big_samples: bool,
     /// The sound processor's time.
     now: u64,
     /// When the YM2151's next sample is due.
@@ -253,7 +270,13 @@ impl Board {
         self.plan_ym_irq();
         // The chip's two output pins choose the MSM6295s' banks.
         self.oki[0].set_bank(self.ym.ct1().into());
-        self.oki[1].set_bank(self.ym.ct2().into());
+        self.oki[1].set_bank(u8::from(self.ym.ct2()) | u8::from(self.bank_high) << 1);
+    }
+
+    fn bank_high(&mut self, val: u8) {
+        self.chips_to(self.now);
+        self.bank_high = val & 1 != 0;
+        self.oki[1].set_bank(u8::from(self.ym.ct2()) | (val & 1) << 1);
     }
 
     fn ym_read(&mut self, port: u8) -> u8 {
@@ -299,6 +322,7 @@ impl HucBus for Board {
             0x11 => self.ym_write((phys & 1) as u8, val),
             0x12 => self.oki_write(0, val),
             0x13 => self.oki_write(1, val),
+            0x15 if self.big_samples => self.bank_high(val),
             _ => {}
         }
     }
@@ -330,7 +354,7 @@ impl Z80Bus for Board {
         match address >> 12 {
             0..=7 => self.rom[usize::from(address)],
             8 if address < 0x8800 => self.ram[usize::from(address & 0x7FF)],
-            0xA | 0xB | 0xC | 0xD => {
+            0xA..=0xD => {
                 self.now = at * Z80_CYCLE;
                 match address {
                     0xA000 | 0xA001 => self.ym_read((address & 1) as u8),
@@ -355,6 +379,7 @@ impl Z80Bus for Board {
             0xA000 | 0xA001 => self.ym_write((address & 1) as u8, value),
             0xB000 => self.oki_write(0, value),
             0xC000 => self.oki_write(1, value),
+            0xE000 if self.big_samples => self.bank_high(value),
             _ => {}
         }
     }
@@ -409,7 +434,9 @@ impl Sound {
                 oki: [0, 1].map(|n| Adpcm::new(samples[n], OKI_CLOCK[n])),
                 latch: 0,
                 pending: false,
-                volume: 255,
+                volume: FULL,
+                bank_high: false,
+                big_samples: samples[1].len() > 0x8_0000,
                 now: 0,
                 due: YM_SAMPLE,
                 ym_irq: u64::MAX,
@@ -428,7 +455,7 @@ impl Sound {
         b.ram.fill(0);
         b.ym.reset();
         b.oki.iter_mut().for_each(Adpcm::reset);
-        (b.latch, b.pending, b.volume) = (0, false, 255);
+        (b.latch, b.pending, b.volume, b.bank_high) = (0, false, FULL, false);
         (b.now, b.ym_irq) = (0, u64::MAX);
         b.due = YM_SAMPLE;
         match &mut self.processor {
@@ -474,8 +501,8 @@ impl Sound {
         self.board.pending
     }
 
-    /// The main processor sets the master volume at time `at`.
-    pub fn set_volume(&mut self, volume: u8, at: u64) {
+    /// The main processor sets the master volume (of [`FULL`]) at time `at`.
+    pub fn set_volume(&mut self, volume: u32, at: u64) {
         if volume != self.board.volume {
             self.run_to(at);
             self.board.chips_to(at);
@@ -514,6 +541,7 @@ impl Stateful for Sound {
         b.latch.state(io);
         b.pending.state(io);
         b.volume.state(io);
+        b.bank_high.state(io);
         b.now.state(io);
         b.due.state(io);
         if io.loading() {

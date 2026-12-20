@@ -23,12 +23,16 @@ pub mod captaven;
 mod captaven_roms;
 pub mod deco156;
 mod deco156_roms;
+pub mod dragngun;
+mod dragngun_roms;
 pub mod fghthist;
 mod fghthist_roms;
 pub mod inputs;
+pub mod lc7535;
 pub mod mlc;
 mod mlc_roms;
 pub mod mlc_video;
+pub mod raster;
 pub mod sound;
 pub mod video;
 
@@ -64,6 +68,16 @@ static DRIVERS: &[DriverFactory] = &[
         create: deco156::create_driver,
     },
     DriverFactory {
+        driver_id: dragngun::DRAGNGUN_ID,
+        family_name: "Data East Dragon Gun",
+        create: dragngun::create_driver,
+    },
+    DriverFactory {
+        driver_id: dragngun::LOCKLOAD_ID,
+        family_name: "Data East Locked 'n Loaded",
+        create: dragngun::create_driver,
+    },
+    DriverFactory {
         driver_id: mlc::ARM_ID,
         family_name: "Data East MLC",
         create: mlc::create_driver,
@@ -88,6 +102,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         .iter()
         .chain(fghthist_roms::ROM_SETS)
         .chain(deco156_roms::ROM_SETS)
+        .chain(dragngun_roms::ROM_SETS)
         .chain(mlc_roms::ROM_SETS)
         .collect()
 }
