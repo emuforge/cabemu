@@ -802,7 +802,7 @@ fn decode_tiles(format: TileFormat, gfx: &[u8]) -> Tiles {
             let planes = [0, quarter, quarter * 2, quarter * 3];
             let reversed = [quarter * 3, quarter * 2, quarter, 0];
             let planes = if format == TileFormat::Type1 { planes } else { reversed };
-            let layout = Layout { planes: &planes, right: 128, row: 8, stride: 256 };
+            let layout = Layout { planes: &planes, halves: [0, 128], row: 8, stride: 256 };
             Tiles::new(gfx, quarter / 256, &layout)
         }
         TileFormat::Thoop2 | TileFormat::Glass | TileFormat::Wrally => {
@@ -810,7 +810,7 @@ fn decode_tiles(format: TileFormat, gfx: &[u8]) -> Tiles {
             let low = [8, 0, half + 8, half];
             let high = [half + 8, half, 8, 0];
             let planes = if format == TileFormat::Thoop2 { low } else { high };
-            let layout = Layout { planes: &planes, right: 256, row: 16, stride: 512 };
+            let layout = Layout { planes: &planes, halves: [0, 256], row: 16, stride: 512 };
             Tiles::new(gfx, half / 512, &layout)
         }
     }

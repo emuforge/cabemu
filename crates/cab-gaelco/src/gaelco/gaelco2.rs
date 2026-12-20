@@ -744,7 +744,7 @@ pub fn create_driver(
     }
     let fifth = gfx.len() / 5 * 8;
     let planes = [fifth * 4, fifth * 3, fifth * 2, fifth, 0];
-    let layout = Layout { planes: &planes, right: 128, row: 8, stride: 256 };
+    let layout = Layout { planes: &planes, halves: [0, 128], row: 8, stride: 256 };
     let tiles = Tiles::new(&gfx, gfx.len() / 5 / 32, &layout);
     // The sound banks lie in the first planes.
     let mut samples = gfx;

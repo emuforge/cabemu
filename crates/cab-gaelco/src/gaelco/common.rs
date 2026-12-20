@@ -100,8 +100,8 @@ pub const fn xbgr555(w: u16) -> [u8; 4] {
 pub struct Layout<'a> {
     /// Planes, the highest pen bit first.
     pub planes: &'a [usize],
-    /// First bit of the second 8 columns.
-    pub right: usize,
+    /// First bits of the left and the right 8 columns.
+    pub halves: [usize; 2],
     /// Bits from one row to the next.
     pub row: usize,
     /// Bits from one tile to the next.
@@ -121,9 +121,9 @@ impl Tiles {
         let mut pens = vec![[0u8; 16]; count.next_power_of_two().max(1) * 16];
         for (i, row) in pens.iter_mut().take(count * 16).enumerate() {
             let base = (i / 16) * layout.stride + (i % 16) * layout.row;
-            for half in 0..2 {
+            for (half, columns) in layout.halves.iter().enumerate() {
                 for &plane in layout.planes {
-                    let byte = rom.get((base + half * layout.right + plane) >> 3).copied();
+                    let byte = rom.get((base + columns + plane) >> 3).copied();
                     let bits = byte.unwrap_or(0);
                     for (x, pen) in row[half * 8..half * 8 + 8].iter_mut().enumerate() {
                         *pen = (*pen << 1) | ((bits >> (7 - x)) & 1);
@@ -286,7 +286,7 @@ impl Stateful for FrameClock {
 /// The level of an MSM6295 in a board's mix: one voice at full volume is full scale.
 pub const OKI_GAIN: i32 = 1024;
 
-/// An MSM6295 at 1 MHz with pin 7 high, its sample ROM seen through a fixed part and a window
+/// An MSM6295 at 1 MHz, if not told otherwise, with pin 7 high, its sample ROM seen through a fixed part and a window
 /// that a latch moves over the whole ROM.
 pub struct BankedOki {
     chip: Oki6295,
@@ -296,14 +296,16 @@ pub struct BankedOki {
     /// Size of the window at the top of the chip's space (0: no banking).
     window: usize,
     bank: u8,
+    /// The chip's clock in Hz.
+    hz: u64,
     /// Samples made since power on.
     made: u64,
     buf: Vec<i16>,
 }
 
 impl BankedOki {
-    /// The chip's sample clock: 1 MHz by 132.
-    const RATE: (u64, u64) = (1_000_000, 132);
+    /// Chip clocks a sample, with pin 7 high.
+    const DIVIDER: u64 = 132;
 
     /// A chip reading `rom`, the top `window` bytes of its 256 KiB space being banked.
     #[must_use]
@@ -316,11 +318,19 @@ impl BankedOki {
             view,
             window,
             bank: 0,
+            hz: 1_000_000,
             made: 0,
             buf: Vec::with_capacity(256),
         };
         oki.map();
         oki
+    }
+
+    /// The same chip with a clock of `hz`.
+    #[must_use]
+    pub fn at(mut self, hz: u64) -> Self {
+        self.hz = hz;
+        self
     }
 
     fn map(&mut self) {
@@ -337,7 +347,7 @@ impl BankedOki {
 
     /// Makes the samples due up to `cycles` of a processor at `clock` Hz.
     pub fn run_to(&mut self, cycles: u64, clock: u64) {
-        let due = cycles * Self::RATE.0 / (clock * Self::RATE.1);
+        let due = cycles * self.hz / (clock * Self::DIVIDER);
         while self.made < due {
             self.made += 1;
             self.buf.push(self.chip.step_sample(&self.view));
@@ -374,7 +384,7 @@ impl BankedOki {
         self.chip.reset();
         self.bank = 0;
         self.map();
-        self.made = cycles * Self::RATE.0 / (clock * Self::RATE.1);
+        self.made = cycles * self.hz / (clock * Self::DIVIDER);
         self.buf.clear();
     }
 }
@@ -399,7 +409,7 @@ mod tests {
     fn a_tile_past_the_end_is_the_first_again() {
         let mut rom = vec![0u8; 3 * 32];
         rom[0] = 0x80;
-        let layout = Layout { planes: &[0], right: 128, row: 8, stride: 256 };
+        let layout = Layout { planes: &[0], halves: [0, 128], row: 8, stride: 256 };
         let tiles = Tiles::new(&rom, 3, &layout);
         assert_eq!(tiles.row(0, 0)[0], 1);
         assert_eq!(tiles.row(3, 0), tiles.row(0, 0));

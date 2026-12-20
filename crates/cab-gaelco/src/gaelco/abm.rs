@@ -381,7 +381,7 @@ pub fn create_driver(
     let gfx = rom_set.require_region("sprites")?;
     let quarter = gfx.len() * 2;
     let planes = [quarter * 3, quarter * 2, quarter, 0];
-    let layout = Layout { planes: &planes, right: 128, row: 8, stride: 256 };
+    let layout = Layout { planes: &planes, halves: [0, 128], row: 8, stride: 256 };
     let tiles = Tiles::new(gfx, quarter / 256, &layout);
     let (top, size) = if driving { (0, (384, 256)) } else { (16, (384, 240)) };
     let spec = VideoSpec {

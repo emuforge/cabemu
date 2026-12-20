@@ -4,6 +4,9 @@ pub mod abm;
 mod abm_roms;
 mod common;
 mod crypt;
+pub mod esd16;
+mod esd16_roms;
+mod esd_sound;
 mod gae1;
 mod gae1_video;
 pub mod gaelco2;
@@ -35,6 +38,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "ABM 68000",
         create: abm::create_driver,
     },
+    DriverFactory {
+        driver_id: esd16::DRIVER_ID,
+        family_name: "ESD 16-bit",
+        create: esd16::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -46,6 +54,12 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [type1_roms::ROM_SETS, type1_mcu_roms::ROM_SETS, gaelco2_roms::ROM_SETS, abm_roms::ROM_SETS]
-        .concat()
+    [
+        type1_roms::ROM_SETS,
+        type1_mcu_roms::ROM_SETS,
+        gaelco2_roms::ROM_SETS,
+        abm_roms::ROM_SETS,
+        esd16_roms::ROM_SETS,
+    ]
+    .concat()
 }
