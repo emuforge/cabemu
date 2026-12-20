@@ -18,7 +18,7 @@ use forge_upd7810::{Cpu as UpdCpu, Port};
 use forge_ym2151::Ym2151;
 use forge_ym2413::Opll;
 use forge_ym2610::Ym2610;
-use forge_ymf278b::Ymf278b;
+use forge_ymf278b::{WaveMemory, Ymf278b};
 use forge_z80::Cpu as Z80Cpu;
 
 /// Crystal of the YM2413 and YM2151.
@@ -411,6 +411,16 @@ fn run_upd(cpu: &mut UpdCpu, board: &mut UpdBoard, until: u64) {
         cpu.step(board);
     }
     trace::write_lines(&lines);
+}
+
+/// The YMF278B's ROM, which its memory port cannot write.
+struct WaveRom<'a>(&'a [u8]);
+
+impl WaveMemory for WaveRom<'_> {
+    #[inline(always)]
+    fn read_u8(&self, addr: u32) -> u8 {
+        self.0.read_u8(addr)
+    }
 }
 
 /// The YMF278B, on the main processor's bus.
@@ -842,7 +852,8 @@ impl Sound {
     pub fn write(&mut self, reg: u8, val: u8, at: u64) {
         self.run_to(at);
         match self {
-            Self::Opl4(o) => o.chip.write_port(reg, val),
+            // A voice takes its header from the ROM at once, before the program changes parts of it.
+            Self::Opl4(o) => o.chip.write_port_mem(reg, val, &mut WaveRom(&o.rom)),
             Self::Es8712(e) => match reg {
                 0x10 => e.oki.write(val, at),
                 0x11 => e.reset(),
