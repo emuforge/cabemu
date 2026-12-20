@@ -1140,7 +1140,13 @@ impl Analog<'_> {
                     self.drivers.iter().find(|d| d.net == *a).map(|d| (i, d.low, d.high))
                 });
                 let curve = formulas[f].0.clone();
-                stages.push(Stage::Formula(Formula { curve, args, out: own[0], swings }));
+                stages.push(Stage::Formula(Formula {
+                    curve,
+                    args,
+                    out: own[0],
+                    swings,
+                    last: ([f64::NAN; 4], 0.0),
+                }));
                 continue;
             }
             let two = |l: &[(usize, usize, f64)]| -> Vec<(usize, usize, f64)> {

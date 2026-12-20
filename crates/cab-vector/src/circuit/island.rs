@@ -187,6 +187,8 @@ pub struct Island {
     /// How many bends are tight, the first ones: their voltage depends on this island. The others'
     /// voltages are outside.
     tight: usize,
+    /// Whether an amplifier is among them.
+    ota: bool,
     /// The voltage under which each tight bend does not conduct.
     offs: Vec<f64>,
     /// The tight bends' voltages, and those at which each conducted last.
@@ -301,6 +303,7 @@ impl Island {
             cap: vec![(0.0, 0.0); parts.caps.len()],
             drive,
             tight,
+            ota: parts.bends[..tight].iter().any(|b| matches!(b.law, Law::Ota(_))),
             offs,
             volts: vec![0.0; tight],
             held: vec![0.0; tight],
@@ -644,9 +647,8 @@ impl Island {
         }
         moved |= self.switched != switches;
         self.switched = switches;
-        let tight = &self.parts.bends[..self.tight];
         // A bias that changes is not looked for.
-        let ota = tight.iter().any(|b| matches!(b.law, Law::Ota(_)));
+        let ota = self.ota;
         if self.still && !moved && !ota {
             return;
         }

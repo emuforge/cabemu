@@ -112,6 +112,8 @@ struct Formula {
     /// The argument that a signal sets, and its two voltages: between them, as it changes within a
     /// sample, the result is between its two values.
     swings: Option<(usize, f64, f64)>,
+    /// The last arguments and what came of them.
+    last: ([f64; 4], f64),
 }
 
 /// A source of random voltages, and the signal whose changes give a new one.
@@ -262,7 +264,7 @@ impl Circuit {
         }
         let fixed = &self.fixed;
         let fixed = |n: usize| fixed[n];
-        for stage in &self.stages {
+        for stage in &mut self.stages {
             match stage {
                 Stage::Island(i) => {
                     let gates = &self.gates[*i];
@@ -338,6 +340,11 @@ impl Circuit {
                     for (a, n) in a.iter_mut().zip(&f.args) {
                         *a = volts[*n];
                     }
+                    if a.map(f64::to_bits) == f.last.0.map(f64::to_bits) {
+                        volts[f.out] = f.last.1;
+                        continue;
+                    }
+                    let args = a;
                     volts[f.out] = match f.swings {
                         Some((i, low, high)) if a[i] != low && a[i] != high => {
                             let share = (a[i] - low) / (high - low);
@@ -348,6 +355,7 @@ impl Circuit {
                         }
                         _ => f.curve.eval(&a),
                     };
+                    f.last = (args, volts[f.out]);
                 }
                 Stage::Bias(b) => {
                     let from = &self.biases[*b];
