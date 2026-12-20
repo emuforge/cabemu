@@ -47,6 +47,8 @@ pub mod skullxbo;
 mod skullxbo_roms;
 pub mod sound;
 pub mod sticks;
+pub mod sy1font;
+pub mod sy1os;
 pub mod sy1sound;
 pub mod sy1video;
 pub mod sy2sound;
