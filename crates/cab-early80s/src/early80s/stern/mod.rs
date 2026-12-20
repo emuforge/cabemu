@@ -101,6 +101,11 @@ struct Board {
     irq_on: bool,
     nmi_on: bool,
     irq: bool,
+    /// The next event's cycle, and whether its gate was open then, if an instruction that runs
+    /// past it has moved the gate since.
+    due: u64,
+    due_irq: bool,
+    was_open: Option<bool>,
     /// Ports 0x48 to 0x4A and 0x60 to 0x65.
     players: [u8; 3],
     switches: [u8; 6],
@@ -120,6 +125,14 @@ impl Board {
         self.met |= new & old != 0;
         self.ram[at] = alu_inverted(self.magic >> 4, new, old);
         self.shifted = value & 0x7F;
+    }
+
+    /// The gates of the interrupt and the NMI, set at the cycle `at`.
+    fn set_gates(&mut self, irq: bool, nmi: bool, at: u64) {
+        if at >= self.due && self.was_open.is_none() {
+            self.was_open = Some(if self.due_irq { self.irq_on } else { self.nmi_on });
+        }
+        (self.irq_on, self.nmi_on) = (irq, nmi);
     }
 
     /// Whether the beam is in vertical blank.
@@ -196,7 +209,7 @@ impl Bus for Board {
             0x48 if self.game == Game::MoonWar => self.players[0] & 0xE0 | self.dial.read(),
             p @ 0x48..=0x4A => self.players[usize::from(p - 0x48)],
             0x4C | 0x4D => {
-                self.nmi_on = port & 1 == 0;
+                self.set_gates(self.irq_on, port & 1 == 0, at);
                 0
             }
             0x4E => u8::from(self.met) << 7 | u8::from(Self::blank(at)),
@@ -221,8 +234,8 @@ impl Bus for Board {
                 self.shifted = 0;
                 self.met = false;
             }
-            0x4C | 0x4D => self.nmi_on = port & 1 == 0,
-            0x4F => self.irq_on = value & 1 != 0,
+            0x4C | 0x4D => self.set_gates(self.irq_on, port & 1 == 0, at),
+            0x4F => self.set_gates(value & 1 != 0, self.nmi_on, at),
             _ => {}
         }
         0
@@ -297,6 +310,9 @@ impl Berzerk {
                 irq_on: false,
                 nmi_on: false,
                 irq: false,
+                due: u64::MAX,
+                due_irq: false,
+                was_open: None,
                 players: [0xFF; 3],
                 switches: [0; 6],
                 dial: Dial::default(),
@@ -476,13 +492,18 @@ impl ArcadeDriver for Berzerk {
         let first = usize::from(self.frames == 0);
         self.frames += 1;
         for &(line, irq) in &EVENTS[first..] {
-            self.run(start + line * LINE);
+            let due = start + line * LINE;
+            (self.board.due, self.board.due_irq) = (due, irq);
+            self.run(due);
+            let b = &mut self.board;
+            let open = b.was_open.take().unwrap_or(if irq { b.irq_on } else { b.nmi_on });
             if irq {
-                self.board.irq |= self.board.irq_on;
-            } else if self.board.nmi_on {
+                b.irq |= open;
+            } else if open {
                 self.cpu.nmi();
             }
         }
+        self.board.due = u64::MAX;
         let end = start + FRAME;
         self.run(end);
         self.board.speech.run_to(end);
@@ -557,9 +578,9 @@ impl ArcadeDriver for Berzerk {
         if self.board.game == Game::MoonWar {
             return vec![
                 ("Left stick, D-pad or mouse", "turn the ship"),
-                ("A or R2", "fire"),
+                ("A or R2", "fire bolts"),
                 ("B", "thrust"),
-                ("X", "shield"),
+                ("X", "drop a mine"),
                 ("Y", "hyper flip"),
             ];
         }
@@ -567,5 +588,161 @@ impl ArcadeDriver for Berzerk {
             ("Left stick, D-pad", "walk eight ways, or aim while firing"),
             ("Any face button or R2", "fire; hold it to aim without walking"),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Frenzy's board, whose program counts NMIs at 0x4000 and interrupts at 0x4001.
+    fn board(game: Game) -> Berzerk {
+        let mut z80 = vec![0; 0x10000];
+        // LD SP,5000h; LD A,10h; LD I,A; IM 2; LD A,1; OUT (4Fh),A; OUT (4Ch),A; EI; JR $
+        z80[..18].copy_from_slice(&[
+            0x31, 0x00, 0x50, 0x3E, 0x10, 0xED, 0x47, 0xED, 0x5E, 0x3E, 0x01, 0xD3, 0x4F, 0xD3,
+            0x4C, 0xFB, 0x18, 0xFE,
+        ]);
+        // LD HL,4000h; INC (HL); RETN
+        z80[0x66..0x6C].copy_from_slice(&[0x21, 0x00, 0x40, 0x34, 0xED, 0x45]);
+        // The vector at 10FCh is 2000h: LD HL,4001h; INC (HL); EI; RET
+        z80[0x10FD] = 0x20;
+        z80[0x2000..0x2006].copy_from_slice(&[0x21, 0x01, 0x40, 0x34, 0xFB, 0xC9]);
+        let mut words = vec![0x1B; 0x1000];
+        words[..2].copy_from_slice(&[0x08, 0x00]);
+        words[0x80..0x82].copy_from_slice(&[0x20, 0xD5]);
+        Berzerk::new(ROM_SETS[1], game, DriverConfig::default(), &z80, &words)
+    }
+
+    #[test]
+    fn a_frame_has_two_interrupts_and_eight_nmis() {
+        let mut g = board(Game::Frenzy);
+        g.step_frame(&FrameInput::default(), true, true);
+        // The interrupt at the start of vertical blank is not due at power on.
+        assert_eq!(g.board.ram[..2], [8, 1]);
+        g.step_frame(&FrameInput::default(), true, true);
+        assert_eq!(g.board.ram[..2], [16, 3]);
+    }
+
+    #[test]
+    fn the_74181s_are_complemented_again_on_their_way_to_the_picture() {
+        // The functions as the data sheet's table has them for active-high data.
+        let (a, b) = (0b0011u8, 0b0101u8);
+        let table = [
+            !a,
+            !(a | b),
+            !a & b,
+            0,
+            !(a & b),
+            !b,
+            a ^ b,
+            a & !b,
+            !a | b,
+            !(a ^ b),
+            b,
+            a & b,
+            0xFF,
+            a | !b,
+            a | b,
+            a,
+        ];
+        for (select, f) in table.into_iter().enumerate() {
+            assert_eq!(alu_inverted(select as u8, a, b), !f, "{select}");
+        }
+    }
+
+    #[test]
+    fn a_written_byte_is_shifted_mirrored_and_notes_what_it_meets() {
+        let b = &mut board(Game::Frenzy).board;
+        // Shift by three, OR.
+        b.output(0x4B, 0x13, 0);
+        b.write(0x6000, 0xFF, 0);
+        b.write(0x6001, 0x00, 0);
+        assert_eq!(b.ram[..2], [0x1F, 0xE0]);
+        assert_eq!(b.input(0x4E, BLANK * LINE), 0x00);
+        // Mirrored, XOR: the same byte the other way round meets itself.
+        b.output(0x4B, 0x98, 0);
+        b.write(0x6000, 0xF8, 0);
+        assert_eq!(b.ram[0], 0);
+        assert_eq!(b.input(0x4E, BLANK * LINE), 0x80);
+        assert_eq!(b.input(0x4E, BLANK * LINE - 1), 0x81);
+    }
+
+    #[test]
+    fn a_gate_closed_after_the_event_does_not_undo_it() {
+        let b = &mut board(Game::Frenzy).board;
+        (b.due, b.due_irq, b.nmi_on) = (1000, false, true);
+        b.output(0x4D, 0, 1003);
+        assert!(!b.nmi_on);
+        assert_eq!(b.was_open, Some(true));
+    }
+
+    #[test]
+    fn each_half_byte_has_its_own_colour_with_or_without_intensity() {
+        let mut g = board(Game::Frenzy);
+        g.board.ram[TOP * 32] = 0xFF;
+        g.board.colour[TOP / 4 * 32] = 0x9C;
+        g.draw();
+        assert_eq!(g.rgba[..4], [0xFF, 0, 0, 0xFF]);
+        assert_eq!(g.rgba[16..20], [0, 0, 0xFF, 0xFF]);
+        g.board.colour[TOP / 4 * 32] = 0x7C;
+        g.draw();
+        assert_eq!(g.rgba[..4], [0x6C, 0x6C, 0x6C, 0xFF]);
+        assert_eq!(g.rgba[32..36], [0, 0, 0, 0xFF]);
+    }
+
+    #[test]
+    fn the_dial_counts_its_bars_both_ways_and_says_which_way_it_went() {
+        let mut d = Dial::default();
+        d.turn(3 * 256 + 128);
+        assert_eq!(d.read(), 0x13);
+        d.turn(128);
+        assert_eq!(d.read(), 0x14);
+        assert_eq!(d.read(), 0x14);
+        d.turn(-2 * 256);
+        assert_eq!(d.read(), 0x06);
+    }
+
+    #[test]
+    fn either_pad_walks_and_fires() {
+        let mut g = board(Game::Berzerk);
+        let mut i = FrameInput::default();
+        g.read_inputs(&i);
+        assert_eq!(g.board.players, [0xFF; 3]);
+        i.pads[1] = ArcadePad(ArcadePad::UP | ArcadePad::LEFT | ArcadePad::BTN1);
+        g.read_inputs(&i);
+        assert_eq!(g.board.players[0], !0x15);
+        i = FrameInput::default();
+        i.axes[0] = [20_000, -18_000, 0, 0];
+        g.read_inputs(&i);
+        assert_eq!(g.board.players[0], !0x0A);
+    }
+
+    #[test]
+    fn a_saved_board_goes_on_the_same_in_the_middle_of_a_word() {
+        let mut a = board(Game::MoonWar);
+        a.board.output(0x44, 0x7B, 0);
+        a.board.output(0x44, 0x00, 0);
+        for (port, value) in [(0x41, 3), (0x42, 1), (0x43, 0x55), (0x40, 0x82), (0x41, 2)] {
+            a.board.output(port, value, 0);
+        }
+        a.board.output(0x40, 0x80, 0);
+        a.board.output(0x46, 0x47, 0);
+        for _ in 0..3 {
+            a.step_frame(&FrameInput::default(), true, true);
+        }
+        assert!(a.board.speech.busy(0));
+        let mut io = StateIo::save();
+        a.state(&mut io);
+        let mut b = board(Game::MoonWar);
+        let mut io = StateIo::load(io.into_bytes());
+        b.state(&mut io);
+        assert_eq!(io.failed(), None);
+        for _ in 0..40 {
+            a.step_frame(&FrameInput::default(), true, true);
+            b.step_frame(&FrameInput::default(), true, true);
+            assert_eq!(a.board.ram, b.board.ram);
+            assert_eq!(a.audio_samples(), b.audio_samples());
+        }
     }
 }
