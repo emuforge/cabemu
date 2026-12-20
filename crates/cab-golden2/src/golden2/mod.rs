@@ -8,6 +8,7 @@ mod ccastles;
 mod cheekyms;
 mod circus;
 mod cosmic;
+mod cvs;
 mod exidy;
 mod missile;
 mod mmagic;
@@ -22,6 +23,7 @@ static DRIVERS: &[DriverFactory] = &[
     cheekyms::DRIVER,
     circus::DRIVER,
     cosmic::DRIVER,
+    cvs::DRIVER,
     exidy::DRIVER,
     missile::DRIVER,
     mmagic::DRIVER,
@@ -47,6 +49,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         cheekyms::ROM_SETS,
         circus::ROM_SETS,
         cosmic::ROM_SETS,
+        cvs::ROM_SETS,
         exidy::ROM_SETS,
         missile::ROM_SETS,
         mmagic::ROM_SETS,
