@@ -161,7 +161,10 @@ pub fn map_columns(cab: &Rows, mame: &Rows, ranges: &[(u32, u32)]) -> Option<Map
             s == swap && cc.iter().zip(&mc).filter(|(c, m)| p + **c == **m).count() * 2 > cc.len()
         };
         if near.is_none_or(|at| placed(at) && cc.len() * 4 >= n) {
-            return Some(Map { cab: cc, mame: mc, swap, how: "pages" });
+            // A page that most others disagree with was found by contents that two places share.
+            let (cab, mame) =
+                cc.iter().zip(&mc).filter(|&(&c, &m)| near.is_none_or(|(p, _)| p + c == m)).unzip();
+            return Some(Map { cab, mame, swap, how: "pages" });
         }
     }
     if let Some((p, swap)) = near {
