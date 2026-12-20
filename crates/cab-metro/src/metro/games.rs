@@ -276,14 +276,6 @@ static GAMES: &[Game] = &[
         ..VG420
     },
     Game {
-        name: "ladykill",
-        pages: pages(&[(4, Page::Io), (8, Page::Vdp), (15, Page::Ram)]),
-        io: Io::Karatour,
-        irq: Irq::Blank,
-        dsw: [0x6F, 0xFF],
-        ..VG420
-    },
-    Game {
         name: "pangpoms",
         pages: pages(&[(4, Page::Vdp), (8, Page::Io), (12, Page::Ram)]),
         gfx_bytes: true,
@@ -304,14 +296,6 @@ static GAMES: &[Game] = &[
         sound: SoundKind::Upd { opm: false, pin7: false },
         gfx_bytes: true,
         dsw: [0xFF, 0xFF],
-        ..VG420
-    },
-    Game {
-        name: "lastfortg",
-        pages: pages(&[(4, Page::Io), (8, Page::Vdp), (12, Page::Ram)]),
-        io: Io::Karatour,
-        irq: Irq::Blank,
-        dsw: [0x6F, 0xFF],
         ..VG420
     },
     Game { name: "poitto", pages: MTR_A, io: Io::Daitorid, ..VG420 },
