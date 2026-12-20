@@ -3,6 +3,7 @@
 
 pub mod gfx;
 pub mod mcu;
+pub mod namco_io;
 pub mod ports;
 pub mod roms;
 pub mod sound;
@@ -139,6 +140,124 @@ impl Stateful for Side {
     fn state(&mut self, io: &mut StateIo) {
         self.cpu.state(io);
         self.held.state(io);
+    }
+}
+
+/// What a 6809 is connected to, with its interrupt lines.
+pub trait Bus6809: forge_m6809::Bus {
+    /// Its IRQ line. A board that drops the line as the interrupt is taken does so when the vector
+    /// at `$FFF8` is read.
+    fn irq(&self) -> bool;
+
+    /// Its FIRQ line.
+    fn firq(&self) -> bool {
+        false
+    }
+
+    /// Whether its run ends here, before its time: after a write that stops or starts another
+    /// processor, say.
+    fn pauses(&self) -> bool {
+        false
+    }
+}
+
+/// Runs a 6809 to its cycle `until`. What its bus calls pure must not change before then but by its
+/// own writes. A trace gets the cycles with `ahead` added.
+fn run_6809(tag: &str, cpu: &mut forge_m6809::Cpu, bus: &mut impl Bus6809, until: u64, ahead: u64) {
+    let traced = crate::trace::active_for(tag);
+    while cpu.cycles() < until && !bus.pauses() {
+        cpu.set_irq(bus.irq());
+        cpu.set_firq(bus.firq());
+        if traced {
+            let line = format!(
+                "{:04X} {:02X}{:02X} {:04X} {:04X} {:04X} {:04X} {:02X} {:02X} {}",
+                cpu.pc,
+                cpu.a,
+                cpu.b,
+                cpu.x,
+                cpu.y,
+                cpu.u,
+                cpu.s,
+                cpu.cc,
+                cpu.dp,
+                cpu.cycles().wrapping_add(ahead)
+            );
+            let s = cpu.s;
+            // An interrupt's entry stacks every register in 19 cycles.
+            let entry = cpu.step(bus) == 19 && cpu.s == s.wrapping_sub(12);
+            crate::trace::write_lines(&(line + if entry { " int\n" } else { "\n" }));
+            continue;
+        }
+        let from = cpu.pc;
+        cpu.step(bus);
+        if cpu.branched_back(from) {
+            cpu.pass_wait(bus, until.saturating_sub(cpu.cycles()) as u32);
+        }
+    }
+}
+
+/// The cycles from a 6809's reset to its first instruction, as MAME's trace shows them.
+const RESET_6809: u64 = 4;
+
+/// A 6809 with its reset line and a clock that a board can set apart from its own count.
+#[derive(Clone, Debug, Default)]
+pub struct Side6809 {
+    /// The processor.
+    pub cpu: forge_m6809::Cpu,
+    held: bool,
+    /// What the board's clock is ahead of the processor's count, modulo 2^64.
+    ahead: u64,
+}
+
+impl Side6809 {
+    /// Its time on the board's clock.
+    #[must_use]
+    pub fn now(&self) -> u64 {
+        self.cpu.cycles().wrapping_add(self.ahead)
+    }
+
+    /// The processor starts at the address in its reset vector, [`RESET_6809`] cycles later.
+    pub fn restart(&mut self, bus: &mut impl Bus6809) {
+        self.cpu.reset(bus);
+        self.ahead = self.ahead.wrapping_add(RESET_6809);
+    }
+
+    /// Runs it to its cycle `until`, counted from power on.
+    pub fn run(&mut self, tag: &str, bus: &mut impl Bus6809, until: u64) {
+        if self.held {
+            self.ahead = self.now().max(until).wrapping_sub(self.cpu.cycles());
+        } else {
+            run_6809(tag, &mut self.cpu, bus, until.wrapping_sub(self.ahead), self.ahead);
+        }
+    }
+
+    /// As [`Side6809::run`], at `percent` of its speed.
+    pub fn run_at(&mut self, tag: &str, bus: &mut impl Bus6809, until: u64, percent: u64) {
+        if percent == 100 || self.held {
+            return self.run(tag, bus, until);
+        }
+        let budget = until.saturating_sub(self.now()) * percent / 100;
+        let end = self.cpu.cycles() + budget;
+        run_6809(tag, &mut self.cpu, bus, end, self.ahead);
+        if !bus.pauses() {
+            self.ahead = until.wrapping_sub(self.cpu.cycles());
+        }
+    }
+
+    /// Its reset line.
+    pub fn hold(&mut self, on: bool, bus: &mut impl Bus6809) {
+        if self.held && !on {
+            self.restart(bus);
+        }
+        self.held = on;
+    }
+}
+
+impl Stateful for Side6809 {
+    fn state(&mut self, io: &mut StateIo) {
+        self.cpu.state(io);
+        self.held.state(io);
+        self.ahead.state(io);
     }
 }
 
@@ -365,6 +484,30 @@ mod tests {
             assert_eq!(end, g.at(4_000_000, k + 1, 0, 1));
         }
         assert_eq!(g.at(4_000_000, 7, 132, 264), g.at(4_000_000, 7, 1, 2));
+    }
+
+    #[test]
+    fn a_6809_at_another_speed_keeps_the_boards_clock() {
+        struct Nops(bool);
+        impl forge_m6809::Bus for Nops {
+            fn read(&mut self, _addr: u16) -> u8 {
+                0x12
+            }
+            fn write(&mut self, _addr: u16, _val: u8) {}
+        }
+        impl Bus6809 for Nops {
+            fn irq(&self) -> bool {
+                self.0
+            }
+        }
+        for (percent, ran) in [(50, 500), (100, 1000), (200, 2000)] {
+            let mut s = Side6809::default();
+            let before = s.cpu.cycles();
+            for until in (100..=1000).step_by(100) {
+                s.run_at("maincpu", &mut Nops(false), until, percent);
+            }
+            assert_eq!((s.now(), s.cpu.cycles() - before), (1000, ran));
+        }
     }
 
     #[test]
