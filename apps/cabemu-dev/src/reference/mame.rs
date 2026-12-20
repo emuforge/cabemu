@@ -547,6 +547,7 @@ impl Mame {
         cpu: &str,
         from: i64,
         to: i64,
+        spans: &[Span],
         cache: &Cache,
     ) -> Result<String, String> {
         let (root, rom_path) = self.roots(roms, work);
@@ -555,6 +556,15 @@ impl Mame {
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
             .replace("@ROOT@", &root);
+        // Without buttons the script is the same as before there were any: so is its cache key.
+        let script = if spans.is_empty() {
+            script
+        } else {
+            format!(
+                "{}\n{script}",
+                lua(to + 600, &schedule::shift(spans, 1), &[], false, &root, None)
+            )
+        };
         let seconds = (to / 20 + 30).to_string();
         let args = [
             game,
