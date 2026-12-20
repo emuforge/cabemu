@@ -29,6 +29,18 @@ elseif cpu[2].state["R0"] and cpu[2].state["PSW"] then
   for i = 0, 28 do regs[#regs + 1] = "r" .. i end
   for _, r in ipairs({ "ap", "fp", "sp", "psw" }) do regs[#regs + 1] = r end
   fmt = 'tracelog "' .. string.rep("%08X ", #regs) .. '",' .. table.concat(regs, ",")
+elseif cpu[2].state["FR8"] and cpu[2].state["SR13"] then
+  -- ARM2/ARM3: R0..R14 of the current mode (R15 bits 1..0: user, FIQ, IRQ, supervisor) and R15
+  -- with the address of the instruction and the status bits.
+  local regs = {}
+  for i = 0, 12 do regs[#regs + 1] = "r" .. i end
+  for i = 13, 14 do
+    regs[#regs + 1] = string.format(
+      "((r15&3)==0)*r%d+((r15&3)==1)*fr%d+((r15&3)==2)*ir%d+((r15&3)==3)*sr%d", i, i, i, i)
+  end
+  regs[#regs + 1] = "r15"
+  fmt = 'tracelog "' .. string.rep("%08X ", #regs) .. '%d ",' .. table.concat(regs, ",")
+    .. ",totalcycles"
 elseif cpu[2].state["IR"] and cpu[2].state["P"] and cpu[2].state["SP"] then
   -- 6502 family: PC, A, X, Y, P, S.
   fmt = 'tracelog "%04X %02X %02X %02X %02X %02X %d ",pc,a,x,y,p,sp & 0xff,totalcycles'

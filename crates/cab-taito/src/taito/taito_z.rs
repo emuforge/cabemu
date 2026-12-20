@@ -2726,6 +2726,11 @@ impl TaitoZBoard {
 }
 
 impl ArcadeDriver for TaitoZBoard {
+    /// Enforce and Aqua Jack have a joystick.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.state.spec.variant, ZVariant::Enforce | ZVariant::Aquajack)
+    }
+
     fn control_hints(&self) -> Vec<ControlHint> {
         let hints = |extras: &[&'static str]| crate::drive::hints(Shifter::LowHigh, true, extras);
         match self.state.spec.variant {

@@ -1172,8 +1172,10 @@ impl BoardState {
 
                 // Trackball delta from pointer + digital stick fallback.
                 let sens = f32::from(config.analog_sensitivity_pct.clamp(25, 300)) / 100.0;
-                let mut tb_x = (input.pointer.dx * 180.0 * sens).round() as i32;
-                let mut tb_y = (input.pointer.dy * 180.0 * sens).round() as i32;
+                let mut tb_x = (input.pointer.dx * 180.0 * sens).round() as i32
+                    + input.axis_turn(0, 0, (20.0 * sens) as i32);
+                let mut tb_y = (input.pointer.dy * 180.0 * sens).round() as i32
+                    - input.axis_turn(0, 1, (20.0 * sens) as i32);
                 if p1.has(ArcadePad::LEFT) {
                     tb_x -= 16;
                 }

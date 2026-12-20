@@ -318,7 +318,7 @@ impl Mame {
         if let Some(numbers) = vector::numbers(&zip) {
             script = numbers + &script;
         }
-        Call { args, script: with_screens(script, game) }
+        Call { args, script: with_main_cpu(with_screens(script, game), game) }
     }
 
     /// Runs `calls` one after another, each with its script as `work/script`; returns what
@@ -529,6 +529,21 @@ fn slices() -> String {
     }
 }
 
+/// `script` for a game whose main CPU has another tag than `maincpu` (`main_cpu.tsv`). Every other
+/// game's script, and with it the key of its cached runs, stays as it is.
+fn with_main_cpu(script: String, game: &str) -> String {
+    let tag = include_str!("main_cpu.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(g, _)| *g == game)
+        .map(|(_, tag)| tag.trim());
+    match tag {
+        Some(tag) => script.replace(":maincpu$", &format!(":{tag}$")),
+        None => script,
+    }
+}
+
 fn lua(
     total: i64,
     spans: &[Span],
@@ -622,6 +637,7 @@ impl Mame {
         cpu: &str,
         from: i64,
         to: i64,
+        spans: &[Span],
         cache: &Cache,
     ) -> Result<String, String> {
         let (root, rom_path) = self.roots(roms, work);
@@ -630,6 +646,15 @@ impl Mame {
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
             .replace("@ROOT@", &root);
+        // Without buttons the script is the same as before there were any: so is its cache key.
+        let script = if spans.is_empty() {
+            script
+        } else {
+            format!(
+                "{}\n{script}",
+                lua(to + 600, &schedule::shift(spans, 1), &[], false, &root, None)
+            )
+        };
         let numbers = vector::numbers(&roms.join(format!("{game}.zip")));
         let script = numbers.unwrap_or_default() + &script + &slices();
         let seconds = (to / 20 + 30).to_string();

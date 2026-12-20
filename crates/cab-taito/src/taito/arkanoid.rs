@@ -1066,6 +1066,11 @@ impl Z80Bus for ArkanoidZ80Bus<'_> {
 }
 
 impl ArcadeDriver for ArkanoidBoard {
+    /// Tetris and Hexa have a joystick in place of the dial.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.rom_set().canonical_parent(), "tetrsark" | "hexa")
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

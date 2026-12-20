@@ -1970,14 +1970,15 @@ impl TnzsBoard {
         // Spinner/paddle delta on uPD4701A boards (`arknoid2`, `plumppop`, `jpopnics`).
         if self.variant.uses_upd4701() {
             let sens = f32::from(config.analog_sensitivity_pct.clamp(25, 300)) / 100.0;
-            let mut dx1 = (input.pointer.dx * 220.0 * sens).round() as i32;
+            let turn = |p| input.axis_turn(p, 0, (12.0 * sens) as i32);
+            let mut dx1 = (input.pointer.dx * 220.0 * sens).round() as i32 + turn(0);
             if p1.has(ArcadePad::LEFT) {
                 dx1 -= 10;
             }
             if p1.has(ArcadePad::RIGHT) {
                 dx1 += 10;
             }
-            let mut dx2 = 0i32;
+            let mut dx2 = turn(1);
             if p2.has(ArcadePad::LEFT) {
                 dx2 -= 10;
             }

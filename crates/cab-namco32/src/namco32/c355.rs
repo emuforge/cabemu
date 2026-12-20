@@ -76,6 +76,8 @@ pub struct NamcoC355 {
     pub colbase: u16,
     /// Number of sprite palette banks (`16` standard).
     pub colors: u16,
+    /// Pen bits below the palette bank in a pixel (`8` standard, `4` for 16-colour banks).
+    pub color_shift: u32,
     /// Transparent pen value (`0xFF` standard).
     pub transpen: u8,
     /// Persistent intermediate sprite render buffer (`width * height`, `0xFFFF` = empty).
@@ -110,6 +112,7 @@ impl NamcoC355 {
             alt_precision,
             colbase,
             colors: 16,
+            color_shift: 8,
             transpen: 0xFF,
             render_buf: vec![0xFFFF; width * height],
             active_pri_mask: 0,
@@ -363,7 +366,7 @@ impl NamcoC355 {
             }
             let sclip = spr.clip;
             let pri_bits = u16::from(spr.pri & 0x0F) << 12;
-            let pal = (spr.color & 0x0F) << 8;
+            let pal = (spr.color & (0xFFF >> self.color_shift)) << self.color_shift;
             let mut drew_any = false;
 
             for ind in 0..spr.size {
@@ -495,6 +498,13 @@ impl NamcoC355 {
                 self.active_pri_mask |= 1u16 << (spr.pri & 0x0F);
             }
         }
+    }
+
+    /// The sprites as [`Self::prepare_frame`] drew them, `width` pixels a line: the priority in bits
+    /// 12 to 15 and the palette bank and pen below, or `0xFFFF` for none.
+    #[must_use]
+    pub fn pixels(&self) -> &[u16] {
+        &self.render_buf
     }
 
     /// Composites rendered sprites into `pen_buf` and `pri_buf` for System 2 C355 boards

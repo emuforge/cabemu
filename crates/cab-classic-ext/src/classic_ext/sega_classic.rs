@@ -3756,6 +3756,11 @@ impl Z80Bus for BuckSubZ80Bus<'_> {
 }
 
 impl ArcadeDriver for TurboBoard {
+    /// Buck Rogers and Subroc-3D are flown with a joystick.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.rom_set().canonical_parent(), "buckrog" | "subroc3d")
+    }
+
     fn control_hints(&self) -> Vec<ControlHint> {
         if self.variant == SegaClassicVariant::Turbo {
             crate::drive::hints(Shifter::LowHigh, false, &[])
