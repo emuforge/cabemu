@@ -709,6 +709,8 @@ pub struct G80Raster {
     service: bool,
     /// Frames that each player's coin has been held.
     coined: [u8; 2],
+    /// Frames that each start button still counts as pressed.
+    started: [u8; 2],
 }
 
 impl G80Raster {
@@ -834,6 +836,7 @@ impl G80Raster {
             mono: Vec::new(),
             service: false,
             coined: [0; 2],
+            started: [0; 2],
         })
     }
 
@@ -854,8 +857,20 @@ impl G80Raster {
         }
         let coin = self.coined.map(|c| (1..=3).contains(&c));
         let mut d7d6 = bit(0x01, coin[0]) | bit(0x10, coin[1]);
-        let mut d5d4 = bit(0x02, input.pads[0].has(ArcadePad::START))
-            | bit(0x20, input.pads[1].has(ArcadePad::START));
+        // 005 and Space Odyssey look at the start buttons only every 16th and 64th frame: a short press
+        // is held for them.
+        let full = match hw.game {
+            _ if trace::comparing() => 1,
+            Game::Sega005 => 17,
+            Game::SpaceOdyssey => 65,
+            _ => 1,
+        };
+        for (p, left) in self.started.iter_mut().enumerate() {
+            let start = input.pads[p].has(ArcadePad::START);
+            *left = if start { full } else { left.saturating_sub(1) };
+        }
+        let start = self.started.map(|s| s > 0);
+        let mut d5d4 = bit(0x02, start[0]) | bit(0x20, start[1]);
         hw.port_fc = 0;
         let d3d2 = match hw.game {
             Game::AstroBlaster => {
@@ -1128,6 +1143,7 @@ impl ArcadeDriver for G80Raster {
             self.mixer.state(io);
             self.service.state(io);
             self.coined.state(io);
+            self.started.state(io);
             if io.loading() {
                 self.rgba.resize(WIDE * HIGH * 4, 0);
             }
