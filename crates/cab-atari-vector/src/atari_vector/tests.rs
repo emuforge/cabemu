@@ -19,8 +19,8 @@ const BOARDS: [(&str, u64); 12] = [
     ("gravitar", 0xB6A7_73A1_6F7A_3DA0),
     ("spacduel", 0xB6A7_73A1_6F7A_3DA0),
     ("mhavoc", 0x928C_0819_A48C_F91F),
-    ("starwars", 0xB6F7_6A1E_1DD6_63A3),
-    ("esb", 0x5A7E_1E25_C5CF_5DB0),
+    ("starwars", 0xDE9B_D286_16DD_06F1),
+    ("esb", 0xC99C_457B_456F_762E),
 ];
 
 fn board(name: &str) -> Box<dyn ArcadeDriver> {
