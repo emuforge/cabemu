@@ -4611,7 +4611,7 @@ static TETRISTH_REGIONS: &[RomRegionDesc] = &[
 
 static TETRISTH_DESC: RomSetDesc = RomSetDesc {
     shortname: "tetristh",
-    parent: Some("tetris"),
+    parent: None,
     bios: None,
     description: "Tetris (Japan, rev 1, Taito H-System)",
     year: "1988",
