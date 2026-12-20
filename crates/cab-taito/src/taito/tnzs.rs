@@ -18,6 +18,7 @@
 //! `src/devices/machine/upd4701.cpp`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DAC, DOUBLE, YM2151, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, rgb555_to_rgba};
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
@@ -2525,8 +2526,14 @@ impl TnzsDriver {
             let count = self.ym_sample_rem.floor() as u32;
             self.ym_sample_rem -= f64::from(count);
             if render_audio {
+                let (fm, ssg) = match self.board.variant {
+                    TnzsVariant::TnzsB | TnzsVariant::KabukiZ => (2.0, 1.0),
+                    TnzsVariant::Kageki => (0.35, 0.15),
+                    _ => (0.30, 0.30),
+                };
+                let (fm, ssg) = (route(fm, YM2203_FM), route(ssg, YM2203_SSG));
                 for _ in 0..count {
-                    self.ym_buf_mono.push(self.board.ym2203.step_sample());
+                    self.ym_buf_mono.push(half(self.board.ym2203.step_sample_mixed(fm, ssg)));
                 }
             } else {
                 self.board.ym2203.step_timers_only(count);
@@ -2541,7 +2548,7 @@ impl TnzsDriver {
         }
 
         if render_audio && self.board.variant.uses_dac() {
-            let signed = (i32::from(self.board.dac_level) - 128) * 192;
+            let signed = (i32::from(self.board.dac_level) - 128) * 256;
             self.dac_buf_mono.push(signed.clamp(-32768, 32767) as i16);
         }
     }
@@ -2687,12 +2694,12 @@ impl ArcadeDriver for TnzsDriver {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if self.board.variant.uses_ym2151() {
-                self.mixer.mix_resampled_stereo(&self.ym2151_buf_stereo, 220);
+                self.mixer.mix_resampled_sum(&self.ym2151_buf_stereo, route(0.30, YM2151));
             } else {
-                self.mixer.mix_resampled_mono(&self.ym_buf_mono, 240);
+                self.mixer.mix_resampled_mono(&self.ym_buf_mono, DOUBLE);
             }
             if self.board.variant.uses_dac() {
-                self.mixer.mix_resampled_mono(&self.dac_buf_mono, 160);
+                self.mixer.mix_resampled_mono(&self.dac_buf_mono, route(0.50, DAC));
             }
         }
         let _ = self.mixer.finish_frame(false);

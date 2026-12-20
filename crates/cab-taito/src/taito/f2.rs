@@ -8,6 +8,7 @@
 use std::cell::Cell;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -188,7 +189,7 @@ impl F2Profile {
                 p.has_oki = true;
                 p.oki_clock_hz = 1_056_000; // 4.224 MHz XTAL / 4, Pin 7 HIGH -> 8,000 Hz
                 p.oki_pin7_high = true;
-                p.oki_gain_q8 = 128;
+                p.oki_gain_q8 = route(0.10, MSM6295);
                 p.f2_sound_map = false;
                 p.buf_mode = SpriteBufferMode::PartialDelayed;
                 p.video_mode = F2VideoMode::PriRoz;
@@ -356,7 +357,7 @@ impl F2Profile {
                 p.has_oki = true;
                 p.oki_clock_hz = 1_000_000; // 8 MHz XTAL / 8, Pin 7 LOW -> 6,060.6 Hz
                 p.oki_pin7_high = false;
-                p.oki_gain_q8 = 256;
+                p.oki_gain_q8 = route(1.0, MSM6295);
                 p.pivot_xdisp = -16;
                 p.pivot_ydisp = 16;
                 p.video_mode = F2VideoMode::PriRoz;
@@ -2808,7 +2809,11 @@ impl ArcadeDriver for TaitoF2Board {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if !self.state.sound.stereo_buf.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.state.sound.stereo_buf, 256);
+                let gain = match self.state.profile.sound_chip {
+                    TaitoSoundChip::Ym2203 => DOUBLE,
+                    _ => 256,
+                };
+                self.mixer.mix_resampled_stereo(&self.state.sound.stereo_buf, gain);
             }
             if !self.state.sound.oki_buf.is_empty() {
                 self.mixer

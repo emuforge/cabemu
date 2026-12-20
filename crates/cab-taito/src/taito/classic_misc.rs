@@ -16,6 +16,7 @@
 //! `src/mame/shared/taito68705.cpp`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DAC, DOUBLE, SSG, YM2203_FM, YM2203_SSG, half, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6805::{Bus as Bus6805, Cpu as Cpu6805, Model as Model6805, port as port6805};
 use forge_mcs51::{Bus as Bus8051, Cpu as Cpu8051, Model as Model8051};
@@ -75,9 +76,9 @@ fn read_byte(buf: &[u8], idx: usize) -> u8 {
 
 /// Converts `Ym2149::output()` (`0.0..=1.0` sum of 3 channels) into signed `i16`.
 #[inline]
+/// Three channels of 10,000 each.
 fn ym2149_sample_i16(ay: &Ym2149) -> i16 {
-    let v = ay.output() * 16_000.0;
-    v.clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+    (ay.output() * 10_000.0) as i16
 }
 
 // ============================================================================
@@ -857,7 +858,7 @@ impl ArcadeDriver for RoundupDriver {
         }
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
-            self.mixer.mix_resampled_mono(&self.audio_buf, 256);
+            self.mixer.mix_resampled_mono(&self.audio_buf, route(0.50, ssg(10_000.0)));
             self.mixer.finish_frame(false);
         }
     }
@@ -1768,18 +1769,17 @@ impl ArcadeDriver for TsamuraiDriver {
                 while smp_acc >= slices as u32 {
                     smp_acc -= slices as u32;
                     // Hardware routes AY-3-8910 and both 8-bit R2R DACs at 0.1 gain each.
-                    let ay_s = (self.hw.ay.output() * 2_200.0) as i32;
-                    let d1 = (i32::from(self.hw.dac1) - 128) * 26;
-                    let d2 = (i32::from(self.hw.dac2) - 128) * 26;
-                    let mix = (ay_s + d1 + d2).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
-                    self.audio_buf.push(mix as i16);
+                    let ay_s = (f64::from(self.hw.ay.output()) * 0.1 * SSG) as i32;
+                    let d1 = (i32::from(self.hw.dac1) - 128) * route(0.1, DAC);
+                    let d2 = (i32::from(self.hw.dac2) - 128) * route(0.1, DAC);
+                    self.audio_buf.push(half(ay_s + d1 + d2));
                 }
             }
         }
 
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
-            self.mixer.mix_resampled_mono(&self.audio_buf, 256);
+            self.mixer.mix_resampled_mono(&self.audio_buf, DOUBLE);
             self.mixer.finish_frame(false);
         }
     }
@@ -2551,7 +2551,7 @@ impl SuperQixHw {
                 self.sample_frac -= DEFAULT_SAMPLE_RATE;
                 self.sample_pos += 1;
             }
-            ((i32::from(raw) - 128) * 180) as i16
+            ((i32::from(raw) - 128) * 256) as i16
         } else {
             0
         }
@@ -2893,13 +2893,15 @@ impl ArcadeDriver for SuperQixDriver {
                 smp_acc += SAMPLES_PER_FRAME_60 as u32;
                 while smp_acc >= slices as u32 {
                     smp_acc -= slices as u32;
-                    let s1 = i32::from(ym2149_sample_i16(&self.hw.ay1));
-                    let s2 = if self.hw.variant.is_pbillian_hw() {
-                        i32::from(self.hw.step_sample_pcm())
-                    } else {
-                        i32::from(ym2149_sample_i16(&self.hw.ay2))
-                    };
-                    let raw = ((s1 + s2) >> 1) as f32;
+                    let at = |ay: &Ym2149, r: f32| ay.output() * r * SSG as f32;
+                    let raw = 0.5
+                        * if self.hw.variant.is_pbillian_hw() {
+                            at(&self.hw.ay1, 0.30) + 0.50 * f32::from(self.hw.step_sample_pcm())
+                        } else {
+                            (self.hw.ay1.output_tied() + self.hw.ay2.output_tied())
+                                * 0.25
+                                * SSG as f32
+                        };
                     let y = raw - self.dc_prev_x + 0.995 * self.dc_prev_y;
                     self.dc_prev_x = raw;
                     self.dc_prev_y = y;
@@ -2913,7 +2915,7 @@ impl ArcadeDriver for SuperQixDriver {
         }
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
-            self.mixer.mix_resampled_mono(&self.audio_buf, 256);
+            self.mixer.mix_resampled_mono(&self.audio_buf, DOUBLE);
             self.mixer.finish_frame(false);
         }
     }
@@ -3848,16 +3850,16 @@ impl ArcadeDriver for LkageDriver {
                 self.hw.ay2.clock_many(333);
                 if render_audio {
                     for _ in 0..n_smp {
-                        let s1 = i32::from(ym2149_sample_i16(&self.hw.ay1));
-                        let s2 = i32::from(ym2149_sample_i16(&self.hw.ay2));
-                        self.audio_buf.push(((s1 + s2) >> 1) as i16);
+                        let s = self.hw.ay1.output() + self.hw.ay2.output();
+                        self.audio_buf.push(half((f64::from(s) * 0.20 * SSG) as i32));
                     }
                 }
             } else if render_audio {
                 for _ in 0..n_smp {
-                    let s1 = i32::from(self.hw.ym1.step_sample());
-                    let s2 = i32::from(self.hw.ym2.step_sample());
-                    self.audio_buf.push(((s1 + s2) >> 1) as i16);
+                    let (fm, ssg) = (route(0.40, YM2203_FM), route(0.15, YM2203_SSG));
+                    let s1 = self.hw.ym1.step_sample_mixed(fm, ssg);
+                    let s2 = self.hw.ym2.step_sample_mixed(fm, ssg);
+                    self.audio_buf.push(half(s1 + s2));
                 }
             } else if n_smp > 0 {
                 self.hw.ym1.step_timers_only(n_smp);
@@ -3870,7 +3872,7 @@ impl ArcadeDriver for LkageDriver {
         }
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME_60);
-            self.mixer.mix_resampled_mono(&self.audio_buf, 256);
+            self.mixer.mix_resampled_mono(&self.audio_buf, DOUBLE);
             self.mixer.finish_frame(false);
         }
     }

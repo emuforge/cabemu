@@ -11,6 +11,7 @@
 //! (`src/mame/taito/asuka.cpp` [BSD-3-Clause]).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM5205, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_msm5205::{BitWidth, Msm5205};
@@ -22,7 +23,7 @@ use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 use super::cchip_prog;
 use crate::taito::chips::{
     CChipGame, CChipHle, PaletteFormat, Pc090Oj, Tc0100Scn, Tc0110Pcr, Tc0140Syt, Tc0220Ioc,
-    blit_indexed_to_fb, decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_msb,
+    blit_indexed_to_fb, decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_msb, opnb,
 };
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
@@ -226,7 +227,7 @@ impl AsukaState {
             z80_rom,
             z80_ram: vec![0u8; 0x2000],
             z80_bank: 0,
-            ym2610: Ym2610::new(),
+            ym2610: opnb(0.375),
             ym2151: Ym2151::new(),
             msm,
             adpcm_b,
@@ -1163,9 +1164,14 @@ impl ArcadeDriver for AsukaBoard {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_stereo(&self.state.stereo_buf, 220);
+            let gain = match (self.state.spec.uses_ym2610, self.state.spec.has_msm5205) {
+                (true, _) => 256,
+                (_, true) => route(0.25, YM2151),
+                _ => route(0.50, YM2151),
+            };
+            self.mixer.mix_resampled_sum(&self.state.stereo_buf, gain);
             if !self.state.msm_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.state.msm_buf, 150);
+                self.mixer.mix_resampled_mono(&self.state.msm_buf, route(0.50, MSM5205));
             }
             let _ = self.mixer.finish_frame(false);
         }

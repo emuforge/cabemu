@@ -27,6 +27,7 @@
 //! `warriorb.cpp`, and `src/devices/video/x1_001.cpp` [BSD-3-Clause]).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM5205, YM2151, YM2203_FM, YM2203_SSG, YM2610_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_msm5205::Msm5205;
@@ -40,8 +41,8 @@ use super::cchip_prog;
 use super::taito_z::{assemble_64bit_words_region, decode_taito_z_sprites};
 use crate::cps1::eeprom::Eeprom93c46;
 use crate::taito::chips::{
-    CChipGame, CChipHle, PaletteFormat, Pc080Sn, Pc090Oj, Tc0080SpritePriority, Tc0080Vco,
-    Tc0100Scn, Tc0110Pcr, Tc0140Syt, Tc0220Ioc, blit_indexed_to_fb, combine_64bit_bytes,
+    CChipGame, CChipHle, OpnbGains, PaletteFormat, Pc080Sn, Pc090Oj, Tc0080SpritePriority,
+    Tc0080Vco, Tc0100Scn, Tc0110Pcr, Tc0140Syt, Tc0220Ioc, blit_indexed_to_fb, combine_64bit_bytes,
     decode_8x8_4bpp_packed_msb, decode_16x16_4bpp_packed_lsb, decode_16x16_4bpp_packed_msb,
     decode_16x16_4bpp_tc0080vco, decode_taito_color, pal5bit, state_u16_slice,
 };
@@ -129,6 +130,112 @@ impl OpwolfAdpcm {
         low.state(io);
         self.low = u8::try_from(low).ok();
         self.msm.state(io);
+    }
+}
+
+/// The MSM5205 voice of *Rastan* and *Darius* at 8 kHz (384 kHz / 48).
+#[derive(Clone, Default)]
+struct Voice {
+    msm: Msm5205,
+    rom: Vec<u8>,
+    pos: u16,
+    /// The next nibble is the low one.
+    low: bool,
+    /// Z80 cycles since the last clock of the voice.
+    acc: u64,
+    buf: Vec<i16>,
+}
+
+/// Z80 cycles (4 MHz) of one MSM5205 clock.
+const VOICE_CYCLES: u64 = 500;
+
+impl Voice {
+    fn reset(&mut self) {
+        self.msm.reset();
+        self.msm.set_reset(true);
+        (self.pos, self.low, self.acc) = (0, false, 0);
+        self.buf.clear();
+    }
+
+    /// *Rastan*'s voice (MAME `rastan.cpp`): a counter over its ROM that runs on while the chip is
+    /// held in reset.
+    fn run_counter(&mut self, cycles: u64, render_audio: bool) {
+        self.acc += cycles;
+        while self.acc >= VOICE_CYCLES {
+            self.acc -= VOICE_CYCLES;
+            self.low = !self.low;
+            let byte = self.rom.get(usize::from(self.pos)).copied().unwrap_or(0);
+            if self.low {
+                self.pos = self.pos.wrapping_add(1);
+                self.msm.write_data(byte >> 4);
+            } else {
+                let last = self.rom.get(usize::from(self.pos.wrapping_sub(1))).copied();
+                self.msm.write_data(last.unwrap_or(0) & 0x0F);
+            }
+            let s = self.msm.step_vck();
+            if render_audio {
+                self.buf.extend([s, s]);
+            }
+        }
+    }
+
+    fn state(&mut self, io: &mut StateIo) {
+        self.msm.state(io);
+        self.pos.state(io);
+        self.low.state(io);
+        self.acc.state(io);
+    }
+}
+
+/// *Darius*'s mixer and the latch to the Z80 that plays its samples (MAME `darius.cpp`).
+#[derive(Clone, Copy, Default)]
+struct DariusSound {
+    /// `0xC000` to `0xD000`: FM of each chip, SSG of each chip, samples.
+    pan: [u8; 5],
+    /// The two YM2203s' ports A and B.
+    vol: [u8; 4],
+    command: u8,
+    nmi_on: bool,
+    /// The sample CPU's cycle of the next MSM5205 clock.
+    next_vck: u64,
+}
+
+/// A volume nibble of *Darius* in 1/100: 32 dB in 15 steps.
+const DARIUS_VOLUME: [i32; 16] = [2, 3, 4, 5, 6, 8, 10, 14, 17, 22, 29, 37, 47, 61, 78, 100];
+
+impl DariusSound {
+    /// The gains to the left and the right, in 1/256, of a pan byte and a volume.
+    fn gains(pan: u8, vol: i32) -> [i32; 2] {
+        [i32::from(pan), 0xFF - i32::from(pan)].map(|p| ((p * vol) >> 8) * 256 / 100)
+    }
+
+    /// Of YM2203 `n`: its FM and its SSG, whose three channels have a volume each.
+    fn opn(&self, n: usize) -> [[i32; 2]; 2] {
+        let [a, b] = [self.vol[2 * n], self.vol[2 * n + 1]];
+        let v = |x: u8| DARIUS_VOLUME[usize::from(x & 0x0F)];
+        let ssg = (v(a >> 4) + v(b >> 4) + v(b)) / 3;
+        [Self::gains(self.pan[n], v(a)), Self::gains(self.pan[2 + n], ssg)]
+    }
+
+    fn voice(&self) -> [i32; 2] {
+        [self.pan[4], self.pan[4] >> 4].map(|p| DARIUS_VOLUME[usize::from(p & 0x0F)] * 256 / 100)
+    }
+
+    fn state(&mut self, io: &mut StateIo) {
+        io.bytes(&mut self.pan);
+        io.bytes(&mut self.vol);
+        self.command.state(io);
+        self.nmi_on.state(io);
+        self.next_vck.state(io);
+    }
+}
+
+/// The pan bytes that let everything through, as before the first write.
+const fn opnb_pan_at_rest(kind: BoardKind) -> [u8; 4] {
+    match kind {
+        BoardKind::Othunder => [0x1F; 4],
+        BoardKind::Warriorb => [33; 4],
+        _ => [0xFF; 4],
     }
 }
 
@@ -324,6 +431,8 @@ struct Early68kState {
     // ROMs & RAMs.
     main_rom: Vec<u8>,
     sub_rom: Vec<u8>,
+    /// The program of *Darius*'s sample CPU.
+    adpcm_prog: Vec<u8>,
     main_ram: Vec<u8>,
     sub_ram: Vec<u8>,
     shared_ram: Vec<u8>,
@@ -386,6 +495,12 @@ struct Early68kState {
     opwolf_vol: [u8; 4],
     opwolf_gain: [i32; 4],
     opwolf_adpcm_acc: u32,
+    /// The MSM5205 of *Rastan* and *Darius*.
+    voice: Voice,
+    /// *Darius*'s pan and volume controls and its ADPCM CPU's command.
+    darius: DariusSound,
+    /// The YM2610's pan bytes (`0xE400`).
+    opnb_pan: [u8; 4],
     track_x: u8,
     track_y: u8,
 
@@ -702,6 +817,11 @@ impl Early68kState {
             vblank_irq,
             main_rom,
             sub_rom,
+            adpcm_prog: if kind == BoardKind::Darius {
+                rom_set.region("adpcm").unwrap_or(&[]).to_vec()
+            } else {
+                Vec::new()
+            },
             main_ram: vec![0u8; 0x1_4000],
             sub_ram: vec![0u8; 0x1_0000],
             shared_ram: vec![0u8; 0x1_0000],
@@ -758,6 +878,16 @@ impl Early68kState {
             opwolf_vol: [0xFF; 4],
             opwolf_gain: [tc0060dca_gain(0xFF); 4],
             opwolf_adpcm_acc: 0,
+            voice: Voice {
+                rom: if kind == BoardKind::Rastan {
+                    rom_set.region("adpcm").unwrap_or(&[]).to_vec()
+                } else {
+                    Vec::new()
+                },
+                ..Voice::default()
+            },
+            darius: DariusSound::default(),
+            opnb_pan: opnb_pan_at_rest(kind),
             track_x: 0,
             track_y: 0,
             z80_rom,
@@ -856,6 +986,9 @@ impl Early68kState {
         self.opwolf_vol = [0xFF; 4];
         self.opwolf_gain = [tc0060dca_gain(0xFF); 4];
         self.opwolf_adpcm_acc = 0;
+        self.voice.reset();
+        self.darius = DariusSound::default();
+        self.opnb_pan = opnb_pan_at_rest(self.kind);
         self.track_x = 0;
         self.track_y = 0;
         self.z80_ram.fill(0);
@@ -2645,15 +2778,41 @@ impl Early68kState {
     /// Operation Wolf's mix (MAME `opwolf.cpp`): both YM2151 outputs at 0.35 and the two voices
     /// through the first TC0060DCA go to both inputs of the second, whose gains are the master
     /// left and right. A voice at full scale is half of full scale (MAME `msm5205.cpp`: signal
-    /// / 4096).
+    /// / 4096). At half size, as all of [`Self::stereo_buf`].
     fn opwolf_mix(&self, (l, r): (i16, i16)) -> (i16, i16) {
         let [g0, g1, gl, gr] = self.opwolf_gain;
         let voices = (i32::from(self.opwolf_adpcm[0].msm.output()) * g0
             + i32::from(self.opwolf_adpcm[1].msm.output()) * g1)
             >> 13;
-        let mono = (i32::from(l) + i32::from(r)) * 35 / 100 + voices;
-        let out = |g: i32| ((mono * g) >> 12).clamp(-32768, 32767) as i16;
+        let mono = (((i32::from(l) + i32::from(r)) * route(0.35, YM2151)) >> 8) + voices;
+        let out = |g: i32| half((mono * (g >> 2)) >> 10);
         (out(gl), out(gr))
+    }
+
+    /// The YM2610's way to the speakers: MAME's `taito_x.cpp`, `taito_h.cpp`, `ninjaw.cpp`,
+    /// `warriorb.cpp` and `othunder.cpp`. *Ninja Warriors*' subwoofer, which plays the SSG, goes to
+    /// both sides.
+    fn opnb_gains(&self) -> OpnbGains {
+        let ssg = route(0.75, YM2610_SSG);
+        let p = self.opnb_pan.map(i32::from);
+        match self.kind {
+            BoardKind::TaitoH => OpnbGains { left: [256; 2], right: [256; 2], ssg: [ssg; 2] },
+            BoardKind::Ninjaw | BoardKind::Warriorb => {
+                let g = |v: i32| {
+                    if self.kind == BoardKind::Ninjaw { v * 256 / 255 } else { v * 768 / 100 }
+                };
+                OpnbGains { left: [g(p[0]), g(p[2])], right: [g(p[1]), g(p[3])], ssg: [ssg; 2] }
+            }
+            BoardKind::Othunder => {
+                let g = |v: i32| v * 256 / 31;
+                OpnbGains {
+                    left: [g(p[1]), g(p[3])],
+                    right: [g(p[0]), g(p[2])],
+                    ssg: [(p[1] + p[3]) * ssg / 62, (p[0] + p[2]) * ssg / 62],
+                }
+            }
+            _ => OpnbGains { left: [256, 0], right: [0, 256], ssg: [ssg; 2] },
+        }
     }
 
     fn catch_up_audio(&mut self, z80_at: u64) {
@@ -2662,6 +2821,9 @@ impl Early68kState {
         }
         let dz = z80_at - self.last_z80_cycle;
         self.last_z80_cycle = z80_at;
+        if !self.voice.rom.is_empty() {
+            self.voice.run_counter(dz, self.render_audio);
+        }
 
         let (synth_hz, cps): (u64, u64) = match self.sound_kind {
             SoundKind::Ym2610F2 => (8_000_000, 144),
@@ -2701,11 +2863,13 @@ impl Early68kState {
             return;
         }
 
+        let opnb = self.opnb_gains();
+        let darius = [self.darius.opn(0), self.darius.opn(1)];
         for _ in 0..samples {
             let (l, r) = match self.sound_kind {
                 SoundKind::Ym2610F2 => {
                     let b_rom = if self.adpcm_b.is_empty() { &self.adpcm_a } else { &self.adpcm_b };
-                    self.ym2610.step_sample(&self.adpcm_a, b_rom)
+                    opnb.mix(&self.ym2610.step_sample_parts(&self.adpcm_a, b_rom, true, 36))
                 }
                 SoundKind::Ym2151F2 | SoundKind::Ym2151Early
                     if !self.opwolf_adpcm_rom.is_empty() =>
@@ -2714,15 +2878,46 @@ impl Early68kState {
                     self.step_opwolf_adpcm();
                     self.opwolf_mix(ym)
                 }
-                SoundKind::Ym2151F2 | SoundKind::Ym2151Early => self.ym2151.step_sample(),
-                SoundKind::Ym2203Volfied => self.ym2203_a.step_sample_stereo(),
-                SoundKind::DualYm2203Darius | SoundKind::DualYm2203Jumping => {
-                    let (l1, r1) = self.ym2203_a.step_sample_stereo();
-                    let (l2, r2) = self.ym2203_b.step_sample_stereo();
-                    (
-                        ((i32::from(l1) + i32::from(l2)) >> 1) as i16,
-                        ((i32::from(r1) + i32::from(r2)) >> 1) as i16,
-                    )
+                // `twinhawk`: 0.45 a side.
+                SoundKind::Ym2151F2 => {
+                    let (l, r) = self.ym2151.step_sample();
+                    let at = |s: i16| half((i32::from(s) * route(0.45, YM2151)) >> 8);
+                    (at(l), at(r))
+                }
+                // One speaker, which takes both sides at 0.5.
+                SoundKind::Ym2151Early => {
+                    let (l, r) = self.ym2151.step_sample();
+                    let s = half(((i32::from(l) + i32::from(r)) * route(0.50, YM2151)) >> 8);
+                    (s, s)
+                }
+                SoundKind::Ym2203Volfied => {
+                    let s = half(
+                        self.ym2203_a
+                            .step_sample_mixed(route(0.60, YM2203_FM), route(0.15, YM2203_SSG)),
+                    );
+                    (s, s)
+                }
+                SoundKind::DualYm2203Darius => {
+                    let mut out = [0i32; 2];
+                    for (ym, [fm_gain, ssg_gain]) in
+                        [&mut self.ym2203_a, &mut self.ym2203_b].into_iter().zip(darius)
+                    {
+                        let (fm, ssg) = ym.step_sample_parts();
+                        let fm = (i32::from(fm) * route(0.60, YM2203_FM)) >> 8;
+                        let ssg = (i32::from(ssg) * route(0.08, YM2203_SSG)) >> 8;
+                        for (o, (f, s)) in out.iter_mut().zip(fm_gain.into_iter().zip(ssg_gain)) {
+                            *o += (fm * f + ssg * s) >> 8;
+                        }
+                    }
+                    (half(out[0]), half(out[1]))
+                }
+                SoundKind::DualYm2203Jumping => {
+                    let gains = (route(0.30, YM2203_FM), route(0.30, YM2203_SSG));
+                    let s = half(
+                        self.ym2203_a.step_sample_mixed(gains.0, gains.1)
+                            + self.ym2203_b.step_sample_mixed(gains.0, gains.1),
+                    );
+                    (s, s)
                 }
             };
             self.stereo_buf.push(l);
@@ -2980,6 +3175,11 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                         self.0.syt_prev_nmi = false;
                     }
                 }
+                0xE400..=0xE403 => {
+                    self.0.catch_up_audio(at);
+                    let mask = if self.0.kind == BoardKind::Othunder { 0x1F } else { 0xFF };
+                    self.0.opnb_pan[usize::from(address & 3)] = value & mask;
+                }
                 0xF200 => self.0.z80_bank = value & 0x0F,
                 _ => {}
             },
@@ -3008,6 +3208,21 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                     self.0.opwolf_adpcm[n].write(usize::from(address & 7), value);
                     if address & 7 == 4 {
                         self.0.set_opwolf_vol(n, self.0.opwolf_adpcm[n].regs[5]);
+                    }
+                }
+                0xB000 | 0xC000 | 0xD000 if !self.0.voice.rom.is_empty() => {
+                    self.0.catch_up_audio(at);
+                    let v = &mut self.0.voice;
+                    match address {
+                        0xB000 => v.pos = v.pos & 0x00FF | u16::from(value) << 8,
+                        0xC000 => {
+                            v.msm.set_reset(false);
+                            v.low = false;
+                        }
+                        _ => {
+                            v.msm.set_reset(true);
+                            v.pos &= 0xFF00;
+                        }
                     }
                 }
                 0xD000 | 0xE000 if !self.0.opwolf_adpcm_rom.is_empty() => {
@@ -3050,10 +3265,14 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                 0x9000..=0x9001 => {
                     self.0.catch_up_audio(at);
                     self.0.ym2203_a.write_port((address & 1) as u8, value);
+                    self.0.darius.vol[0] = self.0.ym2203_a.port_a_out();
+                    self.0.darius.vol[1] = self.0.ym2203_a.port_b_out();
                 }
                 0xA000..=0xA001 => {
                     self.0.catch_up_audio(at);
                     self.0.ym2203_b.write_port((address & 1) as u8, value);
+                    self.0.darius.vol[2] = self.0.ym2203_b.port_a_out();
+                    self.0.darius.vol[3] = self.0.ym2203_b.port_b_out();
                 }
                 0xB000 => self.0.syt.slave_port_w(value),
                 0xB001 => {
@@ -3062,6 +3281,11 @@ impl Z80Bus for EarlyZ80Bus<'_> {
                         self.0.syt_prev_nmi = false;
                     }
                 }
+                0xC000 | 0xC400 | 0xC800 | 0xCC00 | 0xD000 => {
+                    self.0.catch_up_audio(at);
+                    self.0.darius.pan[usize::from((address - 0xC000) >> 10)] = value;
+                }
+                0xD400 => self.0.darius.command = value,
                 0xDC00 => self.0.z80_bank = value & 0x03,
                 _ => {}
             },
@@ -3147,6 +3371,54 @@ impl Z80Bus for OpwolfbSubBus<'_> {
     fn acknowledge(&mut self, _at: u64) -> u8 {
         self.0.sub_z80_int = false;
         0xFF
+    }
+}
+
+/// *Darius*'s second Z80, which plays the samples: its ROM and four ports.
+struct DariusSampleBus<'a>(&'a mut Early68kState);
+
+impl Z80Bus for DariusSampleBus<'_> {
+    fn read(&mut self, address: u16, _at: u64) -> u8 {
+        self.0.adpcm_prog.get(usize::from(address)).copied().unwrap_or(0xFF)
+    }
+    fn write(&mut self, _address: u16, _value: u8, _at: u64) {}
+    fn input(&mut self, port: u16, _at: u64) -> u8 {
+        if port & 0xFF == 0 { self.0.darius.command } else { 0 }
+    }
+    fn output(&mut self, port: u16, value: u8, _at: u64) -> u32 {
+        match port & 0xFF {
+            0 => self.0.darius.nmi_on = false,
+            1 => self.0.darius.nmi_on = true,
+            2 => {
+                self.0.voice.msm.write_data(value & 0x0F);
+                self.0.voice.msm.set_reset(value & 0x20 == 0);
+            }
+            _ => {}
+        }
+        0
+    }
+    fn int(&mut self, _at: u64) -> bool {
+        false
+    }
+    /// Every clock of the MSM5205, when the program lets it through.
+    fn nmi(&mut self, at: u64) -> bool {
+        let mut edge = false;
+        if at > self.0.darius.next_vck + 16 * VOICE_CYCLES {
+            self.0.darius.next_vck = at;
+        }
+        while at >= self.0.darius.next_vck {
+            self.0.darius.next_vck += VOICE_CYCLES;
+            let s = i32::from(self.0.voice.msm.step_vck());
+            if self.0.render_audio {
+                let [l, r] = self.0.darius.voice().map(|g| ((s * g) >> 8) as i16);
+                self.0.voice.buf.extend([l, r]);
+            }
+            edge |= self.0.darius.nmi_on;
+        }
+        edge
+    }
+    fn next_nmi(&mut self, _at: u64) -> u64 {
+        self.0.darius.next_vck
     }
 }
 
@@ -4243,6 +4515,7 @@ impl ArcadeDriver for Early68kBoard {
         self.state.input = *input;
         self.state.render_audio = render_audio;
         self.state.stereo_buf.clear();
+        self.state.voice.buf.clear();
 
         self.state.sync_ym2203_ports();
         if self.state.is_syvalion {
@@ -4260,6 +4533,7 @@ impl ArcadeDriver for Early68kBoard {
         let a_start = self.cpua.cycles();
         let mut b_acc = 0u64;
         let mut z_acc = 0u64;
+        let sample_cpu_start = self.sub_z80.cycles();
         let mut sz_acc = 0u64;
         let mut prev_sub_reset = self.state.sub_in_reset;
 
@@ -4316,6 +4590,14 @@ impl ArcadeDriver for Early68kBoard {
                 self.sub_z80.run(&mut sbus, sz_target);
             }
 
+            if !self.state.adpcm_prog.is_empty() {
+                let target = (4_000_000u64 / 60 * u64::from(line + 1))
+                    / u64::from(SCANLINES_PER_FRAME)
+                    + sample_cpu_start;
+                let mut bus = DariusSampleBus(&mut self.state);
+                self.sub_z80.run(&mut bus, target);
+            }
+
             if self.state.z80_reset_requested {
                 self.state.z80_reset_requested = false;
                 self.z80.reset();
@@ -4348,7 +4630,11 @@ impl ArcadeDriver for Early68kBoard {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_stereo(&self.state.stereo_buf, 220);
+            self.mixer.mix_resampled_stereo(&self.state.stereo_buf, DOUBLE);
+            if !self.state.voice.buf.is_empty() {
+                let gain = if self.state.kind == BoardKind::Darius { 1.0 } else { 0.60 };
+                self.mixer.mix_resampled_stereo(&self.state.voice.buf, route(gain, MSM5205));
+            }
             let _ = self.mixer.finish_frame(false);
         }
     }
@@ -4389,7 +4675,7 @@ impl ArcadeDriver for Early68kBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"TE68", 5, |io, ver| {
+        io.section(*b"TE68", 6, |io, ver| {
             self.cpua.state(io);
             self.cpub.state(io);
             self.z80.state(io);
@@ -4478,6 +4764,11 @@ impl ArcadeDriver for Early68kBoard {
                 if io.loading() {
                     self.state.opwolf_gain = self.state.opwolf_vol.map(tc0060dca_gain);
                 }
+            }
+            if ver >= 6 {
+                self.state.voice.state(io);
+                self.state.darius.state(io);
+                io.bytes(&mut self.state.opnb_pan);
             }
             self.mixer.state(io);
         });
