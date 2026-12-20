@@ -73,6 +73,12 @@ impl Beam {
         self.frame > 1
     }
 
+    /// This frame's length in cycles.
+    #[must_use]
+    pub const fn length(&self) -> u64 {
+        self.len
+    }
+
     /// The cycle this frame ends at.
     #[must_use]
     pub const fn end(&self) -> u64 {

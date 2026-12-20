@@ -14,6 +14,7 @@ use forge_huc6280::{Bus as HucBus, Huc6280, irq};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
+use forge_ymz280b::Ymz280b;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80};
 
 /// The sound crystal in Hz: the ticks of this module.
@@ -49,14 +50,7 @@ impl Adpcm {
         let period = divider * 132;
         let mut chip = Oki6295::new(true);
         chip.set_phrase_zero(true);
-        Self {
-            chip,
-            rom: rom.to_vec(),
-            bank: 0,
-            period,
-            due: period,
-            out: Vec::with_capacity(512),
-        }
+        Self { chip, rom: rom.to_vec(), bank: 0, period, due: period, out: Vec::with_capacity(512) }
     }
 
     /// Back to power on.
@@ -104,6 +98,69 @@ impl Stateful for Adpcm {
     fn state(&mut self, io: &mut StateIo) {
         self.chip.state(io);
         self.bank.state(io);
+        self.due.state(io);
+    }
+}
+
+/// A YMZ280B with its sample ROM, on a clock that counts the board's sound ticks.
+pub struct Pcm {
+    chip: Ymz280b,
+    rom: Vec<u8>,
+    /// Ticks of a sample, and when the next is due.
+    period: u64,
+    due: u64,
+    out: Vec<i16>,
+}
+
+impl Pcm {
+    /// A chip whose clock is the ticks' divided by `divider`.
+    #[must_use]
+    pub fn new(rom: Vec<u8>, divider: u64) -> Self {
+        let period = divider * 384;
+        Self { chip: Ymz280b::new(), rom, period, due: period, out: Vec::with_capacity(2048) }
+    }
+
+    /// Back to power on.
+    pub fn reset(&mut self) {
+        self.chip.reset();
+        self.due = self.period;
+        self.out.clear();
+    }
+
+    /// Brings the chip up to time `to`, at `volume` of 255; its samples are kept when `render`.
+    /// `joined` puts both channels on both speakers.
+    pub fn run_to(&mut self, to: u64, volume: u8, joined: bool, render: bool) {
+        while self.due <= to {
+            self.due += self.period;
+            let (l, r) = self.chip.step_sample_stereo(&self.rom[..]);
+            if render {
+                let (l, r) = (scaled(l, volume), scaled(r, volume));
+                let both = l.saturating_add(r);
+                self.out.extend(if joined { [both; 2] } else { [l, r] });
+            }
+        }
+    }
+
+    /// The processor writes `val` to `port`.
+    pub fn write(&mut self, port: u8, val: u8) {
+        self.chip.write_port(port, val);
+    }
+
+    /// The processor reads `port`.
+    pub fn read(&mut self, port: u8) -> u8 {
+        self.chip.read_port(port, &self.rom[..])
+    }
+
+    /// Mixes the frame's samples into `mixer` at `level` (256 is full).
+    pub fn mix(&mut self, mixer: &mut AudioMixer, level: i32) {
+        mixer.mix_resampled_stereo(&self.out, level);
+        self.out.clear();
+    }
+}
+
+impl Stateful for Pcm {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
         self.due.state(io);
     }
 }

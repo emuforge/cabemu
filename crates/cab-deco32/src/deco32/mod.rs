@@ -3,6 +3,8 @@
 //! - [`captaven`]: Captain America and The Avengers.
 //! - [`fghthist`]: Fighter's History and Night Slashers, with [`ace_mix`] for the latter's picture.
 //! - [`deco156`]: Osman, Magical Drop, Joe & Mac Returns, Heavy Smash and the like.
+//! - [`mlc`]: Avengers in Galactic Storm, Skull Fang, Hoops '96 and Stadium Hero '96, with
+//!   [`mlc_video`].
 //!
 //! What they share: the processor's run and memory ([`arm`]), the beam ([`beam`]), input words
 //! ([`inputs`]), sound ([`sound`]) and picture helpers ([`video`]). The tilemap, sprite,
@@ -22,6 +24,9 @@ mod deco156_roms;
 pub mod fghthist;
 mod fghthist_roms;
 pub mod inputs;
+pub mod mlc;
+mod mlc_roms;
+pub mod mlc_video;
 pub mod sound;
 pub mod video;
 
@@ -51,6 +56,16 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Data East Heavy Smash",
         create: deco156::create_driver,
     },
+    DriverFactory {
+        driver_id: mlc::ARM_ID,
+        family_name: "Data East MLC",
+        create: mlc::create_driver,
+    },
+    DriverFactory {
+        driver_id: mlc::SH2_ID,
+        family_name: "Data East MLC with an SH-2",
+        create: mlc::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -66,5 +81,6 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         .iter()
         .chain(fghthist_roms::ROM_SETS)
         .chain(deco156_roms::ROM_SETS)
+        .chain(mlc_roms::ROM_SETS)
         .collect()
 }

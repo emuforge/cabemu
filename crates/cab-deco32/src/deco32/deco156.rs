@@ -340,14 +340,16 @@ impl Hw {
 
 /// A 15-bit colour, red lowest, as 24 bits: each 5 bits fill 8 with their top ones again. Bit 15 is
 /// kept in bit 31.
-const fn from_555(raw: u16) -> u32 {
+#[must_use]
+pub const fn from_555(raw: u16) -> u32 {
     let raw = raw as u32;
     let top = raw & 31 | (raw >> 5 & 31) << 8 | (raw >> 10 & 31) << 16;
     top << 3 | (top >> 2 & 0x07_0707) | raw >> 15 << 31
 }
 
 /// The 16 bits that [`from_555`] was given.
-const fn to_555(colour: u32) -> u16 {
+#[must_use]
+pub const fn to_555(colour: u32) -> u16 {
     (colour >> 3 & 31 | colour >> 6 & 31 << 5 | colour >> 9 & 31 << 10 | colour >> 31 << 15) as u16
 }
 
