@@ -82,8 +82,17 @@ enum Ear {
 #[derive(Clone, Debug)]
 struct Wires {
     kind: Kind,
-    ins: (u32, u32),
+    /// A bit for each input.
+    all: u16,
     outs: u32,
+}
+
+/// A gate that listens to a signal: with which of its inputs, and to what.
+#[derive(Clone, Copy, Debug)]
+struct Listener {
+    gate: u32,
+    bit: u16,
+    ear: Ear,
 }
 
 /// What makes a clock tick.
@@ -129,20 +138,21 @@ pub struct Logic {
     /// Each signal's level.
     pub level: Vec<bool>,
     gates: Vec<Wires>,
-    /// The signals into all gates, and out of them.
-    ins: Vec<u32>,
+    /// The signals out of all gates, 32 places for each.
     outs: Vec<u32>,
     clocks: Vec<Clock>,
     proms: Vec<Vec<u8>>,
-    /// The gates that listen to each signal, and to what, and where each signal's begin.
-    heard: Vec<(u32, Ear)>,
+    /// The gates that listen to each signal, and where each signal's begin.
+    heard: Vec<Listener>,
     hears: Vec<u32>,
     /// Which signals' means are kept.
     averaged: Vec<bool>,
     /// Those whose mean is not their level.
     moved: Vec<usize>,
     mean: Vec<Mean>,
-    /// Each gate's register, and the level of its clock.
+    /// Each gate's inputs, a bit each; its register; and whether its clock has ticked, or the level
+    /// of the clock of those that listen to both edges.
+    ins: Vec<u16>,
     regs: Vec<u32>,
     last: Vec<bool>,
     /// The bits of its register that changed and are not on its outputs yet.
@@ -179,23 +189,26 @@ impl Logic {
         for s in 0..level.len() {
             for (g, gate) in gates.iter().enumerate() {
                 for (pin, _) in gate.ins.iter().enumerate().filter(|i| *i.1 == s) {
-                    let ear = (g as u32, gate.kind.ear(pin));
-                    if ear.1 != Ear::None && !heard[hears[s] as usize..].contains(&ear) {
-                        heard.push(ear);
-                    }
+                    heard.push(Listener {
+                        gate: g as u32,
+                        bit: 1 << pin,
+                        ear: gate.kind.ear(pin),
+                    });
                 }
             }
             hears.push(heard.len() as u32);
         }
-        let (mut ins, mut outs) = (Vec::new(), Vec::new());
+        let word = |ins: &[usize]| {
+            ins.iter().enumerate().fold(0, |w, (i, s)| w | u16::from(level[*s]) << i)
+        };
+        let ins = gates.iter().map(|g| word(&g.ins)).collect();
+        let mut outs = Vec::new();
         let gates: Vec<Wires> = gates
             .into_iter()
             .map(|g| {
-                let from = (ins.len() as u32, g.ins.len() as u32);
                 let to = outs.len() as u32;
-                ins.extend(g.ins.iter().map(|s| *s as u32));
                 outs.extend((0..32).map(|i| g.outs.get(i).map_or(u32::MAX, |s| *s as u32)));
-                Wires { kind: g.kind, ins: from, outs: to }
+                Wires { kind: g.kind, all: ((1u32 << g.ins.len()) - 1) as u16, outs: to }
             })
             .collect();
         let ticks = clocks
@@ -210,11 +223,11 @@ impl Logic {
             mean: vec![Mean::default(); level.len()],
             regs: vec![0; gates.len()],
             last: vec![false; gates.len()],
+            ins,
             delta: vec![u32::MAX; gates.len()],
             queue: (0..gates.len() as u32).collect(),
             level,
             gates,
-            ins,
             outs,
             clocks,
             proms,
@@ -229,6 +242,16 @@ impl Logic {
         logic.moved.clear();
         logic.mean.fill(Mean::default());
         logic
+    }
+
+    /// Makes every gate's inputs from the levels.
+    fn hear(&mut self) {
+        self.ins.fill(0);
+        for (s, _) in self.level.iter().enumerate().filter(|l| *l.1) {
+            for l in &self.heard[self.hears[s] as usize..self.hears[s + 1] as usize] {
+                self.ins[l.gate as usize] |= l.bit;
+            }
+        }
     }
 
     /// Changes `signal` at `at` (0 to 1) in the next sample.
@@ -247,26 +270,44 @@ impl Logic {
         self.moved.clear();
         loop {
             // The first of what happens in this sample.
-            let mut first = 1.0;
+            let (mut first, mut second) = (1.0, 1.0);
             let mut who = None;
             for (i, t) in self.ticks.iter().enumerate() {
                 if t.at < first {
+                    second = first;
                     (first, who) = (t.at, Some((0, i)));
+                } else if t.at < second {
+                    second = t.at;
                 }
             }
             for (i, d) in self.due.iter().enumerate() {
                 if d.0 < first {
+                    second = first;
                     (first, who) = (d.0, Some((1, i)));
+                } else if d.0 < second {
+                    second = d.0;
                 }
             }
             for (i, s) in self.shots.iter().enumerate() {
                 if s.1 < first {
+                    second = first;
                     (first, who) = (s.1, Some((2, i)));
+                } else if s.1 < second {
+                    second = s.1;
                 }
             }
             match who {
                 None => break,
-                Some((0, i)) => self.tick(i, first, volts),
+                Some((0, i)) => {
+                    // A fast clock ticks on up to what else happens.
+                    let shots = self.shots.len();
+                    self.tick(i, first, volts);
+                    while self.ticks[i].at < second && self.shots.len() == shots {
+                        self.settle(first);
+                        first = self.ticks[i].at;
+                        self.tick(i, first, volts);
+                    }
+                }
                 Some((1, i)) => {
                     let (_, signal, level) = self.due.remove(i);
                     self.set(signal, level, first);
@@ -362,11 +403,21 @@ impl Logic {
             m.since = at.max(1e-12);
         }
         let ears = self.hears[signal] as usize..self.hears[signal + 1] as usize;
-        for &(g, ear) in &self.heard[ears] {
-            match ear {
-                Ear::Rise if !level => self.last[g as usize] = false,
-                Ear::Fall if level => self.last[g as usize] = true,
-                _ => self.queue.push(g),
+        for l in &self.heard[ears] {
+            let g = l.gate as usize;
+            self.ins[g] = if level { self.ins[g] | l.bit } else { self.ins[g] & !l.bit };
+            let tick = match l.ear {
+                Ear::Both => {
+                    self.queue.push(l.gate);
+                    continue;
+                }
+                Ear::Rise => level,
+                Ear::Fall => !level,
+                Ear::None => false,
+            };
+            if tick {
+                self.last[g] = true;
+                self.queue.push(l.gate);
             }
         }
     }
@@ -399,25 +450,24 @@ impl Logic {
 
     fn gate(&mut self, g: usize, at: f64) {
         let gate = &self.gates[g];
-        let ins = &self.ins[gate.ins.0 as usize..][..gate.ins.1 as usize];
-        let pin = |i: usize| self.level[ins[i] as usize];
-        let edge = |i: usize| (pin(i), self.last[g]);
-        let mut clock = self.last[g];
+        let ins = self.ins[g];
+        let pin = |i: u32| ins >> i & 1 != 0;
+        let last = std::mem::take(&mut self.last[g]);
+        // A clock's edge, for those that hear only that one.
+        let ticked = last;
         let old = self.regs[g];
-        let reg = match &gate.kind {
-            Kind::And(not) => u32::from(ins.iter().all(|&s| self.level[s as usize]) != *not),
-            Kind::Or(not) => u32::from(ins.iter().any(|&s| self.level[s as usize]) != *not),
-            Kind::Xor => u32::from(pin(0) != pin(1)),
-            Kind::Buffer => u32::from(pin(0)),
-            Kind::Not => u32::from(!pin(0)),
+        let reg = match gate.kind {
+            Kind::And(not) => u32::from((ins == gate.all) != not),
+            Kind::Or(not) => u32::from((ins != 0) != not),
+            Kind::Xor => u32::from(ins == 1 || ins == 2),
+            Kind::Buffer => u32::from(ins),
+            Kind::Not => u32::from(ins ^ 1),
             Kind::D => {
-                let (now, was) = edge(2);
-                clock = now;
                 let q = if !pin(0) {
                     false
                 } else if !pin(3) {
                     true
-                } else if now && !was {
+                } else if ticked {
                     pin(1)
                 } else {
                     old & 1 != 0
@@ -429,14 +479,12 @@ impl Logic {
                 if q { 1 } else { 2 }
             }
             Kind::Jk => {
-                let (now, was) = edge(2);
-                clock = now;
                 let q = old & 1 != 0;
                 let q = if !pin(3) {
                     false
                 } else if !pin(4) {
                     true
-                } else if was && !now {
+                } else if ticked {
                     (pin(0) && !q) || (!pin(1) && q)
                 } else {
                     q
@@ -444,14 +492,12 @@ impl Logic {
                 if q { 1 } else { 2 }
             }
             Kind::Count163 => {
-                let (now, was) = edge(1);
-                clock = now;
                 let mut n = old & 15;
-                if now && !was {
+                if ticked {
                     n = if !pin(0) {
                         0
                     } else if !pin(8) {
-                        (2..6).fold(0, |n, i| n | u32::from(pin(i)) << (i - 2))
+                        u32::from(ins >> 2 & 15)
                     } else if pin(6) && pin(7) {
                         (n + 1) & 15
                     } else {
@@ -461,55 +507,52 @@ impl Logic {
                 n | u32::from(n == 15 && pin(7)) << 4
             }
             Kind::Ripple(bits) => {
-                let (now, was) = edge(0);
-                clock = now;
-                if pin(1) { 0 } else { (old + u32::from(was && !now)) & ((1 << bits) - 1) }
+                if pin(1) { 0 } else { (old + u32::from(ticked)) & ((1 << bits) - 1) }
             }
             Kind::Shift164 => {
-                let (now, was) = edge(2);
-                clock = now;
                 if !pin(3) {
                     0
-                } else if now && !was {
+                } else if ticked {
                     (old << 1 | u32::from(pin(0) && pin(1))) & 0xFF
                 } else {
                     old
                 }
             }
             Kind::Store => {
-                let (now, was) = edge(2);
-                clock = now;
-                if now && !was && !pin(0) { u32::from(pin(1)) } else { old }
+                if ticked && !pin(0) {
+                    u32::from(pin(1))
+                } else {
+                    old
+                }
             }
             Kind::Address => {
-                let bit = u32::from(pin(0)) | u32::from(pin(1)) << 1 | u32::from(pin(2)) << 2;
+                let bit = ins & 7;
                 let kept = if pin(5) { old } else { 0 };
                 if pin(4) { kept } else { kept & !(1 << bit) | u32::from(pin(3)) << bit }
             }
             Kind::Decade => {
                 let now = pin(0) && !pin(1);
-                clock = now;
+                self.last[g] = now;
                 // The count is kept above the decoded outputs.
                 let mut n = old >> 16;
                 if pin(2) {
                     n = 0;
-                } else if now && !self.last[g] {
+                } else if now && !last {
                     n = (n + 1) % 10;
                 }
                 n << 16 | 1 << n | u32::from(n < 5) << 10
             }
             Kind::Prom(rom) => {
-                let a = (0..8).fold(0, |a, i| a | usize::from(pin(i)) << i);
-                u32::from(self.proms[usize::from(*rom)].get(a).copied().unwrap_or(0) & 15)
+                let rom = &self.proms[usize::from(rom)];
+                u32::from(rom.get(usize::from(ins & 0xFF)).copied().unwrap_or(0) & 15)
             }
             Kind::OneShot(length) => {
-                let (now, was) = edge(0);
-                clock = now;
-                let length = *length;
+                let now = pin(0);
+                self.last[g] = now;
                 if !pin(1) {
                     self.shots.retain(|s| s.0 != g);
                     2
-                } else if now && !was {
+                } else if now && !last {
                     self.shots.retain(|s| s.0 != g);
                     self.shots.push((g, at + length));
                     1
@@ -520,7 +563,6 @@ impl Logic {
                 }
             }
         };
-        self.last[g] = clock;
         self.delta[g] |= reg ^ old;
         self.regs[g] = reg;
     }
@@ -542,6 +584,7 @@ impl Stateful for Logic {
             self.level.resize(self.mean.len(), false);
             self.regs.resize(self.gates.len(), 0);
             self.last.resize(self.gates.len(), false);
+            self.hear();
             self.shots.retain(|s| s.0 < self.gates.len());
             self.due.retain(|d| d.1 < self.level.len());
             self.mean.fill(Mean::default());
