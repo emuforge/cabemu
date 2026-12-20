@@ -26,6 +26,8 @@ mod roms;
 pub mod starwars;
 mod strokes;
 mod tempest;
+#[cfg(test)]
+mod tests;
 
 /// The picture's size on a 4:3 screen: a full HD screen's height.
 pub const WIDTH: usize = 1440;

@@ -808,6 +808,9 @@ impl ArcadeDriver for StarWarsBoard {
             m.avg.state(io);
             m.matrix.state(io);
             m.matrix_until.state(io);
+            m.next.state(io);
+            m.yoke.state(io);
+            m.ports.state(io);
             m.converted.state(io);
             m.converting.state(io);
             m.converted_at.state(io);

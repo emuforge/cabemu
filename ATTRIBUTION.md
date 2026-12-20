@@ -540,6 +540,17 @@ problems here, and not to them.
 - Wave 5 Gottlieb, Stern Berzerk and Punch-Out!! (`crates/cab-early80s/`):
 - Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
+  - `src/devices/video/avgdvg.cpp` (`BSD-3-Clause`, Mathis Rosenhauer): the two generators
+  - `src/mame/atari/asteroid.cpp`, `asteroid_m.cpp`, `tempest.cpp`, `bwidow.cpp` (`BSD-3-Clause`,
+    Brad Oliver, Bernd Wiebelt, Allard van der Bas), `bzone.cpp`, `redbaron.cpp` (`BSD-3-Clause`,
+    Brad Oliver, Nicola Salmoria), `mhavoc.cpp` (`BSD-3-Clause`, Mike Appolo), `starwars.cpp`,
+    `starwars_m.cpp` (`BSD-3-Clause`, Steve Baines, Frank Palazzolo), `mathbox.cpp`
+    (`BSD-3-Clause`, Eric Smith)
+  - `src/mame/atari/asteroid_a.cpp` and `src/devices/sound/disc_*.hxx` (`BSD-3-Clause`,
+    K.Wilkins, Derrick Renaud), `bzone_a.cpp`, `bwidow_a.cpp` (`BSD-3-Clause`, Couriersud): the
+    discrete sound circuits
+  - `src/devices/machine/er2055.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/layout/astdelux.lay`, `bzone.lay`, `redbaron.lay` (`CC0-1.0`): the coloured sheets
 - Wave 5 Atari raster games (`crates/cab-atari/`):
   - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
     `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp` (`BSD-3-Clause`, Aaron Giles),
