@@ -116,12 +116,13 @@ impl Sound {
         let bend = self.bend.high(wave.square(self.slow.v_high()) - rest) + rest;
         let laugh = self.laugh.step(on(6), Some(bend)).energy(self.laugh.v_high());
         let laugh = self.out[0].high(laugh / 2.0);
-        let discrete = self.out[2].high(laugh + tune) * 65_000.0 / 12.0;
+        let discrete = self.out[2].high(laugh + tune) * 32_500.0 / 12.0;
 
         self.chip.parts.slf.0 = if on(4) { k(10.0) } else { k(20.0) };
         let pins = Pins {
             inhibit: on(3),
-            mixer: if on(5) { Pick::SlfVco } else { Pick::SlfNoise },
+            // The slow oscillator runs at 76 kHz or twice that: nobody hears it.
+            mixer: if on(5) { Pick::Vco } else { Pick::Noise },
             envelope: Envelope::OneShot,
             vco_voltage: 5.0,
             pitch_voltage: 5.0,
