@@ -10,6 +10,18 @@ that are brought up to the cycle of each access.
 | `flstory` | Taito: The FairyLand Story, Onna Sanshirou, Rumba Lumber, Victorious Nine | Z80, MC68705P5 | Z80, YM2149, MSM5232, DAC |
 | `chaknpop` | Taito: Chack'n Pop | Z80 at 3 MHz, MC68705P5 | 2x AY-3-8910 |
 | `toypop` | Namco: Libble Rabble, Toypop | MC6809E, 68000 at 6.144 MHz | MC6809E, 15XX |
+| `retofinv` | Taito: Return of the Invaders | 2x Z80 at 3.072 MHz, MC68705P5 | Z80, 2x SN76489A |
+| `gladiatr` | Allumer: Gladiator, Ping-Pong King | Z80 at 6 MHz | Z80 at 3 MHz, YM2203, MC6809, MSM5205, 3x 8741, 8742 |
+| `gsword` | Allumer: Great Swordsman | Z80 at 3 MHz | 2x Z80, 2x AY-3-8910, MSM5205, 3x 8041 |
+| `halleys` | Taito: Halley's Comet, Ben Bero Beh | MC6809E, MB15511 and MB15512 blitter | Z80, 3x YM2149 |
+| `exzisus` | Taito: Exzisus | 3x Z80 at 6 MHz | Z80 at 4 MHz, YM2151 |
+| `nycaptor` | Taito: N.Y. Captor | 2x Z80 at 4 MHz, MC68705P5 | Z80, 2x AY-3-8910, MSM5232, DAC |
+| `lsasquad` | Taito: Land Sea Air Squad, Daikaiju no Gyakushu | Z80 at 6 MHz, MC68705P5 | Z80, YM2203, YM2149 |
+| `buggychl` | Taito: Buggy Challenge | Z80 at 6 MHz, MC68705P5 | Z80, 2x YM2149, MSM5232 |
+| `40love` | Taito: Forty-Love, Field Day | Z80 at 4 MHz, MC68705P5 | Z80, YM2149, MSM5232, DAC |
+| `msisaac` | Taito: Metal Soldier Isaac II | Z80 at 4 MHz | Z80, 2x AY-3-8910, MSM5232 |
+| `pitnrun` | Taito: Pit & Run | Z80 at 3.072 MHz, MC68705P5 | Z80 at 2.5 MHz, 2x AY-3-8910 |
+| `jollyjgr` | Taito: Jolly Jogger | Z80 at 3 MHz | AY-3-8910 |
 | `tceptor` | Namco: Thunder Ceptor | MC6809E, 68000 at 12.288 MHz, HD63701 | 2x 65C02, YM2151, CUS30, DAC |
 
 ## Processors that share RAM
@@ -75,3 +87,44 @@ line of the picture shows one row of it, at its own place and size. A sprite col
 what was there before the layer's sprites shows through it.
 
 The stick and the pedal go through an ADC0809. The pedal is R2, or X pressed fully.
+
+## UPI-41s between two Z80s
+
+Gladiator and Great Swordsman have Intel 8041s and their kin (`forge-mcs48`) as slaves of their Z80s.
+Two of them are wired to each other: the low bit of port 1 goes to the same pin of the other and the
+next bit to its `T1`, and a clock of 12 MHz over 2,048 times the bits on `T0`. `common/upi.rs` runs
+such a pair one instruction at a time, and only when a Z80 reaches one of them or a frame ends.
+
+The programs of Gladiator's two chips for the controls were read badly; their first byte is put
+right, as in MAME. Ping-Pong King's chips were never read, so what they answer is written out.
+
+## Speech a nibble at a time
+
+A processor hands the MSM5205 each sample with its strobe in the same byte: bit 4, at whose fall the
+chip takes the nibble. The chip's own clock does not matter then.
+
+## Halley's Comet
+
+A blitter draws each object into one of six layers of 256x256 dots as its registers are written. An
+object has two sources of two bits a dot. The odd one of two objects is copied over the even one, which
+erases it the next time. The front layer keeps a mark with each solid dot, and an object that meets
+one is on a list that the program reads when it looks for hits: how it does that on the board is not
+known, so the read is told by where the program is.
+
+## Exzisus
+
+Three Z80s hand flags to each other in the cycles after the vertical blank, so they take turns of a
+hundred cycles.
+
+## Buggy Challenge
+
+The wheel is a counter, and the program takes 8 steps of it each way. The stick's place is the
+wheel's place.
+
+## Pit & Run
+
+Besides its latches, the 68705 puts an address together and reads and writes the Z80's memory. The engines, skids and crashes are analog circuits, which are not emulated.
+
+## The AY-3-8910's levels
+
+They are measured ones (Peter Sovietov's table), not the even steps of 3 dB that its manual draws.

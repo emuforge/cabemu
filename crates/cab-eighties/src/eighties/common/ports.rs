@@ -28,6 +28,9 @@ struct Field {
     /// The bits when nothing holds it.
     idle: u16,
     held: Held,
+    /// For how many frames it counts as held, when it gives a pulse, and how many it has been held.
+    pulse: Option<u8>,
+    age: u8,
 }
 
 /// Bits of a port that a switch sets, and to what.
@@ -72,8 +75,10 @@ impl Ports {
             let mut p = f.split('/');
             let port = port(p.next()?)?;
             let (mask, idle, token) = (hex(p.next()?)?, hex(p.next()?)?, p.next()?);
-            let ways = p.next().and_then(|w| w.parse().ok()).unwrap_or(8);
-            Some(Field { port, mask, idle, held: held(token, ways)? })
+            let last = p.next().unwrap_or("");
+            let ways = last.parse().unwrap_or(8);
+            let pulse = last.strip_prefix('~').and_then(|n| n.parse().ok());
+            Some(Field { port, mask, idle, held: held(token, ways)?, pulse, age: 0 })
         };
         let fields = columns.next()?.split(' ').filter_map(field).collect();
         let mut out = Self {
@@ -151,8 +156,8 @@ impl Ports {
             }
             d
         });
-        for f in &self.fields {
-            let on = match f.held {
+        for f in &mut self.fields {
+            let mut on = match f.held {
                 Held::Pad(p, bits) => input.pads[p].has(bits),
                 Held::Stick(p, bit, 4) => self.four[p][1] & bit != 0,
                 Held::Stick(p, bit, _) => sticks[p] & bit != 0,
@@ -160,6 +165,10 @@ impl Ports {
                 Held::Service => input.pads[0].has(ArcadePad::SERVICE),
                 Held::Test => input.service_active,
             };
+            if let Some(frames) = f.pulse {
+                f.age = if on { f.age.saturating_add(1) } else { 0 };
+                on &= f.age <= frames;
+            }
             if on {
                 self.now[f.port] = self.now[f.port] & !f.mask | !f.idle & f.mask;
             }
@@ -172,6 +181,9 @@ impl Stateful for Ports {
     fn state(&mut self, io: &mut StateIo) {
         for p in &mut self.four {
             p.state(io);
+        }
+        for f in self.fields.iter_mut().filter(|f| f.pulse.is_some()) {
+            f.age.state(io);
         }
     }
 }
@@ -276,6 +288,18 @@ mod tests {
         assert_eq!(p.read(&input, &hard), [0xFF & !0x19, 0xF7, 0x7C]);
         input.dip_b = 0x0F;
         assert_eq!(p.read(&input, &config)[2], 0x0F);
+    }
+
+    #[test]
+    fn a_coin_that_gives_a_pulse_ends_by_itself() {
+        let mut p = Ports::find("ppking", &["SYSTEM"]).unwrap();
+        let mut input = FrameInput::default();
+        input.pads[0] = ArcadePad(ArcadePad::COIN);
+        let config = DriverConfig::default();
+        let mut read = |input: &FrameInput| p.read(input, &config)[0];
+        assert_eq!([0; 4].map(|_: i32| read(&input)), [0x80, 0x80, 0, 0]);
+        assert_eq!(read(&FrameInput::default()), 0);
+        assert_eq!(read(&input), 0x80);
     }
 
     #[test]

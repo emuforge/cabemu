@@ -4,10 +4,12 @@
 pub mod gfx;
 pub mod mcu;
 pub mod namco_io;
+pub mod pc060ha;
 pub mod ports;
 pub mod roms;
 pub mod sound;
 pub mod taito_sound;
+pub mod upi;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
@@ -86,13 +88,114 @@ impl Frame<'_> {
 
     /// Runs the main CPU to `until`, at the speed the player chose.
     pub fn run(&self, cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80::Bus, until: u64) {
+        self.run_as(crate::trace::MAIN, cpu, bus, until);
+    }
+
+    /// As [`Frame::run`], for a main CPU that MAME calls `tag`.
+    pub fn run_as(
+        &self,
+        tag: &str,
+        cpu: &mut forge_z80::Cpu,
+        bus: &mut impl forge_z80::Bus,
+        until: u64,
+    ) {
         if self.percent == 100 {
-            crate::trace::run_z80(cpu, bus, until);
+            crate::trace::run_z80_as(tag, cpu, bus, until);
         } else {
             let from = cpu.cycles();
             cpu.run(bus, from + until.saturating_sub(from) * self.percent / 100);
             cpu.set_cycles(until.max(from));
         }
+    }
+}
+
+/// A Z80's interrupt lines.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lines {
+    /// An interrupt that ends as the processor takes it.
+    pub once: bool,
+    /// One whose line a device holds until it is served.
+    pub held: bool,
+    /// What the bus holds as the interrupt is taken: an address's low byte or an instruction.
+    pub vector: Option<u8>,
+    /// The NMI has come and was not taken yet.
+    pub nmi: bool,
+}
+
+impl Stateful for Lines {
+    fn state(&mut self, io: &mut StateIo) {
+        self.once.state(io);
+        self.held.state(io);
+        self.vector.state(io);
+        self.nmi.state(io);
+    }
+}
+
+/// What a Z80 reaches, for boards whose interrupts come between its runs or from its own accesses.
+/// [`On`] makes a bus of it.
+pub trait Map {
+    /// Reads memory.
+    fn read(&mut self, address: u16, at: u64) -> u8;
+
+    /// Writes memory.
+    fn write(&mut self, address: u16, value: u8, at: u64);
+
+    /// Reads an I/O port.
+    fn input(&mut self, _port: u16, _at: u64) -> u8 {
+        0xFF
+    }
+
+    /// Writes an I/O port.
+    fn output(&mut self, _port: u16, _value: u8, _at: u64) {}
+
+    /// Its interrupt lines.
+    fn lines(&mut self) -> &mut Lines;
+}
+
+/// The bus of a [`Map`].
+pub struct On<'a, M: Map>(pub &'a mut M);
+
+impl<M: Map> forge_z80::Bus for On<'_, M> {
+    #[inline(always)]
+    fn read(&mut self, address: u16, at: u64) -> u8 {
+        self.0.read(address, at)
+    }
+
+    #[inline(always)]
+    fn write(&mut self, address: u16, value: u8, at: u64) {
+        self.0.write(address, value, at);
+    }
+
+    fn input(&mut self, port: u16, at: u64) -> u8 {
+        self.0.input(port, at)
+    }
+
+    fn output(&mut self, port: u16, value: u8, at: u64) -> u32 {
+        self.0.output(port, value, at);
+        0
+    }
+
+    fn int(&mut self, _at: u64) -> bool {
+        let l = self.0.lines();
+        l.once || l.held
+    }
+
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        if self.int(at) { at } else { u64::MAX }
+    }
+
+    fn acknowledge(&mut self, _at: u64) -> u8 {
+        let l = self.0.lines();
+        l.once = false;
+        l.vector.unwrap_or(0xFF)
+    }
+
+    fn nmi(&mut self, _at: u64) -> bool {
+        std::mem::take(&mut self.0.lines().nmi)
+    }
+
+    fn next_nmi(&mut self, at: u64) -> u64 {
+        if self.0.lines().nmi { at } else { u64::MAX }
     }
 }
 
@@ -129,6 +232,14 @@ impl Side {
         self.held = on;
     }
 
+    /// Its reset line, changed at its cycle `at`: one let go starts there.
+    pub fn hold_at(&mut self, on: bool, at: u64) {
+        if self.held && !on {
+            self.cpu.set_cycles(at);
+        }
+        self.hold(on);
+    }
+
     /// Whether it is held in reset.
     #[must_use]
     pub const fn held(&self) -> bool {
@@ -159,6 +270,9 @@ pub trait Bus6809: forge_m6809::Bus {
     fn pauses(&self) -> bool {
         false
     }
+
+    /// The board's cycle at which the next instruction starts.
+    fn clock(&mut self, _at: u64) {}
 }
 
 /// Runs a 6809 to its cycle `until`. What its bus calls pure must not change before then but by its
@@ -168,6 +282,7 @@ fn run_6809(tag: &str, cpu: &mut forge_m6809::Cpu, bus: &mut impl Bus6809, until
     while cpu.cycles() < until && !bus.pauses() {
         cpu.set_irq(bus.irq());
         cpu.set_firq(bus.firq());
+        bus.clock(cpu.cycles().wrapping_add(ahead));
         if traced {
             let line = format!(
                 "{:04X} {:02X}{:02X} {:04X} {:04X} {:04X} {:04X} {:02X} {:02X} {}",
@@ -183,8 +298,8 @@ fn run_6809(tag: &str, cpu: &mut forge_m6809::Cpu, bus: &mut impl Bus6809, until
                 cpu.cycles().wrapping_add(ahead)
             );
             let s = cpu.s;
-            // An interrupt's entry stacks every register in 19 cycles.
-            let entry = cpu.step(bus) == 19 && cpu.s == s.wrapping_sub(12);
+            // An interrupt's entry stacks every register in 19 cycles, and a fast one's three bytes in 10.
+            let entry = matches!((cpu.step(bus), s.wrapping_sub(cpu.s)), (19, 12) | (10, 3));
             crate::trace::write_lines(&(line + if entry { " int\n" } else { "\n" }));
             continue;
         }
@@ -273,6 +388,20 @@ pub fn trace_m6800(cpu: &mut forge_m6800::Cpu, bus: &mut impl forge_m6800::Bus) 
     if cpu.sp != sp.wrapping_sub(7) {
         crate::trace::write_lines(&line);
     }
+}
+
+/// Steps an MCS-48 processor that MAME calls `tag`, and writes its trace line, `PC A R0..R7 P1 P2 cycles`, while it is traced.
+pub fn step_mcs48(tag: &str, cpu: &mut forge_mcs48::Cpu, bus: &mut impl forge_mcs48::Bus) {
+    if crate::trace::active_for(tag) {
+        use std::fmt::Write;
+        let mut line = format!("{:04X} {:02X} ", cpu.pc, cpu.a);
+        for r in 0..8 {
+            let _ = write!(line, "{:02X}", cpu.register(r));
+        }
+        let _ = writeln!(line, " {:02X} {:02X} {}", cpu.p1, cpu.p2, cpu.cycles());
+        crate::trace::write_lines(&line);
+    }
+    cpu.step(bus);
 }
 
 /// A board: its processors, picture and sound. [`Shell`] does the rest.
@@ -486,6 +615,52 @@ mod tests {
             assert_eq!(end, g.at(4_000_000, k + 1, 0, 1));
         }
         assert_eq!(g.at(4_000_000, 7, 132, 264), g.at(4_000_000, 7, 1, 2));
+    }
+
+    /// A Z80 that halts with its interrupts on, and counts those it takes.
+    struct Sleeper {
+        rom: [u8; 0x70],
+        count: u8,
+        lines: Lines,
+    }
+
+    impl Map for Sleeper {
+        fn read(&mut self, address: u16, _at: u64) -> u8 {
+            match usize::from(address) {
+                a @ 0..0x70 => self.rom[a],
+                0x8000 => self.count,
+                _ => 0,
+            }
+        }
+
+        fn write(&mut self, address: u16, value: u8, _at: u64) {
+            if address == 0x8000 {
+                self.count = value;
+            }
+        }
+
+        fn lines(&mut self) -> &mut Lines {
+            &mut self.lines
+        }
+    }
+
+    #[test]
+    fn a_halted_z80_takes_an_interrupt_that_came_before_its_run() {
+        let mut m = Sleeper { rom: [0; 0x70], count: 0, lines: Lines::default() };
+        // LD SP,$9000; LD HL,$8000; IM 1; EI; HALT; JR -4
+        m.rom[..12]
+            .copy_from_slice(&[0x31, 0, 0x90, 0x21, 0, 0x80, 0xED, 0x56, 0xFB, 0x76, 0x18, 0xFC]);
+        // INC (HL); EI; RETI, and INC (HL) twice; RETN
+        m.rom[0x38..0x3C].copy_from_slice(&[0x34, 0xFB, 0xED, 0x4D]);
+        m.rom[0x66..0x6A].copy_from_slice(&[0x34, 0x34, 0xED, 0x45]);
+        let mut z80 = Side::default();
+        z80.run("maincpu", &mut On(&mut m), 1000);
+        m.lines.once = true;
+        z80.run("maincpu", &mut On(&mut m), 2000);
+        assert_eq!(m.count, 1);
+        m.lines.nmi = true;
+        z80.run("maincpu", &mut On(&mut m), 3000);
+        assert_eq!(m.count, 3);
     }
 
     #[test]
