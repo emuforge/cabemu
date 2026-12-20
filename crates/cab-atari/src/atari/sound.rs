@@ -776,13 +776,15 @@ pub struct Voice {
 
 impl Voice {
     /// The chip after power on with `samples` as its memory, its clock the 68000's by `divider`,
-    /// `level` loud (256 for all of it).
+    /// `level` loud (256 for all of it). Its pin 7 says whether it takes 132 clocks for a sample
+    /// (high) or 165.
     #[must_use]
-    pub fn new(mut samples: Vec<u8>, divider: u32, level: i64) -> Self {
+    pub fn new(mut samples: Vec<u8>, divider: u32, pin7: bool, level: i64) -> Self {
         samples.resize(samples.len().max(0x4_0000), 0);
-        let rate = 14_318_181.0 / 2.0 / f64::from(divider * 132);
+        let oki = Oki6295::new(pin7);
+        let rate = 14_318_181.0 / 2.0 / f64::from(divider * oki.clocks_per_sample());
         Self {
-            oki: Oki6295::new(true),
+            oki,
             samples,
             divider,
             level,
@@ -796,6 +798,12 @@ impl Voice {
     /// Silences the chip.
     pub fn reset(&mut self) {
         self.oki.reset();
+    }
+
+    /// Sets how loud it is from cycle `at` on, 256 for all of it.
+    pub fn set_volume(&mut self, level: i64, at: u64) {
+        self.run(at);
+        self.level = level;
     }
 
     fn run(&mut self, now: u64) {
@@ -840,6 +848,7 @@ impl Stateful for Voice {
         self.oki.state(io);
         self.at.state(io);
         self.rest.state(io);
+        self.level.state(io);
         self.filter.state.state(io);
         if io.loading() {
             self.out.clear();

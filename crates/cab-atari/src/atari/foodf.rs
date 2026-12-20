@@ -418,7 +418,7 @@ pub fn create_driver(
         both: Vec::with_capacity(1024),
         switches: 0xFFFF,
         sticks: [0x7F; 4],
-        converted: 0,
+        converted: 0xFF,
     };
     board.load_eeprom(roms.require_region("nvram")?);
     Ok(Box::new(Cabinet::new(roms.desc, FAMILY_NAME, Cpu::new(), board)))

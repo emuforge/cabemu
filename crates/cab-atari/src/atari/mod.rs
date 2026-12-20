@@ -18,6 +18,8 @@ mod gauntlet_roms;
 pub mod klax;
 mod klax_roms;
 pub mod motion;
+pub mod rampart;
+mod rampart_roms;
 mod roms;
 pub mod slapstic;
 pub mod sound;
@@ -44,6 +46,7 @@ static DRIVERS: &[DriverFactory] = &[
     board(foodf::DRIVER_ID, foodf::FAMILY_NAME, foodf::create_driver),
     board(gauntlet::DRIVER_ID, gauntlet::FAMILY_NAME, gauntlet::create_driver),
     board(klax::DRIVER_ID, klax::FAMILY_NAME, klax::create_driver),
+    board(rampart::DRIVER_ID, rampart::FAMILY_NAME, rampart::create_driver),
     board(toobin::DRIVER_ID, toobin::FAMILY_NAME, toobin::create_driver),
     board(vindictr::DRIVER_ID, vindictr::FAMILY_NAME, vindictr::create_driver),
     board(xybots::DRIVER_ID, xybots::FAMILY_NAME, xybots::create_driver),
@@ -64,6 +67,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         foodf::ROM_SETS,
         gauntlet::ROM_SETS,
         klax::ROM_SETS,
+        rampart::ROM_SETS,
         toobin::ROM_SETS,
         vindictr::ROM_SETS,
         xybots::ROM_SETS,

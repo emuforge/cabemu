@@ -22,7 +22,9 @@ forge-oki6295.workspace = true
 forge-pokey.workspace = true
 forge-state.workspace = true
 forge-tms5220.workspace = true
+forge-opll-patches.workspace = true
 forge-ym2151.workspace = true
+forge-ym2413.workspace = true
 
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for

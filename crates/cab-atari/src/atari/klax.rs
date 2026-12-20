@@ -270,7 +270,7 @@ pub fn create_driver(
         objects: MotionObjects::new(MOTION, TIMING.width, TIMING.height),
         raster: Raster::new(&TIMING),
         // A sixteenth of the crystal: an eighth of the 68000's clock.
-        voice: Voice::new(roms.require_region("oki")?.to_vec(), 8, 256),
+        voice: Voice::new(roms.require_region("oki")?.to_vec(), 8, true, 256),
         ports: [0xFFFF; 2],
     };
     Ok(Box::new(Cabinet::new(roms.desc, FAMILY_NAME, Cpu::new(), board)))

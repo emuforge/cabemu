@@ -31,17 +31,23 @@ const DEAD: i32 = 3_000;
 impl Dial {
     /// The whole steps that player `p` turns it by this frame, to the right above zero.
     pub fn turn(&mut self, input: &FrameInput, p: usize, feel: Feel) -> i32 {
-        let x = i32::from(input.axes[p][0]);
         let pad = input.pads[p];
+        let way = i32::from(pad.has(ArcadePad::RIGHT)) - i32::from(pad.has(ArcadePad::LEFT));
+        let mouse = if p == 0 { input.pointer.dx } else { 0.0 };
+        self.roll(i32::from(input.axes[p][0]), way, mouse, feel)
+    }
+
+    /// The whole steps for a stick's push `x`, a way that is held (-1, 0 or 1), and the mouse's
+    /// part of the picture: a dial, or one axis of a trackball.
+    pub fn roll(&mut self, x: i32, way: i32, mouse: f32, feel: Feel) -> i32 {
         let mut speed = 0;
         let push = (x.abs() - DEAD).max(0);
         if push > 0 {
             // The square of the push: fine near the middle, fast at the edge.
             let q = i64::from(push) * 256 / i64::from(32_767 - DEAD);
-            let more = i64::from(feel.full - feel.least) * q * q >> 16;
+            let more = (i64::from(feel.full - feel.least) * q * q) >> 16;
             speed = (feel.least + more as i32) * x.signum();
         }
-        let way = i32::from(pad.has(ArcadePad::RIGHT)) - i32::from(pad.has(ArcadePad::LEFT));
         if way == 0 {
             self.held = 0;
         } else {
@@ -49,9 +55,7 @@ impl Dial {
             speed = (feel.tap + more) * way;
             self.held = self.held.saturating_add(1);
         }
-        if p == 0 {
-            speed += (input.pointer.dx * feel.mouse as f32 * 256.0) as i32;
-        }
+        speed += (mouse * feel.mouse as f32 * 256.0) as i32;
         if speed == 0 {
             self.part = 0;
             return 0;

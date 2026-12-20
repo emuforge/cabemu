@@ -202,7 +202,7 @@ impl Board {
     fn light(&mut self, i: usize) {
         let v = self.colors[i];
         let c = |s: u32| {
-            let c = u32::from(v >> s & 31) * 224 >> 5;
+            let c = (u32::from(v >> s & 31) * 224) >> 5;
             let c = if c != 0 { c + 38 } else { 0 };
             (if v & 0x8000 == 0 { c * u32::from(self.brightness) / 31 } else { c }) as u8
         };
@@ -277,7 +277,7 @@ impl Machine for Board {
                     // One row of a tile counts as a tile here, for the mirrored ones.
                     tile: u32::from(low & 0x3FFF) * 8 + ty as u32,
                     // The priority stays above the colour until the objects are in.
-                    color: (high & 15) * 16 | (high >> 4 & 3) << 12,
+                    color: ((high & 15) * 16) | ((high >> 4 & 3) << 12),
                     flip: low & 0x4000 != 0,
                 }
             });
