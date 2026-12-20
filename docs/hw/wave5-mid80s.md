@@ -106,7 +106,7 @@ show, the same in both games:
   ends the phrase. Any other frame has 49 bits: the amplitude, a repeat bit (never set in these
   ROMs), 6 bits of pitch (0 is noise, and the value grows with the period), 7 of K1, 5 of K2 and 3
   each of K3 to K10.
-- Read that way, 27 of the 28 addresses that the programs use lead to a phrase that ends at its stop
+- Read that way, 27 of the 28 addresses that MAME lists lead to a phrase that ends at its stop
   code; Vanguard's next phrase follows within a byte. The other one, Fantasy's `$53FD`, lies inside
   another phrase.
 - All ten coefficients grow in the same direction, against the sign of the correlation, so a higher
