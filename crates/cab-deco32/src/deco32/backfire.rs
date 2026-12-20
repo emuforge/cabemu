@@ -424,6 +424,11 @@ impl Backfire {
 }
 
 impl ArcadeDriver for Backfire {
+    /// Two monitors side by side.
+    fn monitors(&self) -> (u32, u32) {
+        (2, 1)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

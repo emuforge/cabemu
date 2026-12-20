@@ -197,15 +197,12 @@ Module: `crates/cab-drivers/src/shmup16/vda/` (14 drivers, 38 parents, 104 ROM s
   - Motorola 68000 @ 8..10 MHz + Z80 sound CPU + Yamaha YM2413 / YM2203 /
     YM3812 + DAC/ADPCM audio + Alpha68k MCU HLE for input/protection handshake
     ports.
-  - **Rotary Joystick Mapping (*Time Soldiers*, *Sky Adventure*, *Sky Soldiers*)**:
-    The original LS-30 12-position rotary optical encoder is mapped ergonomically
-    for modern gamepads:
-    - **`L1` / `R1` (shoulders)** rotate aim step-by-step counter-clockwise /
-      clockwise (matching classic arcade rotary feel).
-    - **Right Analog Stick** points directly to the corresponding 12-way aim
-      direction whenever deflected past the deadzone.
-    - **Left Stick / D-pad** controls 8-way character movement, while face
-      buttons fire and use special weapons.
+  - **Rotary joystick (*Time Soldiers*)**: the player faces as the LS-30's grip does, in twelfths of a
+    turn, at once and also after a jump. He faces up in the notch one clockwise from position 0, which
+    `cab_board::rotary` allows for:
+    - **Right Stick**: the player faces where it points, and stays so when it is let go.
+    - **`L1` / `R1`** turn the grip by one notch.
+    - `btlfieldb` is for a plain joystick: the player faces the way he walks.
 
 ## Frame Timing
 

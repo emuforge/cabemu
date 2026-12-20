@@ -433,6 +433,12 @@ pub trait ArcadeDriver: Send {
         false
     }
 
+    /// How many monitors the picture shows, side by side and one above another. Each is a 4:3 tube in
+    /// the set's orientation.
+    fn monitors(&self) -> (u32, u32) {
+        (1, 1)
+    }
+
     /// Whether the left stick is the cabinet's joystick, like the D-pad. A set with `uses_analog` gets
     /// its sticks only as `FrameInput::axes`, so a board that reads such a set's joystick from the
     /// pad says so here, and `cabemu-core` presses the directions of the stick too.

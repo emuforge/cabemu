@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod settings;
+mod twin_aim;
 
 pub use cab_drivers::CpuMode;
 pub use cab_drivers::drive::DriveTuning;
@@ -168,16 +169,16 @@ pub struct Console {
 
 /// The games with two joysticks and no buttons, by their parent sets. Their boards read the second
 /// one from the right stick and from the four face buttons.
-const TWIN_STICKS: [&str; 14] = [
+const TWIN_STICKS: [&str; 15] = [
     "robotron", "smashtv", "totcarn", "kchamp", "kchampvs", "cclimber", "roishtar", "bwidow",
-    "krull", "screwloo", "splat", "stargrds", "vanguard", "wacko",
+    "krull", "liblrabl", "screwloo", "splat", "stargrds", "vanguard", "wacko",
 ];
 
 /// The other games whose boards read the right stick for something of its own (an aim, a dial, a
 /// second joystick), by their parent sets, with what forge's touch controls show beside it: the
 /// buttons that the game has, and `fires` where pushing the stick all the way is the first one too.
 /// The thumb that aims cannot press them, so the first is on R2 as well, and the second on L2.
-const AIMS: [(&str, &str); 27] = [
+const AIMS: [(&str, &str); 28] = [
     ("assault", "b1=fire"),
     ("bermudat", "fires;b1=fire;b2"),
     ("calibr50", "fires;b1=fire;b2"),
@@ -196,6 +197,7 @@ const AIMS: [(&str, &str); 27] = [
     ("metlhawk", "b1;b2"),
     ("midres", "fires;b1=fire;b2"),
     ("mplanets", "b1;b2"),
+    ("outzone", "b1=fire;b2=bomb"),
     ("searchar", "fires;b1=fire;b2"),
     ("timesold", "fires;b1=fire;b2"),
     ("tnk3", "fires;b1=fire;b2"),
@@ -221,6 +223,10 @@ const PLAIN_JOYSTICKS: [&str; 10] = [
     "midres2",
     "tnk3b",
 ];
+
+/// The game whose board shoots with the right stick by itself, with the joystick and fire button that the
+/// cabinet has.
+const SHOOTS_WITH_STICK: &str = "gundhara";
 
 /// What touch controls show beside the right stick of this game, if its board reads one ([`AIMS`]).
 fn aims_with(set: &RomSetDesc) -> Option<&'static str> {
@@ -579,6 +585,14 @@ impl Console {
                 frame_input.pads[p].0 |= frame_input.left_stick_as_pad(p).0;
             }
         }
+        if self.settings.right_stick_shoots {
+            let set = self.driver.rom_set();
+            if twin_aim::has(set)
+                && let Some(ram) = self.driver.system_ram()
+            {
+                twin_aim::apply(set, ram, &mut frame_input);
+            }
+        }
         self.driver.step_frame(&frame_input, render_video, render_audio);
         self.frame_count = self.frame_count.wrapping_add(1);
         // Clear one-frame pointer delta after delivery.
@@ -703,8 +717,15 @@ impl Console {
                 standard_hints(buttons)
             };
             if self.guns == 0 && self.reads_right_stick() {
-                let twin = TWIN_STICKS.contains(&self.rom_set().canonical_parent());
-                let does = if twin { "second joystick" } else { "aim" };
+                let parent = self.rom_set().canonical_parent();
+                let twin = TWIN_STICKS.contains(&parent);
+                let does = if twin {
+                    "second joystick"
+                } else if twin_aim::has(self.rom_set()) || SHOOTS_WITH_STICK == parent {
+                    "shoot that way"
+                } else {
+                    "aim"
+                };
                 let pulls = triggers_of(self.rom_set());
                 let pulls = ["R2", "L2"].into_iter().zip(pulls);
                 let pulls = pulls.filter_map(|(name, does)| Some((name, does?.1)));
@@ -771,11 +792,15 @@ impl Console {
         self.aims[player & 3]
     }
 
-    /// Returns the display aspect ratio (`4:3` landscape or `3:4` vertical upright).
-    #[inline]
+    /// Returns the display aspect ratio: `4:3` landscape or `3:4` vertical upright for one monitor,
+    /// and wider or taller for a cabinet with several ([`ArcadeDriver::monitors`]).
     #[must_use]
     pub fn display_aspect(&self) -> f64 {
-        Rotator::aspect_ratio(self.driver.rom_set().screen.orientation, self.settings.rotation)
+        let one =
+            Rotator::aspect_ratio(self.driver.rom_set().screen.orientation, self.settings.rotation);
+        let (across, down) = self.driver.monitors();
+        let shape = f64::from(across) / f64::from(down);
+        if one >= 1.0 { one * shape } else { one / shape }
     }
 
     /// Returns the native vertical refresh rate in Hz.

@@ -189,14 +189,30 @@ three Z80 CPUs (Main, Sub, and Audio at 3.36-4.0 MHz):
 Specialized cabinet controls are mapped for immediate playability on standard
 modern gamepads without requiring dedicated arcade hardware:
 
-- **SNK 12-way optical rotary joysticks** (`ikari`, `victroad`, `tnk3`, `gwar`,
-  `bermudat`, `worldwar`, `dogosoke`, `fitegolf`, `ikari3`, `searchar`, and clones):
-  - **Left Stick / D-pad**: 8-way character/tank movement.
-  - **Right Stick (`axes[p][2..4]`, `+X` right, `+Y` up)**: Direct 12-way aim
-    heading (snapping cleanly to the nearest of 12 optical sectors).
-  - **`L1` / `R1` (`ArcadePad::BTN5` / `BTN6`)**: Step rotate counter-clockwise /
-    clockwise with smooth hold repeat.
-  - **Face buttons**: `BTN1` Fire, `BTN2` Grenade / Action.
+- **Rotary joysticks** (SNK's LS-30, 12 notches; `ikari`, `victroad`, `tnk3`, `gwar`,
+  `bermudat`, `worldwar`, `searchar`, `ikari3w`, `ikari3u`, `ikari3j`):
+  - **What a notch does.** None of these games takes the position for a direction. Each step to the next
+    notch turns the player an eighth of a turn from where he faces, so eight notches are a full turn,
+    and a jump of more than one notch is ignored. A new life starts facing up.
+  - **Right Stick**: the player turns to where it points, the short way round, a notch every other frame
+    (`cab_board::rotary`). The board compares the stick with the way the player faces, which each game
+    keeps in a byte of its work RAM (read, never written), so a death, a pause or a step that the
+    game missed cannot put it off. A tank's turret uses the same byte.
+
+    | Games | Player 1, 2 | Value |
+    |---|---|---|
+    | `ikari`, `victroad` and their sets | `$FDB6`, `$FE06` | 0 up, 2 up-right, ... 14 up-left |
+    | `tnk3`, `tnk3j` | `$FD47` for both | the same |
+    | `gwar` and its sets | `$E3D3`, `$E437` | the same |
+    | `bermudat`, `bermudatj` | `$F408`, `$F4A8` | 0 to 7 |
+    | `worldwar`, `bermudata` | `$F408`, `$F448` | 0 to 14 by 2 |
+    | `searchar` and its sets | `$040197`, `$04019B` | 0 to 7 |
+    | `ikari3w`, `ikari3u`, `ikari3j` | `$040B3A`, `$040B9A` | 0 to 7, anticlockwise |
+
+  - **`L1` / `R1`** turn the grip by one notch, and go on when held. With the Right Stick let go, the aim
+    stays.
+  - `ikari3`, `ikari3k` and the bootlegs `ikarijpb`, `ikariram`, `tnk3b`, `dogosokb` and `gwarb` are for a
+    plain joystick: the player faces the way he walks, and the Right Stick has nothing to do.
 - **Beast Busters 3-player analog lightguns (`bbusters`)**:
   - All three guns take the shared `cab_drivers::gun` aim (stick position or
     mouse). Each axis maps through the `PORT_MINMAX` range of MAME `bbusters.cpp`
