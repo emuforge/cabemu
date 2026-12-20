@@ -48,8 +48,7 @@ impl Adpcm {
     #[must_use]
     pub fn new(rom: &[u8], divider: u64) -> Self {
         let period = divider * 132;
-        let mut chip = Oki6295::new(true);
-        chip.set_phrase_zero(true);
+        let chip = Oki6295::new(true);
         Self { chip, rom: rom.to_vec(), bank: 0, period, due: period, out: Vec::with_capacity(512) }
     }
 

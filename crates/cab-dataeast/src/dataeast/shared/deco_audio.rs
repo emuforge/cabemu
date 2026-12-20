@@ -217,8 +217,8 @@ impl DecoHucSoundBoard {
         cpu.internal_io = true;
         let mut board = Self {
             psg: Psg::with_clock(f64::from(cfg.huc_clock_hz), cab_sched::DEFAULT_SAMPLE_RATE),
-            oki1: deco_oki(cfg.oki1_pin7),
-            oki2: deco_oki(cfg.oki2_pin7),
+            oki1: Oki6295::new(cfg.oki1_pin7),
+            oki2: Oki6295::new(cfg.oki2_pin7),
             cfg,
             cpu,
             rom,
@@ -429,14 +429,6 @@ impl DecoHucSoundBoard {
             }
         }
     }
-}
-
-/// An MSM6295 as Data East used it: the music is phrase 0 of a bank.
-#[must_use]
-pub fn deco_oki(pin7_high: bool) -> Oki6295 {
-    let mut chip = Oki6295::new(pin7_high);
-    chip.set_phrase_zero(true);
-    chip
 }
 
 /// Returns the active 256 KiB slice of an OKI6295 ROM for `bank`.
