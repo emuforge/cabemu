@@ -19,6 +19,7 @@ mod missile;
 mod mmagic;
 mod n8080;
 mod redalert;
+mod sbrkout;
 mod starfire;
 mod sun;
 mod taito8080;
@@ -41,6 +42,7 @@ static DRIVERS: &[DriverFactory] = &[
     mmagic::DRIVER,
     n8080::DRIVER,
     redalert::DRIVER,
+    sbrkout::DRIVER,
     starfire::DRIVER,
     sun::arabian::DRIVER,
     sun::kangaroo::DRIVER,
@@ -74,6 +76,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         mmagic::ROM_SETS,
         n8080::ROM_SETS,
         redalert::ROM_SETS,
+        sbrkout::ROM_SETS,
         starfire::ROM_SETS,
         sun::ROM_SETS,
         taito8080::ROM_SETS,
