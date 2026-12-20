@@ -47,3 +47,22 @@ pub fn run_8086<B: forge_v30::Bus, const X186: bool>(
     }
     cab_board::trace::write_lines(&lines);
 }
+
+/// Runs an i960 until `until`, and while the CPU that MAME tags `tag` is traced writes
+/// `IP AC r0..r15 g0..g15 cycles` before each instruction.
+pub fn run_i960<B: forge_i960::Bus>(tag: &str, cpu: &mut forge_i960::Cpu, bus: &mut B, until: u64) {
+    if !cab_board::trace::active_for(tag) {
+        cpu.run(bus, until);
+        return;
+    }
+    let mut lines = String::new();
+    while cpu.cycles() < until {
+        let _ = write!(lines, "{:08X} {:08X}", cpu.ip, cpu.ac);
+        for r in cpu.regs {
+            let _ = write!(lines, " {r:08X}");
+        }
+        let _ = writeln!(lines, " {}", cpu.cycles());
+        cpu.step(bus);
+    }
+    cab_board::trace::write_lines(&lines);
+}

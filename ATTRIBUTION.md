@@ -721,6 +721,11 @@ problems here, and not to them.
   - `src/mame/tatsumi/cyclwarr.cpp`, `tatsumi.cpp` and `tzbx15_sprites.cpp` (`BSD-3-Clause`, Bryan
     McPhail, Angelo Salese) and `src/devices/machine/cxd1095.cpp` (`BSD-3-Clause`, AJR): Tatsumi's
     ABA-011 board
+  - `src/mame/namco/namcofl.cpp` (`BSD-3-Clause`, R. Belmont, ElSemi) and `namco_c169roz.cpp`
+    (`BSD-3-Clause`, David Haywood, Phil Stroffolino): Namco System FL and its C169
+  - `src/mame/misc/amspdwy.cpp` (`BSD-3-Clause`, Luca Elia): American Speedway
+  - `src/mame/atari/sprint4.cpp` (`BSD-3-Clause`, Stefan Jokisch) and `sprint4_a.cpp` (`BSD-3-Clause`,
+    Derrick Renaud): Sprint 4
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
   - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
     `arabian.cpp` (`BSD-3-Clause`, Dan Boris)

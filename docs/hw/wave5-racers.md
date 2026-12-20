@@ -11,6 +11,9 @@ The boards of `crates/cab-racers/`.
 | `taito_topspeed` | Top Speed | two 68000 at 8 MHz, Z80 | YM2151, two MSM5205 |
 | `lockon` | Lock-On | three V30 at 8 MHz, Z80 | YM2203 |
 | `tatsumi_aba011` | Cycle Warriors, Big Fight | two 68000 at 12.5 MHz, Z80 | YM2151, MSM6295 |
+| `namcofl` | Final Lap R, Speed Racer | i960KA at 20 MHz; the C75 (M37702) not run | C352 (silent) |
+| `amspdwy` | American Speedway | two Z80 at 3 MHz | YM2151 |
+| `sprint4` | Sprint 4 | 6502 at 756 kHz | discrete: motors, tyres, crashes |
 
 Every driving game uses one layout for the gamepad (`cab_board::drive`): the left stick steers, R2 is
 the gas, L2 the brake, R1 and L1 the gears.
@@ -133,9 +136,8 @@ its text layer, which MAME draws as a rectangle, and so does cabemu.
 Ground Effects' gas pedal rests at the top of its range: the car goes at 0. MAME's port rests at 0, so in MAME
 the car does not move with its default inputs.
 
-The sound board sets its volume with an MB87078 that MAME applies twice (to the ES5505 and to the effects chip);
-cabemu applies it once. The three games that keep it at its top are as loud as in MAME; Chase Bombers, which lowers
-it, is louder than in MAME.
+The sound board sets its volume with an MB87078, which counts twice, on the ES5505 and on the effects chip, as
+in MAME, whose source is unsure of it too.
 
 ## Top Speed (`topspeed.rs`)
 
@@ -181,3 +183,36 @@ once for their colours.
 
 The second 68000 is held by a bit of a CXD1095's fifth port, which is an output only once its direction is set.
 The sound is a Z80 with a YM2151 and an MSM6295, whose busy bits the games read inverted; a command is an NMI.
+
+## Namco System FL (`namcofl.rs`)
+
+Final Lap R and Speed Racer: an i960KA at 20 MHz (`forge-i960`), with the video of Namco's NB-2: the C123's
+tilemaps, the C169's two layers that turn and zoom, the C355's sprites and the C116's palette and clip, all
+`cab-namco32`'s. The C169 is wired its own way here: eight colour banks, the per-line registers on its first
+layer, and the whole map of 4096 pixels, which wraps or not by a bit of the layer. A register of the board puts
+the RAM at 0 and the program ROM at 0x10000000, or the other way round as at power on.
+
+The three interrupt pins (the network's at line 226, the raster's at the line the C116 names, the blank's at line
+224) give vectors 0xF0, 0xE8 and 0xE0. The i960 clears each line by a write to the board's registers.
+
+The C75, an M37702 with its own program in the chip, reads the controls and plays the C352. Its program is not
+here, and nothing stands in for it yet: its part of the RAM it shares with the i960 stays as it is at power on,
+so the games take no coins or controls and the C352 stays silent. A stand-in is to come. The board was compared
+with MAME 0.289 running its sets, the i960 instruction by instruction.
+
+## American Speedway (`amspdwy.rs`)
+
+Two Z80s at 3 MHz in step: the first runs the game and reads the tracks' layouts from a ROM on its I/O
+ports, the second plays the YM2151, whose status the first reads too. One tilemap of 2-bit tiles, laid out by
+columns from the bottom, and 64 sprites. Each wheel reports the size and way of its last turn, a count that
+the stick moves by its lean, up to 16 a frame.
+
+## Sprint 4 (`sprint4.rs`)
+
+A 6502 at 756 kHz, a playfield of 1-bit characters, four cars of 12 by 16, and NMIs at lines 32, 96, 160
+and 224. The wheels and gear levers are read through comparators against a 4-bit latch: a wheel by two
+flip-flops, its count's fifth bit and the way it last turned. A car collides when one of its pixels lies on
+a lit pixel of the playfield. The motors, tyres and crashes are discrete circuits, built from
+`cab-golden2`'s parts as Super Bug's are: a motor's speed sets a current-controlled 555 whose output a 7492
+counts, the noise of a shift register gives the crash and, through a Schmitt trigger, the tyres. Cars 1 and
+2 are on the left, 3 and 4 on the right.
