@@ -34,8 +34,8 @@ The cabinet has a four-way stick turned by 45 degrees. The pad reads so:
 ### Speech and the knocker
 
 No dump of the SC-01's own ROM is used or asked for. `forge-votrax` has the 64 phonemes as sources,
-formants, closures and glides, fitted to recordings of a chip that says each of them and many pairs
-of them. The second sound board's SP0250 is a port of MAME's. Where a phrase of Faster Harder More
+formants, closures and glides, fitted to what MAME's SC-01 says, watched from outside, for each of
+them and for many pairs. The second sound board's SP0250 is a port of MAME's. Where a phrase of Faster Harder More
 Challenging Q*bert drives MAME's SC-01 to its lowest level, where it stays for a second, this one
 speaks on.
 
@@ -64,8 +64,8 @@ upper one shows the big portraits and the score, the lower one the ring with its
   74181s in their logic mode, and a flip-flop notes when dots meet dots.
 - **Interrupts**: two interrupts and eight NMIs a frame, on fixed lines. An instruction that closes
   the NMI's gate while the NMI comes does not stop it.
-- **Speech** (`forge-s14001a`): a latch gives volume and clock, 19.5 to 34.7 kHz. Robots talk faster
-  and higher with the score.
+- **Speech** (`forge-s14001a`): a latch gives volume and clock, 19.5 to 34.7 kHz, and
+  the program changes the clock from word to word.
 - **Effects**: three 6840 timers, each with a volume, counted by the E clock or by a 128-stage shift
   register. Port of MAME's.
 - **Moon War** has a dial that counts 16 bars round and a bit for its direction. The left stick, the
