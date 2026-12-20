@@ -100,7 +100,10 @@ compares.
 
 `forge-ymf271` is written from Yamaha's YMF271-F data sheet. What the sheet leaves open (the exact
 attack and decay curves, feedback, modulation depth, LFO depths) was measured on MAME's chip as
-a closed box, with registers written and the output recorded; the crate's `README.md` lists it.
+a closed box, with registers written and the output recorded; the crate's `README.md` lists it, with
+the places where this chip goes its own way. One of them can be heard: a few of Raiden Fighters Jet's
+voices use the LFO's deepest tremolo, which is louder than no tremolo at all in MAME (a product
+that overflows) and quieter here, about 10 dB apart.
 
 ### The SYS386I
 
