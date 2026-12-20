@@ -98,6 +98,8 @@ struct Chip {
     outs: u32,
     reg: u32,
     delta: u32,
+    /// The bits of the register whose signals are heard: by gates, or as a mean.
+    heard: u32,
     last: bool,
     /// Whether its clock's edge left it as it was, and nothing else of it changed since: the next
     /// edge does the same.
@@ -231,6 +233,7 @@ impl Logic {
                     outs: to,
                     reg: 0,
                     delta: u32::MAX,
+                    heard: u32::MAX,
                     last: false,
                     idle: false,
                 }
@@ -258,6 +261,13 @@ impl Logic {
             sample: 1.0 / rate,
             ..Self::default()
         };
+        for c in &mut logic.chips {
+            c.heard = (0..32).fold(0, |m, b| {
+                let out = logic.outs[(c.outs + b) as usize];
+                let e = logic.ears.get(out as usize).copied().unwrap_or_default();
+                m | u32::from(out != u32::MAX && (e.averaged || e.from != e.to)) << b
+            });
+        }
         logic.settle(0.0);
         logic.moved.clear();
         logic.mean.fill(Mean::default());
@@ -498,6 +508,17 @@ impl Logic {
             for i in n..until {
                 let c = &mut self.chips[self.queue[i] as usize];
                 let (mut delta, reg, outs) = (std::mem::take(&mut c.delta), c.reg, c.outs);
+                // Signals that nothing hears only take their level.
+                let mut quiet = delta & !c.heard;
+                delta &= c.heard;
+                while quiet != 0 {
+                    let bit = quiet.trailing_zeros();
+                    quiet &= quiet - 1;
+                    let out = self.outs[(outs + bit) as usize];
+                    if out != u32::MAX {
+                        self.level[out as usize] = reg >> bit & 1 != 0;
+                    }
+                }
                 while delta != 0 {
                     let bit = delta.trailing_zeros();
                     delta &= delta - 1;
