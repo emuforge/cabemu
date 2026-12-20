@@ -22,6 +22,9 @@ problems here, and not to them.
    MAME 2003 / MAME 2003-Plus / MAME 2010, and Raine carry non-commercial
    restrictions incompatible with open source and emuforge's porting rules.
    Their source code is never read, referenced, or ported.
+   Some MAME files thank the Raine team, or say that the driver began from Raine's (among
+   them `exzisus.cpp`, `taito_h.cpp`, `volfied.cpp` and `raizing.cpp`). cabemu uses those
+   MAME files under the license that MAME publishes them with, and never Raine itself.
 3. **Clean-room shared chips (`MPL-2.0` in `emuforge/forge`):** Standard CPUs
    (`forge-z80` including Z180/HD64180 mode, `forge-6502`, `forge-i8080`,
    `forge-s2650`, `forge-mcs48`, `forge-mcs51`, `forge-m6800`, `forge-m6805`,
