@@ -6,6 +6,15 @@
 
 use forge_state::{StateIo, Stateful};
 
+/// How long vertical blank lasts.
+#[derive(Clone, Copy, Debug)]
+pub enum Blank {
+    /// This many lines.
+    Lines(u32),
+    /// This many microseconds, where only that is known.
+    Micros(u64),
+}
+
 /// A screen's timing on a processor's clock.
 #[derive(Clone, Debug)]
 pub struct Beam {
@@ -13,10 +22,10 @@ pub struct Beam {
     hz: u64,
     /// Frames a second, as a fraction.
     rate: (u64, u64),
-    /// Lines a frame, the raster line that vertical blank starts with, and how many lines it lasts.
+    /// Lines a frame, the raster line that vertical blank starts with, and how long it lasts.
     lines: u32,
     blank_from: u32,
-    blank_lines: u32,
+    blank: Blank,
     /// The processor's speed in percent.
     pub percent: u32,
     /// Frames begun since power on.
@@ -28,16 +37,10 @@ pub struct Beam {
 
 impl Beam {
     /// A screen of `lines` lines at `rate` (a fraction) frames a second, on a `hz` clock, whose
-    /// visible part ends before line `blank_from` and starts again `blank_lines` lines later.
+    /// visible part ends before line `blank_from`, and whose vertical blank lasts `blank`.
     #[must_use]
-    pub const fn new(
-        hz: u64,
-        rate: (u64, u64),
-        lines: u32,
-        blank_from: u32,
-        blank_lines: u32,
-    ) -> Self {
-        Self { hz, rate, lines, blank_from, blank_lines, percent: 100, frame: 0, start: 0, len: 0 }
+    pub const fn new(hz: u64, rate: (u64, u64), lines: u32, blank_from: u32, blank: Blank) -> Self {
+        Self { hz, rate, lines, blank_from, blank, percent: 100, frame: 0, start: 0, len: 0 }
     }
 
     /// Back to power on.
@@ -100,13 +103,17 @@ impl Beam {
     /// Whether cycle `now` is in vertical blank.
     #[must_use]
     pub fn in_vblank(&self, now: u64) -> bool {
-        now.saturating_sub(self.start) < self.line_offset(self.blank_lines)
+        now < self.vblank_end()
     }
 
     /// The cycle where this frame's vertical blank ends.
     #[must_use]
     pub fn vblank_end(&self) -> u64 {
-        self.start + self.line_offset(self.blank_lines)
+        self.start
+            + match self.blank {
+                Blank::Lines(n) => self.line_offset(n),
+                Blank::Micros(us) => self.scaled(self.hz * us / 1_000_000),
+            }
     }
 
     /// Ticks of a `hz` clock from power on to cycle `now`.
@@ -139,7 +146,7 @@ mod tests {
 
     /// 7 MHz, 442 clocks by 274 lines, lines 8 to 247 visible.
     fn deco32() -> Beam {
-        Beam::new(7_000_000, (7_000_000, 442 * 274), 274, 248, 34)
+        Beam::new(7_000_000, (7_000_000, 442 * 274), 274, 248, Blank::Lines(34))
     }
 
     #[test]

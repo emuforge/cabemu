@@ -681,10 +681,13 @@ pub struct DecoLineStyle<'a> {
     pub base: (u16, u16),
     /// Or-ed into the priority of each pixel drawn.
     pub priority: u8,
+    /// Draw pen 0 too.
+    pub opaque: bool,
 }
 
 impl Deco16Ic {
-    /// Draws line `y` of playfield `which` (a raster line, unflipped), skipping pen 0, as
+    /// Draws line `y` of playfield `which` (a raster line, unflipped), skipping pen 0 unless the
+    /// style is opaque, as
     /// `tilemap_1_draw` and `tilemap_2_draw` do. `tile_cb` changes a tile's number and colour.
     pub fn draw_line<F>(
         &self,
@@ -741,7 +744,7 @@ impl Deco16Ic {
             let pixels = gfx.tile((tile + style.bank) as usize);
             let line = ((row & (size - 1)) ^ fy) << shift;
             let pixels = &pixels[line..line + size];
-            if !row_is_empty(pixels) {
+            if style.opaque || !row_is_empty(pixels) {
                 let hi = base
                     + (((colour & layer.colour_mask) + layer.colour_bank) << style.depth) as u16;
                 let (pens, pri) = (&mut pens[x..x + run], &mut pri[x..x + run]);
@@ -749,14 +752,14 @@ impl Deco16Ic {
                 if fx == 0 {
                     let pixels = &pixels[first..first + run];
                     for ((d, p), &pen) in pens.iter_mut().zip(pri).zip(pixels) {
-                        let on = pen != 0;
+                        let on = pen != 0 || style.opaque;
                         *d = if on { hi + u16::from(pen) } else { *d };
                         *p |= if on { style.priority } else { 0 };
                     }
                 } else {
                     let pixels = &pixels[size - first - run..size - first];
                     for ((d, p), &pen) in pens.iter_mut().zip(pri).zip(pixels.iter().rev()) {
-                        let on = pen != 0;
+                        let on = pen != 0 || style.opaque;
                         *d = if on { hi + u16::from(pen) } else { *d };
                         *p |= if on { style.priority } else { 0 };
                     }

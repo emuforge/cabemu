@@ -24,11 +24,106 @@ const HUC_MASTER: u64 = 4;
 const Z80_CYCLE: u64 = 9;
 /// Ticks of a YM2151 sample (64 of its clocks).
 const YM_SAMPLE: u64 = 9 * 64;
-/// Ticks of a sample of each MSM6295 (pin 7 high: 132 of its clocks).
-const OKI_SAMPLE: [u64; 2] = [32 * 132, 16 * 132];
+/// Ticks of a clock of each MSM6295.
+const OKI_CLOCK: [u64; 2] = [32, 16];
 
 /// What forge's YM2151 and MSM6295 leave above one voice: their samples are a quarter of full scale.
 pub const HEADROOM: f64 = 4.0;
+
+/// An MSM6295 with its sample ROM, on a clock that counts the board's sound ticks.
+pub struct Adpcm {
+    chip: Oki6295,
+    rom: Vec<u8>,
+    /// The 256 KiB bank of the ROM that it sees.
+    bank: u8,
+    /// Ticks of a sample, and when the next is due.
+    period: u64,
+    due: u64,
+    out: Vec<i16>,
+}
+
+impl Adpcm {
+    /// A chip whose clock is the ticks' divided by `divider`, with pin 7 high.
+    #[must_use]
+    pub fn new(rom: &[u8], divider: u64) -> Self {
+        let period = divider * 132;
+        Self {
+            chip: Oki6295::new(true),
+            rom: rom.to_vec(),
+            bank: 0,
+            period,
+            due: period,
+            out: Vec::with_capacity(512),
+        }
+    }
+
+    /// Back to power on.
+    pub fn reset(&mut self) {
+        self.chip.reset();
+        (self.bank, self.due) = (0, self.period);
+        self.out.clear();
+    }
+
+    /// Brings the chip up to time `to`, at `volume` of 255; its samples are kept when `render`.
+    pub fn run_to(&mut self, to: u64, volume: u8, render: bool) {
+        while self.due <= to {
+            self.due += self.period;
+            let s = self.chip.step_sample(bank(&self.rom, self.bank));
+            if render {
+                self.out.push(scaled(s, volume));
+            }
+        }
+    }
+
+    /// The processor writes `val`.
+    pub fn write(&mut self, val: u8) {
+        self.chip.write(val, bank(&self.rom, self.bank));
+    }
+
+    /// The processor reads which voices play.
+    #[must_use]
+    pub fn read(&self) -> u8 {
+        self.chip.read_status()
+    }
+
+    /// Chooses the bank of the ROM.
+    pub fn set_bank(&mut self, bank: u8) {
+        self.bank = bank;
+    }
+
+    /// Mixes the frame's samples into `mixer` at `level` (256 is full).
+    pub fn mix(&mut self, mixer: &mut AudioMixer, level: i32) {
+        mixer.mix_resampled_mono(&self.out, level);
+        self.out.clear();
+    }
+}
+
+impl Stateful for Adpcm {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.bank.state(io);
+        self.due.state(io);
+    }
+}
+
+/// The 256 KiB of `rom` at `bank`, or all of a smaller one.
+#[inline]
+fn bank(rom: &[u8], bank: u8) -> &[u8] {
+    let at = usize::from(bank) * 0x4_0000;
+    rom.get(at..).filter(|r| !r.is_empty()).map_or(rom, |r| &r[..r.len().min(0x4_0000)])
+}
+
+/// A sample at `volume` of 255.
+#[inline(always)]
+fn scaled(s: i16, volume: u8) -> i16 {
+    if volume == 255 { s } else { (i32::from(s) * i32::from(volume) / 255) as i16 }
+}
+
+/// A mixer level from MAME's route gain (1.0 is full scale).
+#[must_use]
+pub fn level(gain: f64) -> i32 {
+    (gain * HEADROOM * 256.0).round() as i32
+}
 
 /// The sound processor.
 enum Processor {
@@ -44,63 +139,43 @@ struct Board {
     rom: Box<[u8; 0x10000]>,
     ram: Box<[u8; 0x2000]>,
     ym: Ym2151,
-    oki: [Oki6295; 2],
-    samples: [Vec<u8>; 2],
-    /// The 256 KiB bank of each MSM6295.
-    bank: [u8; 2],
+    oki: [Adpcm; 2],
     latch: u8,
     pending: bool,
     /// Master volume, 0 to 255.
     volume: u8,
     /// The sound processor's time.
     now: u64,
-    /// When each chip's next sample is due: the YM2151's, then the MSM6295s'.
-    due: [u64; 3],
+    /// When the YM2151's next sample is due.
+    due: u64,
     /// When the YM2151 may next raise its interrupt.
     ym_irq: u64,
     /// Whether samples are kept.
     render: bool,
     ym_out: Vec<i16>,
-    oki_out: [Vec<i16>; 2],
 }
 
 impl Board {
-    fn oki_rom(&self, n: usize) -> &[u8] {
-        let rom = &self.samples[n];
-        let at = usize::from(self.bank[n]) * 0x4_0000;
-        rom.get(at..).filter(|r| !r.is_empty()).map_or(rom, |r| &r[..r.len().min(0x4_0000)])
-    }
-
     /// Brings the chips up to time `to`.
     fn chips_to(&mut self, to: u64) {
-        let volume = i32::from(self.volume);
-        let scaled = |s: i16| if volume == 255 { s } else { (i32::from(s) * volume / 255) as i16 };
-        while self.due[0] <= to {
-            self.due[0] += YM_SAMPLE;
+        while self.due <= to {
+            self.due += YM_SAMPLE;
             if self.render {
                 let (l, r) = self.ym.step_sample();
-                self.ym_out.extend([scaled(l), scaled(r)]);
+                self.ym_out.extend([scaled(l, self.volume), scaled(r, self.volume)]);
             } else {
                 self.ym.step_timers_only(1);
             }
         }
-        for n in 0..2 {
-            while self.due[n + 1] <= to {
-                self.due[n + 1] += OKI_SAMPLE[n];
-                let mut oki = core::mem::take(&mut self.oki[n]);
-                let s = oki.step_sample(self.oki_rom(n));
-                self.oki[n] = oki;
-                if self.render {
-                    self.oki_out[n].push(scaled(s));
-                }
-            }
+        for oki in &mut self.oki {
+            oki.run_to(to, self.volume, self.render);
         }
     }
 
     fn plan_ym_irq(&mut self) {
         self.ym_irq = match self.ym.samples_to_irq() {
             u32::MAX => u64::MAX,
-            n => self.due[0] + u64::from(n - 1) * YM_SAMPLE,
+            n => self.due + u64::from(n - 1) * YM_SAMPLE,
         };
     }
 
@@ -118,7 +193,8 @@ impl Board {
         self.ym.write_port(port, val);
         self.plan_ym_irq();
         // The chip's two output pins choose the MSM6295s' banks.
-        self.bank = [u8::from(self.ym.ct1()), u8::from(self.ym.ct2())];
+        self.oki[0].set_bank(self.ym.ct1().into());
+        self.oki[1].set_bank(self.ym.ct2().into());
     }
 
     fn ym_read(&mut self, port: u8) -> u8 {
@@ -129,14 +205,12 @@ impl Board {
 
     fn oki_write(&mut self, n: usize, val: u8) {
         self.chips_to(self.now);
-        let mut oki = core::mem::take(&mut self.oki[n]);
-        oki.write(val, self.oki_rom(n));
-        self.oki[n] = oki;
+        self.oki[n].write(val);
     }
 
     fn oki_read(&mut self, n: usize) -> u8 {
         self.chips_to(self.now);
-        self.oki[n].read_status()
+        self.oki[n].read()
     }
 
     fn take_latch(&mut self) -> u8 {
@@ -273,20 +347,17 @@ impl Sound {
                 rom: program.into_boxed_slice().try_into().expect("64 KiB"),
                 ram: super::arm::ram(),
                 ym,
-                oki: [Oki6295::new(true), Oki6295::new(true)],
-                samples: samples.map(<[u8]>::to_vec),
-                bank: [0; 2],
+                oki: [0, 1].map(|n| Adpcm::new(samples[n], OKI_CLOCK[n])),
                 latch: 0,
                 pending: false,
                 volume: 255,
                 now: 0,
-                due: [YM_SAMPLE, OKI_SAMPLE[0], OKI_SAMPLE[1]],
+                due: YM_SAMPLE,
                 ym_irq: u64::MAX,
                 render: true,
                 ym_out: Vec::with_capacity(4096),
-                oki_out: [Vec::with_capacity(512), Vec::with_capacity(512)],
             },
-            levels: levels.map(|l| (l * HEADROOM * 256.0).round() as i32),
+            levels: levels.map(level),
         };
         sound.reset();
         sound
@@ -297,10 +368,10 @@ impl Sound {
         let b = &mut self.board;
         b.ram.fill(0);
         b.ym.reset();
-        b.oki.iter_mut().for_each(Oki6295::reset);
-        (b.bank, b.latch, b.pending, b.volume) = ([0; 2], 0, false, 255);
+        b.oki.iter_mut().for_each(Adpcm::reset);
+        (b.latch, b.pending, b.volume) = (0, false, 255);
         (b.now, b.ym_irq) = (0, u64::MAX);
-        b.due = [YM_SAMPLE, OKI_SAMPLE[0], OKI_SAMPLE[1]];
+        b.due = YM_SAMPLE;
         match &mut self.processor {
             Processor::Huc(cpu) => {
                 **cpu = Huc6280::new();
@@ -360,10 +431,9 @@ impl Sound {
         b.chips_to(at);
         b.plan_ym_irq();
         mixer.mix_resampled_stereo(&b.ym_out, self.levels[0]);
-        mixer.mix_resampled_mono(&b.oki_out[0], self.levels[1]);
-        mixer.mix_resampled_mono(&b.oki_out[1], self.levels[2]);
+        b.oki[0].mix(mixer, self.levels[1]);
+        b.oki[1].mix(mixer, self.levels[2]);
         b.ym_out.clear();
-        b.oki_out.iter_mut().for_each(Vec::clear);
     }
 
     /// Whether the next frame's samples are made, or only its timers run.
@@ -382,7 +452,6 @@ impl Stateful for Sound {
         io.bytes(&mut b.ram[..if b.huc { 0x2000 } else { 0x800 }]);
         b.ym.state(io);
         b.oki.iter_mut().for_each(|o| o.state(io));
-        b.bank.state(io);
         b.latch.state(io);
         b.pending.state(io);
         b.volume.state(io);

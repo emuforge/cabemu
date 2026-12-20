@@ -15,7 +15,7 @@ use forge_arm26::{Arm26, Bus};
 use forge_state::{StateIo, Stateful};
 
 use super::arm::{self, Ram, merge, merge16, set_word, word};
-use super::beam::Beam;
+use super::beam::{Beam, Blank};
 use super::inputs;
 use super::sound::{CRYSTAL, Sound};
 use super::video::{HEIGHT, Line, Picture, ScrollRam, TOP, WIDTH, decode_pairs};
@@ -100,6 +100,7 @@ impl Hw {
             depth: 4,
             base: (0, 0),
             priority: 0,
+            opaque: false,
         };
         for y in lines {
             let raster = if flip { HEIGHT - 1 - y } else { y } as i32 + TOP;
@@ -377,7 +378,7 @@ impl Captaven {
                     samples,
                     [0.42, 1.0, 0.35],
                 ),
-                beam: Beam::new(CLOCK, (CLOCK, 442 * 274), 274, VBLANK, 34),
+                beam: Beam::new(CLOCK, (CLOCK, 442 * 274), 274, VBLANK, Blank::Lines(34)),
                 replan: false,
                 ports: [0xFFFF; 3],
                 dips: 0xFF_7FFF,
