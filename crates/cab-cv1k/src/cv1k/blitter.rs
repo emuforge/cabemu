@@ -274,12 +274,13 @@ impl Blitter {
     }
 }
 
-/// Turns a run of pixels into RGBA, five bits a colour in the upper bits of each byte.
+/// Turns a run of pixels into RGBA: the five bits of a colour, with their upper three again below
+/// them, so that the brightest is 255.
 fn scan(line: &mut [[u8; 4]], src: &[u16]) {
     for (px, &v) in line.iter_mut().zip(src) {
         let v = u32::from(v);
         let rgba = v >> 7 & 0xF8 | (v << 6 & 0xF800) | (v << 19 & 0xF8_0000) | 0xFF00_0000;
-        *px = rgba.to_le_bytes();
+        *px = (rgba | (rgba >> 5 & 0x0007_0707)).to_le_bytes();
     }
 }
 

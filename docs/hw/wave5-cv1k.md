@@ -86,7 +86,8 @@ red source term to all three colours when the destination is multiplied by itsel
 its own. MAME leaves out a sprite whose source runs past the right edge of video RAM; here the
 address wraps, as its 13 bits do.
 
-Colours go out with their five bits in the top of each byte, as in MAME: white is 248.
+A colour goes out with its upper three bits repeated below its five, so white is 255. MAME leaves
+them 0, and its white is 248: `reference play --colour-bits 5` compares what both have.
 
 Drawing could move to a thread of its own, as in MAME: the list is copied, and the processor sees only
 the busy bit. Savestates, uploads and the screen would have to wait for it.

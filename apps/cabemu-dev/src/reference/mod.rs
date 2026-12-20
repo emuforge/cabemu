@@ -70,12 +70,14 @@ const USAGE: &str = "usage:
       buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
   sweep --wavs keeps the two sounds it compares as DIR/GAME/cabemu.wav and mame.wav
   cabemu-dev reference play --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
-      --counter ADDR --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--inputs-json PATH]
+      --counter ADDR --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--colour-bits N] [--inputs-json PATH]
       GAME COUNT...
       as shot, from a first power-on, but the script's spans, the pictures and each longword
       to --set (a random seed, so that both play the same game) go by the game's own count of
       its frames, the longword at --counter; --ram is where cabemu's work RAM starts (hex, MAME's
       addresses); also the frames the game dropped in each
+  --mame-slice N: MAME's processors take turns at least every N microseconds (slower); without
+      it one of them may wait milliseconds for another's answer
   --inputs-json PATH: the spans of `cabemu-dev run --inputs-json` (start, end, player,
   buttons), fed to both emulators from the compared run's frame 0; MAME gets each button
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
@@ -226,6 +228,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--mame-cache" => cache_dir = Some(val()?),
             "--refresh-mame-cache" => refresh = true,
             "--wavs" => wavs = true,
+            "--mame-slice" => {
+                mame::set_slice(val()?.parse().map_err(|_| "invalid --mame-slice")?);
+            }
             "--inputs-json" => inputs = schedule::read(&val()?)?,
             "--games-file" => {
                 let text = fs::read_to_string(val()?).map_err(|e| e.to_string())?;
@@ -345,6 +350,20 @@ fn start_of(zip: &Path) -> Option<mame::Start> {
         let max_frames = f.next()?.parse().ok()?;
         Some(mame::Start { pc_below, max_frames })
     })
+}
+
+/// For how many frames MAME's untouched first boot runs, so that the compared run starts with the
+/// NVRAM it wrote: [`WARM`], or longer for a board that `warm.tsv` lists.
+fn warm_of(zip: &Path) -> i64 {
+    let driver = driver_of(zip);
+    include_str!("warm.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| {
+            let mut f = l.split('\t');
+            (f.next()? == driver).then(|| f.next()?.parse().ok())?
+        })
+        .unwrap_or(WARM)
 }
 
 fn driver_of(zip: &Path) -> String {
@@ -645,7 +664,7 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
         g,
         &o.roms,
         &work,
-        WARM,
+        warm_of(&zip),
         total,
         &schedule::build(total, o.attract),
         &checkpoints(total),
@@ -659,7 +678,17 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
             m
         }
         _ => {
-            let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &o.inputs, &[], start, &o.cache);
+            let m = o.mame.run(
+                g,
+                &o.roms,
+                &work,
+                warm_of(&zip),
+                o.attract,
+                &o.inputs,
+                &[],
+                start,
+                &o.cache,
+            );
             let _ = fs::remove_dir_all(&work);
             m?
         }
@@ -758,9 +787,20 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
     let work = o.work.join(g);
     let total = frames.iter().max().copied().unwrap_or(0) + 2;
     let _ = fs::remove_dir_all(&work);
-    // MAME's picture at a frame's end is the frame before's.
-    let after: Vec<i64> = frames.iter().map(|f| f + 1).collect();
-    let m = o.mame.run(g, &o.roms, &work, WARM, total, &o.inputs, &after, start_of(&zip), &o.cache);
+    // MAME's picture at a frame's end is the frame before's, but for a vector screen.
+    let late = i64::from(vector::screen(&zip, 0).is_none());
+    let after: Vec<i64> = frames.iter().map(|f| f + late).collect();
+    let m = o.mame.run(
+        g,
+        &o.roms,
+        &work,
+        warm_of(&zip),
+        total,
+        &o.inputs,
+        &after,
+        start_of(&zip),
+        &o.cache,
+    );
     let _ = fs::remove_dir_all(&work);
     let m = m?;
     let q = cab::run(&zip, total, &o.inputs, &frames.iter().copied().collect())?;
@@ -814,7 +854,8 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
     let spans =
         if o.inputs.is_empty() { schedule::build(total, o.attract) } else { o.inputs.clone() };
     let cps = checkpoints(total);
-    let m = o.mame.run(g, &o.roms, work, WARM, total, &spans, &cps, start_of(&zip), &o.cache);
+    let m =
+        o.mame.run(g, &o.roms, work, warm_of(&zip), total, &spans, &cps, start_of(&zip), &o.cache);
     // The time limit for cabemu starts here.
     let _ = fs::write(out.join("mame.done"), "");
     let m = match m {
@@ -868,12 +909,7 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
         .filter_map(|f| run.frames.get(&(f + offset)).map(|p| (*f, p.clone())))
         .collect();
     r["pictures"] = if vector::screen(&zip, 0).is_some() {
-        let earlier = m
-            .frames
-            .keys()
-            .filter_map(|f| run.frames.get(&(f + offset - 1)).map(|p| (*f, p.clone())))
-            .collect();
-        vector::compare(&shots, &earlier, &m.frames, o.attract, out)
+        vector::compare(&run.frames, offset, &m.frames, o.attract, out)
     } else {
         pictures::compare(&shots, &m.frames, o.attract, out)
     };
@@ -903,8 +939,7 @@ fn ram_sync(
     r: &mut Value,
 ) -> Result<(i64, i64, cab::Run), String> {
     let total = o.attract + o.play;
-    // A vector screen's are compared a frame earlier too.
-    let back = i64::from(vector::screen(zip, 0).is_some());
+    let back = if vector::screen(zip, 0).is_some() { vector::BEFORE } else { 0 };
     let pictures_at = |offset: i64| -> BTreeSet<i64> {
         m.frames.keys().flat_map(|f| f + offset - back..=f + offset).filter(|f| *f >= 0).collect()
     };

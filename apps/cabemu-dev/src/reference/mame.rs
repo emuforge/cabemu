@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::cache::{Cache, Call, Files, Job};
 use super::schedule::{self, Span};
@@ -188,7 +189,7 @@ impl Mame {
             fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
             self.execute(roms, work, &calls, "driver.lua")
         })?;
-        read_run(total, files)
+        read_run(total, files).map(|r| cut(r, game, roms, checkpoints))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -207,7 +208,7 @@ impl Mame {
     ) -> Option<Result<Run, String>> {
         let calls = self.calls(game, roms, work, warm, total, spans, checkpoints, start);
         let job = Job { mame: self, game, roms, work, kind: "run", calls: &calls };
-        cache.peek(&job).map(|f| read_run(total, f))
+        cache.peek(&job).map(|f| read_run(total, f).map(|r| cut(r, game, roms, checkpoints)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -314,6 +315,9 @@ impl Mame {
             args.extend(screen.args());
             script = screen.script(&script);
         }
+        if let Some(numbers) = vector::numbers(&zip) {
+            script = numbers + &script;
+        }
         Call { args, script: with_screens(script, game) }
     }
 
@@ -385,6 +389,14 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
             out.push((name, p));
         }
     }
+}
+
+/// A vector game's pictures cut to what cabemu shows of the screen.
+fn cut(mut run: Run, game: &str, roms: &Path, checkpoints: &[i64]) -> Run {
+    if let Some(screen) = vector::screen(&roms.join(format!("{game}.zip")), checkpoints.len()) {
+        run.frames = run.frames.into_iter().map(|(f, p)| (f, screen.cut(p))).collect();
+    }
+    run
 }
 
 /// What a run recorded, from its files.
@@ -494,6 +506,29 @@ const TRACKED: [&str; 9] = [
     "\"P1_BUTTON3\"",
 ];
 
+/// Microseconds that MAME's processors run at most before they take turns, 0 for as long as MAME
+/// likes: set by `--mame-slice`.
+static SLICE: AtomicU32 = AtomicU32::new(0);
+
+/// Sets `--mame-slice`.
+pub fn set_slice(microseconds: u32) {
+    SLICE.store(microseconds, Ordering::Relaxed);
+}
+
+/// What a script ends with: a wait that comes again and again, whose timer ends the
+/// processors' time slices. MAME crashes when it exits during one, so the last ends before that.
+/// Nothing without `--mame-slice`.
+fn slices() -> String {
+    match SLICE.load(Ordering::Relaxed) {
+        0 => String::new(),
+        n => format!(
+            "\ncoroutine.wrap(function()\n  while not manager.machine.exit_pending do \
+             emu.wait({:.6}) end\nend)()\n",
+            f64::from(n) / 1e6
+        ),
+    }
+}
+
 fn lua(
     total: i64,
     spans: &[Span],
@@ -548,6 +583,7 @@ fn lua(
         .replace("@ROOT@", root)
         .replace("@STARTPC@", &start.map_or("nil".into(), |s| s.pc_below.to_string()))
         .replace("@STARTMAX@", &start.map_or(0, |s| s.max_frames).to_string())
+        + &slices()
 }
 
 /// The raw frames file: a little-endian u32 frame, u16 width and u16 height, then width *
@@ -594,6 +630,8 @@ impl Mame {
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
             .replace("@ROOT@", &root);
+        let numbers = vector::numbers(&roms.join(format!("{game}.zip")));
+        let script = numbers.unwrap_or_default() + &script + &slices();
         let seconds = (to / 20 + 30).to_string();
         let args = [
             game,

@@ -549,9 +549,21 @@ problems here, and not to them.
     Giles): the 6840 effects
 - Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
+  - `src/devices/video/avgdvg.cpp` (`BSD-3-Clause`, Mathis Rosenhauer): the two generators
+  - `src/mame/atari/asteroid.cpp`, `asteroid_m.cpp`, `tempest.cpp`, `bwidow.cpp` (`BSD-3-Clause`,
+    Brad Oliver, Bernd Wiebelt, Allard van der Bas), `bzone.cpp`, `redbaron.cpp` (`BSD-3-Clause`,
+    Brad Oliver, Nicola Salmoria), `mhavoc.cpp` (`BSD-3-Clause`, Mike Appolo), `starwars.cpp`,
+    `starwars_m.cpp` (`BSD-3-Clause`, Steve Baines, Frank Palazzolo), `mathbox.cpp`
+    (`BSD-3-Clause`, Eric Smith)
+  - `src/mame/atari/asteroid_a.cpp` and `src/devices/sound/disc_*.hxx` (`BSD-3-Clause`,
+    K.Wilkins, Derrick Renaud), `bzone_a.cpp`, `bwidow_a.cpp` (`BSD-3-Clause`, Couriersud): the
+    discrete sound circuits
+  - `src/devices/machine/er2055.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/mame/layout/astdelux.lay`, `bzone.lay`, `redbaron.lay` (`CC0-1.0`): the coloured sheets
 - Wave 5 Atari raster games (`crates/cab-atari/`):
   - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
-    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp` (`BSD-3-Clause`, Aaron Giles),
+    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`
+    (`BSD-3-Clause`, Aaron Giles),
     `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles)
   - `src/mame/atari/atarimo.cpp`, `slapstic.cpp`, `atarijsa.cpp`, `atariscom.cpp`
     (`BSD-3-Clause`, Aaron Giles): the motion objects, the slapstic and the sound boards
@@ -568,8 +580,23 @@ problems here, and not to them.
   Haywood. The blitter's timing in those files rests on buffi's measurements of the board
   (<https://buffis.com/docs/CV1000_Blitter_Research_by_buffi.pdf>).
 - Wave 5 Seibu SPI (`crates/cab-spi/`):
+  - `src/mame/seibu/seibuspi.cpp`, `seibuspi.h`, `seibuspi_v.cpp`, `seibuspi_m.cpp`
+    (`BSD-3-Clause`; Ville Linde, hap, Nicola Salmoria): the boards' maps, inputs, video, the list of
+    pens that blend, and the tile and sprite ciphers
+  - `src/mame/seibu/seibu_helper.cpp`, `seibu_helper.h`: the ciphers' partial sums
+  - `src/mame/seibu/sei25x_rise1x_spr.cpp` (`BSD-3-Clause`; Olivier Galibert, Angelo Salese, David
+    Haywood, Tomasz Slanina, Nicola Salmoria, Ville Linde, hap): the sprite lists
+  - `src/mame/seibu/seibu_crtc.cpp` (`LGPL-2.1+`, Angelo Salese): the CRTC's registers
+  - `src/devices/machine/ds2404.cpp` (`BSD-3-Clause`, Aaron Giles): the clock chip's registers
+  - `src/devices/machine/7200fifo.cpp` (`BSD-3-Clause`, hap): the FIFOs' flags
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
 - Wave 5 Metro and Imagetek (`crates/cab-metro/`):
+  - `src/mame/metro/metro.cpp`, `metro.h`, `metro_v.cpp` (`BSD-3-Clause`, Luca Elia and
+    David Haywood): the boards, their ports and DIP switches, ROM sets and sound
+  - `src/mame/metro/hyprduel.cpp` (`BSD-3-Clause`, Luca Elia and Hau): Technosoft's two boards
+  - `src/devices/video/imagetek_i4100.cpp` (`BSD-3-Clause`, Luca Elia, David Haywood and
+    Angelo Salese): the Imagetek I4100, I4220 and I4300
+  - `src/devices/sound/es8712.cpp` (`BSD-3-Clause`, Quench, David Graves and R. Belmont)
 - Wave 5 Gaelco and ESD 16-bit (`crates/cab-gaelco/`):
 - Wave 5 Sega G80, Cinematronics and other vector boards (`crates/cab-vector/`):
 - Wave 5 Racing and sports boards (`crates/cab-racers/`):

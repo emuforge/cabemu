@@ -10,12 +10,45 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
 static SELECTED: Mutex<String> = Mutex::new(String::new());
+
+/// The numbers a comparison puts in place of a chip's random ones (0: none).
+static NUMBERS: AtomicU32 = AtomicU32::new(0);
+
+/// Puts a fixed sequence for frame `frame` in place of the random numbers that a board asks [`number`]
+/// about, or (`None`) leaves the chips' own. What such a chip gives depends on the cycle it is
+/// read in, which MAME's scheduler moves about, so `cabemu-dev reference` gives both emulators
+/// these numbers.
+pub fn same_numbers(frame: Option<u32>) {
+    let seed = frame.map_or(0, |f| f.wrapping_mul(0x9E37_79B1) | 1);
+    NUMBERS.store(seed, Ordering::Relaxed);
+}
+
+/// Whether a comparison gives both emulators the same numbers. A board that helps the player where
+/// MAME does not leaves its help out then.
+#[must_use]
+pub fn comparing() -> bool {
+    NUMBERS.load(Ordering::Relaxed) != 0
+}
+
+/// The frame's next number, when a comparison runs.
+#[must_use]
+pub fn number() -> Option<u8> {
+    let mut s = NUMBERS.load(Ordering::Relaxed);
+    if s == 0 {
+        return None;
+    }
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
+    NUMBERS.store(s, Ordering::Relaxed);
+    Some(s as u8)
+}
 
 /// The MAME tag of the main CPU, the one traced unless another is selected.
 pub const MAIN: &str = "maincpu";

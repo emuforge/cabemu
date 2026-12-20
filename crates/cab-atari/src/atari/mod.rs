@@ -4,6 +4,8 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::{DriverConstructor, DriverFactory};
 
+pub mod atarisy2;
+mod atarisy2_roms;
 pub mod atetris;
 mod atetris_roms;
 pub mod blstroid;
@@ -21,8 +23,9 @@ pub mod motion;
 pub mod rampart;
 mod rampart_roms;
 mod roms;
-pub mod slapstic;
+pub mod skate;
 pub mod sound;
+pub mod sy2sound;
 pub mod tiles;
 pub mod toobin;
 mod toobin_roms;
@@ -41,6 +44,7 @@ const fn board(
 }
 
 static DRIVERS: &[DriverFactory] = &[
+    board(atarisy2::DRIVER_ID, atarisy2::FAMILY_NAME, atarisy2::create_driver),
     board(atetris::DRIVER_ID, atetris::FAMILY_NAME, atetris::create_driver),
     board(blstroid::DRIVER_ID, blstroid::FAMILY_NAME, blstroid::create_driver),
     board(foodf::DRIVER_ID, foodf::FAMILY_NAME, foodf::create_driver),
@@ -62,6 +66,7 @@ pub fn drivers() -> &'static [DriverFactory] {
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
+        atarisy2::ROM_SETS,
         atetris::ROM_SETS,
         blstroid::ROM_SETS,
         foodf::ROM_SETS,

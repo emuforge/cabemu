@@ -14,11 +14,11 @@ use super::common::{Cabinet, Colors, Common, Machine, Raster, Timing, bus, merge
 use super::gauntlet_roms::{GAUNT2, GAUNTLET, VINDCTR2};
 use super::motion::{Config, EMPTY, Field, MotionObjects};
 use super::roms::{self, Title};
-use super::slapstic::Slapstic;
 use super::sound::{Kind, Parts, SoundBoard};
 use super::tiles::{Cell, Tiles, alpha_row, irgb4444, playfield_row};
 use super::treads;
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput};
+use cab_board::slapstic::Slapstic;
 
 /// Unique driver identifier of the board.
 pub const DRIVER_ID: &str = "atari_gauntlet";

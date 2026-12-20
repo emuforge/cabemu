@@ -201,6 +201,11 @@ as it goes:
   `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`. With `--wavs`, the sweep keeps both
   sounds, as `cabemu.wav` and `mame.wav` in the game's folder, for comparing single effects.
 
+MAME runs one processor until its next timer ends, and then the others: where two talk to each
+other, one may wait milliseconds for an answer that the hardware gives in microseconds, and the
+game starts later. With `--mame-slice 20` they take turns at least every 20 microseconds (MAME is
+slower then). Use it when a game with more than one processor drifts from MAME in time.
+
 Each game runs in a child process; one whose cabemu part takes longer than 3
 minutes is stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given
 only the buttons MAME finds on the game.
@@ -254,6 +259,8 @@ from a later frame than power on: the first frame after the main CPU's PC is bel
 an address, or after at most so many frames. The DECO Cassette's BIOS loads the tape
 for up to two and a half minutes before it starts the game, where cabemu's loader
 starts it at once; MAME's sound before that frame is left out too.
+`apps/cabemu-dev/src/reference/warm.tsv` lists boards whose first boot in MAME is a long one, with the
+frames that the warm-up boot runs for them: a Seibu SPI board programs its sound flash then.
 
 **What is compared.** MAME's RAM is read through each range's memory share, so a board
 whose mapper moves RAM at run time (Sega's 315-5195) is read where the game uses it. The
@@ -292,8 +299,11 @@ It prints the number of pixels that differ at each count, and how many game fram
 ```text
 cabemu-dev reference play --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR --out DIR \
   --work-dir DIR --counter 0x0C1D1494 --ram 0x0C000000 --set 10:0C3EF59C=12345678 \
-  --inputs-json play.json dfkbl 2500 3300 4100
+  --inputs-json play.json --colour-bits 5 dfkbl 2500 3300 4100
 ```
+
+`--colour-bits N` compares the upper N bits of each colour, for a board whose colours have fewer
+than eight and whose picture fills the others in its own way.
 
 [The CV1000's page](hw/wave5-cv1k.md#comparing-with-mame) lists both addresses for its games. A
 script should not press or release a button at a count where the game drops a frame: which of
@@ -310,6 +320,24 @@ runs, so it is in the MAME cache's key; a run without one keeps the script it ha
 `watch` with a script runs MAME for `--attract` frames with it instead of reusing a sweep's
 run, and moves cabemu's spans by `--offset` with its frames.
 
+**Vector screens.** MAME's bitmap of a vector screen is empty, so for the boards in
+`apps/cabemu-dev/src/reference/vector.tsv` the tool takes MAME's snapshots, at cabemu's size and with the
+game's coloured overlay. Lines are never on the same pixels, so a picture is the same when almost every lit
+pixel of each has a lit one within a pixel in the other. MAME shows a list as soon as it is drawn,
+where cabemu keeps the last whole one: the best of cabemu's picture and the three before it counts, and
+`frames_ahead` in the report says which it was. A run of more than 24 pictures keeps them at half
+size. The table has the MAME tag of each board's main CPU, and for a game of which cabemu shows only a
+part of MAME's screen, that part.
+
+**Random numbers from a chip.** What a POKEY's `RANDOM` gives depends on the cycle of the read, which
+MAME's scheduler moves about. `apps/cabemu-dev/src/reference/numbers.tsv` lists the games that use one,
+with the CPU and the addresses. MAME reads a fixed sequence there (`numbers.lua`), which starts again
+every frame, and cabemu's board takes the same one from `cab_board::trace::number`. A board that helps the
+player where MAME does not leaves its help out while `cab_board::trace::comparing` is true.
+
+**Buttons that differ.** A script's span may name cabemu's buttons and MAME's apart, when a board puts an
+action on another button than MAME does: `"cabemu_buttons": ["r2"], "mame_buttons": ["P1_BUTTON2"]`.
+
 **Input ports.** Each report also keeps MAME's input ports with nothing pressed
 (the game's DIP switch defaults) and where each input sits. `cabemu-dev reference
 ports --out DIR --tags IN0,IN1,IN2,IN3` prints them as a table for a board's
@@ -323,7 +351,8 @@ frame. A board that runs its main CPU through `cab_drivers::trace::run_z80`
 entries marked `int`. A board that steps its 68000 itself (the FD1094 boards)
 writes the same lines with `cab_drivers::trace::m68k_before` and `m68k_after`. A 6809-family board writes
 `PC AB X Y U S CC DP cycles` through `cab_drivers::trace::write_lines` (`deco_dec8`). MAME's side also traces a
-6502 as `PC A X Y P S cycles`, which the Technos 6502 boards write. `cabemu-dev reference trace` traces both emulators from
+6502 as `PC A X Y P S cycles`, which the Technos 6502 boards write. A uPD7810 is
+`PC VA BC DE HL EA SP PSW cycles` (Metro's `audiocpu`). `cabemu-dev reference trace` traces both emulators from
 power on with nothing pressed, MAME through its debugger in the same layout,
 and prints the first instruction where the address, the registers or the
 cycles it took differ, with those before it:
@@ -334,7 +363,8 @@ cabemu-dev reference trace --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR \
 ```
 
 `--cpu TAG` traces another CPU by its MAME tag (`audiocpu`, `slave`, `sub`, ...) when the
-board runs it through `cab_drivers::trace::run_z80_as` or `run_m68k_as` with that tag; MAME's
+board runs it through `cab_drivers::trace::run_z80_as` or `run_m68k_as` with that tag, or asks
+`active_for` about it; MAME's
 trace of it starts at the end of the first frame, and both are compared from there.
 
 MAME's trace starts from its first boot (no NVRAM), and the 68000's `pc` in it
