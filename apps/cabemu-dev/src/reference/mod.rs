@@ -37,7 +37,7 @@ struct Opts {
     play: i64,
     games: Vec<String>,
     cache: cache::Cache,
-    /// `--inputs-json`: the buttons `shot` and `watch` feed both emulators.
+    /// `--inputs-json`: the buttons `shot`, `trace` and `watch` feed both emulators.
     inputs: Vec<schedule::Span>,
     /// Keep the sounds compared as WAV files.
     wavs: bool,
@@ -82,8 +82,8 @@ const USAGE: &str = "usage:
   buttons), fed to both emulators from the compared run's frame 0; MAME gets each button
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
   cabemu-dev reference trace --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
-      [--cpu TAG] GAME FROM TO
-      both emulators from power on with nothing pressed, one CPU (MAME's tag, maincpu by
+      [--cpu TAG] [--inputs-json PATH] GAME FROM TO
+      both emulators from power on with nothing pressed (or the script's buttons), one CPU (MAME's tag, maincpu by
       default) traced instruction by instruction in frames FROM..=TO (a board that runs it
       through cab_drivers::trace):
       the first instruction where the address, the registers or the cycles taken differ,
@@ -1369,14 +1369,14 @@ fn step(line: &str) -> Option<Step> {
 fn trace(o: &Opts, g: &str, cpu: &str, from: i64, to: i64) -> Result<(), String> {
     let work = o.work.join(format!("{g}-trace"));
     let _ = fs::remove_dir_all(&work);
-    let mame = o.mame.trace(g, &o.roms, &work, cpu, from, to, &o.cache);
+    let mame = o.mame.trace(g, &o.roms, &work, cpu, from, to, &o.inputs, &o.cache);
     let _ = fs::remove_dir_all(&work);
     let mame = mame?;
     fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
     let mpath = o.out.join(format!("{g}.mame.tr"));
     let cpath = o.out.join(format!("{g}.cab.tr"));
     fs::write(&mpath, &mame).map_err(|e| e.to_string())?;
-    cab::trace(&o.roms.join(format!("{g}.zip")), &cpath, cpu, from, to)?;
+    cab::trace(&o.roms.join(format!("{g}.zip")), &cpath, cpu, from, to, &o.inputs)?;
     let cab = fs::read_to_string(&cpath).map_err(|e| e.to_string())?;
     let mut m: Vec<Step> = mame.lines().filter_map(step).collect();
     let mut c: Vec<Step> = cab.lines().filter_map(step).collect();

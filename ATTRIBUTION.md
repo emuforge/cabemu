@@ -548,6 +548,28 @@ problems here, and not to them.
     and Jonathan Gevaryahu), `src/mame/shared/exidysound.cpp` (`BSD-3-Clause`, Aaron
     Giles): the 6840 effects
 - Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
+  - `src/mame/universal/mrdo.cpp`, `mrdo_v.cpp`, `ladybug.cpp`, `ladybug_video.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria), `docastle.cpp` (`BSD-3-Clause`, Brad Oliver)
+  - `src/mame/snk/snk6502.cpp`, `snk6502_v.cpp`, `snk6502_a.cpp` (`BSD-3-Clause`, Nicola Salmoria,
+    Dan Boris; the circuit of the bomb by Derrick Renaud)
+  - `src/mame/upl/ninjakd2.cpp` (`BSD-3-Clause`, Roberto Ventura, Leandro Dardini, Yochizo, Nicola
+    Salmoria), `nova2001.cpp`, `nova2001_v.cpp` (`BSD-3-Clause`, Howie Cohen, Frank Palazzolo, Alex
+    Pasadyn, David Haywood, Phil Stroffolino, Uki, Stephane Humbert), `xxmissio.cpp`
+    (`BSD-3-Clause`, Uki)
+  - `src/mame/orca/kyugo.cpp` (`BSD-3-Clause`, Ernesto Corvi)
+  - `src/mame/sunelectronics/route16.cpp` (`BSD-3-Clause`, Zsolt Vasvari)
+  - `src/mame/misc/freekick.cpp` (`BSD-3-Clause`, Tomasz Slanina, David Haywood)
+  - `src/mame/cinematronics/jack.cpp` (`BSD-3-Clause`, Brad Oliver)
+  - `src/mame/valadon/bagman.cpp`, `bagman.h`, `bagman_v.cpp` (`BSD-3-Clause`, Nicola Salmoria),
+    `bagman_m.cpp` (`GPL-2.0+`, Jarek Burczynski): the board, and the equations of its PAL
+  - `src/devices/video/mc6845.cpp` (`BSD-3-Clause`, Wilbert Pol, Nigel Barnes): when the CRTC's
+    signals change
+  - `src/devices/sound/sn76477.cpp` (`BSD-3-Clause`, Zsolt Vasvari, with thanks to Derrick Renaud):
+    the SN76477
+  - `src/devices/sound/disc_flt.hxx` (`BSD-3-Clause`, K.Wilkins): the filters of an explosion
+  - `src/emu/video/resnet.cpp` (`BSD-3-Clause`, Couriersud): colours from resistors
+  - The AY-3-8910's 16 levels are the table in Peter Sovietov's `ayumi`
+    (<https://github.com/true-grue/ayumi>, MIT)
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
   - `src/devices/video/avgdvg.cpp` (`BSD-3-Clause`, Mathis Rosenhauer): the two generators
   - `src/mame/atari/asteroid.cpp`, `asteroid_m.cpp`, `tempest.cpp`, `bwidow.cpp` (`BSD-3-Clause`,
