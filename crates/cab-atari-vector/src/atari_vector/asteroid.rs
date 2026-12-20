@@ -139,7 +139,7 @@ impl Hw {
     /// The 3 kHz clock, and whether the generator draws.
     fn timed(&mut self) -> (bool, bool) {
         self.draw();
-        (self.cycle & 0x100 != 0, !self.dvg.done(self.cycle * MASTER))
+        ((self.cycle - START) & 0x100 != 0, !self.dvg.done(self.cycle * MASTER))
     }
 
     fn read_io(&mut self, a: u16) -> u8 {
@@ -158,7 +158,10 @@ impl Hw {
             // A 74153 gives two switches at a time, the last two first.
             (0x2800..=0x2803, _) => 0xFC | (self.dsw1 >> (6 - 2 * (a & 3)) & 3),
             (0x2C00, Game::Lander) => self.thrust,
-            (0x2C08, Game::Deluxe) => self.dsw2,
+            (0x2C08, Game::Deluxe) => {
+                let switches = self.dsw2;
+                self.pokey_now().map_or(0, |p| p.read_pins(switches))
+            }
             (0x2C00..=0x2C0F, Game::Deluxe) => {
                 let random = if a == 0x2C0A { cab_board::trace::number() } else { None };
                 random.unwrap_or_else(|| self.pokey_now().map_or(0, |p| p.read(a)))
@@ -489,6 +492,8 @@ impl ArcadeDriver for AsteroidBoard {
         hw.earom.control(0);
         if let Some(p) = &mut hw.pokey {
             p.reset();
+            // It starts held in init mode.
+            p.write(15, 0);
         }
         hw.pokey_at = START;
         hw.sample = 0;

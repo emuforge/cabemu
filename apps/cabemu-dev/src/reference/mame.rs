@@ -560,6 +560,8 @@ impl Mame {
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
             .replace("@ROOT@", &root);
+        let numbers = vector::numbers(&roms.join(format!("{game}.zip")));
+        let script = numbers.unwrap_or_default() + &script;
         let seconds = (to / 20 + 30).to_string();
         let args = [
             game,

@@ -240,7 +240,7 @@ impl Hw {
     /// The generator's halt flag on bit 6 and the 3 kHz clock on bit 7, as every board has them.
     pub fn halt_and_clock(&mut self) -> u8 {
         self.draw();
-        u8::from(self.avg.done(self.now())) << 6 | u8::from(self.cycle & 0x100 != 0) << 7
+        u8::from(self.avg.done(self.now())) << 6 | u8::from((self.cycle - START) & 0x100 != 0) << 7
     }
 
     /// POKEY `n`, up to date.
@@ -257,6 +257,11 @@ impl Hw {
             return v;
         }
         self.pokey(n).read(a)
+    }
+
+    /// A read of a POKEY whose pot pins have switches on them, which `ALLPOT` gives.
+    pub fn read_switched(&mut self, n: usize, a: u16, switches: u8) -> u8 {
+        if a & 15 == 8 { self.pokey(n).read_pins(switches) } else { self.read_pokey(n, a) }
     }
 
     fn tick_pokeys(&mut self) {
@@ -574,6 +579,8 @@ impl ArcadeDriver for AvgBoard {
         hw.math = Mathbox::default();
         for p in &mut hw.pokeys {
             p.reset();
+            // It starts held in init mode.
+            p.write(15, 0);
         }
         hw.sound = match hw.game {
             Game::Tempest => Sound::Plain,

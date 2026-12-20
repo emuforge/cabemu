@@ -1,6 +1,11 @@
 -- Put in front of mame.lua for a game numbers.tsv lists: each read of a random number gives the
--- next one of the sequence that `cab_board::trace::number` has.
-local number = 0x2545F491
+-- next one of the frame's sequence that `cab_board::trace::number` has.
+local number = 1
+local number_frame = 0
+emu.register_frame_done(function()
+  number_frame = number_frame + 1
+  number = (number_frame * 0x9E3779B1) & 0xFFFFFFFF | 1
+end)
 -- Global, as a tap nothing holds is taken away.
 number_taps = {}
 do

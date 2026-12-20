@@ -57,8 +57,7 @@ pub fn read_tank(hw: &mut Hw, a: u16) -> u8 {
         0x180A if hw.game == Game::Bradley => hw.select,
         0x1810 => hw.math.low(),
         0x1818 => hw.math.high(),
-        0x1828 => hw.ports[STICKS],
-        0x1820..=0x182F => hw.read_pokey(0, a),
+        0x1820..=0x182F => hw.read_switched(0, a, hw.ports[STICKS]),
         _ => 0,
     }
 }
@@ -100,8 +99,7 @@ pub fn read_plane(hw: &mut Hw, a: u16) -> u8 {
         0x1804 => hw.math.low(),
         0x1806 => hw.math.high(),
         // The stick's two potentiometers share the POKEY's inputs.
-        0x1818 => hw.stick[usize::from(hw.select & 1 ^ 1)],
-        0x1810..=0x181F => hw.read_pokey(0, a),
+        0x1810..=0x181F => hw.read_switched(0, a, hw.stick[usize::from(hw.select & 1 ^ 1)]),
         0x1820..=0x185F => hw.earom.read(),
         _ => 0,
     }
@@ -156,13 +154,15 @@ fn treads(input: &FrameInput, twin: &mut bool) -> [i8; 2] {
     [(drive + turn).signum(), (drive - turn).signum()]
 }
 
-/// A potentiometer moved towards where the stick is. A stick sets it at once, the D-pad moves it at a
-/// hand's speed.
+/// A potentiometer where the stick is, or at rest. The D-pad moves it at a hand's speed.
 fn follow(at: u8, stick: i16, pad: i32, rest: i32, reach: i32) -> u8 {
     let dead = i32::from(stick.unsigned_abs()) < 2_500;
     if !dead {
         let push = (i32::from(stick).abs() - 2_500) * reach / (32_767 - 2_500);
         return (rest + push * i32::from(stick.signum())) as u8;
+    }
+    if pad == 0 {
+        return rest as u8;
     }
     let goal = rest + pad * reach;
     (i32::from(at) + (goal - i32::from(at)).clamp(-10, 10)) as u8

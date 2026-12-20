@@ -20,15 +20,16 @@ static SELECTED: Mutex<String> = Mutex::new(String::new());
 /// The numbers a comparison puts in place of a chip's random ones (0: none).
 static NUMBERS: AtomicU32 = AtomicU32::new(0);
 
-/// Puts the same sequence in place of the random numbers that a board asks [`number`] about, from its
-/// start, or (`false`) leaves the chips' own. What such a chip gives depends on the cycle it is
+/// Puts a fixed sequence for frame `frame` in place of the random numbers that a board asks [`number`]
+/// about, or (`None`) leaves the chips' own. What such a chip gives depends on the cycle it is
 /// read in, which MAME's scheduler moves about, so `cabemu-dev reference` gives both emulators
-/// this sequence.
-pub fn same_numbers(on: bool) {
-    NUMBERS.store(if on { 0x2545_F491 } else { 0 }, Ordering::Relaxed);
+/// these numbers.
+pub fn same_numbers(frame: Option<u32>) {
+    let seed = frame.map_or(0, |f| f.wrapping_mul(0x9E37_79B1) | 1);
+    NUMBERS.store(seed, Ordering::Relaxed);
 }
 
-/// The next number of that sequence, when a comparison runs.
+/// The frame's next number, when a comparison runs.
 #[must_use]
 pub fn number() -> Option<u8> {
     let mut s = NUMBERS.load(Ordering::Relaxed);
