@@ -159,7 +159,10 @@ impl Hw {
             (0x2800..=0x2803, _) => 0xFC | (self.dsw1 >> (6 - 2 * (a & 3)) & 3),
             (0x2C00, Game::Lander) => self.thrust,
             (0x2C08, Game::Deluxe) => self.dsw2,
-            (0x2C00..=0x2C0F, Game::Deluxe) => self.pokey_now().map_or(0, |p| p.read(a)),
+            (0x2C00..=0x2C0F, Game::Deluxe) => {
+                let random = if a == 0x2C0A { cab_board::trace::number() } else { None };
+                random.unwrap_or_else(|| self.pokey_now().map_or(0, |p| p.read(a)))
+            }
             (0x2C40..=0x2C7F, Game::Deluxe) => self.earom.read(),
             _ => 0,
         }

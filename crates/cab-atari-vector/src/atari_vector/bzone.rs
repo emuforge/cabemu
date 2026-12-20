@@ -58,7 +58,7 @@ pub fn read_tank(hw: &mut Hw, a: u16) -> u8 {
         0x1810 => hw.math.low(),
         0x1818 => hw.math.high(),
         0x1828 => hw.ports[STICKS],
-        0x1820..=0x182F => hw.pokey(0).read(a),
+        0x1820..=0x182F => hw.read_pokey(0, a),
         _ => 0,
     }
 }
@@ -101,7 +101,7 @@ pub fn read_plane(hw: &mut Hw, a: u16) -> u8 {
         0x1806 => hw.math.high(),
         // The stick's two potentiometers share the POKEY's inputs.
         0x1818 => hw.stick[usize::from(hw.select & 1 ^ 1)],
-        0x1810..=0x181F => hw.pokey(0).read(a),
+        0x1810..=0x181F => hw.read_pokey(0, a),
         0x1820..=0x185F => hw.earom.read(),
         _ => 0,
     }

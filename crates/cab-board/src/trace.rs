@@ -10,12 +10,37 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
 static SELECTED: Mutex<String> = Mutex::new(String::new());
+
+/// The numbers a comparison puts in place of a chip's random ones (0: none).
+static NUMBERS: AtomicU32 = AtomicU32::new(0);
+
+/// Puts the same sequence in place of the random numbers that a board asks [`number`] about, from its
+/// start, or (`false`) leaves the chips' own. What such a chip gives depends on the cycle it is
+/// read in, which MAME's scheduler moves about, so `cabemu-dev reference` gives both emulators
+/// this sequence.
+pub fn same_numbers(on: bool) {
+    NUMBERS.store(if on { 0x2545_F491 } else { 0 }, Ordering::Relaxed);
+}
+
+/// The next number of that sequence, when a comparison runs.
+#[must_use]
+pub fn number() -> Option<u8> {
+    let mut s = NUMBERS.load(Ordering::Relaxed);
+    if s == 0 {
+        return None;
+    }
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
+    NUMBERS.store(s, Ordering::Relaxed);
+    Some(s as u8)
+}
 
 /// The MAME tag of the main CPU, the one traced unless another is selected.
 pub const MAIN: &str = "maincpu";

@@ -34,8 +34,8 @@ pub fn read(hw: &mut Hw, a: u16) -> u8 {
         0x6050 => hw.earom.read(),
         0x6060 => hw.math.low(),
         0x6070 => hw.math.high(),
-        0x60C0..=0x60CF => hw.pokey(0).read(a),
-        0x60D0..=0x60DF => hw.pokey(1).read(a),
+        0x60C0..=0x60CF => hw.read_pokey(0, a),
+        0x60D0..=0x60DF => hw.read_pokey(1, a),
         _ => 0,
     }
 }

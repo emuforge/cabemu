@@ -154,10 +154,14 @@ pub struct Hw {
     pub self_test: bool,
     /// When the program last held the watchdog off.
     pub kicked: u64,
-    /// All RAM and ROM where the processor has them.
-    mem: Vec<u8>,
-    pages: [Page; 256],
+    /// ROM where the processor has it.
+    rom: Vec<u8>,
+    /// Work RAM, then vector RAM, and what is added to an address for its place here.
+    ram: Vec<u8>,
     vectors: u16,
+    pages: [Page; 256],
+    /// Where the generator's memory starts.
+    vector_base: u16,
     /// The vector generator.
     pub avg: Avg,
     /// The high scores' memory.
@@ -208,8 +212,16 @@ impl Hw {
     pub fn draw(&mut self) {
         if self.avg.busy() {
             let now = self.now();
-            let (mem, base, mask) = (&self.mem, self.vectors, self.mask);
-            self.avg.run(now, |a| mem[usize::from(base.wrapping_add(a as u16) & mask)]);
+            let (rom, ram, pages) = (&self.rom, &self.ram, &self.pages);
+            let (base, mask, vectors) = (self.vector_base, self.mask, self.vectors);
+            self.avg.run(now, |a| {
+                let a = base.wrapping_add(a as u16) & mask;
+                if pages[usize::from(a >> 8)] == Page::Vectors {
+                    ram[usize::from(a.wrapping_add(vectors))]
+                } else {
+                    rom[usize::from(a)]
+                }
+            });
         }
     }
 
@@ -237,6 +249,16 @@ impl Hw {
         &mut self.pokeys[n]
     }
 
+    /// A read of a POKEY's register; 10 is its random number.
+    pub fn read_pokey(&mut self, n: usize, a: u16) -> u8 {
+        if a & 15 == 10
+            && let Some(v) = cab_board::trace::number()
+        {
+            return v;
+        }
+        self.pokey(n).read(a)
+    }
+
     fn tick_pokeys(&mut self) {
         let cycles = (self.cycle - self.pokeys_at) as u32;
         self.pokeys_at = self.cycle;
@@ -258,6 +280,16 @@ impl Hw {
             if !self.silent {
                 self.mono.push((v * 32_767.0).clamp(-32_768.0, 32_767.0) as i16);
             }
+        }
+    }
+
+    /// What a read of memory gives.
+    #[inline(always)]
+    fn memory(&self, page: Page, a: u16) -> u8 {
+        match page {
+            Page::Rom => self.rom[usize::from(a)],
+            Page::Ram => self.ram[usize::from(a)],
+            _ => self.ram[usize::from(a.wrapping_add(self.vectors))],
         }
     }
 
@@ -296,8 +328,9 @@ impl Hw {
             self.tick_at += TICK - NMI_HELD;
             return;
         }
-        // A dial turns evenly through the frame: the programs read it at each interrupt.
-        let step = self.dial_left.signum() * ((self.dial_left.abs() + 3) / 4);
+        // The programs read a dial at each interrupt by its low bits: more than 7 steps at once would
+        // look like a turn the other way.
+        let step = self.dial_left.clamp(-7, 7);
         self.dial += step;
         self.dial_left -= step;
         if self.game == Game::Tempest {
@@ -317,11 +350,8 @@ impl Bus for Hw {
     #[inline(always)]
     fn read(&mut self, address: u16) -> u8 {
         let a = address & self.mask;
-        let v = if self.pages[usize::from(a >> 8)] == Page::Io {
-            self.read_io(a)
-        } else {
-            self.mem[usize::from(a)]
-        };
+        let page = self.pages[usize::from(a >> 8)];
+        let v = if page == Page::Io { self.read_io(a) } else { self.memory(page, a) };
         self.tick();
         v
     }
@@ -330,10 +360,10 @@ impl Bus for Hw {
     fn write(&mut self, address: u16, value: u8) {
         let a = address & self.mask;
         match self.pages[usize::from(a >> 8)] {
-            Page::Ram => self.mem[usize::from(a)] = value,
+            Page::Ram => self.ram[usize::from(a)] = value,
             Page::Vectors => {
                 self.draw();
-                self.mem[usize::from(a)] = value;
+                self.ram[usize::from(a.wrapping_add(self.vectors))] = value;
             }
             Page::Io => self.write_io(a, value),
             Page::Rom => {}
@@ -357,7 +387,7 @@ impl Bus for Hw {
         if self.pages[usize::from(a >> 8)] != Page::Rom {
             return None;
         }
-        self.mem.get(usize::from(a)..usize::from(a) + 3).map(|b| [b[0], b[1], b[2]])
+        self.rom.get(usize::from(a)..usize::from(a) + 3).map(|b| [b[0], b[1], b[2]])
     }
 
     #[inline(always)]
@@ -374,7 +404,8 @@ impl Side for Hw {
 
     fn peek(&self, address: u16) -> Option<u8> {
         let a = address & self.mask;
-        (self.pages[usize::from(a >> 8)] != Page::Io).then(|| self.mem[usize::from(a)])
+        let page = self.pages[usize::from(a >> 8)];
+        (page != Page::Io).then(|| self.memory(page, a))
     }
 
     fn pass(&mut self, cycles: u64) {
@@ -415,27 +446,27 @@ impl AvgBoard {
             other => return Err(format!("no board for {other}")),
         };
         let l = game.layout();
-        let mut mem = vec![0; 0x1_0000];
+        let mut rom = vec![0; 0x1_0000];
         let main = roms.require_region("maincpu")?;
-        let n = main.len().min(mem.len());
-        mem[..n].copy_from_slice(&main[..n]);
+        let n = main.len().min(rom.len());
+        rom[..n].copy_from_slice(&main[..n]);
         match game {
             Game::Tempest => {
                 let vectors = roms.require_region("vectorrom")?;
-                mem[0x3000..0x3000 + vectors.len()].copy_from_slice(vectors);
+                rom[0x3000..0x3000 + vectors.len()].copy_from_slice(vectors);
                 // The last ROM is also where the processor finds its vectors.
-                mem.copy_within(0xD000..0xE000, 0xF000);
+                rom.copy_within(0xD000..0xE000, 0xF000);
             }
             Game::RedBaron => {
                 if let Some(halves) = roms.region("split") {
-                    mem[0x4800..0x5000].copy_from_slice(&halves[..0x800]);
-                    mem[0x5800..0x6000].copy_from_slice(&halves[0x800..0x1000]);
+                    rom[0x4800..0x5000].copy_from_slice(&halves[..0x800]);
+                    rom[0x5800..0x6000].copy_from_slice(&halves[0x800..0x1000]);
                 }
             }
-            Game::BlackWidow | Game::Gravitar => mem.copy_within(0xE000..0xF000, 0xF000),
+            Game::BlackWidow | Game::Gravitar => rom.copy_within(0xE000..0xF000, 0xF000),
             Game::SpaceDuel => {
                 for page in 9..16 {
-                    mem.copy_within(0x8000..0x9000, page * 0x1000);
+                    rom.copy_within(0x8000..0x9000, page * 0x1000);
                 }
             }
             _ => {}
@@ -471,9 +502,11 @@ impl AvgBoard {
                 irq: false,
                 self_test: false,
                 kicked: 0,
-                mem,
+                rom,
+                ram: vec![0; usize::from(l.ram + l.vectors.1 - l.vectors.0) << 8],
+                vectors: (u16::from(l.ram) << 8).wrapping_sub(u16::from(l.vectors.0) << 8),
                 pages,
-                vectors: u16::from(l.vectors.0) << 8,
+                vector_base: u16::from(l.vectors.0) << 8,
                 avg: Avg::new(l.model, roms.require_region("avg_prom")?, w, h),
                 earom: Er2055::new(0xFF),
                 math: Mathbox::default(),
@@ -498,11 +531,6 @@ impl AvgBoard {
         };
         board.reset();
         Ok(board)
-    }
-
-    /// The end of the RAM, work and vector.
-    fn ram_end(&self) -> usize {
-        usize::from(self.hw.game.layout().vectors.1) << 8
     }
 }
 
@@ -535,9 +563,7 @@ impl ArcadeDriver for AvgBoard {
 
     fn reset(&mut self) {
         let hw = &mut self.hw;
-        let l = hw.game.layout();
-        hw.mem[..usize::from(l.ram) << 8].fill(0);
-        hw.mem[usize::from(l.vectors.0) << 8..usize::from(l.vectors.1) << 8].fill(0);
+        hw.ram.fill(0);
         (hw.cycle, hw.tick_at, hw.pokeys_at, hw.sample) = (START, TICK, START, 0);
         (hw.nmi, hw.irq, hw.kicked) = (false, false, 0);
         (hw.select, hw.dial, hw.dial_left) = (0, 0, 0);
@@ -638,8 +664,7 @@ impl ArcadeDriver for AvgBoard {
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        let end = self.ram_end();
-        Some(&mut self.hw.mem[..end])
+        Some(&mut self.hw.ram)
     }
 
     fn nvram(&self) -> Option<&[u8]> {
@@ -661,7 +686,6 @@ impl ArcadeDriver for AvgBoard {
 
     fn state(&mut self, io: &mut StateIo) {
         io.section(*b"AAVB", 1, |io, _| {
-            let end = self.ram_end();
             let hw = &mut self.hw;
             self.cpu.state(io);
             hw.cycle.state(io);
@@ -670,7 +694,7 @@ impl ArcadeDriver for AvgBoard {
             hw.irq.state(io);
             hw.self_test.state(io);
             hw.kicked.state(io);
-            io.bytes(&mut hw.mem[..end]);
+            hw.ram.state(io);
             hw.avg.state(io);
             hw.earom.state(io);
             hw.math.state(io);

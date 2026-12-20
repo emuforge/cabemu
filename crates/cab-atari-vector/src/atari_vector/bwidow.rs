@@ -90,7 +90,7 @@ pub fn read(hw: &mut Hw, a: u16) -> u8 {
 
 /// The POKEYs' pot inputs are wired to the DIP switches.
 fn read_pokey(hw: &mut Hw, n: usize, a: u16) -> u8 {
-    if a & 15 == 8 { hw.ports[DSW0 + n] } else { hw.pokey(n).read(a) }
+    if a & 15 == 8 { hw.ports[DSW0 + n] } else { hw.read_pokey(n, a) }
 }
 
 /// A write to them.
