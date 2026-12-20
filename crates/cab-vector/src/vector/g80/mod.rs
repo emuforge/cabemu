@@ -276,7 +276,7 @@ pub struct G80Vector {
     strokes: Vec<Stroke>,
     screen: BeamScreen,
     mixer: AudioMixer,
-    dial: Dial,
+    dials: [Dial; 2],
     service: bool,
     /// The four players' coins in the last frame.
     coined: [bool; 4],
@@ -310,7 +310,7 @@ impl G80Vector {
             _ => None,
         };
         let effects = match game {
-            Game::SpaceFury => Some((include_str!("../../netlists/spacfury.net"), 2.0)),
+            Game::SpaceFury => Some((include_str!("../../netlists/spacfury.net"), 1.0)),
             Game::Eliminator | Game::Eliminator4 => {
                 Some((include_str!("../../netlists/elim.net"), 0.15))
             }
@@ -362,7 +362,7 @@ impl G80Vector {
                 TONE,
             ),
             mixer: AudioMixer::new(RATE),
-            dial: Dial::default(),
+            dials: Default::default(),
             service: false,
             coined: [false; 4],
         })
@@ -379,7 +379,13 @@ impl G80Vector {
         let mut d5d4 = bit(0x02, start[0]) | bit(0x20, start[1]);
         let mut d3d2;
         let mut d1d0 = 0x33;
-        let turns = DialFeel { full: 12 * 256, least: 64, tap: 2 * 256, mouse: 1200 };
+        // A turn of the ship takes 128 steps in Zektor, and about 500 and 1,000 in the others.
+        let (full, mouse) = match hw.game {
+            Game::Zektor => (4, 400),
+            Game::TacScan => (12, 1200),
+            _ => (18, 2000),
+        };
+        let turns = DialFeel { full: full * 256, least: 64, tap: full * 48, mouse };
         let controls;
         match hw.game {
             Game::Eliminator => {
@@ -441,7 +447,7 @@ impl G80Vector {
                         | bit(0x20, any(ArcadePad::BTN4) || any(ArcadePad::BTN5));
                 }
                 controls = pressed;
-                let by = self.dial.turn(input, 0, turns) + self.dial.turn(input, 1, turns);
+                let by = self.dials[0].turn(input, 0, turns) + self.dials[1].turn(input, 1, turns);
                 if by != 0 {
                     hw.back = by < 0;
                     hw.count = hw.count.wrapping_add(by.unsigned_abs().min(127) as u8);
@@ -644,7 +650,7 @@ impl ArcadeDriver for G80Vector {
                 u.state(io);
             }
             self.strokes.state(io);
-            self.dial.state(io);
+            self.dials.state(io);
             self.service.state(io);
             self.coined.state(io);
             self.mixer.state(io);

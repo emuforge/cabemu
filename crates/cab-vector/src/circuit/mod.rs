@@ -128,6 +128,8 @@ pub struct Circuit {
     volts: Vec<f64>,
     fixed: Vec<Option<f64>>,
     inputs: Vec<(String, usize)>,
+    /// When each logic input can change again, in samples from now.
+    free: Vec<(usize, f64)>,
     voltages: Vec<(String, usize)>,
     output: usize,
     /// Every pin's net.
@@ -163,14 +165,13 @@ impl Circuit {
         self.nets.get(name).map(|n| self.volts[*n])
     }
 
-    /// Sets a logic input from the next sample on.
+    /// Sets a logic input from the next sample on. Each level lasts at least two samples: a
+    /// one-shot that a shorter pulse starts holds itself through its capacitor, which is looked at
+    /// once a sample.
     pub fn set(&mut self, input: usize, level: bool) {
-        self.logic.change(0.0, input, level);
-    }
-
-    /// Sets a logic input at a part (0 to 1) of the next sample.
-    pub fn set_at(&mut self, at: f64, input: usize, level: bool) {
-        self.logic.change(at, input, level);
+        let Some(free) = self.free.iter_mut().find(|f| f.0 == input) else { return };
+        self.logic.change(free.1, input, level);
+        free.1 += 2.0;
     }
 
     /// Sets an input voltage from the next sample on.
@@ -183,6 +184,9 @@ impl Circuit {
     pub fn step(&mut self) -> f64 {
         let Self { logic, volts, drivers, driven, mixed, .. } = self;
         logic.step(volts);
+        for f in &mut self.free {
+            f.1 = (f.1 - 1.0).max(0.0);
+        }
         for s in mixed.drain(..) {
             for &d in &driven[s] {
                 let d = &drivers[d];
@@ -319,6 +323,9 @@ impl Stateful for Circuit {
         let (nets, switches, biases) = (self.volts.len(), self.closed.len(), self.bias.len());
         self.volts.state(io);
         self.mixed.state(io);
+        for f in &mut self.free {
+            f.1.state(io);
+        }
         self.closed.state(io);
         self.bias.state(io);
         for t in &mut self.timers {

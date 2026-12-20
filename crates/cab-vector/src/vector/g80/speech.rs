@@ -19,7 +19,7 @@ pub const RATE: u32 = (CLOCK / CLOCKS_PER_SAMPLE as u64) as u32;
 
 /// What a volt behind the filter is in the samples: a full swing at 500 Hz fills half of their
 /// range, as the chip's own output does.
-const LOUD: f64 = 8_000.0;
+const LOUD: f64 = 12_000.0;
 
 struct Wires {
     program: Vec<u8>,

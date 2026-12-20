@@ -634,6 +634,25 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         signals.push(signal);
         let x = net(out);
         let (low, high) = power(&fixed, supply);
+        // One that only resistors pull up is as good as any other output.
+        let pulled = family == Family::Open
+            && caps.iter().all(|c| c.0 != x && c.1 != x)
+            && resistors.iter().all(|r| {
+                (r.0 != x || fixed[r.1].is_some()) && (r.1 != x || fixed[r.0].is_some())
+            })
+            && n.bends.iter().all(|b| {
+                let here = b.into.iter().any(|i| net(i.0) == x);
+                !here || b.into.iter().all(|i| net(i.0) == x || fixed[net(i.0)].is_some())
+            })
+            && n.ties.iter().all(|t| net(t.a) != x && net(t.b) != x)
+            && n.amps.iter().all(|a| net(a.plus) != x && net(a.minus) != x)
+            && n.otas.iter().all(|o| net(o.plus) != x && net(o.minus) != x)
+            && !n.formulas.iter().any(|f| f.1.iter().any(|a| net(*a) == x));
+        if pulled {
+            digital[x] = Some(signal);
+            from[x] = From::Given;
+            continue;
+        }
         if family == Family::Open && analog(x, &resistors) {
             switches.push((x, 0, 0.1, Closer::Signal(signal, false)));
             continue;
@@ -735,7 +754,8 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
             out: next.next().unwrap_or(0),
         })
         .collect();
-    let inputs = n.logic.iter().map(|l| (l.0.clone(), next.next().unwrap_or(0))).collect();
+    let inputs: Vec<(String, usize)> =
+        n.logic.iter().map(|l| (l.0.clone(), next.next().unwrap_or(0))).collect();
     let timers: Vec<Timer> = n
         .timers
         .iter()
@@ -867,6 +887,7 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         randoms,
         volts,
         fixed,
+        free: inputs.iter().map(|i| (i.1, 0.0)).collect(),
         inputs,
         voltages: n.voltages.iter().map(|v| (v.0.clone(), net(v.1))).collect(),
         output,
