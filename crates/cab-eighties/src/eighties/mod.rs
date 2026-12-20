@@ -9,6 +9,7 @@ mod chaknpop;
 mod common;
 mod exzisus;
 mod flstory;
+mod gladiatr;
 mod kikikai;
 mod retofinv;
 mod tceptor;
@@ -21,6 +22,7 @@ static DRIVERS: &[DriverFactory] = &[
     chaknpop::DRIVER,
     exzisus::DRIVER,
     flstory::DRIVER,
+    gladiatr::DRIVER,
     kikikai::DRIVER,
     retofinv::DRIVER,
     tceptor::DRIVER,
@@ -40,6 +42,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         chaknpop::ROM_SETS,
         exzisus::ROM_SETS,
         flstory::ROM_SETS,
+        gladiatr::ROM_SETS,
         kikikai::ROM_SETS,
         retofinv::ROM_SETS,
         tceptor::ROM_SETS,

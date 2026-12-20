@@ -269,6 +269,9 @@ pub trait Bus6809: forge_m6809::Bus {
     fn pauses(&self) -> bool {
         false
     }
+
+    /// The board's cycle at which the next instruction starts.
+    fn clock(&mut self, _at: u64) {}
 }
 
 /// Runs a 6809 to its cycle `until`. What its bus calls pure must not change before then but by its
@@ -278,6 +281,7 @@ fn run_6809(tag: &str, cpu: &mut forge_m6809::Cpu, bus: &mut impl Bus6809, until
     while cpu.cycles() < until && !bus.pauses() {
         cpu.set_irq(bus.irq());
         cpu.set_firq(bus.firq());
+        bus.clock(cpu.cycles().wrapping_add(ahead));
         if traced {
             let line = format!(
                 "{:04X} {:02X}{:02X} {:04X} {:04X} {:04X} {:04X} {:02X} {:02X} {}",
@@ -383,6 +387,20 @@ pub fn trace_m6800(cpu: &mut forge_m6800::Cpu, bus: &mut impl forge_m6800::Bus) 
     if cpu.sp != sp.wrapping_sub(7) {
         crate::trace::write_lines(&line);
     }
+}
+
+/// Steps an MCS-48 processor that MAME calls `tag`, and writes its trace line, `PC A R0..R7 P1 P2 cycles`, while it is traced.
+pub fn step_mcs48(tag: &str, cpu: &mut forge_mcs48::Cpu, bus: &mut impl forge_mcs48::Bus) {
+    if crate::trace::active_for(tag) {
+        use std::fmt::Write;
+        let mut line = format!("{:04X} {:02X} ", cpu.pc, cpu.a);
+        for r in 0..8 {
+            let _ = write!(line, "{:02X}", cpu.register(r));
+        }
+        let _ = writeln!(line, " {:02X} {:02X} {}", cpu.p1, cpu.p2, cpu.cycles());
+        crate::trace::write_lines(&line);
+    }
+    cpu.step(bus);
 }
 
 /// A board: its processors, picture and sound. [`Shell`] does the rest.

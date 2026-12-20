@@ -19,7 +19,11 @@ end
 
 local cpu = find_cpu()
 local fmt
-if cpu[2].state["R0"] and cpu[2].state["PSW"] and not cpu[2].state["AP"] then
+if cpu[2].state["TPRE"] then
+  -- MCS-48 and UPI-41: PC, A, R0 to R7, the ports' latches.
+  fmt = 'tracelog "%04X %02X %02X%02X%02X%02X%02X%02X%02X%02X %02X %02X %d ",'
+    .. 'pc,a,r0,r1,r2,r3,r4,r5,r6,r7,p1,p2,totalcycles'
+elseif cpu[2].state["R0"] and cpu[2].state["PSW"] and not cpu[2].state["AP"] then
   -- DEC T-11: PC, PSW, R0 to R5 and SP.
   fmt = 'tracelog "%04X %02X %04X %04X %04X %04X %04X %04X %04X %d ",'
     .. 'pc,psw,r0,r1,r2,r3,r4,r5,sp,totalcycles'
