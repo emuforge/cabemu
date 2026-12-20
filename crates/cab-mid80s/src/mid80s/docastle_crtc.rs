@@ -246,7 +246,9 @@ mod tests {
         c.events(100 + frame * 3, &mut e);
         assert_eq!(e.ends.len(), 3);
         assert!((e.ends[2] - e.ends[1]).abs_diff(frame) <= 1);
-        assert_eq!(e.syncs[1].1 - e.syncs[1].0, (3 * 39 * CHAR * 100).div_ceil(CYCLE));
+        // Three lines, both ends rounded to whole cycles.
+        let sync = 3 * 39 * CHAR * 100 / CYCLE;
+        assert!((e.syncs[1].1 - e.syncs[1].0).abs_diff(sync) <= 1);
         // MA6 rises every fourth row of 32 characters.
         assert!((e.ticks[1] - e.ticks[0]).abs_diff(32 * 39 * CHAR * 100 / CYCLE) <= 1);
     }
