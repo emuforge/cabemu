@@ -17,6 +17,7 @@ pixels run at half of it, the sound computer's 6502 at an eighth.
 | `atari_system2` | Paperboy, 720 Degrees, Super Sprint, Championship Sprint, APB | T-11 at 10 MHz, 6502 | YM2151, two POKEYs, TMS5220C |
 | `atari_eprom` | Escape from the Planet of the Robot Monsters, Guts n' Glory | two 68000s (one in Guts n' Glory), 6502 (JSA I, JSA II) | YM2151, TMS5220C or MSM6295 |
 | `atari_g1` | Pit-Fighter, Hydra | 68000 at 14.318 MHz, 6502 (JSA II) | YM2151, MSM6295 |
+| `atari_g42` | Guardians of the 'Hood, Road Riot 4WD, Danger Express | 68000 at 14.318 MHz, 6502 (JSA III), ASIC65 (TMS320C15) | YM2151, MSM6295 |
 | `atari_vad` | Batman, ThunderJaws, Off the Wall | 68000 at 14.318 MHz in Batman, at 7.159 in the others, two of them in ThunderJaws, 6502 (JSA III, JSA II) | YM2151, MSM6295 |
 | `atari_skullxbo` | Skull & Crossbones | 68000, 6502 (JSA II) | YM2151, MSM6295 |
 | `atari_badlands` | Bad Lands | 68000, 6502 | YM2151 |
@@ -133,6 +134,15 @@ prototype on the same board, starts with its second button.
 **G1.** Hidden columns of the characters set the playfield's scroll and tile bank for the eight lines
 after them. Hydra's yoke and pedal are potentiometers: the left stick steers, R2 is the throttle.
 Pit-Fighter takes a third player, whose coins go into the second slot. Their slapstics are a 137412-114 and, in Hydra, a 137412-116.
+
+**G42.** A G1 with a JSA III. Each line of the playfield has a priority, which an object's has to reach.
+The ASIC65 is a TMS320C15 with Atari's program: Road Riot's runs here. The one of Guardians was
+never read out, so its few commands are answered as in MAME. The last 32 KiB of the program are
+switched by a chip that watches the addresses, in another way for each game.
+
+Road Riot learns in its switch test how far the wheel and the pedal go, and keeps that in the EEPROM.
+The set's EEPROM has zeros there, and with those the game drives straight ahead at half throttle,
+also in MAME. cabemu starts with the four bytes that the test writes (both copies).
 
 **VAD boards.** Batman and ThunderJaws have two playfields; a tile's colour decides which one is in
 front. Off the Wall has one, a paddle for each of its players, and a chip that answers in a part

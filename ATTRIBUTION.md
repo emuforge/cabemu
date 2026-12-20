@@ -585,7 +585,7 @@ problems here, and not to them.
 - Wave 5 Atari raster games (`crates/cab-atari/`):
   - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
     `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`,
-    `eprom.cpp`, `atarig1.cpp`, `atarig1_v.cpp`, `batman.cpp`, `thunderj.cpp`, `offtwall.cpp`,
+    `eprom.cpp`, `atarig1.cpp`, `atarig1_v.cpp`, `atarig42.cpp`, `atarig42_v.cpp`, `asic65.cpp`, `batman.cpp`, `thunderj.cpp`, `offtwall.cpp`,
     `skullxbo.cpp`, `badlands.cpp`, `badlands_v.cpp`, `badlands_m.cpp`, `cyberbal.cpp`
     (`BSD-3-Clause`, Aaron Giles),
     `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles)
