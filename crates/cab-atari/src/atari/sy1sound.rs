@@ -7,10 +7,10 @@
 use cab_board::trace;
 use cab_sched::AudioMixer;
 use forge_6502::{Bus, Cpu, Variant};
+use forge_mos6522::Via;
 use forge_pokey::Pokey;
 use forge_state::{StateIo, Stateful};
 use forge_tms5220::{NoVsm, Tms5220, Variant as Speech};
-use forge_via6522::Via6522;
 use forge_ym2151::Ym2151;
 
 use super::sound::{LowPass, YM_CYCLES, YM_LEVEL, YM_RATE, pokey};
@@ -22,7 +22,7 @@ const SPEECH_GAIN: i64 = (0.6 * 65536.0) as i64;
 
 /// The speech chip and the 6522 that the 6502 drives it through.
 struct Voice {
-    via: Via6522,
+    via: Via,
     tms: Tms5220,
     /// The cycle the 6522 has reached.
     via_at: u64,
@@ -42,7 +42,7 @@ impl Voice {
 
     /// Runs the 6522 to cycle `now`, and puts the speech chip's levels on its pins.
     fn run_via(&mut self, now: u64) {
-        self.via.run((now - self.via_at) as u32);
+        self.via.tick((now - self.via_at) as u32);
         self.via_at = now;
         self.via.set_port_a(if self.lines & 2 == 0 { self.status } else { 0xFF });
         self.via.set_port_b(u8::from(!self.tms.ready()) << 2 | u8::from(!self.tms.irq()) << 3);
@@ -246,7 +246,7 @@ impl SoundBoard {
     pub fn new(mut program: Vec<u8>, speech: bool) -> Self {
         program.resize(0x1_0000, 0);
         let voice = speech.then(|| Voice {
-            via: Via6522::new(),
+            via: Via::new(),
             tms: Tms5220::new(Speech::Tms5220C),
             via_at: 0,
             status: 0xFF,

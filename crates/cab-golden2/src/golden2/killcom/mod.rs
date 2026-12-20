@@ -191,10 +191,10 @@ impl Main {
         self.sound.command(command, self.now);
         self.sound.run(runs, self.now);
         self.irq = self.vias.iter().any(Via::irq);
-        let quiet = self.vias.iter().map(Via::quiet).min().unwrap_or(u32::MAX);
+        let next = self.vias.iter().map(Via::cycles_to_irq).min().unwrap_or(u32::MAX);
         // A line that a pulse holds low rises with the next cycle.
         let low = !strobe || !self.vias[2].ca2();
-        self.via_due = self.now + if low { 1 } else { u64::from(quiet).max(1) };
+        self.via_due = self.now + if low { 1 } else { u64::from(next) };
     }
 
     fn inputs(&self) -> u8 {
