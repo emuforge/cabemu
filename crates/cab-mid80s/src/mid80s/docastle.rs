@@ -15,7 +15,7 @@ use forge_msm5205::Msm5205;
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus, Cpu};
 
-use super::docastle_crtc::{CLOCK, Crtc, Events};
+use super::shared::crtc::{Crtc, Events};
 use super::shared::gfx::{Bitmap, Clip, Draw, Gfx, Layout, Skip, draw_map, steps};
 use super::shared::inputs::{Dip, Dips, Inputs, PORTS};
 use super::shared::machine::{Board, Frame, Machine};
@@ -43,6 +43,13 @@ pub static SETS: &[&RomSetDesc] = &[
     &super::docastle_roms::KICKRIDR,
     &super::docastle_roms::IDSOCCER,
 ];
+
+/// The CPUs' and sound chips' clock.
+const CLOCK: u64 = 4_000_000;
+/// The CRTC's characters (9.828 MHz / 16) against CPU cycles: 2,457 in the time of 16,000.
+fn crtc() -> Crtc {
+    Crtc::new(16_000, 2_457, true)
+}
 
 const PORT_TABLE: &str = include_str!("docastle_ports.tsv");
 const TAGS: [&str; 6] = ["DSW2", "DSW1", "JOYS", "JOYS2", "BUTTONS", "SYSTEM"];
@@ -446,7 +453,8 @@ impl Bus for First<'_> {
             0 => self.crtc.select(value),
             2 => {
                 self.catch_up(at);
-                self.crtc.write(value, at);
+                // An I/O write names its third cycle.
+                self.crtc.write(value, at - 2);
                 self.crtc.events(self.until, self.bus.events);
             }
             _ => {}
@@ -549,7 +557,7 @@ impl Castle {
             cpu: crate::z80::power_on(),
             second: crate::z80::power_on(),
             ram: Ram::new(),
-            crtc: Crtc::new(),
+            crtc: crtc(),
             events: Events::default(),
             sn: chips(),
             speech: set.region("adpcm").map(|r| Speech::new(r.to_vec())),
@@ -635,9 +643,7 @@ impl Board for Castle {
             wait: 0,
         };
         // A frame ends with the picture, where the CRTC has one.
-        let short = from + length / 2;
-        let ends = &first.bus.events.ends;
-        let end = ends.iter().copied().find(|&e| e > short).unwrap_or(from + length);
+        let end = Crtc::frame_end(first.bus.events, from, length);
         crate::trace::run_z80(&mut self.cpu, &mut first, end);
         first.catch_up(end);
     }
@@ -697,7 +703,7 @@ impl Board for Castle {
         self.cpu = crate::z80::power_on();
         self.second = crate::z80::power_on();
         self.ram = Ram::new();
-        self.crtc = Crtc::new();
+        self.crtc = crtc();
         self.sn = chips();
         if let Some(s) = &mut self.speech {
             *s = Speech::new(std::mem::take(&mut s.rom));

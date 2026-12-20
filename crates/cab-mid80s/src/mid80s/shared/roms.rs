@@ -24,6 +24,16 @@ pub const fn region(
     RomRegionDesc { name, total_size, fill_byte: 0, entries }
 }
 
+/// A region filled with `FF` where no ROM is.
+#[must_use]
+pub const fn region_ff(
+    name: &'static str,
+    total_size: usize,
+    entries: &'static [RomEntry],
+) -> RomRegionDesc {
+    RomRegionDesc { name, total_size, fill_byte: 0xFF, entries }
+}
+
 /// A screen of `width` by `height` visible pixels at `num / den` Hz.
 #[must_use]
 pub const fn screen(

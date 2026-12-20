@@ -5,15 +5,18 @@ use cab_rom::RomSetDesc;
 use crate::registry::DriverFactory;
 
 pub mod docastle;
-mod docastle_crtc;
 mod docastle_roms;
 pub mod ladybug;
 mod ladybug_roms;
 pub mod mrdo;
 mod mrdo_roms;
 mod shared;
+pub mod snk6502;
+mod snk6502_roms;
+mod snk6502_sound;
 
-static DRIVERS: &[DriverFactory] = &[mrdo::DRIVER, ladybug::DRIVER, docastle::DRIVER];
+static DRIVERS: &[DriverFactory] =
+    &[mrdo::DRIVER, ladybug::DRIVER, docastle::DRIVER, snk6502::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -24,5 +27,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [mrdo::SETS, ladybug::SETS, docastle::SETS].concat()
+    [mrdo::SETS, ladybug::SETS, docastle::SETS, snk6502::SETS].concat()
 }

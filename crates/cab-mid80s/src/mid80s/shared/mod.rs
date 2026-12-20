@@ -2,8 +2,11 @@
 //! inputs, tiles and the indexed picture, and the chips' sound at their own rates.
 
 pub mod colors;
+pub mod crtc;
 pub mod gfx;
 pub mod inputs;
+pub mod m6502;
 pub mod machine;
 pub mod roms;
+pub mod sn76477;
 pub mod sound;
