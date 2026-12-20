@@ -559,6 +559,33 @@ impl K053936 {
         *slot = (*slot & !mem_mask) | (data & mem_mask);
     }
 
+    /// Where screen line `y` starts in the map at its pixel `x`, and the step to the next pixel:
+    /// `[x, y, step x, step y]` with 11 fraction bits.
+    #[must_use]
+    pub fn line(&self, x: i32, y: i32) -> [i64; 4] {
+        let word = |v: u16| i64::from(v as i16);
+        let by = |bit: u16| if self.ctrl[6] & bit != 0 { 256 } else { 1 };
+        let across = i64::from(x - self.xoff);
+        if self.ctrl[7] & 0x0040 != 0 {
+            let line = &self.linectrl[((y - self.yoff) & 0x1FF) as usize * 4..][..4];
+            let (dx, dy) = (word(line[2]) * by(0x8000), word(line[3]) * by(0x0080));
+            return [
+                word(line[0].wrapping_add(self.ctrl[0])) * 256 + across * dx,
+                word(line[1].wrapping_add(self.ctrl[1])) * 256 + across * dy,
+                dx,
+                dy,
+            ];
+        }
+        let down = i64::from(y - self.yoff) * by(0x4000);
+        let (dx, dy) = (word(self.ctrl[4]) * by(0x0040), word(self.ctrl[5]) * by(0x0040));
+        [
+            word(self.ctrl[0]) * 256 + down * word(self.ctrl[2]) + across * dx,
+            word(self.ctrl[1]) * 256 + down * word(self.ctrl[3]) + across * dy,
+            dx,
+            dy,
+        ]
+    }
+
     /// Renders a caller-supplied pixel source `sample_pixel(mx, my) -> Option<[u8; 4]>`
     /// of virtual dimensions `(map_w, map_h)` (powers of two) onto `surface`.
     #[allow(clippy::too_many_arguments)]
