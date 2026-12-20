@@ -4,6 +4,7 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+mod chunks;
 pub mod leland;
 mod leland_inputs;
 mod leland_roms;
@@ -16,6 +17,10 @@ mod polepos_roms;
 mod polepos_sound;
 mod polepos_video;
 mod roms;
+pub mod taito020;
+mod taito020_roms;
+pub mod topspeed;
+mod topspeed_roms;
 mod trace;
 pub mod tx1;
 mod tx1_math;
@@ -23,7 +28,8 @@ mod tx1_roms;
 mod tx1_sound;
 mod tx1_video;
 
-static DRIVERS: &[DriverFactory] = &[leland::DRIVER, polepos::DRIVER, tx1::DRIVER];
+static DRIVERS: &[DriverFactory] =
+    &[leland::DRIVER, polepos::DRIVER, taito020::DRIVER, topspeed::DRIVER, tx1::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -34,5 +40,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [leland::SETS, polepos::SETS, tx1::SETS].concat()
+    [leland::SETS, polepos::SETS, taito020::SETS, topspeed::SETS, tx1::SETS].concat()
 }

@@ -426,6 +426,8 @@ pub struct Tc0100Scn {
     pub bg_tile_count: usize,
     /// Per-layer color bank offsets `[BG0, BG1, FG0]`.
     pub colbanks: [u16; 3],
+    /// Bits of a pixel under its colour bank: 4, and 6 on the `TC0620SCC`.
+    pub color_shift: u32,
     /// Global X display offset (pixels).
     pub x_offset: i32,
     /// Global Y display offset (pixels).
@@ -461,6 +463,7 @@ impl Tc0100Scn {
             gfx_bg,
             bg_tile_count,
             colbanks: [0; 3],
+            color_shift: 4,
             x_offset: 0,
             y_offset: 0,
             flip_xoffs: 0,
@@ -626,7 +629,8 @@ impl Tc0100Scn {
                     let word = self.ram[char_base + ch * 8 + py];
 
                     if word != 0 || opaque {
-                        let color_hi = ((((entry & 0x3F00) >> 8) + self.colbanks[2]) & 0xFF) << 4;
+                        let color_hi = ((((entry & 0x3F00) >> 8) + self.colbanks[2]) & 0xFF)
+                            << self.color_shift;
                         let px0 = if fx { 7 - fine_x0 } else { fine_x0 };
                         let step_rev = flip ^ fx;
                         if word == 0 {
@@ -717,7 +721,8 @@ impl Tc0100Scn {
                 let code_lo = u32::from(self.ram[map_base + tile_idx * 2 + 1]);
                 let code =
                     wrap_mod(((code_lo & self.code_mask) | self.tile_bank_hi) as usize, tile_count);
-                let color_hi = (((attr & 0x00FF).wrapping_add(colbank)) & 0x00FF) << 4;
+                let color_hi =
+                    (((attr & 0x00FF).wrapping_add(colbank)) & 0x00FF) << self.color_shift;
                 let fx = (attr & 0x4000) != 0;
                 let fy = (attr & 0x8000) != 0;
                 let py = if fy { 7 - (ty_px & 7) } else { ty_px & 7 };
