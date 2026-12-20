@@ -20,7 +20,11 @@ use self::usb::Usb;
 use super::pad::{Dial, DialFeel, bit, held, left, right};
 use crate::circuit::RATE;
 
+mod cues;
 mod effects;
+mod monster;
+pub mod raster;
+pub mod raster_roms;
 pub mod roms;
 mod security;
 mod speech;

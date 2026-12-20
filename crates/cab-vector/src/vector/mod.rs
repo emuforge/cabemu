@@ -23,6 +23,11 @@ static DRIVERS: &[DriverFactory] = &[
         create: g80::create_driver,
     },
     DriverFactory {
+        driver_id: g80::raster::DRIVER_ID,
+        family_name: "Sega G80 raster",
+        create: g80::raster::create_driver,
+    },
+    DriverFactory {
         driver_id: cinemat::DRIVER_ID,
         family_name: "Cinematronics vector",
         create: cinemat::create_driver,
@@ -53,10 +58,6 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [
-        g80::roms::SETS,
-        cinemat::roms::SETS,
-        &[&omegrace::OMEGRACE, &aztarac::AZTARAC, &cchasm::CCHASM],
-    ]
-    .concat()
+    let single: &[&RomSetDesc] = &[&omegrace::OMEGRACE, &aztarac::AZTARAC, &cchasm::CCHASM];
+    [g80::roms::SETS, g80::raster_roms::SETS, cinemat::roms::SETS, single].concat()
 }

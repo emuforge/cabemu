@@ -384,15 +384,6 @@ impl Usb {
         }
     }
 
-    /// The same, with its program in a ROM and running.
-    pub fn with_rom(rom: &[u8]) -> Self {
-        let mut board = Self::new();
-        for (p, r) in board.wires.program.iter_mut().zip(rom) {
-            *p = *r;
-        }
-        board
-    }
-
     /// Starts a frame of sound.
     pub fn begin_frame(&mut self) {
         self.wires.sound.out.clear();
