@@ -1,7 +1,7 @@
 //! Tank Battalion's sounds: noise through two filters, two tones, and the engine, an oscillator that a
 //! counter divides.
 //!
-//! Port of MAME 0.289's `src/mame/namco/nl_tankbatt.cpp` by Ryan Holtz (CC0-1.0), with the circuits'
+//! Port of MAME 0.289's `src/mame/namco/nl_tankbatt.cpp` by Ryan Holtz (BSD-3-Clause), with the circuits'
 //! equations in place of a solver.
 
 use cab_sched::AudioMixer;

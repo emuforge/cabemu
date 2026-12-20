@@ -1,4 +1,6 @@
 //! Night Driver's motor, skids and crash.
+//!
+//! Port of MAME 0.289's `src/mame/atari/nitedrvr_a.cpp` by Derrick Renaud (BSD-3-Clause).
 
 use cab_sched::AudioMixer;
 use forge_state::{StateIo, Stateful};

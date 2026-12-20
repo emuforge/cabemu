@@ -1,7 +1,6 @@
 //! Atari's Night Driver.
 //!
-//! Port of MAME 0.289's `src/mame/atari/nitedrvr.cpp` and `nitedrvr_a.cpp` by Mike Balfour
-//! (BSD-3-Clause). A 6502 at 1 MHz, four rows of characters, and sixteen boxes that are the posts
+//! Port of MAME 0.289's `src/mame/atari/nitedrvr.cpp` by Mike Balfour (BSD-3-Clause). A 6502 at 1 MHz, four rows of characters, and sixteen boxes that are the posts
 //! beside the road. The car is painted on the cabinet's screen.
 
 mod roms;
