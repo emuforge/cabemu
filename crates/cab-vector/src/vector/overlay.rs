@@ -57,6 +57,35 @@ impl Form {
         }
     }
 
+    /// Where a row at `y` goes into it and out of it, in turn.
+    fn spans(&self, y: f64, out: &mut Vec<f64>) {
+        out.clear();
+        match *self {
+            Self::Rect(l, t, r, b) => {
+                if y >= t && y < b {
+                    out.extend([l, r]);
+                }
+            }
+            Self::Disk(cx, cy, rx, ry) => {
+                let v = (y - cy) / ry;
+                if v * v < 1.0 {
+                    let half = rx * (1.0 - v * v).sqrt();
+                    out.extend([cx - half, cx + half]);
+                }
+            }
+            Self::Poly(corners) => {
+                let mut last = corners[corners.len() - 1];
+                for &c in corners {
+                    if (c.1 > y) != (last.1 > y) {
+                        out.push((last.0 - c.0) * (y - c.1) / (last.1 - c.1) + c.0);
+                    }
+                    last = c;
+                }
+                out.sort_unstable_by(f64::total_cmp);
+            }
+        }
+    }
+
     /// Where on the way from `a` by `d` (0 to 1) its edge is crossed.
     fn crossings(&self, a: (f64, f64), d: (f64, f64), out: &mut Vec<f64>) {
         let mut keep = |t: f64| {
@@ -121,15 +150,7 @@ impl Overlay {
     pub fn new(sheet: Sheet, units: (i32, i32), pixels: (usize, usize)) -> Self {
         let (_, _, w, h) = sheet.view;
         let scale = |size: f64, units: i32| size / (f64::from(units) * 65_536.0);
-        let mut light = Vec::new();
-        if !sheet.lit.is_empty() {
-            light.reserve(pixels.0 * pixels.1 * 4);
-            for py in 0..pixels.1 {
-                for px in 0..pixels.0 {
-                    light.extend(sheet.glow(px, py, pixels));
-                }
-            }
-        }
+        let light = if sheet.lit.is_empty() { Vec::new() } else { sheet.glow(pixels) };
         Self {
             scale: (scale(w, units.0), scale(h, units.1)),
             sheet,
@@ -148,9 +169,8 @@ impl Overlay {
         }
         tinted.clear();
         let (left, top, ..) = sheet.view;
-        let place = |p: (i32, i32)| {
-            (f64::from(p.0) * scale.0 + left, f64::from(p.1) * scale.1 + top)
-        };
+        let place =
+            |p: (i32, i32)| (f64::from(p.0) * scale.0 + left, f64::from(p.1) * scale.1 + top);
         for s in strokes {
             let (a, b) = (place(s.from), place(s.to));
             let d = (b.0 - a.0, b.1 - a.1);
@@ -167,9 +187,8 @@ impl Overlay {
             for &to in cuts.iter() {
                 let mid = (from + to) * 0.5;
                 let colour = sheet.colour(a.0 + d.0 * mid, a.1 + d.1 * mid);
-                let tint = |k: usize| {
-                    ((u32::from(s.rgb[k]) * u32::from(colour[k]) + 127) / 255) as u8
-                };
+                let tint =
+                    |k: usize| ((u32::from(s.rgb[k]) * u32::from(colour[k]) + 127) / 255) as u8;
                 let rgb = [tint(0), tint(1), tint(2)];
                 let at = |t: f64, a: i32, b: i32| a + ((f64::from(b) - f64::from(a)) * t) as i32;
                 let end = if to == 1.0 {
@@ -216,30 +235,59 @@ impl Sheet {
         self.shapes.iter().rev().find(|s| s.0.holds(x, y)).map_or([255; 3], |s| s.1)
     }
 
-    /// The light it gives itself at a pixel: the mean of four places in it.
-    fn glow(&self, px: usize, py: usize, pixels: (usize, usize)) -> [u8; 4] {
+    /// The light it gives itself in each pixel: the mean of four places in it.
+    fn glow(&self, pixels: (usize, usize)) -> Vec<u8> {
         let (left, top, w, h) = self.view;
-        let mut sum = [0u32; 3];
-        for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-            let x = left + (px as f64 + dx) * w / pixels.0 as f64;
-            let y = top + (py as f64 + dy) * h / pixels.1 as f64;
-            let front = self.lit.iter().rposition(|s| s.0.holds(x, y));
-            let Some(front) = front else { continue };
-            // Ink lies along the edges of a shape, and over the one behind it.
-            let r = self.ink * 0.5;
-            let near = [(-r, 0.0), (r, 0.0), (0.0, -r), (0.0, r)];
-            let inked = r > 0.0
-                && near.iter().any(|(dx, dy)| {
-                    self.lit.iter().rposition(|s| s.0.holds(x + dx, y + dy)) != Some(front)
-                });
-            if !inked {
-                for (s, c) in sum.iter_mut().zip(self.lit[front].1) {
-                    *s += u32::from(c);
+        let (wide, tall) = (pixels.0 * 2, pixels.1 * 2);
+        // The number of the shape in front at each place, from 1.
+        let mut front = vec![0u16; wide * tall];
+        let column = |x: f64| ((x - left) * wide as f64 / w - 0.5).ceil().clamp(0.0, wide as f64);
+        let mut edges = Vec::new();
+        for (row, places) in front.chunks_exact_mut(wide).enumerate() {
+            let y = top + (row as f64 + 0.5) * h / tall as f64;
+            for (n, (form, _)) in self.lit.iter().enumerate() {
+                form.spans(y, &mut edges);
+                for span in edges.chunks_exact(2) {
+                    let (from, to) = (column(span[0]) as usize, column(span[1]) as usize);
+                    if from < to {
+                        places[from..to].fill(n as u16 + 1);
+                    }
                 }
             }
         }
-        let [r, g, b] = sum.map(|s| (s / 4) as u8);
-        [r, g, b, 0xFF]
+        // Ink lies along the edges of a shape, and over the one behind it.
+        let reach = |size: f64, places: usize| match self.ink * 0.5 * places as f64 / size {
+            0.0 => 0,
+            r => (r.round() as usize).max(1),
+        };
+        let (across, down) = (reach(w, wide), reach(h, tall));
+        let at = |x: usize, y: usize| front[y * wide + x];
+        let shown = |x: usize, y: usize| {
+            let n = at(x, y);
+            let near = [
+                at(x.saturating_sub(across), y),
+                at((x + across).min(wide - 1), y),
+                at(x, y.saturating_sub(down)),
+                at(x, (y + down).min(tall - 1)),
+            ];
+            if n == 0 || near.iter().any(|o| *o != n) {
+                [0; 3]
+            } else {
+                self.lit[usize::from(n) - 1].1
+            }
+        };
+        let mut light = Vec::with_capacity(pixels.0 * pixels.1 * 4);
+        for y in 0..pixels.1 {
+            for x in 0..pixels.0 {
+                let four =
+                    [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| shown(x * 2 + i, y * 2 + j));
+                light.extend(
+                    (0..3).map(|k| (four.iter().map(|c| u32::from(c[k])).sum::<u32>() / 4) as u8),
+                );
+                light.push(0xFF);
+            }
+        }
+        light
     }
 }
 

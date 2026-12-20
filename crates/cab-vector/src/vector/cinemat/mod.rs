@@ -169,7 +169,8 @@ impl Cinematronics {
     /// When a ROM region is missing or the game is not one of these.
     pub fn new(roms: &LoadedRomSet) -> Result<Self, String> {
         let name = roms.desc.canonical_parent();
-        let game = GAMES.iter().find(|g| g.name == name).ok_or_else(|| format!("{name}: no game"))?;
+        let game =
+            GAMES.iter().find(|g| g.name == name).ok_or_else(|| format!("{name}: no game"))?;
         let mut rom = roms.require_region("maincpu")?.to_vec();
         rom.resize(0x8000, 0xFF);
         let prom = roms.region("sound:prom").unwrap_or(&[]);
@@ -248,7 +249,8 @@ impl Cinematronics {
                 low |= u32::from(pad & ArcadePad::BTN4 != 0) << 22;
             }
             Extra::Skill => {
-                for (button, at) in [(ArcadePad::BTN1, 0), (ArcadePad::BTN2, 2), (ArcadePad::BTN3, 6)]
+                for (button, at) in
+                    [(ArcadePad::BTN1, 0), (ArcadePad::BTN2, 2), (ArcadePad::BTN3, 6)]
                 {
                     low |= u32::from(pad & button != 0) << at;
                 }
@@ -312,10 +314,7 @@ impl Cinematronics {
     /// Tail Gunner's stick is where the pad's is, or goes there at a hand's speed with the D-pad.
     fn aim(&mut self, input: &FrameInput) {
         let axes = [input.axes[0][0], input.axes[0][1]];
-        let pads = [
-            (ArcadePad::LEFT, ArcadePad::RIGHT),
-            (ArcadePad::DOWN, ArcadePad::UP),
-        ];
+        let pads = [(ArcadePad::LEFT, ArcadePad::RIGHT), (ArcadePad::DOWN, ArcadePad::UP)];
         for (i, (low, high)) in pads.into_iter().enumerate() {
             let pushed = i32::from(axes[i]);
             let goal = if pushed.abs() > 2_500 {

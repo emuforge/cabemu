@@ -121,8 +121,6 @@ struct Tick {
     /// When it ticks next, in samples from the start of the next one.
     at: f64,
     shift: u32,
-    /// Half a period in seconds, when it was worked out for this sample.
-    half: f64,
 }
 
 /// A signal's level over the sample, for the analog parts it drives.
@@ -158,6 +156,8 @@ pub struct Logic {
     /// The bits of its register that changed and are not on its outputs yet.
     delta: Vec<u32>,
     ticks: Vec<Tick>,
+    /// The voltages each clock's curve was last worked out for, and what came out.
+    paces: Vec<([f64; 4], f64)>,
     /// The end of each running one-shot.
     shots: Vec<(usize, f64)>,
     /// Changes from outside, with their times in the next sample.
@@ -189,11 +189,7 @@ impl Logic {
         for s in 0..level.len() {
             for (g, gate) in gates.iter().enumerate() {
                 for (pin, _) in gate.ins.iter().enumerate().filter(|i| *i.1 == s) {
-                    heard.push(Listener {
-                        gate: g as u32,
-                        bit: 1 << pin,
-                        ear: gate.kind.ear(pin),
-                    });
+                    heard.push(Listener { gate: g as u32, bit: 1 << pin, ear: gate.kind.ear(pin) });
                 }
             }
             hears.push(heard.len() as u32);
@@ -216,7 +212,6 @@ impl Logic {
             .map(|c| Tick {
                 at: if let Pace::Fixed(half) = c.pace { half } else { 0.0 },
                 shift: 0x1_FFFF,
-                half: 0.0,
             })
             .collect();
         let mut logic = Self {
@@ -229,6 +224,7 @@ impl Logic {
             level,
             gates,
             outs,
+            paces: vec![([f64::NAN; 4], 0.0); clocks.len()],
             clocks,
             proms,
             heard,
@@ -322,7 +318,6 @@ impl Logic {
         }
         for t in &mut self.ticks {
             t.at -= 1.0;
-            t.half = 0.0;
         }
         for d in &mut self.due {
             d.0 -= 1.0;
@@ -359,15 +354,15 @@ impl Logic {
                 self.set(out, !self.level[out], at);
             }
             Pace::Curve(curve, args, least) => {
-                // The voltages stay for the sample.
-                if self.ticks[i].half == 0.0 {
-                    let mut a = [0.0; 4];
-                    for (a, net) in a.iter_mut().zip(args) {
-                        *a = volts[*net];
-                    }
-                    self.ticks[i].half = curve.eval(&a);
+                let mut a = [0.0; 4];
+                for (a, net) in a.iter_mut().zip(args) {
+                    *a = volts[*net];
                 }
-                let half = self.ticks[i].half;
+                let was = &self.paces[i].0;
+                if a.iter().zip(was).any(|(a, w)| !((a - w).abs() < 1e-5)) {
+                    self.paces[i] = (a, curve.eval(&a));
+                }
+                let half = self.paces[i].1;
                 if half <= STANDS {
                     self.ticks[i].at += 1.0;
                     return;
@@ -507,7 +502,11 @@ impl Logic {
                 n | u32::from(n == 15 && pin(7)) << 4
             }
             Kind::Ripple(bits) => {
-                if pin(1) { 0 } else { (old + u32::from(ticked)) & ((1 << bits) - 1) }
+                if pin(1) {
+                    0
+                } else {
+                    (old + u32::from(ticked)) & ((1 << bits) - 1)
+                }
             }
             Kind::Shift164 => {
                 if !pin(3) {
@@ -579,7 +578,7 @@ impl Stateful for Logic {
         self.due.state(io);
         if io.loading() {
             for (t, (at, shift)) in self.ticks.iter_mut().zip(ticks) {
-                *t = Tick { at, shift, half: 0.0 };
+                *t = Tick { at, shift };
             }
             self.level.resize(self.mean.len(), false);
             self.regs.resize(self.gates.len(), 0);

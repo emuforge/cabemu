@@ -270,8 +270,8 @@ impl Netlist {
                 let p = self.pin(name);
                 self.probes.push(p);
             }
-            // A clock that nothing is heard of while these inputs are high, and for so many seconds
-            // after.
+            // A clock that nothing is heard of so many seconds after these signals went high (low with
+            // a minus), until one changes; a change of one with a wave it still passes on.
             "rest" => {
                 let inputs = w[3..].iter().map(|i| (*i).to_string()).collect();
                 self.rests.push(((*name).to_string(), number(w.get(2))?, inputs));
@@ -944,16 +944,28 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
     }
     let roms =
         (0..n.proms.len()).map(|i| proms.get(i).map_or_else(Vec::new, |p| p.to_vec())).collect();
-    let find = |name: &String| inputs.iter().find(|i| i.0 == *name).map(|i| i.1);
+    let find = |name: &str| {
+        let (name, rests) = name.strip_prefix('-').map_or((name, true), |n| (n, false));
+        let input = inputs.iter().find(|i| i.0 == name).map(|i| i.1);
+        let signal = input.or_else(|| n.names.get(name).and_then(|p| digital[net(*p)]))?;
+        Some((signal, rests))
+    };
     let rests = n
         .rests
         .iter()
         .filter_map(|(clock, seconds, names)| {
             let clock = n.clocked.iter().position(|c| c == clock)?;
             let hold = (seconds * rate) as u32;
-            Some(Rest { clock, hold, left: hold, inputs: names.iter().filter_map(find).collect() })
+            let (calls, names): (Vec<_>, Vec<_>) = names.iter().partition(|n| n.starts_with('~'));
+            let calls = calls.iter().filter_map(|n| find(&n[1..])).map(|s| s.0).collect();
+            let inputs = names.iter().filter_map(|n| find(n)).collect();
+            Some(Rest { clock, hold, left: hold, inputs, calls })
         })
-        .collect();
+        .collect::<Vec<Rest>>();
+    for r in &rests {
+        r.inputs.iter().for_each(|i| averaged[i.0] = true);
+        r.calls.iter().for_each(|i| averaged[*i] = true);
+    }
     let logic = Logic::new(level, gates, clocks, averaged, roms, rate);
     for d in &drivers {
         volts[d.net] = if logic.level[d.signal] { d.high } else { d.low };

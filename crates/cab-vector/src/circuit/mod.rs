@@ -24,6 +24,8 @@ pub const RATE: u32 = 48_000;
 
 /// A bias current at which an amplifier is off, 110 dB under its greatest.
 const OFF: f64 = 1e-9;
+/// How many samples a clock at rest runs for a call.
+const CALL: u32 = 24;
 /// Changes of a timer within a sample before it is taken to be stuck.
 const MOST_TURNS: usize = 64;
 
@@ -92,8 +94,10 @@ enum Stage {
 #[derive(Clone, Debug)]
 struct Rest {
     clock: usize,
-    /// Logic inputs that are all high then.
-    inputs: Vec<usize>,
+    /// Signals, and the level of each while nothing is heard.
+    inputs: Vec<(usize, bool)>,
+    /// Signals whose changes it has to pass on, for which it runs a moment.
+    calls: Vec<usize>,
     /// Samples that it goes on after one was low, and how many are left.
     hold: u32,
     left: u32,
@@ -213,11 +217,11 @@ impl Circuit {
     pub fn step(&mut self) -> f64 {
         let Self { logic, volts, drivers, driven, mixed, timers, .. } = self;
         for r in &mut self.rests {
-            r.left = if r.inputs.iter().all(|i| logic.level[*i]) {
-                r.left.saturating_sub(1)
-            } else {
-                r.hold
-            };
+            let quiet = |i: &(usize, bool)| logic.level[i.0] == i.1 && !logic.changed(i.0);
+            r.left = if r.inputs.iter().all(quiet) { r.left.saturating_sub(1) } else { r.hold };
+            if r.calls.iter().any(|s| logic.changed(*s)) {
+                r.left = r.left.max(CALL);
+            }
             if r.left == 0 {
                 logic.pause(r.clock);
             }
@@ -276,9 +280,13 @@ impl Circuit {
                             let mut next = (1.0 - at, None);
                             for &t in timed {
                                 let timer = &self.timers[t];
-                                let time = timer.next(volts, logic.level[timer.reset], |net| {
-                                    wanted.iter().position(|w| *w == net)
-                                }, charge, v);
+                                let time = timer.next(
+                                    volts,
+                                    logic.level[timer.reset],
+                                    |net| wanted.iter().position(|w| *w == net),
+                                    charge,
+                                    v,
+                                );
                                 if time < next.0 {
                                     next = (time, Some(t));
                                 }
@@ -386,7 +394,9 @@ impl Timer {
             if now(trigger, self.trigger) < control * 0.5 {
                 return match trigger {
                     Some(n) if n != threshold.unwrap_or(n) => charge.when(v, n, control * 0.5),
-                    Some(n) if end(threshold, self.threshold) > control => charge.when(v, n, control),
+                    Some(n) if end(threshold, self.threshold) > control => {
+                        charge.when(v, n, control)
+                    }
                     _ => f64::INFINITY,
                 };
             }
