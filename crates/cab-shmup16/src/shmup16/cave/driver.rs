@@ -7,6 +7,7 @@
 //! `src/devices/machine/nmk112.cpp`, `BSD-3-Clause`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, YM2151, YM2203_FM, YM2203_SSG, YMZ280B, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -179,6 +180,8 @@ struct CaveAudio {
     oki_buf: [Vec<i16>; 2],
     oki_rate_hz: [f64; 2],
     oki_gain_q8: [i32; 2],
+    /// Of the YM2151, or of the YM2203's FM and SSG.
+    fm_gain: (i32, i32),
     nmk112: Nmk112,
     oki_banked: [OkiBanked; 2],
 
@@ -221,13 +224,13 @@ impl CaveAudio {
             SoundKind::DonPachiOki => (
                 [true, true],
                 [4_220_000.0 / 4.0 / 132.0, 4_220_000.0 / 2.0 / 132.0],
-                [230, 150],
+                [route(1.60, MSM6295), route(1.0, MSM6295)],
                 1, // chip 0 (music) is not paged
                 false,
                 0,
             ),
             SoundKind::TJumpManOki => {
-                ([true, true], [1_000_000.0 / 132.0, 0.0], [220, 0], 0, false, 0)
+                ([true, true], [1_000_000.0 / 132.0, 0.0], [route(1.0, MSM6295), 0], 0, false, 0)
             }
             SoundKind::Z80Ym2203Oki { oki_hz, dual_oki, nmk112, .. } => {
                 let pin7 = !nmk112; // pwrinst2 uses PIN7_LOW (/165), mazinger/hotdogst PIN7_HIGH (/132)
@@ -240,7 +243,11 @@ impl CaveAudio {
                 (
                     [pin7, pin7],
                     [r, if dual_oki { r } else { 0.0 }],
-                    [190, if dual_oki { 210 } else { 0 }],
+                    match machine {
+                        CaveMachine::HotdogSt => [route(1.0, MSM6295), 0],
+                        CaveMachine::Mazinger => [route(2.0, MSM6295), 0],
+                        _ => [route(0.80, MSM6295), route(1.0, MSM6295)],
+                    },
                     0,
                     true,
                     mask,
@@ -252,7 +259,9 @@ impl CaveAudio {
                     CaveMachine::SailorMn | CaveMachine::Agallet => 0x1F,
                     _ => 0x0F,
                 };
-                ([true, true], [r, r], [170, 170], 0, true, mask)
+                let gain =
+                    route(if machine == CaveMachine::Metmqstr { 0.50 } else { 1.0 }, MSM6295);
+                ([true, true], [r, r], [gain, gain], 0, true, mask)
             }
         };
 
@@ -269,6 +278,13 @@ impl CaveAudio {
             oki_buf: [Vec::with_capacity(512), Vec::with_capacity(512)],
             oki_rate_hz: oki_rates,
             oki_gain_q8: oki_gains,
+            fm_gain: match machine {
+                CaveMachine::Metmqstr => (route(0.60, YM2151), 0),
+                CaveMachine::SailorMn | CaveMachine::Agallet => (route(0.30, YM2151), 0),
+                CaveMachine::HotdogSt => (route(0.80, YM2203_FM), route(0.20, YM2203_SSG)),
+                CaveMachine::Mazinger => (route(0.60, YM2203_FM), route(0.20, YM2203_SSG)),
+                _ => (route(0.80, YM2203_FM), route(0.40, YM2203_SSG)),
+            },
             nmk112: Nmk112::new(nmk_page_mask),
             oki_banked: [OkiBanked::new(), OkiBanked::new()],
             z80: if has_z80 { Some(crate::z80::power_on()) } else { None },
@@ -452,9 +468,9 @@ impl CaveAudio {
                 let fm_count = self.fm_phase as usize;
                 self.fm_phase -= fm_count as f64;
                 for _ in 0..fm_count {
-                    let s = self.ym2203.step_sample();
+                    let s = self.ym2203.step_sample_mixed(self.fm_gain.0, self.fm_gain.1);
                     if render_audio {
-                        self.fm_mono_buf.push(s);
+                        self.fm_mono_buf.push(half(s));
                     }
                 }
                 for chip in 0..2 {
@@ -515,7 +531,7 @@ impl CaveAudio {
     fn mix_into(&self, mixer: &mut AudioMixer) {
         match self.kind {
             SoundKind::Ymz280b { .. } => {
-                mixer.mix_resampled_stereo(&self.ymz_buf, 256);
+                mixer.mix_resampled_sum(&self.ymz_buf, route(1.0, YMZ280B));
             }
             SoundKind::DonPachiOki | SoundKind::TJumpManOki => {
                 if !self.oki_buf[0].is_empty() {
@@ -527,7 +543,7 @@ impl CaveAudio {
             }
             SoundKind::Z80Ym2203Oki { .. } => {
                 if !self.fm_mono_buf.is_empty() {
-                    mixer.mix_resampled_mono(&self.fm_mono_buf, 200);
+                    mixer.mix_resampled_mono(&self.fm_mono_buf, DOUBLE);
                 }
                 for chip in 0..2 {
                     if !self.oki_buf[chip].is_empty() {
@@ -537,7 +553,7 @@ impl CaveAudio {
             }
             SoundKind::Z80Ym2151DualOki { .. } => {
                 if !self.fm_stereo_buf.is_empty() {
-                    mixer.mix_resampled_stereo(&self.fm_stereo_buf, 170);
+                    mixer.mix_resampled_sum(&self.fm_stereo_buf, self.fm_gain.0);
                 }
                 for chip in 0..2 {
                     if !self.oki_buf[chip].is_empty() {

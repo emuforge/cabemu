@@ -20,6 +20,7 @@
 use std::sync::Arc;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, YM2203_FM, YM2203_SSG, YMZ280B, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
@@ -695,7 +696,11 @@ impl ArcadeDriver for AirbustrBoard {
             let yn = self.ym_frac as usize;
             self.ym_frac -= yn as f64;
             for _ in 0..yn {
-                let s = self.st.ym2203.step_sample();
+                let s = half(
+                    self.st
+                        .ym2203
+                        .step_sample_mixed(route(0.50, YM2203_FM), route(0.25, YM2203_SSG)),
+                );
                 if render_audio {
                     self.ym_buf.push(s);
                 }
@@ -723,10 +728,10 @@ impl ArcadeDriver for AirbustrBoard {
             let out_frames = ((DEFAULT_SAMPLE_RATE as f64) / REFRESH).round() as usize;
             self.mixer.begin_frame(out_frames);
             if !self.ym_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym_buf, 180);
+                self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
             }
             if !self.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 200);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(0.80, MSM6295));
             }
             self.mixer.finish_frame(false);
         }
@@ -1347,7 +1352,11 @@ impl ArcadeDriver for DjboyBoard {
             let yn = self.ym_frac as usize;
             self.ym_frac -= yn as f64;
             for _ in 0..yn {
-                let s = self.st.ym2203.step_sample();
+                let s = half(
+                    self.st
+                        .ym2203
+                        .step_sample_mixed(route(0.40, YM2203_FM), route(0.40, YM2203_SSG)),
+                );
                 if render_audio {
                     self.ym_buf.push(s);
                 }
@@ -1409,10 +1418,10 @@ impl ArcadeDriver for DjboyBoard {
             let out_frames = ((DEFAULT_SAMPLE_RATE as f64) / REFRESH).round() as usize;
             self.mixer.begin_frame(out_frames);
             if !self.ym_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym_buf, 160);
+                self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
             }
             if !self.oki_stereo_buf.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.oki_stereo_buf, 180);
+                self.mixer.mix_resampled_stereo(&self.oki_stereo_buf, route(0.50, MSM6295));
             }
             self.mixer.finish_frame(false);
         }
@@ -1808,7 +1817,7 @@ impl ArcadeDriver for GalpanicBoard {
             let out_frames = ((DEFAULT_SAMPLE_RATE as f64) / REFRESH).round() as usize;
             self.mixer.begin_frame(out_frames);
             if !self.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 230);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
             }
             self.mixer.finish_frame(false);
         }
@@ -2528,7 +2537,7 @@ impl ArcadeDriver for Galpani3Board {
             let out_frames = ((DEFAULT_SAMPLE_RATE as f64) / REFRESH).round() as usize;
             self.mixer.begin_frame(out_frames);
             if !self.ymz_buf.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.ymz_buf, 220);
+                self.mixer.mix_resampled_sum(&self.ymz_buf, route(1.0, YMZ280B));
             }
             self.mixer.finish_frame(false);
         }
@@ -3114,7 +3123,11 @@ impl ArcadeDriver for HvyunitBoard {
             let yn = self.ym_frac as usize;
             self.ym_frac -= yn as f64;
             for _ in 0..yn {
-                let s = self.st.ym2203.step_sample();
+                let s = half(
+                    self.st
+                        .ym2203
+                        .step_sample_mixed(route(0.80, YM2203_FM), route(0.80, YM2203_SSG)),
+                );
                 if render_audio {
                     self.ym_buf.push(s);
                 }
@@ -3159,7 +3172,7 @@ impl ArcadeDriver for HvyunitBoard {
             let out_frames = ((DEFAULT_SAMPLE_RATE as f64) / REFRESH).round() as usize;
             self.mixer.begin_frame(out_frames);
             if !self.ym_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym_buf, 220);
+                self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
             }
             self.mixer.finish_frame(false);
         }
@@ -3674,7 +3687,11 @@ impl ArcadeDriver for SandscrpBoard {
             let yn = self.ym_frac as usize;
             self.ym_frac -= yn as f64;
             for _ in 0..yn {
-                let s = self.st.ym2203.step_sample();
+                let s = half(
+                    self.st
+                        .ym2203
+                        .step_sample_mixed(route(0.50, YM2203_FM), route(0.50, YM2203_SSG)),
+                );
                 if render_audio {
                     self.ym_buf.push(s);
                 }
@@ -3731,10 +3748,10 @@ impl ArcadeDriver for SandscrpBoard {
             let out_frames = ((DEFAULT_SAMPLE_RATE as f64) / REFRESH).round() as usize;
             self.mixer.begin_frame(out_frames);
             if !self.ym_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym_buf, 160);
+                self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
             }
             if !self.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 160);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(0.50, MSM6295));
             }
             self.mixer.finish_frame(false);
         }

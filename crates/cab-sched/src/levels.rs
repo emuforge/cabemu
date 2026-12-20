@@ -64,14 +64,17 @@ pub const VLM5030: f64 = 1.0;
 pub const YM2413: f64 = 4.88;
 /// `forge-upd7759`.
 pub const UPD7759: f64 = 1.0;
-/// Each of the two outputs of `forge-konami-snd`'s K007232.
-pub const K007232: f64 = 2.0;
+/// Each of the two outputs of `forge-konami-snd`'s K007232, which carry both of its channels where a
+/// board gives each channel one volume. With a volume for each side, a side is twice that.
+pub const K007232: f64 = 2.125;
+/// Each channel of `forge-konami-snd`'s K005289.
+pub const K005289: f64 = 3.5;
 /// Each of the two outputs of `forge-konami-snd`'s K053260.
 pub const K053260: f64 = 2.0;
 /// Each of the two outputs of `forge-konami-snd`'s K054539.
 pub const K054539: f64 = 1.0;
 /// `forge-konami-snd`'s K051649 (SCC).
-pub const K051649: f64 = 0.55;
+pub const K051649: f64 = 0.50;
 /// Each of the two outputs of `forge-ymz280b`.
 pub const YMZ280B: f64 = 1.0;
 /// Each of the two outputs of `forge-ym2612`'s YM3438.

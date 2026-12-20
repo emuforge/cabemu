@@ -14,6 +14,7 @@ pub mod manifests;
 pub mod txtilemap;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_eeprom::microwire::Eeprom93c66;
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -1910,26 +1911,31 @@ impl ArcadeDriver for RaizingBoard {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            match self.state.kind() {
+            let st = &self.state;
+            match st.kind() {
                 BoardKind::Sstriker | BoardKind::Kingdmgp => {
-                    self.mixer.mix_resampled_stereo(&self.state.ym_buf, 128);
-                    self.mixer.mix_resampled_mono(&self.state.oki1_buf, 160);
+                    self.mixer.mix_resampled_sum(&st.ym_buf, route(0.35, YM2151));
+                    self.mixer.mix_resampled_mono(&st.oki1_buf, route(0.50, MSM6295));
                 }
                 BoardKind::Bgaregga | BoardKind::BgareggaBootleg => {
-                    self.mixer.mix_resampled_stereo(&self.state.ym_buf, 115);
-                    self.mixer.mix_resampled_mono(&self.state.oki1_buf, 180);
+                    self.mixer.mix_resampled_sum(&st.ym_buf, route(0.30, YM2151));
+                    self.mixer.mix_resampled_mono(&st.oki1_buf, route(0.60, MSM6295));
                 }
                 BoardKind::Batrider => {
-                    self.mixer.mix_resampled_stereo(&self.state.ym_buf, 100);
-                    self.mixer.mix_resampled_mono(&self.state.oki1_buf, 150);
-                    self.mixer.mix_resampled_mono(&self.state.oki2_buf, 150);
+                    self.mixer.mix_resampled_sum(&st.ym_buf, route(0.25, YM2151));
+                    self.mixer.mix_resampled_mono(&st.oki1_buf, route(0.50, MSM6295));
+                    self.mixer.mix_resampled_mono(&st.oki2_buf, route(0.50, MSM6295));
                 }
                 BoardKind::Bbakraid => {
-                    self.mixer.mix_resampled_mono(&self.state.ymz_buf, 256);
+                    self.mixer.mix_resampled_mono(&st.ymz_buf, 256);
                 }
                 BoardKind::Snowbro2 | BoardKind::Truxton2 | BoardKind::Enmadaio => {
-                    self.mixer.mix_resampled_stereo(&self.state.ym_buf, 160);
-                    self.mixer.mix_resampled_mono(&self.state.oki1_buf, 160);
+                    if st.kind() == BoardKind::Truxton2 {
+                        self.mixer.mix_resampled_stereo(&st.ym_buf, route(0.50, YM2151));
+                    } else {
+                        self.mixer.mix_resampled_sum(&st.ym_buf, route(0.50, YM2151));
+                    }
+                    self.mixer.mix_resampled_mono(&st.oki1_buf, route(0.50, MSM6295));
                 }
             }
         }

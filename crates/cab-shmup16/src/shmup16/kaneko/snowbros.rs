@@ -20,6 +20,7 @@
 use std::sync::Arc;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, OPL, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
@@ -1824,13 +1825,13 @@ impl ArcadeDriver for SnowBrosBoard {
             let out_frames = ((DEFAULT_SAMPLE_RATE as f64) / cfg.refresh_hz).round() as usize;
             self.mixer.begin_frame(out_frames);
             if !self.ym_buf_mono.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym_buf_mono, 240);
+                self.mixer.mix_resampled_mono(&self.ym_buf_mono, route(1.0, OPL));
             }
             if !self.ym_buf_stereo.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.ym_buf_stereo, 96);
+                self.mixer.mix_resampled_sum(&self.ym_buf_stereo, route(0.10, YM2151));
             }
             if !self.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 220);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
             }
             self.mixer.finish_frame(false);
         }
