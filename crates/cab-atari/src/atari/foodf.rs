@@ -4,6 +4,7 @@
 //! Ported from MAME 0.289's `atari/foodf.cpp` and `machine/x2212.cpp` (BSD-3-Clause, Aaron
 //! Giles).
 
+use cab_board::drive::PEDAL_DOWN;
 use cab_rom::{LoadedRomSet, Orientation, RomSetDesc};
 use cab_sched::AudioMixer;
 use forge_m68000::Cpu;
@@ -264,6 +265,11 @@ impl Machine for Board {
         let one = [(0x01, ArcadePad::COIN), (0x04, ArcadePad::START), (0x20, ArcadePad::BTN1)];
         let two = [(0x02, ArcadePad::COIN), (0x08, ArcadePad::START), (0x40, ArcadePad::BTN1)];
         self.switches = press(input, 1, press(input, 0, 0xFFFF, &one), &two);
+        for (p, bit) in [(0, 0x20), (1, 0x40)] {
+            if input.triggers[p][1] >= PEDAL_DOWN {
+                self.switches &= !bit;
+            }
+        }
         let (a, b) = (stick(input, 0), stick(input, 1));
         self.sticks = [b.1, a.1, b.0, a.0];
     }

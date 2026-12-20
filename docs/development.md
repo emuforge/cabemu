@@ -201,6 +201,11 @@ as it goes:
   `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`. With `--wavs`, the sweep keeps both
   sounds, as `cabemu.wav` and `mame.wav` in the game's folder, for comparing single effects.
 
+MAME runs one processor until its next timer ends, and then the others: where two talk to each
+other, one may wait milliseconds for an answer that the hardware gives in microseconds, and the
+game starts later. With `--mame-slice 20` they take turns at least every 20 microseconds (MAME is
+slower then). Use it when a game with more than one processor drifts from MAME in time.
+
 Each game runs in a child process; one whose cabemu part takes longer than 3
 minutes is stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given
 only the buttons MAME finds on the game.

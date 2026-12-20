@@ -47,6 +47,17 @@ pub fn repeat(data: &mut [u8], copies: &[(usize, usize, usize)]) {
     }
 }
 
+/// Puts 32 KiB pieces in their places: piece `i` of `rom` goes to place `order[i]`.
+#[must_use]
+pub fn scatter(rom: &[u8], order: &[u8]) -> Vec<u8> {
+    const PIECE: usize = 0x8000;
+    let mut out = vec![0; rom.len()];
+    for (piece, &to) in rom.as_chunks::<PIECE>().0.iter().zip(order) {
+        out[usize::from(to) * PIECE..][..PIECE].copy_from_slice(piece);
+    }
+    out
+}
+
 /// A set that is no clone and needs no BIOS, made by Atari Games.
 pub struct Title {
     /// The set's name.

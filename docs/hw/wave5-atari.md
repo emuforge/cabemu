@@ -14,6 +14,7 @@ pixels run at half of it, the sound computer's 6502 at an eighth.
 | `atari_rampart` | Rampart | 68000 | MSM6295, YM2413 |
 | `atari_foodf` | Food Fight | 68000 at 6.048 MHz | three POKEYs |
 | `atari_tetris` | Atari Tetris | 6502 | two POKEYs |
+| `atari_system2` | Paperboy, 720 Degrees, Super Sprint, Championship Sprint, APB | T-11 at 10 MHz, 6502 | YM2151, two POKEYs, TMS5220C |
 
 ## What the 68000 boards have in common (`common.rs`)
 
@@ -81,6 +82,29 @@ The X2212 keeps its four-bit words through a copy the program asks for.
 **Atari Tetris.** The controls are on the POKEYs' pot inputs, read all at once through `ALLPOT`. Its
 slapstic (137412-101) is the kind with an 8-bit bus.
 
+**System 2.** The T-11 (a PDP-11 on one chip) has 64 KiB: its RAM, the registers, an 8 KiB window on
+the video memory, two on the banked ROMs, and 32 KiB of program. The slapstic chooses what the first
+window shows: characters and motion objects, or one half of the playfield. Its four interrupt lines
+are the vertical blank, every 64th line, an answer from the 6502, and a command that the 6502 took.
+
+The picture is 512 by 384, at 60.1 Hz. The motion objects are one list, and an object may hang on to
+the one before it. Its priority and the playfield tile's decide together whether the playfield's
+upper eight pens cover it. The vertical scroll counter takes a new value at once or at the next
+picture, as a bit of the register says.
+
+The 6502 reads the coin switches, the wheels' counters and the DIP switches, and keeps the EEPROM.
+Each POKEY is one side of the stereo sound. Resistors set the volumes of the three kinds of chips.
+
+- Paperboy's handlebar is two potentiometers on an ADC0809: the left stick goes to it directly.
+- 720 Degrees' stick turns in a circle. A disc of 72 teeth counts the way it went, and one of two
+  teeth shows where the top is. The left stick says where it has to point, and it turns there by
+  the shorter way, at most a sixth of a turn a frame (`skate.rs`).
+- The Sprints' wheels turn without end: the left stick sets how fast. The pedals read `$FF` at rest
+  and less when pressed.
+- APB learns its pedal's travel while it is played, and before that takes a rest above `$3F` for
+  gas. Here the pedal goes from `$3F` to 0. MAME's goes from `$FF` to `$C0`, so that the car there
+  drives by itself until the pedal was pressed once.
+
 ## Against MAME 0.289
 
 With MAME's instruction times put into forge's 68010, Gauntlet's RAM is the same as MAME's in every
@@ -96,3 +120,9 @@ frame with three players in the game. What differs with the real times:
   vertical blank, so a few cycles change what comes next.
 - **Colours.** MAME colours a whole picture with the colours at its end. Here each line has those of
   its own time.
+- **Two processors.** MAME runs the T-11 until a timer ends and then the 6502, so an answer that
+  takes 50 microseconds on the board may take 2.5 milliseconds there, and System 2's games start
+  some frames later. With `cabemu-dev reference --mame-slice 20` the two keep time.
+- **System 2's timed interrupt** comes 244.14 times a second, counted from the 6502's start as in
+  MAME. The board's counter runs on by itself, and its phase at the start is not known.
+- **720 Degrees** chooses notes with the POKEY's random number, which is another one on every cycle.

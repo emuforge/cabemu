@@ -1,6 +1,7 @@
 -- Spliced into mame.lua when a script has "mame" values: { start, end, token, value }.
 local analog = {
 @ANALOG@}
+-- Where each dial's field stands: a game may have more than one field of a token.
 local dial_at = {}
 local told = {}
 local function tell(mark, tok)
@@ -25,8 +26,8 @@ local function apply_analog(f)
         if field.mask & 1 == 0 then
           tell("MAME_SHIFTED_FIELD=", tok)
         elseif tok:match("DIAL") or tok:match("TRACKBALL") or tok:match("MOUSE") then
-          dial_at[tok] = ((dial_at[tok] or field.defvalue) + (v or 0)) & field.mask
-          field:set_value(dial_at[tok])
+          dial_at[field] = ((dial_at[field] or field.defvalue) + (v or 0)) & field.mask
+          field:set_value(dial_at[field])
         elseif v then
           field:set_value(v)
         else

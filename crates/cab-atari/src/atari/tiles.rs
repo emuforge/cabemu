@@ -24,7 +24,7 @@ pub struct Tiles {
     pub pens: u16,
     count: u32,
     pixels: Vec<u8>,
-    /// Tiles with a pen other than 0.
+    /// Tiles with a pen that is drawn.
     seen: Vec<bool>,
 }
 
@@ -84,13 +84,21 @@ impl Tiles {
         Self::decode(rom, rom.len() / 16, &layout)
     }
 
+    /// The same tiles, of which `pen` is the one that is not drawn instead of 0.
+    #[must_use]
+    pub fn with_transparent(mut self, pen: u8) -> Self {
+        let tiles = self.pixels.chunks(self.width * self.height);
+        self.seen = tiles.map(|t| t.iter().any(|&p| p != pen)).collect();
+        self
+    }
+
     #[inline(always)]
     const fn index(&self, tile: u32) -> usize {
         (if self.count.is_power_of_two() { tile & (self.count - 1) } else { tile % self.count })
             as usize
     }
 
-    /// Tile `tile`'s pixels, or `None` when it has only pen 0.
+    /// Tile `tile`'s pixels, or `None` when it has only the pen that is not drawn.
     #[inline(always)]
     #[must_use]
     pub fn visible(&self, tile: u32) -> Option<&[u8]> {

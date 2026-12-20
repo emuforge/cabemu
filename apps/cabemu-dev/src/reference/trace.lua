@@ -19,7 +19,11 @@ end
 
 local cpu = find_cpu()
 local fmt
-if cpu[2].state["R0"] and cpu[2].state["PSW"] then
+if cpu[2].state["R0"] and cpu[2].state["PSW"] and not cpu[2].state["AP"] then
+  -- DEC T-11: PC, PSW, R0 to R5 and SP.
+  fmt = 'tracelog "%04X %02X %04X %04X %04X %04X %04X %04X %04X %d ",'
+    .. 'pc,psw,r0,r1,r2,r3,r4,r5,sp,totalcycles'
+elseif cpu[2].state["R0"] and cpu[2].state["PSW"] then
   -- NEC V60/V70: R0..R28, AP, FP, SP and PSW.
   local regs = {}
   for i = 0, 28 do regs[#regs + 1] = "r" .. i end
