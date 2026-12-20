@@ -273,6 +273,9 @@ impl Circuit {
                     }
                     let island = &mut self.islands[*i];
                     let timed = &self.timed[*i];
+                    if timed.is_empty() && island.idle(volts, &self.closed) {
+                        continue;
+                    }
                     if !timed.is_empty() && island.charges() {
                         let charge = &mut self.charge;
                         let (mut v, mut at) = (*island.charged(), 0.0);
