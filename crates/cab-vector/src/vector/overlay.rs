@@ -141,9 +141,16 @@ pub struct Overlay {
     light: Vec<u8>,
     /// That light and the lines.
     picture: Vec<u8>,
+    /// Pixels across and down, and a bit for each block of 32 by 32 that the last picture has lines
+    /// in, a word a row of blocks.
+    pixels: (usize, usize),
+    lined: Vec<u64>,
     cuts: Vec<f64>,
     tinted: Vec<Stroke>,
 }
+
+/// Pixels across and down a block.
+const BLOCK: usize = 32;
 
 impl Overlay {
     /// `sheet` in front of a screen of `units`, drawn in `pixels`.
@@ -154,8 +161,10 @@ impl Overlay {
         Self {
             scale: (scale(w, units.0), scale(h, units.1)),
             sheet,
-            picture: vec![0; light.len()],
+            picture: light.clone(),
             light,
+            pixels,
+            lined: vec![0; pixels.1.div_ceil(BLOCK)],
             cuts: Vec::new(),
             tinted: Vec::new(),
         }
@@ -211,16 +220,70 @@ impl Overlay {
         tinted
     }
 
-    /// The lines of `rgba` in front of the sheet's own light. The same again when the sheet gives
-    /// none.
-    pub fn lit<'a>(&'a mut self, rgba: &'a [u8]) -> &'a [u8] {
-        if self.light.is_empty() {
-            return rgba;
+    /// The blocks that `strokes` light.
+    fn lines(&self, strokes: &[Stroke]) -> Vec<u64> {
+        let mut out = vec![0u64; self.lined.len()];
+        // A line's light, and the widest dot's, ends well within this of its middle.
+        const NEAR: f64 = 6.0;
+        let (left, top, w, h) = self.sheet.view;
+        let (across, down) = (self.pixels.0 as f64 / w, self.pixels.1 as f64 / h);
+        let at = |p: (i32, i32)| {
+            let (x, y) =
+                (f64::from(p.0) * self.scale.0 + left, f64::from(p.1) * self.scale.1 + top);
+            ((x - left) * across, (y - top) * down)
+        };
+        let block = |v: f64, most: usize| ((v.max(0.0) as usize).min(most - 1)) / BLOCK;
+        for s in strokes {
+            let (a, b) = (at(s.from), at(s.to));
+            let d = (b.0 - a.0, b.1 - a.1);
+            let steps = (d.0.abs().max(d.1.abs()) / BLOCK as f64).ceil().min(1_000.0).max(1.0);
+            for i in 0..steps as usize {
+                let part = |t: f64| (a.0 + d.0 * t / steps, a.1 + d.1 * t / steps);
+                let (p, q) = (part(i as f64), part(i as f64 + 1.0));
+                let from = block(p.0.min(q.0) - NEAR, self.pixels.0);
+                let to = block(p.0.max(q.0) + NEAR, self.pixels.0);
+                let rows = block(p.1.min(q.1) - NEAR, self.pixels.1)
+                    ..=block(p.1.max(q.1) + NEAR, self.pixels.1);
+                for row in &mut out[rows] {
+                    *row |= u64::MAX >> (63 - (to - from)) << from;
+                }
+            }
         }
+        out
+    }
+
+    /// Puts the picture `rgba` of the strokes last tinted in front of the sheet's own light.
+    pub fn lit(&mut self, rgba: &[u8], strokes: &[Stroke]) {
+        if self.light.is_empty() {
+            return;
+        }
+        let lines = self.lines(strokes);
+        let wide = self.pixels.0 * 4;
+        for (band, (now, was)) in lines.iter().zip(&self.lined).enumerate() {
+            let mut blocks = now | was;
+            while blocks != 0 {
+                let first = blocks.trailing_zeros() as usize;
+                let run = (blocks >> first).trailing_ones() as usize;
+                blocks &= u64::MAX.checked_shl((first + run) as u32).unwrap_or(0);
+                let (x0, x1) = (first * BLOCK * 4, ((first + run) * BLOCK * 4).min(wide));
+                for y in band * BLOCK..((band + 1) * BLOCK).min(self.pixels.1) {
+                    let row = y * wide + x0..y * wide + x1;
+                    let lines = self.light[row.clone()].iter().zip(&rgba[row.clone()]);
+                    for (p, (l, r)) in self.picture[row].iter_mut().zip(lines) {
+                        *p = l.saturating_add(*r);
+                    }
+                }
+            }
+        }
+        self.lined = lines;
+    }
+
+    /// The same of a picture that nothing is known of.
+    pub fn relight(&mut self, rgba: &[u8]) {
         for ((p, l), r) in self.picture.iter_mut().zip(&self.light).zip(rgba) {
             *p = l.saturating_add(*r);
         }
-        &self.picture
+        self.lined.fill(u64::MAX >> (64 - self.pixels.0.div_ceil(BLOCK)));
     }
 
     /// The last picture of [`Overlay::lit`], or `rgba` when the sheet gives no light.
@@ -333,8 +396,34 @@ mod tests {
         let mut o = Overlay::new(sheet, (200, 200), (10, 10));
         let mut lines = vec![0u8; 400];
         lines[0] = 9;
-        let lit = o.lit(&lines);
+        o.lit(&lines, &[line((0, 0), (0, 0))]);
+        let lit = o.picture(&lines);
         assert_eq!(lit[..4], [9, 0, 255, 255]);
         assert_eq!(lit[(5 * 10 + 8) * 4..][..4], [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn blocks_hold_all_that_the_beam_lights() {
+        use cab_board::beam::{BeamScreen, Window, tone};
+        let sheet = Sheet { lit: SHAPES, view: (0.0, 0.0, 100.0, 100.0), ..CLEAR };
+        let mut o = Overlay::new(sheet, (200, 150), (400, 300));
+        let levels = tone(&[255; 16]);
+        let mut screen =
+            BeamScreen::new(400, 300, Window { x: 0, y: 0, w: 200, h: 150 }, &[], levels);
+        let mut rnd = 7u32;
+        for _ in 0..40 {
+            let mut at = || {
+                rnd = rnd.wrapping_mul(69_069).wrapping_add(1);
+                ((rnd >> 8 & 0xFFFF) % 240) as i32 - 20
+            };
+            let mut strokes: Vec<_> = (0..6).map(|_| line((at(), at()), (at(), at()))).collect();
+            let spot = (at(), at());
+            strokes.push(Stroke { dwell: 255, ..line(spot, spot) });
+            screen.show(&strokes);
+            o.lit(screen.rgba(), &strokes);
+            let quick = o.picture(&[]).to_vec();
+            let whole = o.light.iter().zip(screen.rgba()).map(|(l, r)| l.saturating_add(*r));
+            assert!(whole.eq(quick));
+        }
     }
 }

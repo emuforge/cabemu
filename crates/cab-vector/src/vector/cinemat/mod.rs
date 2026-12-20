@@ -422,7 +422,7 @@ impl ArcadeDriver for Cinematronics {
         }
         if render_video {
             self.screen.show(self.overlay.tint(&self.shown));
-            self.overlay.lit(self.screen.rgba());
+            self.overlay.lit(self.screen.rgba(), &self.shown);
         }
     }
 
@@ -483,7 +483,7 @@ impl ArcadeDriver for Cinematronics {
             self.screen.state(io);
             if io.loading() {
                 self.choice = self.choice.min(9);
-                self.overlay.lit(self.screen.rgba());
+                self.overlay.relight(self.screen.rgba());
             }
         });
     }
