@@ -665,6 +665,10 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
     let mut tied: Vec<(Vec<usize>, usize)> = Vec::new();
     for (i, &(out, family, supply, _)) in outputs.iter().enumerate() {
         let x = net(out);
+        // MAME ties the outputs of gates that are not used to ground.
+        if fixed[x].is_some() {
+            continue;
+        }
         let others: Vec<usize> =
             (0..outputs.len()).filter(|o| net(outputs[*o].0) == x).map(|o| signals[o]).collect();
         let mut signal = signals[i];
@@ -711,7 +715,9 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         }
         digital[x] = Some(signal);
         from[x] = From::Given;
-        if !analog(x, &resistors) && !n.formulas.iter().any(|f| f.1.iter().any(|a| net(*a) == x)) {
+        let heard = n.formulas.iter().any(|f| f.1.iter().any(|a| net(*a) == x))
+            || n.probes.iter().any(|p| net(*p) == x);
+        if !analog(x, &resistors) && !heard {
             continue;
         }
         // A high TTL output only gives current: a resistor to a higher supply pulls it up there.

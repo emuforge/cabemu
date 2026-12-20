@@ -1,5 +1,6 @@
 # The sound board of Boxing Bugs, from MAME 0.289's
 # src/mame/cinematronics/nl_boxingb.cpp (CC0-1.0, Aaron Giles), a part or a connection a line.
+# The diodes that keep the inputs above ground are left out: logic never goes below it.
 logic I_OUT_0 0
 logic I_OUT_1 0
 logic I_OUT_2 0
@@ -784,8 +785,8 @@ net R206.2 HIA_P
 net R207.2 HIB_P
 alias HIC_P R208.2
 net R209.2 HID_P
-net I_OUT_7 D25.K U50.9
-net D25.A GND
+net I_OUT_7 U50.9
+net D25.A D25.K GND
 net U50.8 U50.1
 net U50.2 U49.1
 alias DATA_P U50.2
@@ -857,11 +858,11 @@ net I_OUT_0 U30.11
 net GND D28.A D28.K U50.11 U50.10 U40.11 R181.1 R181.2 C70.1 C70.2
 net U30.10 U30.3
 alias LATCH_CLK_P U30.4
-net I_OUT_2 U50.5 BOUNCE_EN_M D29.K
-net D29.A GND
+net I_OUT_2 U50.5 BOUNCE_EN_M
+net D29.A D29.K GND
 net U50.6 BOUNCE_EN_P
-net I_OUT_3 D30.K BELL_EN_M
-net D30.A GND
+net I_OUT_3 BELL_EN_M
+net D30.A D30.K GND
 net _227KC_P U44.3
 net _227KC_M U44.11
 net GND U24.1 U24.2 U24.3 U24.4
