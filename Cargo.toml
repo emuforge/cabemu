@@ -34,6 +34,7 @@ forge-firmware = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e18
 forge-hc55516 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-hd38880 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-hd6309 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-huc6270 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-huc6280 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-i386 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-i8080 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
@@ -63,6 +64,7 @@ forge-oki6295 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187
 forge-opl = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-opll-patches = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-pgm-bios = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-r3000 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-pic16c5x = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-pokey = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-qsound = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }

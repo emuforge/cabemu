@@ -640,6 +640,22 @@ problems here, and not to them.
   - `src/mame/unico/unico.cpp` (`BSD-3-Clause`, Luca Elia), `drgnmst.cpp`, `drgnmst_v.cpp`
     (`BSD-3-Clause`, David Haywood), `silkroad.cpp` (`BSD-3-Clause`, David Haywood, R. Belmont)
   - `src/mame/suna/suna16.cpp`, `suna16_v.cpp` (`BSD-3-Clause`, Luca Elia)
+  - `src/mame/sunelectronics/shangha3.cpp` (`BSD-3-Clause`, Nicola Salmoria)
+  - `src/mame/capcom/cbasebal.cpp` (`BSD-3-Clause`, Nicola Salmoria)
+  - `src/mame/dataeast/battlera.cpp` (`BSD-3-Clause`, Bryan McPhail) and the direct colour table of
+    `src/devices/video/huc6260.cpp` (`BSD-3-Clause`, Wilbert Pol)
+  - `src/mame/excellent/gcpinbal.cpp` (`BSD-3-Clause`, David Graves, R. Belmont, David Haywood),
+    `aquarium.cpp` and `excellent_spr.cpp` (`BSD-3-Clause`, David Haywood), and
+    `src/devices/sound/es8712.cpp` (`BSD-3-Clause`, Quench, David Graves, R. Belmont)
+  - `src/mame/kaneko/jchan.cpp` (`BSD-3-Clause`, David Haywood)
+  - `src/mame/playmark/playmark.cpp`, `playmark_v.cpp` (`BSD-3-Clause`, Nicola Salmoria, Pierpaolo
+    Prazzoli, Quench), `sslam.cpp`, `sslam_v.cpp` (`BSD-3-Clause`, Pierpaolo Prazzoli, Quench)
+  - `src/mame/f32/silvmil.cpp` (`BSD-3-Clause`, David Haywood) and the bootleg sprites of
+    `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
+  - `src/mame/edevices/stlforce.cpp` (`BSD-3-Clause`, David Haywood) and `edevices.cpp`
+    (`BSD-3-Clause`, Pierpaolo Prazzoli, David Haywood)
+  - `src/mame/misc/policetr.cpp`, `policetr_v.cpp` (`BSD-3-Clause`, Aaron Giles) and the Bt481 of
+    `src/devices/video/bt48x.cpp` (`BSD-3-Clause`, Dirk Best)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,

@@ -43,9 +43,18 @@ impl Tiles {
         Self { width, height, count: count.max(1), pens }
     }
 
+    /// Adds the pens of `high`, tiles of the same size and number, as the bits above these.
+    #[must_use]
+    pub fn with_high(mut self, high: &Self, shift: u32) -> Self {
+        for (pen, top) in self.pens.iter_mut().zip(&high.pens) {
+            *pen |= top << shift;
+        }
+        self
+    }
+
     /// Line `line` of tile `code`; codes wrap.
     #[inline(always)]
-    fn line(&self, code: usize, line: usize) -> &[u8] {
+    pub fn line(&self, code: usize, line: usize) -> &[u8] {
         &self.pens[(code % self.count * self.height + line) * self.width..][..self.width]
     }
 }
@@ -106,6 +115,17 @@ impl Canvas {
         scroll: impl Fn(i32) -> (i32, i32),
         cell: impl Fn(usize, usize) -> Cell,
     ) {
+        self.map_some(map, scroll, |column, row| Some(cell(column, row)));
+    }
+
+    /// [`Canvas::map`] where `cell` gives no tile for the places that this pass leaves alone.
+    #[inline(always)]
+    pub fn map_some(
+        &mut self,
+        map: &Map,
+        scroll: impl Fn(i32) -> (i32, i32),
+        cell: impl Fn(usize, usize) -> Option<Cell>,
+    ) {
         let (width, height) = (map.tiles.width, map.tiles.height);
         let across = map.size.0 * width - 1;
         let down = map.size.1 * height - 1;
@@ -117,12 +137,16 @@ impl Canvas {
             let mut column = (left + self.origin.0) as usize & across;
             let mut x = 0;
             while x < pens.len() {
-                let tile = cell(column / width, line / height);
+                let first = column % width;
+                let run = (width - first).min(pens.len() - x);
+                let Some(tile) = cell(column / width, line / height) else {
+                    x += run;
+                    column = (column + run) & across;
+                    continue;
+                };
                 let fine = line % height;
                 let row =
                     map.tiles.line(tile.code, if tile.flip.1 { height - 1 - fine } else { fine });
-                let first = column % width;
-                let run = (width - first).min(pens.len() - x);
                 let to = pens[x..x + run].iter_mut().zip(&mut marks[x..x + run]);
                 for (k, (pen, mark)) in to.enumerate() {
                     let from = first + k;
@@ -177,6 +201,32 @@ impl Canvas {
                     }
                     self.marks[place] = SPRITE;
                 }
+            }
+        }
+    }
+
+    /// The pens and marks of each line from column `from` on.
+    #[must_use]
+    pub fn save_from(&self, from: usize) -> Vec<(u16, u8)> {
+        let lines = self.pens.chunks_exact(self.width).zip(self.marks.chunks_exact(self.width));
+        lines
+            .flat_map(|(p, m)| {
+                p[from.min(self.width)..]
+                    .iter()
+                    .copied()
+                    .zip(m[from.min(self.width)..].iter().copied())
+            })
+            .collect()
+    }
+
+    /// Puts back what [`Canvas::save_from`] took.
+    pub fn restore_from(&mut self, from: usize, kept: &[(u16, u8)]) {
+        let from = from.min(self.width);
+        let lines =
+            self.pens.chunks_exact_mut(self.width).zip(self.marks.chunks_exact_mut(self.width));
+        for ((p, m), kept) in lines.zip(kept.chunks_exact((self.width - from).max(1))) {
+            for ((pen, mark), &(kp, km)) in p[from..].iter_mut().zip(&mut m[from..]).zip(kept) {
+                (*pen, *mark) = (kp, km);
             }
         }
     }

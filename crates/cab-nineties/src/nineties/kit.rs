@@ -7,6 +7,7 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 use forge_ym2610::Ym2610;
+use forge_ym2612::Ym2612;
 use forge_ymf278b::Ymf278b;
 
 use crate::ArcadePad;
@@ -237,6 +238,41 @@ impl Chip for Opnb {
 
     fn reset(&mut self) {
         self.chip.reset();
+    }
+}
+
+impl Chip for Ym2612 {
+    const STEREO: bool = true;
+
+    fn sample(&mut self, out: &mut Vec<i16>) {
+        let (l, r) = self.step_sample_stereo();
+        self.advance_busy(144);
+        out.extend([l, r]);
+    }
+
+    fn write(&mut self, port: u8, val: u8) {
+        self.write_port(port, val);
+    }
+
+    fn read(&mut self, port: u8) -> u8 {
+        self.read_port(port)
+    }
+
+    fn irq(&self) -> bool {
+        self.timer_flag()
+    }
+
+    fn samples_to_irq(&self) -> Option<u64> {
+        let c = self.timer_ctrl;
+        let b = u64::from(self.timer_b_counter.max(1)) * 16;
+        first([
+            (c & 5 == 5, u64::from(self.timer_a_counter)),
+            (c & 0xA == 0xA, b.saturating_sub(u64::from(self.timer_b_sub))),
+        ])
+    }
+
+    fn reset(&mut self) {
+        Self::reset(self);
     }
 }
 

@@ -1881,6 +1881,92 @@ impl KanekoRleSprites {
         self.bitmap.fill(0);
     }
 
+    /// Draws the decoded sprite of `size` at `at` (in 64ths of a pixel), zoomed by `zoom` (the shrink and the
+    /// step of each axis, in 65536ths), as `kaneko_rlespr.cpp` steps through it.
+    #[allow(clippy::too_many_arguments)]
+    fn blit_zoomed(
+        bitmap: &mut [u16],
+        src: &[u8],
+        at: (i32, i32),
+        size: (i32, i32),
+        zoom: [u16; 4],
+        flip: (bool, bool),
+        colour: u16,
+        area: (i32, i32),
+    ) {
+        let zxs = 0x10000u32 - u32::from(zoom[0]);
+        let zxd = 0x10000i32 - i32::from(zoom[1]);
+        let zys = 0x10000u32 - u32::from(zoom[2]);
+        let zyd = 0x10000i32 - i32::from(zoom[3]);
+        if zxd <= 0 || zyd <= 0 {
+            return;
+        }
+        let (max_x, max_y) = (area.0 << 16, area.1 << 16);
+        let (sx_lim, sy_lim) = ((size.0 as u32) << 16, (size.1 as u32) << 16);
+        let (mut x, mut y) = (at.0 << 10, at.1 << 10);
+        let (mut bxs, mut bys) = (0u32, 0u32);
+        let step = size.0 as usize;
+        if !flip.0 {
+            while x < 0 && bxs < sx_lim {
+                bxs = bxs.wrapping_add(zxs);
+                x = x.wrapping_add(zxd);
+            }
+        } else {
+            while x >= max_x && bxs < sx_lim {
+                bxs = bxs.wrapping_add(zxs);
+                x = x.wrapping_sub(zxd);
+            }
+        }
+        if !flip.1 {
+            while y < 0 && bys < sy_lim {
+                bys = bys.wrapping_add(zys);
+                y = y.wrapping_add(zyd);
+            }
+        } else {
+            while y >= max_y && bys < sy_lim {
+                bys = bys.wrapping_add(zys);
+                y = y.wrapping_sub(zyd);
+            }
+        }
+        let mut row = ((bys >> 16) as usize) * step;
+        let (mut ys, mut yd) = (bys, y);
+        while ys < sy_lim && if !flip.1 { yd < max_y } else { yd >= 0 } {
+            let dy = (yd >> 16) as usize;
+            if dy < area.1 as usize {
+                let line = &mut bitmap[dy * 512..dy * 512 + area.0 as usize];
+                let (mut xs, mut xd) = (bxs, x);
+                while xs < sx_lim && if !flip.0 { xd < max_x } else { xd >= 0 } {
+                    let val = src[(row + ((xs >> 16) as usize & 0x3F)) % src.len()];
+                    let dx = (xd >> 16) as usize;
+                    if val != 0 && dx < line.len() {
+                        line[dx] = u16::from(val) + colour;
+                    }
+                    let old = xd;
+                    loop {
+                        xs = xs.wrapping_add(zxs);
+                        xd = if !flip.0 { xd.wrapping_add(zxd) } else { xd.wrapping_sub(zxd) };
+                        if ((xd ^ old) & !0xFFFF) != 0 || xs >= sx_lim {
+                            break;
+                        }
+                    }
+                }
+            }
+            let old = yd;
+            let mut old_ys = ys;
+            loop {
+                ys = ys.wrapping_add(zys);
+                yd = if !flip.1 { yd.wrapping_add(zyd) } else { yd.wrapping_sub(zyd) };
+                if ((yd ^ old) & !0xFFFF) != 0 || ys >= sy_lim {
+                    break;
+                }
+            }
+            while ((ys ^ old_ys) & !0xFFFF) != 0 {
+                row += step;
+                old_ys = old_ys.wrapping_add(0x10000);
+            }
+        }
+    }
+
     fn rle_skip(&self, mut romoffset: usize, mut size: i32) -> usize {
         if self.rom.is_empty() {
             return 0;
@@ -2049,12 +2135,24 @@ impl KanekoRleSprites {
                 endromoffs
             };
 
+            // Zoom: a shrink in the top byte of each position word and a step in the next, or with bit 23
+            // a step of all of their top half.
+            let (s2, s3) = (chunk[2], chunk[3]);
+            let zoom = if chunk[0] & 0x0080_0000 == 0 {
+                [s2 >> 24 << 8, (s2 >> 16 & 0xFF) << 8, s3 >> 24 << 8, (s3 >> 16 & 0xFF) << 8]
+                    .map(|v| v as u16)
+            } else {
+                [0, (s2 >> 16) as u16, 0, (s3 >> 16) as u16]
+            };
             let draw_x0 = (sx >> 6) - if xflip { xsize as i32 } else { 0 };
             let draw_y0 = (sy >> 6) - if yflip { ysize as i32 } else { 0 };
             let xs_i32 = xsize as i32;
             let ys_i32 = ysize as i32;
-            let visible =
-                draw_x0 + xs_i32 > 0 && draw_x0 < w_i32 && draw_y0 + ys_i32 > 0 && draw_y0 < h_i32;
+            let visible = zoom != [0; 4]
+                || (draw_x0 + xs_i32 > 0
+                    && draw_x0 < w_i32
+                    && draw_y0 + ys_i32 > 0
+                    && draw_y0 < h_i32);
 
             if !visible {
                 let next_needs_offs =
@@ -2072,6 +2170,21 @@ impl KanekoRleSprites {
             }
 
             let out_colour = (colour << 8) | (pri << 14);
+            if zoom != [0; 4] {
+                let area = (w_i32, h_i32);
+                let size = (xsize as i32, ysize as i32);
+                Self::blit_zoomed(
+                    &mut self.bitmap,
+                    &self.decode_buf,
+                    (sx, sy),
+                    size,
+                    zoom,
+                    (xflip, yflip),
+                    out_colour,
+                    area,
+                );
+                continue;
+            }
             let dy_start = draw_y0.max(0);
             let dy_end = (draw_y0 + ys_i32).min(h_i32);
             let dx_start = draw_x0.max(0);

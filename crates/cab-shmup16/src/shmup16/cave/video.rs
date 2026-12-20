@@ -491,12 +491,12 @@ impl Tilemap038 {
             let eff_y = if flipy { vis_y + (vis_h as i32 - 1 - dy as i32) } else { screen_y };
             let line_idx = ((sy_base + row_offs + eff_y) & 511) as usize;
             let map_y = if rowselect_en {
-                i32::from(self.lineram[line_idx * 2] & 0x01FF)
+                i32::from(self.lineram[line_idx * 2 + 1] & 0x01FF)
             } else {
                 (eff_y + sy_base) & 511
             };
             let line_sx = if rowscroll_en {
-                sx_base + i32::from(self.lineram[line_idx * 2 + 1] & 0x01FF)
+                sx_base + i32::from(self.lineram[line_idx * 2] & 0x01FF)
             } else {
                 sx_base
             };

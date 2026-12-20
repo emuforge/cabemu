@@ -17,6 +17,8 @@ mod siblings;
 mod snowbros;
 mod tables;
 
+pub use chips::{KanekoRleSprites, KanekoToybox, KanekoView2};
+
 use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
