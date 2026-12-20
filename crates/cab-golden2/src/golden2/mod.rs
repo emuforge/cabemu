@@ -4,6 +4,7 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+mod ambush;
 mod astrof;
 mod beezer;
 mod blockade;
@@ -20,19 +21,23 @@ mod exidy;
 mod killcom;
 mod missile;
 mod mmagic;
+mod mouser;
 mod n8080;
 mod nitedrvr;
 mod orca;
 mod redalert;
 mod sbrkout;
+mod speedbal;
 mod starfire;
 mod sun;
+mod suntv;
 mod superbug;
 mod taito8080;
 mod tankbatt;
 mod victory;
 
 static DRIVERS: &[DriverFactory] = &[
+    ambush::DRIVER,
     astrof::DRIVER,
     beezer::DRIVER,
     blockade::DRIVER,
@@ -49,6 +54,7 @@ static DRIVERS: &[DriverFactory] = &[
     killcom::DRIVER,
     missile::DRIVER,
     mmagic::DRIVER,
+    mouser::DRIVER,
     n8080::DRIVER,
     nitedrvr::DRIVER,
     orca::espial::DRIVER,
@@ -58,9 +64,11 @@ static DRIVERS: &[DriverFactory] = &[
     orca::zodiack::DRIVER,
     redalert::DRIVER,
     sbrkout::DRIVER,
+    speedbal::DRIVER,
     starfire::DRIVER,
     sun::arabian::DRIVER,
     sun::kangaroo::DRIVER,
+    suntv::DRIVER,
     superbug::DRIVER,
     taito8080::DRIVER,
     tankbatt::DRIVER,
@@ -77,6 +85,7 @@ pub fn drivers() -> &'static [DriverFactory] {
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
+        ambush::ROM_SETS,
         astrof::ROM_SETS,
         beezer::ROM_SETS,
         blockade::ROM_SETS,
@@ -93,13 +102,16 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         killcom::ROM_SETS,
         missile::ROM_SETS,
         mmagic::ROM_SETS,
+        mouser::ROM_SETS,
         n8080::ROM_SETS,
         nitedrvr::ROM_SETS,
         orca::ROM_SETS,
         redalert::ROM_SETS,
         sbrkout::ROM_SETS,
+        speedbal::ROM_SETS,
         starfire::ROM_SETS,
         sun::ROM_SETS,
+        suntv::ROM_SETS,
         superbug::ROM_SETS,
         taito8080::ROM_SETS,
         tankbatt::ROM_SETS,

@@ -1,0 +1,4 @@
+# MAME 0.289's input ports: the values with nothing pressed (DIP switch defaults), each input as
+# PORT/MASK/IDLE/TOKEN, then the switches for free play (F) and difficulty, easiest first (D), as PORT/MASK/VALUES.
+# game	buttons	joystick	sw1
+ambush	ff	ff	c4	buttons/8/8/P2_BUTTON1 buttons/2/2/P1_BUTTON1 buttons/80/80/COIN1 buttons/40/40/COIN2 buttons/20/20/START1 buttons/10/10/START2 buttons/4/4/P2_BUTTON2 buttons/1/1/P1_BUTTON2 joystick/10/10/P2_JOYSTICK_UP joystick/1/1/P1_JOYSTICK_UP joystick/40/40/P2_JOYSTICK_LEFT joystick/4/4/P1_JOYSTICK_LEFT joystick/80/80/P2_JOYSTICK_RIGHT joystick/2/2/P1_JOYSTICK_DOWN joystick/8/8/P1_JOYSTICK_RIGHT joystick/20/20/P2_JOYSTICK_DOWN sw1/8/0/DIPSWITCH sw1/10/0/DIPSWITCH sw1/4/4/DIPSWITCH sw1/40/40/DIPSWITCH sw1/80/80/DIPSWITCH sw1/20/0/DIPSWITCH sw1/3/0/DIPSWITCH	F/2/8/8 D/2/20/0,20

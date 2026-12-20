@@ -65,6 +65,15 @@ impl Canvas {
         self.put(&p, at, true, clear);
     }
 
+    /// Lays another picture over this one, but the pens that `clear` names.
+    pub fn lay(&mut self, over: &Self, clear: impl Fn(u16) -> bool) {
+        for (to, &pen) in self.0.as_flattened_mut().iter_mut().zip(over.0.as_flattened()) {
+            if !clear(pen) {
+                *to = pen;
+            }
+        }
+    }
+
     /// Shows the part from `left` and `top` in the pens' `colours`.
     pub fn show(
         &self,
@@ -74,9 +83,21 @@ impl Canvas {
         height: usize,
         colours: &[Rgba],
     ) {
+        self.show_with(screen, left, top, height, |pen| colours[usize::from(pen)]);
+    }
+
+    /// As [`Self::show`], with the colour that `colour` gives each pen.
+    pub fn show_with(
+        &self,
+        screen: &mut Screen<'_>,
+        left: usize,
+        top: usize,
+        height: usize,
+        colour: impl Fn(u16) -> Rgba,
+    ) {
         for (y, line) in self.0[top..top + height].iter().enumerate() {
             for (to, &pen) in screen.row(y).iter_mut().zip(&line[left..]) {
-                *to = colours[usize::from(pen)];
+                *to = colour(pen);
             }
         }
     }
