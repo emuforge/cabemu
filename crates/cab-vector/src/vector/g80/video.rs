@@ -69,7 +69,7 @@ pub fn draw(ram: &[u8; 0x1000], sines: &[u8], out: &mut Vec<Stroke>) -> i32 {
             let (mut beam, _) = place(x, y);
             while left > 0 {
                 let attribute = byte(line);
-                let length = (u32::from(byte(line + 1)) * scale >> 7) as i32;
+                let length = ((u32::from(byte(line + 1)) * scale) >> 7) as i32;
                 let angle = word(line + 2, 3).wrapping_add(turn);
                 line = (line + 4) & 0xFFF;
                 left -= 4 * STEP;
@@ -85,7 +85,7 @@ pub fn draw(ram: &[u8; 0x1000], sines: &[u8], out: &mut Vec<Stroke>) -> i32 {
                 };
                 let after = |steps: i32| {
                     let moved = |d: u32, back: bool| {
-                        let by = (steps as u32 * d >> 8) as u16;
+                        let by = ((steps as u32 * d) >> 8) as u16;
                         if back { by.wrapping_neg() } else { by }
                     };
                     (x.wrapping_add(moved(dx, back)), y.wrapping_add(moved(dy, down)))

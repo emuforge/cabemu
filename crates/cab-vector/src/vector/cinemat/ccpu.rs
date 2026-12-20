@@ -443,3 +443,76 @@ impl Stateful for Cpu {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Wires {
+        program: Vec<u8>,
+        outputs: Vec<(u8, bool)>,
+    }
+
+    impl Bus for Wires {
+        fn program(&self, address: u16) -> u8 {
+            self.program.get(usize::from(address)).copied().unwrap_or(0x21)
+        }
+
+        fn input(&mut self, port: u8, _at: u64) -> bool {
+            port == 3
+        }
+
+        fn output(&mut self, port: u8, level: bool, _x: i16, _at: u64) {
+            self.outputs.push((port, level));
+        }
+
+        fn outside(&mut self, _x: i16) -> bool {
+            false
+        }
+
+        fn line(&mut self, _from: (i16, i16), _to: (i16, i16), _shift: u8) {}
+    }
+
+    fn after(program: &[u8], steps: usize) -> Cpu {
+        let mut bus = Wires { program: program.to_vec(), ..Wires::default() };
+        let mut cpu = Cpu::new(true);
+        (0..steps).for_each(|_| cpu.step(&mut bus));
+        cpu
+    }
+
+    #[test]
+    fn sums_are_of_twelve_bits_and_inputs_are_one() {
+        // LDAI 1, A8I 23, S4I 4.
+        assert_eq!(after(&[0x01, 0x20, 0x23, 0x34], 3).acc[0], 0x11F);
+        // LDAI F, A8I FF, A4I 1: past the top.
+        assert_eq!(after(&[0x0F, 0x20, 0xFF, 0x21], 3).acc[0], 0);
+        assert_eq!(after(&[0x13], 1).acc[0], 1);
+        assert_eq!(after(&[0x14], 1).acc[0], 0);
+    }
+
+    #[test]
+    fn a_jump_sees_the_comparison_before_it_and_turns_to_the_other_accumulator() {
+        // LPAI 020, LDAI 5 twice, then JEQ: equal only after the second.
+        let jump = |loads: &[u8]| {
+            let mut p = vec![0x40, 0x02];
+            p.extend(loads);
+            p.push(0x54);
+            let cpu = after(&p, loads.len() + 2);
+            (cpu.pc, cpu.b)
+        };
+        assert_eq!(jump(&[0x05]), (4, true));
+        assert_eq!(jump(&[0x05, 0x05]), (0x200, true));
+    }
+
+    #[test]
+    fn the_third_frame_without_a_sign_of_life_starts_the_program_again() {
+        let mut cpu = after(&[], 5);
+        assert_eq!(cpu.pc, 5);
+        cpu.frame();
+        cpu.frame();
+        assert_eq!(cpu.pc, 5);
+        cpu.frame();
+        assert_eq!(cpu.pc, 0);
+    }
+}

@@ -135,7 +135,7 @@ impl Ptm {
                 let left = if self.runs(i) { (t.zero - at).div_ceil(self.scale(i)) } else { 0 };
                 let count = if t.control & 4 != 0 {
                     let low = u64::from(t.latch & 0xFF) + 1;
-                    (left.saturating_sub(1) / low) << 8 | left.saturating_sub(1) % low
+                    (left.saturating_sub(1) / low) << 8 | (left.saturating_sub(1) % low)
                 } else {
                     left.saturating_sub(1)
                 };

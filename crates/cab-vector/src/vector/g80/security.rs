@@ -50,7 +50,8 @@ impl Chip {
     /// The low byte that a write by the instruction at `pc` goes to, when it names `low`.
     #[must_use]
     pub fn low(self, pc: u16, low: u8) -> u8 {
-        let (first, second, ways): (_, _, [fn(u8) -> u8; 4]) = match self {
+        type Ways = [fn(u8) -> u8; 4];
+        let (first, second, ways): (_, _, Ways) = match self {
             Self::S62 => (1, 0, [d, c, b, a]),
             Self::S63 => (3, 0, [d, c, b, a]),
             Self::S64 => (1, 0, [a, b, c, d]),

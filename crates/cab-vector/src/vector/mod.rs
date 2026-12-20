@@ -15,6 +15,8 @@ mod pad;
 mod psg;
 mod ptm;
 mod sets;
+#[cfg(test)]
+mod tests;
 
 static DRIVERS: &[DriverFactory] = &[
     DriverFactory {

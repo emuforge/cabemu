@@ -31,6 +31,12 @@ pub struct Strokes {
     whole: Vec<Stroke>,
 }
 
+impl Default for Strokes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Strokes {
     /// Nothing drawn.
     pub fn new() -> Self {

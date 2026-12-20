@@ -359,7 +359,8 @@ impl Logic {
                     *a = volts[*net];
                 }
                 let was = &self.paces[i].0;
-                if a.iter().zip(was).any(|(a, w)| !((a - w).abs() < 1e-5)) {
+                let same = a.iter().zip(was).all(|(a, w)| (a - w).abs() < 1e-5);
+                if !same {
                     self.paces[i] = (a, curve.eval(&a));
                 }
                 let half = self.paces[i].1;

@@ -333,7 +333,7 @@ impl Netlist {
                 kind,
                 ins: ins.iter().map(at).collect(),
                 outs: outs.iter().map(|i| p[*i]).collect(),
-                family: if matches!(power, (14 | 16, 7 | 8)) { Family::Ttl } else { Family::Ttl },
+                family: Family::Ttl,
                 power: (p[power.0], p[power.1]),
             });
         };

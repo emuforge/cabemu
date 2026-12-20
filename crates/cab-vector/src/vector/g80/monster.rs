@@ -21,8 +21,18 @@ const NOTE_RATE: u64 = 247 * 64;
 /// The steps of a scale from C to B, as shares of the octave's A, and which of them each of the six
 /// footages sounds for the lowest note (a B), in half tones from the lowest C.
 const STEPS: [f64; 12] = [
-    1.189_21, 1.259_92, 1.334_84, 1.414_21, 1.498_31, 1.587_40, 1.681_79, 1.781_80, 1.887_75, 2.0,
-    2.118_92, 2.244_92,
+    1.189_21,
+    1.259_92,
+    1.334_84,
+    std::f64::consts::SQRT_2,
+    1.498_31,
+    1.587_40,
+    1.681_79,
+    1.781_80,
+    1.887_75,
+    2.0,
+    2.118_92,
+    2.244_92,
 ];
 const FOOTAGES: [usize; 6] = [11, 23, 27, 35, 39, 47];
 

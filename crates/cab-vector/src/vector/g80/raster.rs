@@ -348,7 +348,7 @@ impl Hw {
         let (wide, high) = if down { (0xFF, 0x3FF) } else { (0x3FF, 0xFF) };
         let y = y & high;
         for (x, f) in front.iter_mut().enumerate() {
-            let x = ((x + usize::from(b.x)) ^ turn) + aside & wide;
+            let x = (((x + usize::from(b.x)) ^ turn) + aside) & wide;
             let cell = y / 8 % 32 * 32 + x / 8 % 32 + (y / 256 + x / 256) * 1024;
             let tile = self.map[cell + 0x1000 * usize::from(b.control >> 6)];
             let at = usize::from(tile) * 8 + y % 8 + 0x800 * usize::from(b.control >> 2 & 1);
@@ -371,8 +371,8 @@ impl Hw {
         let wide = if self.game == Game::MonsterBash { 32 } else { 128 };
         let high = self.map.len() / wide * 8;
         let y = match (newton, turned) {
-            (true, _) => y + usize::from(b.y) ^ if turned { 0x3FF } else { 0 },
-            (false, true) => usize::from(b.y) + ((y ^ 0xFF) + 0xE0 & 0xFF),
+            (true, _) => (y + usize::from(b.y)) ^ if turned { 0x3FF } else { 0 },
+            (false, true) => usize::from(b.y) + (((y ^ 0xFF) + 0xE0) & 0xFF),
             (false, false) => usize::from(b.y) + y,
         } % high;
         // The two ROMs of shapes are banked apart on the older boards.
@@ -383,7 +383,7 @@ impl Hw {
         };
         for (x, o) in out.iter_mut().enumerate() {
             let x = match (newton, turned) {
-                (true, _) => x + usize::from(b.x) ^ if turned { 0x3FF } else { 0 },
+                (true, _) => (x + usize::from(b.x)) ^ if turned { 0x3FF } else { 0 },
                 (false, true) => usize::from(b.x) + (x ^ 0xFF),
                 (false, false) => usize::from(b.x) + x,
             } % (wide * 8);

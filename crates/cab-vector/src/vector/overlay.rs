@@ -236,7 +236,7 @@ impl Overlay {
         for s in strokes {
             let (a, b) = (at(s.from), at(s.to));
             let d = (b.0 - a.0, b.1 - a.1);
-            let steps = (d.0.abs().max(d.1.abs()) / BLOCK as f64).ceil().min(1_000.0).max(1.0);
+            let steps = (d.0.abs().max(d.1.abs()) / BLOCK as f64).ceil().clamp(1.0, 1_000.0);
             for i in 0..steps as usize {
                 let part = |t: f64| (a.0 + d.0 * t / steps, a.1 + d.1 * t / steps);
                 let (p, q) = (part(i as f64), part(i as f64 + 1.0));
@@ -310,8 +310,8 @@ impl Sheet {
             let y = top + (row as f64 + 0.5) * h / tall as f64;
             for (n, (form, _)) in self.lit.iter().enumerate() {
                 form.spans(y, &mut edges);
-                for span in edges.chunks_exact(2) {
-                    let (from, to) = (column(span[0]) as usize, column(span[1]) as usize);
+                for &[into, out] in edges.as_chunks::<2>().0 {
+                    let (from, to) = (column(into) as usize, column(out) as usize);
                     if from < to {
                         places[from..to].fill(n as u16 + 1);
                     }
