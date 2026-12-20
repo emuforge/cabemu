@@ -429,19 +429,7 @@ impl Opl4 {
     }
 
     fn next_irq(&self) -> u64 {
-        let c = &self.chip.opl;
-        if c.irq() {
-            return u64::MAX;
-        }
-        let left = |on: bool, count: u16, sub: u8, per: u64| {
-            if on { u64::from(count.max(1) - 1) * per + per - u64::from(sub) } else { u64::MAX }
-        };
-        let t1 = left(c.timer_ctrl & 0x41 == 0x01, c.timer1_counter, c.timer1_sub, 4);
-        let t2 = left(c.timer_ctrl & 0x22 == 0x02, c.timer2_counter, c.timer2_sub, 16);
-        match t1.min(t2) {
-            u64::MAX => u64::MAX,
-            n => self.rate.when(self.done + n) + 1,
-        }
+        self.chip.samples_to_irq().map_or(u64::MAX, |n| self.rate.when(self.done + n) + 1)
     }
 }
 
