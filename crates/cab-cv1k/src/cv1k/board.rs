@@ -336,6 +336,11 @@ impl ArcadeDriver for Cv1kDriver {
         (self.frames, self.out_part, self.second) = (0, 0, 0);
     }
 
+    fn fast_boot_frames(&self) -> usize {
+        // The memory check, up to the check of the settings.
+        1_200
+    }
+
     fn video_frame(&self) -> VideoFrame<'_> {
         VideoFrame { width: SCREEN.0 as u32, height: SCREEN.1 as u32, rgba: &self.fb }
     }

@@ -59,7 +59,7 @@ fn level<const S: u8, const D: u8>(sa: u16, da: u16, s: u16, d: u16) -> u16 {
     min31(factor::<S>(sa, s, d, s) + factor::<D>(da, s, d, d))
 }
 
-#[inline(never)]
+#[inline(always)]
 fn mix<const S: u8, const D: u8, const TRANS: bool, const TINT: bool>(
     dst: &mut [u16],
     src: &[u16],
@@ -78,20 +78,76 @@ fn mix<const S: u8, const D: u8, const TRANS: bool, const TINT: bool>(
     }
 }
 
-/// One pass over a run.
-pub type Mix = fn(&mut [u16], &[u16], &Blend);
+/// Rows to draw within one memory, none of which overlaps its source.
+#[derive(Clone, Copy, Debug)]
+pub struct Rows {
+    /// The first pixel drawn, and how far on the next row is.
+    pub to: usize,
+    /// The first source pixel.
+    pub from: usize,
+    /// How far on the next row of the destination, and of the source, is.
+    pub step: (isize, isize),
+    /// Pixels in a row.
+    pub len: usize,
+    /// How many rows.
+    pub count: usize,
+}
+
+/// One pass over rows of a memory.
+pub type Mix = fn(&mut [u16], Rows, &Blend);
+
+/// Runs `row` (destination, as much source) on each of `rows`.
+#[inline(always)]
+fn each(mem: &mut [u16], rows: Rows, row: impl Fn(&mut [u16], &[u16])) {
+    let Rows { mut to, mut from, step, len, count } = rows;
+    for _ in 0..count {
+        if from < to {
+            let (src, dst) = mem.split_at_mut(to);
+            row(&mut dst[..len], &src[from..from + len]);
+        } else {
+            let (dst, src) = mem.split_at_mut(from);
+            row(&mut dst[to..to + len], &src[..len]);
+        }
+        to = to.wrapping_add_signed(step.0);
+        from = from.wrapping_add_signed(step.1);
+    }
+}
+
+#[inline(never)]
+fn mix_rows<const S: u8, const D: u8, const TRANS: bool, const TINT: bool>(
+    mem: &mut [u16],
+    rows: Rows,
+    b: &Blend,
+) {
+    each(mem, rows, |dst, src| mix::<S, D, TRANS, TINT>(dst, src, b));
+}
+
+#[inline(never)]
+fn tinted_rows<const TRANS: bool>(mem: &mut [u16], rows: Rows, b: &Blend) {
+    each(mem, rows, |dst, src| tinted::<TRANS>(dst, src, b));
+}
+
+#[inline(never)]
+fn opaque_rows(mem: &mut [u16], rows: Rows, _: &Blend) {
+    each(mem, rows, opaque);
+}
+
+#[inline(never)]
+fn copy_rows(mem: &mut [u16], rows: Rows, _: &Blend) {
+    each(mem, rows, <[u16]>::copy_from_slice);
+}
 
 macro_rules! row {
     ($t:expr, $n:expr, $s:expr) => {
         [
-            mix::<$s, 0, $t, $n>,
-            mix::<$s, 1, $t, $n>,
-            mix::<$s, 2, $t, $n>,
-            mix::<$s, 3, $t, $n>,
-            mix::<$s, 4, $t, $n>,
-            mix::<$s, 5, $t, $n>,
-            mix::<$s, 6, $t, $n>,
-            mix::<$s, 3, $t, $n>,
+            mix_rows::<$s, 0, $t, $n>,
+            mix_rows::<$s, 1, $t, $n>,
+            mix_rows::<$s, 2, $t, $n>,
+            mix_rows::<$s, 3, $t, $n>,
+            mix_rows::<$s, 4, $t, $n>,
+            mix_rows::<$s, 5, $t, $n>,
+            mix_rows::<$s, 6, $t, $n>,
+            mix_rows::<$s, 3, $t, $n>,
         ]
     };
 }
@@ -114,7 +170,7 @@ static MIX: [[[Mix; 8]; 8]; 4] =
     [table!(false, false), table!(false, true), table!(true, false), table!(true, true)];
 
 /// A copy, with the source multiplied by the tint.
-#[inline(never)]
+#[inline(always)]
 fn tinted<const TRANS: bool>(dst: &mut [u16], src: &[u16], b: &Blend) {
     let [tr, tg, tb] = b.tint.map(|v| u16::from(v & 0x3F));
     for (d, &p) in dst.iter_mut().zip(src) {
@@ -127,19 +183,14 @@ fn tinted<const TRANS: bool>(dst: &mut [u16], src: &[u16], b: &Blend) {
 }
 
 /// A copy of the pixels that are drawn.
-#[inline(never)]
-fn opaque(dst: &mut [u16], src: &[u16], _: &Blend) {
+#[inline(always)]
+fn opaque(dst: &mut [u16], src: &[u16]) {
     for (d, &p) in dst.iter_mut().zip(src) {
         *d = if p & 0x8000 == 0 { *d } else { p };
     }
 }
 
-#[inline(never)]
-fn copy(dst: &mut [u16], src: &[u16], _: &Blend) {
-    dst.copy_from_slice(src);
-}
-
-/// The pass that draws a run as `b` says: `dst`, as much source, and `b` again.
+/// The pass that draws as `b` says.
 #[must_use]
 pub fn pass(b: &Blend) -> Mix {
     let tint = b.tint != NO_TINT;
@@ -148,10 +199,10 @@ pub fn pass(b: &Blend) -> Mix {
         return MIX[kind][usize::from(b.s_mode & 7)][usize::from(b.d_mode & 7)];
     }
     match (b.transparent, tint) {
-        (false, false) => copy,
-        (true, false) => opaque,
-        (false, true) => tinted::<false>,
-        (true, true) => tinted::<true>,
+        (false, false) => copy_rows,
+        (true, false) => opaque_rows,
+        (false, true) => tinted_rows::<false>,
+        (true, true) => tinted_rows::<true>,
     }
 }
 
@@ -209,17 +260,21 @@ mod tests {
             };
             let src: Vec<u16> = (0..61).map(|_| next() as u16).collect();
             let old: Vec<u16> = (0..61).map(|_| next() as u16).collect();
-            let mut dst = old.clone();
-            pass(&b)(&mut dst, &src, &b);
-            for i in 0..61 {
-                let (s, d) = (u32::from(src[i]), u32::from(old[i]));
+            // Three rows of 20, the source below in memory and read upwards.
+            let mut mem = old.clone();
+            mem.extend(&src);
+            let rows = Rows { to: 0, from: 61 + 40, step: (20, -20), len: 20, count: 3 };
+            pass(&b)(&mut mem, rows, &b);
+            for i in 0..60 {
+                let from = (2 - i / 20) * 20 + i % 20;
+                let (s, d) = (u32::from(src[from]), u32::from(old[i]));
                 let mut v = s & 0x8000;
                 for (k, sh) in [(0, 10), (1, 5), (2, 0)] {
                     let t = u32::from(b.tint[k]);
                     v |= slow(&b, t, s >> sh & 31, d >> sh & 31) << sh;
                 }
                 let want = if b.transparent && s & 0x8000 == 0 { d } else { v };
-                assert_eq!(u32::from(dst[i]), want, "mode {mode} pixel {i}");
+                assert_eq!(u32::from(mem[i]), want, "mode {mode} pixel {i}");
             }
         }
     }

@@ -11,7 +11,7 @@
 
 use forge_state::{StateIo, Stateful};
 
-use super::blend::{self, Blend};
+use super::blend::{self, Blend, Rows};
 
 /// Video RAM is 8,192 by 4,096 pixels.
 pub const WIDTH: usize = 0x2000;
@@ -49,6 +49,7 @@ const WHOLE: Clip = Clip { x0: 0, x1: WIDTH as i32 - 1, y0: 0, y1: HEIGHT as i32
 
 /// The blitter and its video RAM.
 pub struct Blitter {
+    /// [`HEIGHT`] rows of [`STRIDE`], and room for one row of a source that cannot be read in place.
     vram: Vec<u16>,
     /// Address of the list of operations.
     list: u32,
@@ -58,21 +59,18 @@ pub struct Blitter {
     busy_until: u64,
     /// Bytes of operations without drawing since the last fetch was counted.
     idle_bytes: u32,
-    /// One run of source pixels.
-    run: Vec<u16>,
 }
 
 impl Blitter {
     /// The chip at power-on.
     pub fn new() -> Self {
         Self {
-            vram: vec![0; STRIDE * HEIGHT],
+            vram: vec![0; STRIDE * HEIGHT + WIDTH],
             list: 0,
             scroll: [0; 2],
             clip: [0; 2],
             busy_until: 0,
             idle_bytes: 0,
-            run: vec![0; WIDTH],
         }
     }
 
@@ -230,33 +228,35 @@ impl Blitter {
         // The first source pixel in memory order; the chip's source addresses wrap around video RAM.
         let first = if flip_x { sx + (x + w - 1 - x1) } else { sx + (x0 - x) } as usize % WIDTH;
         let pass = blend::pass(&b);
-        // A source row in one piece that the destination row does not touch is read in place.
-        let whole = !flip_x && first + len <= WIDTH;
-        for dy in y0..=y1 {
-            let row = if flip_y { y + h - 1 - dy } else { dy - y };
-            let from = (sy + row) as usize % HEIGHT * STRIDE + first;
-            let to = dy as usize * STRIDE + x0 as usize;
-            if whole && from + len <= to {
-                let (src, dst) = self.vram.split_at_mut(to);
-                pass(&mut dst[..len], &src[from..from + len], &b);
-                continue;
-            }
-            if whole && to + len <= from {
-                let (dst, src) = self.vram.split_at_mut(from);
-                pass(&mut dst[to..to + len], &src[..len], &b);
-                continue;
-            }
-            let run = &mut self.run[..len];
+        let count = (y1 - y0 + 1) as usize;
+        let down = STRIDE as isize;
+        // The first source row, and how many rows of video RAM the source spans from there.
+        let row = if flip_y { y + h - 1 - y0 } else { y0 - y };
+        let top = if flip_y { sy + y + h - 1 - y1 } else { sy + row };
+        let to = y0 as usize * STRIDE + x0 as usize;
+        // A source that is in one piece, and that the destination does not touch, is read in place.
+        let whole = !flip_x && first + len <= WIDTH && top as usize + count <= HEIGHT;
+        let apart = !overlaps((first, len), (x0 as usize, len))
+            || !overlaps((top as usize, count), (y0 as usize, count));
+        if whole && apart {
+            let from = (sy + row) as usize * STRIDE + first;
+            let step = (down, if flip_y { -down } else { down });
+            pass(&mut self.vram, Rows { to, from, step, len, count }, &b);
+            return;
+        }
+        // Else each row is copied to the end of video RAM first.
+        let spare = STRIDE * HEIGHT;
+        for i in 0..count {
+            let row = if flip_y { row - i as i32 } else { row + i as i32 };
+            let line = (sy + row) as usize % HEIGHT * STRIDE;
             let head = len.min(WIDTH - first);
-            run[..head].copy_from_slice(&self.vram[from..from + head]);
-            if head < len {
-                let start = from - first;
-                run[head..].copy_from_slice(&self.vram[start..start + len - head]);
-            }
+            self.vram.copy_within(line + first..line + first + head, spare);
+            self.vram.copy_within(line..line + len - head, spare + head);
             if flip_x {
-                run.reverse();
+                self.vram[spare..spare + len].reverse();
             }
-            pass(&mut self.vram[to..to + len], run, &b);
+            let to = to + i * STRIDE;
+            pass(&mut self.vram, Rows { to, from: spare, step: (0, 0), len, count: 1 }, &b);
         }
     }
 
@@ -281,6 +281,11 @@ fn scan(line: &mut [[u8; 4]], src: &[u16]) {
         let rgba = v >> 7 & 0xF8 | (v << 6 & 0xF800) | (v << 19 & 0xF8_0000) | 0xFF00_0000;
         *px = rgba.to_le_bytes();
     }
+}
+
+/// Whether two runs, each a start and a length, have anything in common.
+fn overlaps(a: (usize, usize), b: (usize, usize)) -> bool {
+    a.0 < b.0 + b.1 && b.0 < a.0 + a.1
 }
 
 /// How many of the 32 by 32 pixel rows of video RAM a rectangle touches, counted as the chip
@@ -414,5 +419,22 @@ mod tests {
         c.state(&mut io);
         assert!(io.failed().is_none());
         assert!(c.vram == b.vram);
+    }
+
+    #[test]
+    fn a_source_that_wraps_or_overlaps_is_read_before_it_is_drawn_over() {
+        let mut b = Blitter::new();
+        for x in 0..8 {
+            b.vram[7 * STRIDE + (WIDTH - 4 + x) % WIDTH] = 0x8000 | x as u16;
+        }
+        // Eight pixels from the right edge on, around to the left one.
+        let ram = op(&[0xC000, 0, 0x1000, 0, 0x1FFC, 7, 100, 9, 7, 0, 0x80, 0x8080, 0]);
+        b.write(0x04, 1, &ram, 0, 102_400_000);
+        let want: Vec<u16> = (0..8).map(|x| 0x8000 | x).collect();
+        assert_eq!(b.vram[9 * STRIDE + 100..][..8], want);
+        // Two pixels to the right over itself.
+        let ram = op(&[0xC000, 0, 0x1000, 0, 100, 9, 102, 9, 7, 0, 0x80, 0x8080, 0]);
+        b.write(0x04, 1, &ram, 0, 102_400_000);
+        assert_eq!(b.vram[9 * STRIDE + 102..][..8], want);
     }
 }
