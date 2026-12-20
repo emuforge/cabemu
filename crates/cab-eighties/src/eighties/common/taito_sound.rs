@@ -143,6 +143,25 @@ impl Chips {
         u8::from(!self.to_sound.waits) | u8::from(self.to_main.waits) << 1
     }
 
+    /// The main processor's command. Isaac's NMI comes with each one, and at once or when the gate
+    /// opens, and the other boards' with the first that waits.
+    fn command(&mut self, value: u8) {
+        if self.map == Map::Isaac {
+            self.nmi_fell |= self.nmi_open;
+            self.to_sound = Latch { value, waits: self.to_sound.waits || !self.nmi_open };
+        } else {
+            self.nmi_from(|c| c.to_sound = Latch { value, waits: true });
+        }
+    }
+
+    /// The program opens the NMI's gate.
+    fn open(&mut self) {
+        self.nmi_from(|c| c.nmi_open = true);
+        if self.map == Map::Isaac {
+            self.to_sound.waits = false;
+        }
+    }
+
     /// A change of what makes the NMI: the latch is full and the gate open.
     fn nmi_from(&mut self, change: impl FnOnce(&mut Self)) {
         let before = self.to_sound.waits && self.nmi_open;
@@ -176,7 +195,7 @@ impl Bus for Chips {
             At::Rom => self.rom[usize::from(address)],
             At::Ram => self.ram[usize::from(address & 0x7FF)],
             At::Latch => {
-                self.to_sound.waits = false;
+                self.to_sound.waits &= self.map == Map::Isaac;
                 self.to_sound.value
             }
             At::Open => self.flags(),
@@ -202,7 +221,7 @@ impl Bus for Chips {
                 }
             }
             At::Latch => self.to_main = Latch { value, waits: true },
-            At::Open => self.nmi_from(|c| c.nmi_open = true),
+            At::Open => self.open(),
             At::Shut => self.nmi_open = false,
             At::Dac => self.dac.set((i32::from(value) - 128) * 256, at),
             At::Rom | At::Nothing => {}
@@ -307,7 +326,7 @@ impl TaitoSound {
     /// The main processor's command.
     pub fn write(&mut self, value: u8, at: u64) {
         self.run_to(at);
-        self.chips.nmi_from(|c| c.to_sound = Latch { value, waits: true });
+        self.chips.command(value);
     }
 
     /// The main processor reads the answer.

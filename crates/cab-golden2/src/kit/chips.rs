@@ -1,6 +1,7 @@
 //! Sound chips run up to a cycle of their board's clock, with the frame's samples.
 
 use cab_sched::AudioMixer;
+use forge_pokey::{Load, Pokey};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 
@@ -75,6 +76,66 @@ impl Stateful for Ay {
         self.chip.state(io);
         self.address.state(io);
         self.samples.state(io);
+    }
+}
+
+/// A POKEY that runs when it is used, with eight switches on its pot pins.
+pub struct PokeyChip {
+    chip: Pokey,
+    at: u64,
+    /// The switches.
+    pub pins: u8,
+}
+
+impl PokeyChip {
+    /// Cycles in a sample.
+    const STEP: u32 = 28;
+
+    /// A chip with `clock` Hz whose output goes into `load`.
+    pub fn new(clock: u32, load: Load) -> Self {
+        let mut chip = Pokey::new();
+        chip.set_output(clock, Self::STEP, load);
+        Self { chip, at: 0, pins: 0xFF }
+    }
+
+    /// Runs to the chip's cycle `at`.
+    pub fn run_to(&mut self, at: u64) {
+        self.chip.tick(at.saturating_sub(self.at) as u32);
+        self.at = self.at.max(at);
+    }
+
+    /// Reads a register in the cycle `at`.
+    pub fn read(&mut self, register: u16, at: u64) -> u8 {
+        self.run_to(at);
+        match register & 15 {
+            8 => self.chip.read_pins(self.pins),
+            n => self.chip.read(n),
+        }
+    }
+
+    /// Writes a register in the cycle `at`.
+    pub fn write(&mut self, register: u16, value: u8, at: u64) {
+        self.run_to(at);
+        self.chip.write(register, value);
+    }
+
+    /// Adds the samples since the last call.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: i32) {
+        mixer.mix_resampled_mono(self.chip.audio(), gain);
+        self.chip.clear_audio();
+    }
+
+    /// The board's reset.
+    pub fn reset(&mut self) {
+        self.chip.reset();
+    }
+}
+
+impl Stateful for PokeyChip {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.at.state(io);
+        self.pins.state(io);
     }
 }
 

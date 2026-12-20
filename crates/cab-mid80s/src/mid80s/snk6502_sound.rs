@@ -5,9 +5,10 @@
 //! What MAME plays as recordings is made here by the chips whose parts it lists. Vanguard's
 //! explosion and Satan of Saturn's, whose own circuits are not documented, use Fantasy's: the
 //! noise chip before it has the same parts on the three boards. Sasuke's and Satan of Saturn's
-//! shots are left out: nothing says what makes them.
+//! shots are left out: nothing says what makes them. Vanguard and Fantasy speak with an HD38880.
 
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Stream};
+use forge_hd38880::{Hd38880, RATE as SPEECH_RATE};
 use forge_state::{StateIo, Stateful};
 
 use super::shared::sn76477::{Parts, RATE, Sn76477};
@@ -336,6 +337,25 @@ const HIT: Parts = Parts {
     ..NOISE
 };
 
+/// The speech chip and its ROMs.
+struct Speech {
+    chip: Hd38880,
+    /// The chip's address space.
+    rom: Vec<u8>,
+    made: u64,
+    out: Vec<i16>,
+    stream: Stream,
+}
+
+impl Speech {
+    fn run_to(&mut self, at: u64) {
+        while self.made < at {
+            self.made += 1;
+            self.out.push(self.chip.sample(&self.rom));
+        }
+    }
+}
+
 /// An audio board.
 pub struct Sound {
     kind: Kind,
@@ -348,12 +368,14 @@ pub struct Sound {
     made: u64,
     out: Vec<i16>,
     stream: Stream,
+    speech: Option<Speech>,
 }
 
 impl Sound {
-    /// `kind`'s board with its music ROMs; `note` is the time of a note in seconds.
+    /// `kind`'s board with its music ROMs and, where it speaks, the speech chip's address space;
+    /// `note` is the time of a note in seconds.
     #[must_use]
-    pub fn new(kind: Kind, rom: Vec<u8>, note: f64) -> Self {
+    pub fn new(kind: Kind, rom: Vec<u8>, speech: Option<Vec<u8>>, note: f64) -> Self {
         let pitch = match kind {
             Kind::Sasuke => 35_300,
             Kind::Satan => 38_000,
@@ -375,6 +397,13 @@ impl Sound {
             made: 0,
             out: Vec::with_capacity(1024),
             stream: Stream::new(RATE, DEFAULT_SAMPLE_RATE),
+            speech: speech.map(|rom| Speech {
+                chip: Hd38880::new(),
+                rom,
+                made: 0,
+                out: Vec::with_capacity(256),
+                stream: Stream::new(u64::from(SPEECH_RATE), DEFAULT_SAMPLE_RATE),
+            }),
         }
     }
 
@@ -498,11 +527,26 @@ impl Sound {
         m.read_notes();
     }
 
+    /// A write of the speech chip's port at sample `at`: its data, then `CTP` and `CMV`.
+    pub fn speak(&mut self, data: u8, at: u64) {
+        if let Some(s) = &mut self.speech {
+            s.run_to(at * u64::from(SPEECH_RATE) / RATE);
+            s.chip.write(data & 15, data & 0x10 != 0, data & 0x20 != 0);
+        }
+    }
+
     /// Ends a frame at sample `at`, and mixes it.
     pub fn finish(&mut self, at: u64, mixer: &mut AudioMixer) {
         self.run_to(at);
         self.stream.push(self.out.drain(..));
-        mixer.mix_stream(&mut self.stream, 65_536);
+        // The music alone fills half of the range: where the board speaks, it makes room.
+        let level = if self.speech.is_some() { 32_768 } else { 65_536 };
+        mixer.mix_stream(&mut self.stream, level);
+        if let Some(s) = &mut self.speech {
+            s.run_to(at * u64::from(SPEECH_RATE) / RATE);
+            s.stream.push(s.out.drain(..));
+            mixer.mix_stream(&mut s.stream, 65_536);
+        }
     }
 }
 
@@ -517,12 +561,34 @@ impl Stateful for Sound {
         self.shot.state(io);
         self.made.state(io);
         self.stream.state(io);
+        if let Some(s) = &mut self.speech {
+            s.chip.state(io);
+            s.made.state(io);
+            s.stream.state(io);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_speaks_from_the_address_that_the_program_gives() {
+        // A phrase at $4001: a frame of noise of amplitude 32, then the stop code.
+        let mut rom = vec![0xFF; 0x5800];
+        rom[0x4001..0x4008].copy_from_slice(&[32, 0, 64, 64, 0, 0, 0xFE]);
+        let mut s = Sound::new(Kind::Vanguard, vec![0xFF; 0x1000], Some(rom), 1.0 / 41.6);
+        for nibble in [4, 4, 6, 15, 8, 9, 2, 1, 0, 0, 4, 0, 12, 0] {
+            s.speak(0x30 | nibble, 0);
+            s.speak(0x20 | nibble, 0);
+        }
+        s.speak(0, RATE / 10);
+        let out = &s.speech.as_ref().unwrap().out;
+        assert_eq!(out.len(), 800);
+        assert!(out[40..160].iter().any(|v| v.abs() > 500));
+        assert!(out[600..].iter().all(|&v| v == 0));
+    }
 
     /// The loudest sample in each of `n` hundredths of a second from sample `from` on.
     fn peaks(sound: &mut Sound, from: u64, n: u64) -> Vec<i16> {
@@ -537,7 +603,7 @@ mod tests {
 
     #[test]
     fn an_explosion_starts_at_once_and_fades() {
-        let mut s = Sound::new(Kind::Vanguard, vec![0xFF; 0x1000], 1.0 / 41.6);
+        let mut s = Sound::new(Kind::Vanguard, vec![0xFF; 0x1000], None, 1.0 / 41.6);
         assert_eq!(peaks(&mut s, 0, 3), [0, 0, 0]);
         s.write(0, 0x80, 1_440);
         s.write(0, 0x00, 1_700);
@@ -548,7 +614,7 @@ mod tests {
 
     #[test]
     fn a_tune_stops_at_its_end_and_the_cpu_can_see_it() {
-        let mut s = Sound::new(Kind::Vanguard, vec![0x80; 0x1000], 1.0 / 41.6);
+        let mut s = Sound::new(Kind::Vanguard, vec![0x80; 0x1000], None, 1.0 / 41.6);
         assert!(s.music_over());
         s.write(0, 0x10, 0);
         assert!(!s.music_over());

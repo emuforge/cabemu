@@ -169,16 +169,16 @@ pub struct Console {
 
 /// The games with two joysticks and no buttons, by their parent sets. Their boards read the second
 /// one from the right stick and from the four face buttons.
-const TWIN_STICKS: [&str; 15] = [
-    "robotron", "smashtv", "totcarn", "kchamp", "kchampvs", "cclimber", "roishtar", "bwidow",
-    "krull", "liblrabl", "screwloo", "splat", "stargrds", "vanguard", "wacko",
+const TWIN_STICKS: [&str; 16] = [
+    "robotron", "smashtv", "totcarn", "kchamp", "kchampvs", "cclimber", "cloak", "roishtar",
+    "bwidow", "krull", "liblrabl", "screwloo", "splat", "stargrds", "vanguard", "wacko",
 ];
 
 /// The other games whose boards read the right stick for something of its own (an aim, a dial, a
 /// second joystick), by their parent sets, with what forge's touch controls show beside it: the
 /// buttons that the game has, and `fires` where pushing the stick all the way is the first one too.
 /// The thumb that aims cannot press them, so the first is on R2 as well, and the second on L2.
-const AIMS: [(&str, &str); 28] = [
+const AIMS: [(&str, &str); 29] = [
     ("assault", "b1=fire"),
     ("bermudat", "fires;b1=fire;b2"),
     ("calibr50", "fires;b1=fire;b2"),
@@ -199,6 +199,7 @@ const AIMS: [(&str, &str); 28] = [
     ("mplanets", "b1;b2"),
     ("outzone", "b1=fire;b2=bomb"),
     ("searchar", "fires;b1=fire;b2"),
+    ("sheriff", "fires;b1=fire"),
     ("timesold", "fires;b1=fire;b2"),
     ("tnk3", "fires;b1=fire;b2"),
     ("tron", "b1=fire"),

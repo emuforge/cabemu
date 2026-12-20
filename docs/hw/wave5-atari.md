@@ -20,6 +20,8 @@ pixels run at half of it, the sound computer's 6502 at an eighth.
 | `atari_g1` | Pit-Fighter, Hydra | 68000 at 14.318 MHz, 6502 (JSA II) | YM2151, MSM6295 |
 | `atari_g42` | Guardians of the 'Hood, Road Riot 4WD, Danger Express | 68000 at 14.318 MHz, 6502 (JSA III), ASIC65 (TMS320C15) | YM2151, MSM6295 |
 | `atari_gt` | Primal Rage, T-MEK | 68EC020 at 25 MHz, TMS320C31 at 33.8688 MHz (CAGE) | four converters fed by the TMS320C31's DMA |
+| `atari_jedi` | Return of the Jedi | 6502 at 2.5 MHz, 6502 at 1.512 MHz | four POKEYs, TMS5220 |
+| `atari_cloak` | Cloak & Dagger | two 6502s | two POKEYs |
 | `atari_vad` | Batman, ThunderJaws, Off the Wall | 68000 at 14.318 MHz in Batman, at 7.159 in the others, two of them in ThunderJaws, 6502 (JSA III, JSA II) | YM2151, MSM6295 |
 | `atari_skullxbo` | Skull & Crossbones | 68000, 6502 (JSA II) | YM2151, MSM6295 |
 | `atari_badlands` | Bad Lands | 68000, 6502 | YM2151 |
@@ -161,7 +163,8 @@ prototype on the same board, starts with its second button.
 
 **G1.** Hidden columns of the characters set the playfield's scroll and tile bank for the eight lines
 after them. Hydra's yoke and pedal are potentiometers: the left stick steers, R2 is the throttle.
-Pit-Fighter takes a third player, whose coins go into the second slot. Their slapstics are a 137412-114 and, in Hydra, a 137412-116.
+Pit-Fighter takes a third player, whose coins go into the second slot. Their slapstics are a
+137412-114 and, in Hydra, a 137412-116.
 
 **G42.** A G1 with a JSA III. Each line of the playfield has a priority, which an object's has to reach.
 The ASIC65 is a TMS320C15 with Atari's program: Road Riot's runs here. The one of Guardians was
@@ -203,6 +206,17 @@ board: a 6502 as on the JSA boards, and a 68000 that writes a sample to the conv
 a second. Tournament Cyberball 2072 adds a slapstic (137412-116). The board for two players has one
 68000, one monitor and a JSA II.
 
+**Return of the Jedi.** Each pixel's colour is chosen by the characters, the motion objects and the
+playfield together, out of 1,024, so the program's colours decide what is in front. The playfield has
+half the resolution both ways. Two PROMs make each second pixel of its neighbours, and each line of
+the one above. The stick is two potentiometers on an ADC0809. Both 6502s are interrupted by the
+line counter. The sound computer switches the speech chip's power.
+
+**Cloak & Dagger.** The second 6502 draws a picture of 256 by 256 through eight addresses: two set the
+place, and the others draw or read there and move on, each in its own direction. It draws one page
+while the other is shown. The left joystick walks, the right one shoots. MAME's clocks of both
+6502s and their interrupts (240 and 120 a second) are estimates, which cabemu shares.
+
 ## Against MAME 0.289
 
 With MAME's instruction times put into forge's 68010, Gauntlet's RAM is the same as MAME's in every
@@ -229,8 +243,8 @@ frame with three players in the game. What differs with the real times:
 - **When a read sees the bus.** MAME's 68000 reads some 12 cycles after its instruction starts, here
   the read has the time of its instruction's start. A loop that waits for the edge of the vertical
   blank may turn once more, and Cyberball's field is then one step of the camera apart.
-- **The CAGE's sound.** MAME's converters put a 0 in place of every third sample. Its sounds are
-  a third lower there, with a tone at 16 kHz over them.
+- **The CAGE's sound** has the pitch, the balance and the level of MAME 0.276 and 0.289: over 47 seconds
+  of one scripted fight in Primal Rage, the spectra below 5 kHz correlate at 0.98 or more.
 - **System 2's timed interrupt** comes 244.14 times a second, counted from the 6502's start as in
   MAME. The board's counter runs on by itself, and its phase at the start is not known.
 - **720 Degrees** chooses notes with the POKEY's random number, which is another one on every cycle.

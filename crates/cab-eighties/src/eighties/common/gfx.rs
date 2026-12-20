@@ -26,6 +26,25 @@ pub const fn steps<const N: usize>(from: u32, by: u32) -> [u32; N] {
     out
 }
 
+/// The tiles of 8 and of 16 dots square of Taito's boards of the mid 1980s: two bit planes in each
+/// half of `rom`, whose outputs are `inverted` on most of them.
+#[must_use]
+pub fn taito_sheets(rom: &[u8], inverted: bool) -> [Sheet; 2] {
+    let turn = if inverted { 0xFF } else { 0 };
+    let rom: Vec<u8> = rom.iter().map(|b| b ^ turn).collect();
+    let half = rom.len() as u32 * 4;
+    let planes = [half, half + 4, 0, 4];
+    let x: [u32; 16] = std::array::from_fn(|i| {
+        let i = i as u32;
+        (3 - (i & 3)) + (i >> 2 & 1) * 8 + (i >> 3) * 128
+    });
+    let y: [u32; 16] = std::array::from_fn(|i| (i as u32 & 7) * 16 + (i as u32 >> 3) * 256);
+    [(8, 128), (16, 512)].map(|(n, step)| {
+        let layout = Layout { planes: &planes, x: &x[..n], y: &y[..n], step };
+        Sheet::decode(&rom, rom.len() * 8 / step as usize / 2, &layout)
+    })
+}
+
 /// Decoded tiles of one size.
 #[derive(Clone, Debug, Default)]
 pub struct Sheet {
@@ -385,6 +404,16 @@ pub const fn rgb555(r: u8, g: u8, b: u8) -> [u8; 4] {
 #[must_use]
 pub const fn resistors4(v: u8) -> u8 {
     0x0E * (v & 1) + 0x1F * (v >> 1 & 1) + 0x43 * (v >> 2 & 1) + 0x8F * (v >> 3 & 1)
+}
+
+/// A colour of a PROM's byte on resistors of 1,000, 470 and 220 ohms: three bits of red, three of
+/// green, and two of blue on the last two.
+#[must_use]
+pub const fn rgb332(v: u8) -> [u8; 4] {
+    const fn level(v: u8) -> u8 {
+        (v & 1) * 0x21 + (v >> 1 & 1) * 0x47 + (v >> 2 & 1) * 0x97
+    }
+    rgb(level(v), level(v >> 3), level(v >> 5 & 6))
 }
 
 /// Colours of three PROMs of `n` nibbles each, red, green and blue, one after another, on resistors.
