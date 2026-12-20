@@ -289,6 +289,9 @@ impl Mame {
             args.extend(screen.args());
             script = screen.script(&script);
         }
+        if let Some(numbers) = vector::numbers(&zip) {
+            script = numbers + &script;
+        }
         Call { args, script }
     }
 

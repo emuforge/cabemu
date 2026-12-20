@@ -47,6 +47,7 @@ pub fn run(
         console.load_battery(bytes);
     }
     let driver = console.rom_set().driver_id;
+    cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
     let size = console.work_ram().map_or(0, |r| r.len());
     let mut ram = Vec::with_capacity(size * total as usize);
     let mut frames = BTreeMap::new();
@@ -71,6 +72,7 @@ pub fn run(
                 .insert(f, vector.as_ref().map_or_else(|| frame.clone(), |v| v.fit(frame.clone())));
         }
     }
+    cab_drivers::trace::same_numbers(false);
     let rate = console.audio_sample_rate();
     Ok(Run { driver, size, ram, frames, audio, rate })
 }
@@ -110,6 +112,7 @@ pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     }
     let settings = CoreSettings { save_nvram: true, crosshair: false, ..CoreSettings::default() };
     let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
+        cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
         for _ in 0..super::WARM {
             console.step_frame_opts(&RawInput::default(), false, false);
         }

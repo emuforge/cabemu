@@ -734,8 +734,9 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
     let work = o.work.join(g);
     let total = frames.iter().max().copied().unwrap_or(0) + 2;
     let _ = fs::remove_dir_all(&work);
-    // MAME's picture at a frame's end is the frame before's.
-    let after: Vec<i64> = frames.iter().map(|f| f + 1).collect();
+    // MAME's picture at a frame's end is the frame before's, but for a vector screen.
+    let late = i64::from(vector::screen(&zip, 0).is_none());
+    let after: Vec<i64> = frames.iter().map(|f| f + late).collect();
     let m = o.mame.run(g, &o.roms, &work, WARM, total, &o.inputs, &after, start_of(&zip), &o.cache);
     let _ = fs::remove_dir_all(&work);
     let m = m?;
@@ -860,12 +861,7 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
         .filter_map(|f| run.frames.get(&(f + offset)).map(|p| (*f, p.clone())))
         .collect();
     r["pictures"] = if vector::screen(&zip, 0).is_some() {
-        let earlier = m
-            .frames
-            .keys()
-            .filter_map(|f| run.frames.get(&(f + offset - 1)).map(|p| (*f, p.clone())))
-            .collect();
-        vector::compare(&shots, &earlier, &m.frames, o.attract, out)
+        vector::compare(&run.frames, offset, &m.frames, o.attract, out)
     } else {
         pictures::compare(&shots, &m.frames, o.attract, out)
     };
@@ -896,8 +892,7 @@ fn ram_sync(
     r: &mut Value,
 ) -> Result<(i64, i64, cab::Run), String> {
     let total = o.attract + o.play;
-    // A vector screen's are compared a frame earlier too.
-    let back = i64::from(vector::screen(zip, 0).is_some());
+    let back = if vector::screen(zip, 0).is_some() { vector::BEFORE } else { 0 };
     let pictures_at = |offset: i64| -> BTreeSet<i64> {
         m.frames.keys().flat_map(|f| f + offset - back..=f + offset).filter(|f| *f >= 0).collect()
     };
