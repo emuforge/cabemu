@@ -192,6 +192,8 @@ pub struct Island {
     /// The tight bends' voltages, and those at which each conducted last.
     volts: Vec<f64>,
     held: Vec<f64>,
+    /// Where each tight bend's current was last worked out.
+    seen: Vec<Seen>,
     /// The rows worked out, in fours.
     rows: Vec<[f64; 4]>,
     /// Nothing moves until something outside does.
@@ -302,6 +304,7 @@ impl Island {
             offs,
             volts: vec![0.0; tight],
             held: vec![0.0; tight],
+            seen: vec![UNSEEN; tight],
             rows: vec![[0.0; 4]; groups(rows)],
             still: false,
             switched: 0,
@@ -668,6 +671,7 @@ impl Island {
                     &mut self.held,
                     &mut self.drive[bend..],
                     bias,
+                    &mut self.seen,
                 );
                 if any {
                     add(&mut sum, &s.h[bend * G..], &self.drive[bend..]);
@@ -754,6 +758,7 @@ fn bends(
     held: &mut [f64],
     currents: &mut [f64],
     bias: &[f64],
+    seen: &mut [Seen],
 ) -> bool {
     let n = parts.len();
     // The ones that conduct: the others' voltages only follow.
@@ -778,7 +783,7 @@ fn bends(
         }
         let list = &list[..m];
         if m > 0 {
-            let mut a = Newton { parts, list, h, base, volts, currents, bias };
+            let mut a = Newton { parts, list, h, base, volts, currents, bias, seen };
             match m {
                 1 => a.search::<1>(),
                 2 => a.search::<2>(),
@@ -822,12 +827,20 @@ struct Newton<'a> {
     volts: &'a mut [f64],
     currents: &'a mut [f64],
     bias: &'a [f64],
+    seen: &'a mut [Seen],
 }
+
+/// Where a bend's current was last worked out, the current and its slope there; an amplifier's for a
+/// bias of one ampere. A voltage that is not a number: never.
+pub type Seen = [f64; 3];
+
+/// A bend not worked out yet.
+pub const UNSEEN: Seen = [f64::NAN, 0.0, 0.0];
 
 impl Newton<'_> {
     /// Finds the voltages and currents of the list's bends, of which there are up to `N`.
     fn search<const N: usize>(&mut self) {
-        let Self { parts, list, h, base, volts, currents, bias } = self;
+        let Self { parts, list, h, base, volts, currents, bias, seen } = self;
         let all = parts.len();
         let m = list.len();
         // What is past the list's end has no current and no effect.
@@ -845,18 +858,41 @@ impl Newton<'_> {
             }
         }
         let (mut i, mut s) = ([0.0; N], [0.0; N]);
-        for round in 0..40 {
-            let mut e = [0.0; N];
-            for k in 0..N {
-                e[k] = exp(v[k] / vt[k]);
-            }
-            for k in 0..N {
-                if ota[k].is_nan() {
-                    let x = is[k] * e[k];
-                    (i[k], s[k]) = (x - is[k], x / vt[k]);
-                } else {
-                    let (t, slope) = tanh(v[k] / (2.0 * VT));
-                    (i[k], s[k]) = (ota[k] * t, ota[k] * slope / (2.0 * VT));
+        // The first round may start where each current was last worked out, from what it was there:
+        // when the answer is near enough to that, it is the one that round would give.
+        let known = list.iter().all(|&k| !seen[k][0].is_nan());
+        // A junction that pushes its own voltage on has no answer to settle on while its op amp is
+        // free: the rounds are few, and the one that came nearest is kept.
+        let pushed = (0..m).any(|k| by[k][k] > 0.0);
+        let rounds = if pushed { 8 } else { 40 };
+        let mut best = (f64::INFINITY, [0.0; N], [0.0; N]);
+        for round in 0..rounds {
+            if round == 0 && known {
+                for (x, &k) in list.iter().enumerate() {
+                    let [at, current, slope] = seen[k];
+                    let by = if ota[x].is_nan() { 1.0 } else { ota[x] };
+                    (v[x], i[x], s[x]) = (at, current * by, slope * by);
+                }
+            } else {
+                let mut e = [0.0; N];
+                for k in 0..N {
+                    e[k] = exp(v[k] / vt[k]);
+                }
+                for k in 0..N {
+                    if ota[k].is_nan() {
+                        let x = is[k] * e[k];
+                        (i[k], s[k]) = (x - is[k], x / vt[k]);
+                    } else {
+                        let (t, slope) = tanh(v[k] / (2.0 * VT));
+                        (i[k], s[k]) = (ota[k] * t, ota[k] * slope / (2.0 * VT));
+                    }
+                }
+                for (x, &k) in list.iter().enumerate() {
+                    seen[k] = match ota[x] {
+                        o if o.is_nan() => [v[x], i[x], s[x]],
+                        o if o > 0.0 => [v[x], i[x] / o, s[x] / o],
+                        _ => UNSEEN,
+                    };
                 }
             }
             let mut f = [0.0; N];
@@ -868,6 +904,12 @@ impl Newton<'_> {
                     a[x][y] = -by[x][y] * s[y];
                 }
                 a[x][x] += 1.0;
+            }
+            if pushed {
+                let miss = f.iter().map(|f| f.abs()).fold(0.0, f64::max);
+                if miss < best.0 {
+                    best = (miss, v, i);
+                }
             }
             quick(&mut a, &mut f);
             let mut most = 0.0f64;
@@ -898,7 +940,14 @@ impl Newton<'_> {
                 v[k] += d;
                 most = most.max(d.abs());
             }
-            if most < 2e-3 || round == 39 {
+            if pushed && round == rounds - 1 && most >= 2e-3 {
+                for (k, &to) in list.iter().enumerate() {
+                    volts[to] = best.1[k];
+                    currents[to] = best.2[k];
+                }
+                return;
+            }
+            if most < 2e-3 || round == rounds - 1 {
                 // Another step would change less than a ten-thousandth of a volt: the currents at
                 // the line.
                 for (k, &to) in list.iter().enumerate() {
@@ -929,6 +978,8 @@ impl forge_state::Stateful for Island {
         self.cap.state(io);
         self.volts.state(io);
         self.held.state(io);
+        let mut seen: Vec<(f64, f64, f64)> = self.seen.iter().map(|s| (s[0], s[1], s[2])).collect();
+        seen.state(io);
         self.drive.state(io);
         self.rows.state(io);
         self.still.state(io);
@@ -940,6 +991,8 @@ impl forge_state::Stateful for Island {
             self.cap.resize(self.parts.caps.len(), (0.0, 0.0));
             self.volts.resize(self.tight, 0.0);
             self.held.resize(self.tight, 0.0);
+            self.seen = seen.into_iter().map(|(a, b, c)| [a, b, c]).collect();
+            self.seen.resize(self.tight, UNSEEN);
             let n = 1 + self.outs.len() + self.cap.len() + self.parts.bends.len();
             self.drive.resize(n, 0.0);
             let r = self.rows();
