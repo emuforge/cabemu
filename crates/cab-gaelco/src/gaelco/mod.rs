@@ -1,10 +1,34 @@
 //! Gaelco and ESD 16-bit boards.
 
+mod common;
+mod crypt;
+mod gae1;
+mod gae1_video;
+pub mod gaelco2;
+mod gaelco2_roms;
+mod karnak_sound;
+mod mcu;
+pub mod type1;
+mod type1_mcu_roms;
+mod type1_roms;
+mod type1_video;
+
 use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
-static DRIVERS: &[DriverFactory] = &[];
+static DRIVERS: &[DriverFactory] = &[
+    DriverFactory {
+        driver_id: type1::DRIVER_ID,
+        family_name: "Gaelco 68000 (first video hardware)",
+        create: type1::create_driver,
+    },
+    DriverFactory {
+        driver_id: gaelco2::DRIVER_ID,
+        family_name: "Gaelco 68000 (GAE1 and CG-1V)",
+        create: gaelco2::create_driver,
+    },
+];
 
 /// This family's board drivers.
 #[must_use]
@@ -15,5 +39,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    Vec::new()
+    [type1_roms::ROM_SETS, type1_mcu_roms::ROM_SETS, gaelco2_roms::ROM_SETS].concat()
 }
