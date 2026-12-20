@@ -18,6 +18,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
@@ -607,7 +608,9 @@ impl SidepcktHw {
             }
             self.ym1_clk_acc -= cps;
             if render_audio {
-                self.ym1_buf.push(self.ym1.step_sample());
+                self.ym1_buf.push(half(
+                    self.ym1.step_sample_mixed(route(0.25, YM2203_FM), route(0.25, YM2203_SSG)),
+                ));
             } else {
                 self.ym1.step_timers_only(1);
             }
@@ -1003,8 +1006,8 @@ impl ArcadeDriver for SidepcktDriver {
             frame_audio_samples(self.hw.mixer.sample_rate(), REFRESH_HZ, &mut self.hw.audio_frac);
         self.hw.mixer.begin_frame(out_frames);
         if render_audio {
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym1_buf, 70);
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym2_buf, 220);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym1_buf, DOUBLE);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym2_buf, route(1.0, OPL));
         }
         self.hw.mixer.finish_frame(false);
     }

@@ -8,6 +8,7 @@
 //! Derived from audited MAME `mame0289` (`BSD-3-Clause`): `lemmings.cpp`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -15,6 +16,7 @@ use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 
+use crate::dataeast::shared::deco_audio::{Commands, SLICES};
 use crate::dataeast::shared::{
     DecoProtChip, DecoScreen, DecoSpr, DecodedGfx, TrackballState, oki_bank_slice,
 };
@@ -79,6 +81,8 @@ struct LemmingsAudio {
     oki_rom: Vec<u8>,
     soundlatch: u8,
     soundlatch_pending: bool,
+    /// Commands sent while one was unread.
+    waiting: Commands,
     ym_frac: u64,
     oki_frac: u64,
     ym_buf: Vec<i16>,
@@ -137,6 +141,7 @@ impl LemmingsAudio {
             oki_rom,
             soundlatch: 0,
             soundlatch_pending: false,
+            waiting: Commands::default(),
             ym_frac: 0,
             oki_frac: 0,
             ym_buf: Vec::with_capacity(2048),
@@ -167,12 +172,11 @@ impl LemmingsAudio {
     }
 
     fn write_soundlatch(&mut self, val: u8) {
-        self.soundlatch = val;
-        self.soundlatch_pending = true;
+        self.waiting.send(val, &mut self.soundlatch, &mut self.soundlatch_pending);
     }
 
     fn step_frame(&mut self, render_audio: bool, mixer: &mut AudioMixer) {
-        let slices = 8u32;
+        let slices = SLICES;
         let total_cycles = (f64::from(AUDIO_CLOCK_HZ) / REFRESH_HZ).round() as u32;
         let cycles_per_slice = (total_cycles / slices).max(1);
 
@@ -186,6 +190,7 @@ impl LemmingsAudio {
         self.oki_buf.clear();
 
         for _ in 0..slices {
+            self.waiting.deliver(&mut self.soundlatch, &mut self.soundlatch_pending);
             let mut ran = 0u32;
             while ran < cycles_per_slice {
                 self.cpu.set_irq(self.ym2151.irq());
@@ -227,12 +232,14 @@ impl LemmingsAudio {
             }
         }
 
+        self.waiting.finish(&mut self.soundlatch, &mut self.soundlatch_pending);
+
         if render_audio {
             if !self.ym_buf.is_empty() {
-                mixer.mix_resampled_stereo(&self.ym_buf, 220);
+                mixer.mix_resampled_stereo(&self.ym_buf, route(0.45, YM2151));
             }
             if !self.oki_buf.is_empty() {
-                mixer.mix_resampled_mono(&self.oki_buf, 220);
+                mixer.mix_resampled_mono(&self.oki_buf, route(0.50, MSM6295));
             }
         }
     }

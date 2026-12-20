@@ -20,6 +20,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
@@ -1524,7 +1525,9 @@ impl KarnovState {
         if n1 > 0 {
             if render_audio {
                 for _ in 0..n1 {
-                    self.ym1_buf.push(self.ym1.step_sample());
+                    self.ym1_buf.push(half(
+                        self.ym1.step_sample_mixed(route(0.25, YM2203_FM), route(0.25, YM2203_SSG)),
+                    ));
                 }
             } else {
                 self.ym1.step_timers_only(n1 as u32);
@@ -1951,8 +1954,8 @@ impl ArcadeDriver for KarnovBoard {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             // Balance per MAME routing: YM2203 0.25, YM3526 1.0.
-            self.mixer.mix_resampled_mono(&self.state.ym1_buf, 70);
-            self.mixer.mix_resampled_mono(&self.state.ym2_buf, 220);
+            self.mixer.mix_resampled_mono(&self.state.ym1_buf, DOUBLE);
+            self.mixer.mix_resampled_mono(&self.state.ym2_buf, route(1.0, OPL));
         }
         let _ = self.mixer.finish_frame(false);
     }

@@ -16,7 +16,7 @@ pub use decbac06::DecoBac06;
 pub use deckarn::DecoKarnSprites;
 pub use decmxc06::DecoMxc06;
 pub use deco_ace::DecoAce;
-pub use deco_audio::{DecoHucSoundBoard, DecoHucSoundConfig, oki_bank_slice};
+pub use deco_audio::{DecoHucSoundBoard, DecoHucSoundConfig, DecoMix, oki_bank_slice};
 pub use deco_crypt::{
     bitswap8, bitswap16, deco56_decrypt_gfx, deco56_remap_gfx, deco74_decrypt_gfx,
     deco102_decrypt_cpu,
@@ -35,6 +35,27 @@ mod tests {
     use super::*;
     use crate::{ArcadePad, FrameInput};
     use forge_state::{StateIo, Stateful};
+
+    #[test]
+    fn commands_of_one_frame_reach_the_sound_cpu_one_after_the_other() {
+        let mut line = deco_audio::Commands::default();
+        let (mut latch, mut pending) = (0, false);
+        for data in [1, 2, 3, 4] {
+            line.send(data, &mut latch, &mut pending);
+        }
+        let mut read = Vec::new();
+        for _ in 0..2 {
+            line.deliver(&mut latch, &mut pending);
+            read.push(latch);
+            pending = false;
+        }
+        assert_eq!(read, [1, 2]);
+        line.finish(&mut latch, &mut pending);
+        assert_eq!((latch, pending), (4, true));
+        pending = false;
+        line.deliver(&mut latch, &mut pending);
+        assert!(!pending);
+    }
 
     #[test]
     fn deco_rmc3_resistor_weighting_matches_hardware() {

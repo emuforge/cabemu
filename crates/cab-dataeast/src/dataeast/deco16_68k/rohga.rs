@@ -20,8 +20,8 @@ use super::common::{
     require_region, stereo_frames_per_video_frame, vblank_span, write_word_ram,
 };
 use crate::dataeast::shared::{
-    Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoProtChip, DecoScreen, DecoSpr,
-    DecodedGfx, DrawFlags, alpha_blend_rgba, deco56_decrypt_gfx, deco74_decrypt_gfx,
+    Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoMix, DecoProtChip, DecoScreen,
+    DecoSpr, DecodedGfx, DrawFlags, alpha_blend_rgba, deco56_decrypt_gfx, deco74_decrypt_gfx,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -308,6 +308,7 @@ pub fn create_driver(
         soundlatch_irq_mask: huc_irq::IRQ1,
         soundlatch_triggers_nmi: false,
         enable_psg: false,
+        mix: DecoMix { mono: false, ym2203: 0.00, ym2151: 0.36, oki: [0.46, 0.18] },
         ym2203_base: 0,
         ym2151_base: 0x11_0000,
         oki1_base: 0x12_0000,
@@ -315,6 +316,7 @@ pub fn create_driver(
         latch_base: 0x14_0000,
         ram_base: 0x1F_0000,
         ct2_switches_oki1_bank: false,
+        ct1_switches_oki2_bank: false,
     };
     let mut audio = DecoHucSoundBoard::new(snd_cfg, audio_rom, oki1_rom, oki2_rom);
     audio.set_ct1_ct2_oki_banking(true);

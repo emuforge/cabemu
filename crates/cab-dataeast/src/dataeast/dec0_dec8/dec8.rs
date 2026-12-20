@@ -27,6 +27,7 @@
 //!   + R65C02 @ 1.5 MHz + YM2203 + YM3812 + 2x BAC06 + MXC06 sprites.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM5205, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_deco16::{Bus as Deco16Bus, Config as Deco16Config, Cpu as Deco16Cpu, DecryptorConfig};
@@ -1828,12 +1829,14 @@ impl Dec8Hw {
     // ---- Sound chip stepping ----
 
     fn step_sound_chips(&mut self, master_ticks: u32, render_audio: bool) {
+        let routes = if self.variant == Dec8Variant::Csilver { (0.20, 0.10) } else { (0.40, 0.20) };
+        let (fm, ssg) = (route(routes.0, YM2203_FM), route(routes.1, YM2203_SSG));
         self.ym2203_clk_acc += master_ticks / TICKS_PER_1_5MHZ;
         let ym_div = self.ym2203.clocks_per_sample().max(1);
         while self.ym2203_clk_acc >= ym_div {
             self.ym2203_clk_acc -= ym_div;
             if render_audio {
-                self.ym2203_buf.push(self.ym2203.step_sample());
+                self.ym2203_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
             } else {
                 self.ym2203.step_timers_only(1);
             }
@@ -3009,15 +3012,15 @@ impl ArcadeDriver for Dec8Driver {
 
         self.hw.mixer.begin_frame(out_frames);
         if render_audio {
-            let (ym1_gain, ym2_gain) = match self.hw.variant {
-                Dec8Variant::Csilver => (72, 115),
-                Dec8Variant::Gondo => (100, 128),
-                _ => (100, 160),
+            let opl = match self.hw.variant {
+                Dec8Variant::Csilver => 0.40,
+                Dec8Variant::Gondo => 0.50,
+                _ => 0.80,
             };
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym2203_buf, ym1_gain);
-            self.hw.mixer.mix_resampled_mono(&self.hw.opl_buf, ym2_gain);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym2203_buf, DOUBLE);
+            self.hw.mixer.mix_resampled_mono(&self.hw.opl_buf, route(opl, OPL));
             if self.hw.variant == Dec8Variant::Csilver {
-                self.hw.mixer.mix_resampled_mono(&self.hw.msm_buf, 190);
+                self.hw.mixer.mix_resampled_mono(&self.hw.msm_buf, route(0.80, MSM5205));
             }
         }
         let _ = self.hw.mixer.finish_frame(false);
