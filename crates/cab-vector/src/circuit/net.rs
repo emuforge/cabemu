@@ -970,6 +970,7 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         switches: switches.into_iter().map(|s| s.3).collect(),
         senses,
         timers,
+        charge: super::island::Charge::default(),
         timed,
         gates: resting,
         bias: vec![0.0; biases.len()],

@@ -16,7 +16,7 @@ pub mod player;
 
 use expr::Expr;
 use forge_state::{StateIo, Stateful};
-use island::Island;
+use island::{Charge, Island};
 use logic::Logic;
 
 /// Samples a second.
@@ -24,6 +24,8 @@ pub const RATE: u32 = 48_000;
 
 /// A bias current at which an amplifier is off, 110 dB under its greatest.
 const OFF: f64 = 1e-9;
+/// Changes of a timer within a sample before it is taken to be stuck.
+const MOST_TURNS: usize = 64;
 
 /// What closes a switch.
 #[derive(Clone, Debug)]
@@ -135,6 +137,8 @@ pub struct Circuit {
     closed: Vec<bool>,
     senses: Vec<Sense>,
     timers: Vec<Timer>,
+    /// The last capacitor looked at, kept for its storage.
+    charge: Charge,
     /// The timers that each island steps.
     timed: Vec<Vec<usize>>,
     /// The amplifiers that each island is heard through, when it is only through some: while they
@@ -263,6 +267,41 @@ impl Circuit {
                     }
                     let island = &mut self.islands[*i];
                     let timed = &self.timed[*i];
+                    if !timed.is_empty() && island.charges() {
+                        let charge = &mut self.charge;
+                        let (mut v, mut at) = (*island.charged(), 0.0);
+                        island.charge(&fixed, volts, &self.closed, charge);
+                        for _ in 0..MOST_TURNS {
+                            let wanted = &island.parts().wanted;
+                            let mut next = (1.0 - at, None);
+                            for &t in timed {
+                                let timer = &self.timers[t];
+                                let time = timer.next(volts, logic.level[timer.reset], |net| {
+                                    wanted.iter().position(|w| *w == net)
+                                }, charge, v);
+                                if time < next.0 {
+                                    next = (time, Some(t));
+                                }
+                            }
+                            v = charge.after(v, next.0);
+                            at += next.0;
+                            let Some(t) = next.1 else { break };
+                            let timer = &mut self.timers[t];
+                            timer.set = !timer.set;
+                            logic.change(at, timer.out, timer.set);
+                            for (c, s) in self.closed.iter_mut().zip(&self.switches) {
+                                if matches!(s, Closer::Timer(n) if *n == t) {
+                                    *c = !timer.set;
+                                }
+                            }
+                            island.charge(&fixed, volts, &self.closed, charge);
+                        }
+                        *island.charged() = v;
+                        for (i, n) in island.parts().wanted.iter().enumerate() {
+                            volts[*n] = charge.net(v, i);
+                        }
+                        continue;
+                    }
                     let steps = island.steps();
                     for step in 0..steps {
                         island.step(&fixed, volts, &self.closed, &self.bias);
@@ -323,6 +362,50 @@ impl Circuit {
 }
 
 impl Timer {
+    /// In how many samples its output changes, with a capacitor at `v` that goes as `charge` says;
+    /// `wanted` is the number of a net that follows it.
+    #[inline(always)]
+    fn next(
+        &self,
+        volts: &[f64],
+        reset: bool,
+        wanted: impl Fn(usize) -> Option<usize>,
+        charge: &Charge,
+        v: f64,
+    ) -> f64 {
+        let control = volts[self.control];
+        let (threshold, trigger) = (wanted(self.threshold), wanted(self.trigger));
+        let now = |at: Option<usize>, net: usize| at.map_or(volts[net], |n| charge.net(v, n));
+        let end = charge.after(v, 1.0);
+        let end = |at: Option<usize>, net: usize| at.map_or(volts[net], |n| charge.net(end, n));
+        if !reset {
+            return if self.set { 0.0 } else { f64::INFINITY };
+        }
+        if self.set {
+            // The trigger keeps it on.
+            if now(trigger, self.trigger) < control * 0.5 {
+                return match trigger {
+                    Some(n) if n != threshold.unwrap_or(n) => charge.when(v, n, control * 0.5),
+                    Some(n) if end(threshold, self.threshold) > control => charge.when(v, n, control),
+                    _ => f64::INFINITY,
+                };
+            }
+            if now(threshold, self.threshold) >= control {
+                0.0
+            } else if end(threshold, self.threshold) > control {
+                threshold.map_or(0.0, |n| charge.when(v, n, control))
+            } else {
+                f64::INFINITY
+            }
+        } else if now(trigger, self.trigger) <= control * 0.5 {
+            0.0
+        } else if end(trigger, self.trigger) < control * 0.5 {
+            trigger.map_or(0.0, |n| charge.when(v, n, control * 0.5))
+        } else {
+            f64::INFINITY
+        }
+    }
+
     /// Looks at its inputs; gives the new level of its output when that changes.
     fn look(&mut self, volts: &[f64], reset: bool) -> Option<bool> {
         let control = volts[self.control];

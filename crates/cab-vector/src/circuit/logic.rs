@@ -53,6 +53,39 @@ pub struct Gate {
     pub outs: Vec<usize>,
 }
 
+impl Kind {
+    /// Which changes of its input `pin` matter to it.
+    fn ear(&self, pin: usize) -> Ear {
+        match (self, pin) {
+            (Self::D | Self::Shift164 | Self::Store, 2) | (Self::Count163, 1) => Ear::Rise,
+            (Self::Jk, 2) | (Self::Ripple(_), 0) => Ear::Fall,
+            (Self::D | Self::Store, 1) | (Self::Jk | Self::Shift164, 0 | 1) => Ear::None,
+            (Self::Store, 0) | (Self::Count163, 0 | 2..=6 | 8) => Ear::None,
+            _ => Ear::Both,
+        }
+    }
+}
+
+/// Which changes of an input matter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ear {
+    Both,
+    /// A clock's, which rises.
+    Rise,
+    /// A clock's, which falls.
+    Fall,
+    /// None: it is looked at when a clock ticks.
+    None,
+}
+
+/// Where a gate's signals are in the lists of all.
+#[derive(Clone, Debug)]
+struct Wires {
+    kind: Kind,
+    ins: (u32, u32),
+    outs: u32,
+}
+
 /// What makes a clock tick.
 #[derive(Clone, Debug)]
 pub enum Pace {
@@ -79,6 +112,8 @@ struct Tick {
     /// When it ticks next, in samples from the start of the next one.
     at: f64,
     shift: u32,
+    /// Half a period in seconds, when it was worked out for this sample.
+    half: f64,
 }
 
 /// A signal's level over the sample, for the analog parts it drives.
@@ -93,11 +128,15 @@ struct Mean {
 pub struct Logic {
     /// Each signal's level.
     pub level: Vec<bool>,
-    gates: Vec<Gate>,
+    gates: Vec<Wires>,
+    /// The signals into all gates, and out of them.
+    ins: Vec<u32>,
+    outs: Vec<u32>,
     clocks: Vec<Clock>,
     proms: Vec<Vec<u8>>,
-    /// The gates that listen to each signal.
-    heard: Vec<Vec<u32>>,
+    /// The gates that listen to each signal, and to what, and where each signal's begin.
+    heard: Vec<(u32, Ear)>,
+    hears: Vec<u32>,
     /// Which signals' means are kept.
     averaged: Vec<bool>,
     /// Those whose mean is not their level.
@@ -106,6 +145,8 @@ pub struct Logic {
     /// Each gate's register, and the level of its clock.
     regs: Vec<u32>,
     last: Vec<bool>,
+    /// The bits of its register that changed and are not on its outputs yet.
+    delta: Vec<u32>,
     ticks: Vec<Tick>,
     /// The end of each running one-shot.
     shots: Vec<(usize, f64)>,
@@ -119,6 +160,9 @@ pub struct Logic {
 
 /// Gates worked out for one change before the circuit is taken to chase its own tail.
 const CHASE: usize = 4000;
+/// The half period that MAME's curves are held above where they leave what was measured: the
+/// oscillator is past anything heard, and stands still here.
+const STANDS: f64 = 1.01e-6;
 
 impl Logic {
     /// A circuit of `signals` signals at the levels given. `averaged` says whose means are wanted.
@@ -130,31 +174,52 @@ impl Logic {
         proms: Vec<Vec<u8>>,
         rate: f64,
     ) -> Self {
-        let mut heard = vec![Vec::new(); level.len()];
-        for (g, gate) in gates.iter().enumerate() {
-            for &s in &gate.ins {
-                if !heard[s].contains(&(g as u32)) {
-                    heard[s].push(g as u32);
+        let mut heard = Vec::new();
+        let mut hears = vec![0];
+        for s in 0..level.len() {
+            for (g, gate) in gates.iter().enumerate() {
+                for (pin, _) in gate.ins.iter().enumerate().filter(|i| *i.1 == s) {
+                    let ear = (g as u32, gate.kind.ear(pin));
+                    if ear.1 != Ear::None && !heard[hears[s] as usize..].contains(&ear) {
+                        heard.push(ear);
+                    }
                 }
             }
+            hears.push(heard.len() as u32);
         }
+        let (mut ins, mut outs) = (Vec::new(), Vec::new());
+        let gates: Vec<Wires> = gates
+            .into_iter()
+            .map(|g| {
+                let from = (ins.len() as u32, g.ins.len() as u32);
+                let to = outs.len() as u32;
+                ins.extend(g.ins.iter().map(|s| *s as u32));
+                outs.extend((0..32).map(|i| g.outs.get(i).map_or(u32::MAX, |s| *s as u32)));
+                Wires { kind: g.kind, ins: from, outs: to }
+            })
+            .collect();
         let ticks = clocks
             .iter()
             .map(|c| Tick {
                 at: if let Pace::Fixed(half) = c.pace { half } else { 0.0 },
                 shift: 0x1_FFFF,
+                half: 0.0,
             })
             .collect();
         let mut logic = Self {
             mean: vec![Mean::default(); level.len()],
             regs: vec![0; gates.len()],
             last: vec![false; gates.len()],
+            delta: vec![u32::MAX; gates.len()],
             queue: (0..gates.len() as u32).collect(),
             level,
             gates,
+            ins,
+            outs,
             clocks,
             proms,
             heard,
+            hears,
             averaged,
             ticks,
             sample: 1.0 / rate,
@@ -208,7 +273,7 @@ impl Logic {
                 }
                 Some((_, i)) => {
                     let (gate, _) = self.shots.remove(i);
-                    self.regs[gate] = 0;
+                    self.delta[gate] |= std::mem::take(&mut self.regs[gate]);
                     self.queue.push(gate as u32);
                 }
             }
@@ -216,6 +281,7 @@ impl Logic {
         }
         for t in &mut self.ticks {
             t.at -= 1.0;
+            t.half = 0.0;
         }
         for d in &mut self.due {
             d.0 -= 1.0;
@@ -252,11 +318,20 @@ impl Logic {
                 self.set(out, !self.level[out], at);
             }
             Pace::Curve(curve, args, least) => {
-                let mut a = [0.0; 4];
-                for (a, net) in a.iter_mut().zip(args) {
-                    *a = volts[*net];
+                // The voltages stay for the sample.
+                if self.ticks[i].half == 0.0 {
+                    let mut a = [0.0; 4];
+                    for (a, net) in a.iter_mut().zip(args) {
+                        *a = volts[*net];
+                    }
+                    self.ticks[i].half = curve.eval(&a);
                 }
-                self.ticks[i].at += (curve.eval(&a) / self.sample).max(*least);
+                let half = self.ticks[i].half;
+                if half <= STANDS {
+                    self.ticks[i].at += 1.0;
+                    return;
+                }
+                self.ticks[i].at += (half / self.sample).max(*least);
                 self.set(out, !self.level[out], at);
             }
             Pace::Noise(clocks) => {
@@ -286,7 +361,14 @@ impl Logic {
             }
             m.since = at.max(1e-12);
         }
-        self.queue.extend_from_slice(&self.heard[signal]);
+        let ears = self.hears[signal] as usize..self.hears[signal + 1] as usize;
+        for &(g, ear) in &self.heard[ears] {
+            match ear {
+                Ear::Rise if !level => self.last[g as usize] = false,
+                Ear::Fall if level => self.last[g as usize] = true,
+                _ => self.queue.push(g),
+            }
+        }
     }
 
     /// Works out every gate whose inputs changed, until nothing changes. Gates take the same time:
@@ -300,11 +382,13 @@ impl Logic {
             }
             for i in n..until {
                 let g = self.queue[i] as usize;
-                let reg = self.regs[g];
-                for i in 0..self.gates[g].outs.len() {
-                    let out = self.gates[g].outs[i];
-                    if out != usize::MAX {
-                        self.set(out, reg >> i & 1 != 0, at);
+                let mut delta = std::mem::take(&mut self.delta[g]);
+                while delta != 0 {
+                    let bit = delta.trailing_zeros();
+                    delta &= delta - 1;
+                    let out = self.outs[(self.gates[g].outs + bit) as usize];
+                    if out != u32::MAX {
+                        self.set(out as usize, self.regs[g] >> bit & 1 != 0, at);
                     }
                 }
             }
@@ -315,13 +399,14 @@ impl Logic {
 
     fn gate(&mut self, g: usize, at: f64) {
         let gate = &self.gates[g];
-        let pin = |i: usize| self.level[gate.ins[i]];
+        let ins = &self.ins[gate.ins.0 as usize..][..gate.ins.1 as usize];
+        let pin = |i: usize| self.level[ins[i] as usize];
         let edge = |i: usize| (pin(i), self.last[g]);
         let mut clock = self.last[g];
         let old = self.regs[g];
         let reg = match &gate.kind {
-            Kind::And(not) => u32::from(gate.ins.iter().all(|&s| self.level[s]) != *not),
-            Kind::Or(not) => u32::from(gate.ins.iter().any(|&s| self.level[s]) != *not),
+            Kind::And(not) => u32::from(ins.iter().all(|&s| self.level[s as usize]) != *not),
+            Kind::Or(not) => u32::from(ins.iter().any(|&s| self.level[s as usize]) != *not),
             Kind::Xor => u32::from(pin(0) != pin(1)),
             Kind::Buffer => u32::from(pin(0)),
             Kind::Not => u32::from(!pin(0)),
@@ -436,6 +521,7 @@ impl Logic {
             }
         };
         self.last[g] = clock;
+        self.delta[g] |= reg ^ old;
         self.regs[g] = reg;
     }
 }
@@ -451,7 +537,7 @@ impl Stateful for Logic {
         self.due.state(io);
         if io.loading() {
             for (t, (at, shift)) in self.ticks.iter_mut().zip(ticks) {
-                *t = Tick { at, shift };
+                *t = Tick { at, shift, half: 0.0 };
             }
             self.level.resize(self.mean.len(), false);
             self.regs.resize(self.gates.len(), 0);

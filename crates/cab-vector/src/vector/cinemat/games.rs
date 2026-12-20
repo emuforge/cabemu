@@ -300,7 +300,7 @@ pub static GAMES: &[Game] = &[
     Game {
         name: "sundance",
         beam: Beam::Sixteen,
-        sound: (include_str!("../../netlists/sundance.net"), 1.0, 0x9F),
+        sound: (include_str!("../../netlists/sundance.net"), 6.5, 0x9F),
         switches: &[(1, 0, Button(1)), (2, 0, Start), (3, 1, Start), (7, 1, Button(1))],
         options: 0xFA,
         extra: Extra::Pads,

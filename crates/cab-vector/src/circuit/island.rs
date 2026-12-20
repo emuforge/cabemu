@@ -123,6 +123,42 @@ struct Solved {
     caps: Vec<(f64, f64)>,
     /// How an op amp's inputs follow its output while it is held at a limit.
     loops: Vec<f64>,
+    /// How fast each capacitor alone loses its voltage, per sample.
+    rates: Vec<f64>,
+}
+
+/// One capacitor charging: its voltage `v` goes to `to` at `rate` a sample, and each net wanted is at
+/// its `at.0 + at.1 * v`.
+#[derive(Clone, Debug, Default)]
+pub struct Charge {
+    to: f64,
+    rate: f64,
+    /// What is left of the way after a whole sample.
+    left: f64,
+    at: Vec<(f64, f64)>,
+}
+
+impl Charge {
+    /// Where `v` is after `time` samples.
+    #[inline(always)]
+    pub fn after(&self, v: f64, time: f64) -> f64 {
+        let left = if time == 1.0 { self.left } else { exp(-self.rate * time) };
+        self.to + (v - self.to) * left
+    }
+
+    /// When the net wanted as number `net` comes to `volts`, from a capacitor at `v`.
+    #[inline(always)]
+    pub fn when(&self, v: f64, net: usize, volts: f64) -> f64 {
+        let (base, by) = self.at[net];
+        let ratio = ((volts - base) / by - self.to) / (v - self.to);
+        if ratio > 0.0 && ratio < 1.0 { -ratio.ln() / self.rate } else { f64::INFINITY }
+    }
+
+    /// The voltage of the net wanted as number `net` with the capacitor at `v`.
+    #[inline(always)]
+    pub fn net(&self, v: f64, net: usize) -> f64 {
+        self.at[net].0 + self.at[net].1 * v
+    }
 }
 
 /// A group of analog parts.
@@ -395,6 +431,7 @@ impl Island {
         solve(&mut open, &mut seen, n, m);
         b.copy_from_slice(&keep);
         let mut caps = Vec::with_capacity(p.caps.len());
+        let mut rates = Vec::with_capacity(p.caps.len());
         for (k, &(x, y, farads)) in p.caps.iter().enumerate() {
             let at = |net: usize| match loc(net) {
                 Loc::Own(i) => seen[i * m + cap + k],
@@ -413,6 +450,7 @@ impl Island {
                 }
             }
             caps.push((g, (1.0 - share) / share));
+            rates.push(h * f64::from(self.steps));
         }
         amps(&mut a, &mut b);
         solve(&mut a, &mut b, n, m);
@@ -469,7 +507,59 @@ impl Island {
         let bent = (0..self.tight)
             .flat_map(|i| h[(first + i) * cols + bend..][..self.tight].iter().copied())
             .collect();
-        Solved { mask, h: by_column, bent, caps, loops }
+        Solved { mask, h: by_column, bent, caps, loops, rates }
+    }
+
+    /// Whether it is one capacitor with resistors and switches: it can then be worked out for any
+    /// time with [`Self::charge`].
+    pub fn charges(&self) -> bool {
+        self.parts.caps.len() == 1 && self.parts.amps.is_empty() && self.parts.bends.is_empty()
+    }
+
+    /// The capacitor's voltage, in an island that [`Self::charges`].
+    #[inline(always)]
+    pub fn charged(&mut self) -> &mut f64 {
+        &mut self.cap[0].0
+    }
+
+    /// How its one capacitor charges with the nets outside and the switches as they are.
+    #[inline(always)]
+    pub fn charge(
+        &mut self,
+        fixed: &dyn Fn(usize) -> Option<f64>,
+        volts: &[f64],
+        closed: &[bool],
+        to: &mut Charge,
+    ) {
+        let mut switches = 0;
+        for (i, s) in self.parts.switches.iter().enumerate() {
+            switches |= u64::from(closed[s.3]) << i;
+        }
+        self.solved(fixed, switches);
+        for (d, net) in self.drive[1..].iter_mut().zip(&self.outs) {
+            *d = volts[*net];
+        }
+        let s = &self.solved[self.now];
+        let wide = self.rows.len();
+        let cap = 1 + self.outs.len();
+        self.rows.copy_from_slice(&s.h[..wide]);
+        add(&mut self.rows, &s.h[wide..], &self.drive[1..cap]);
+        // What a step makes of the capacitor says where it would stay, and the other nets lie in
+        // proportion to it.
+        let own = &s.h[cap * wide..][..wide];
+        let moves = 1.0 - own[0] * s.caps[0].0;
+        to.to = if moves > 1e-12 { self.rows[0] / moves } else { self.cap[0].0 };
+        if to.rate != s.rates[0] {
+            to.rate = s.rates[0];
+            to.left = exp(-to.rate);
+        }
+        to.at.clear();
+        to.at.extend(self.rows[1..].iter().zip(&own[1..]).take(self.parts.wanted.len()).map(
+            |(base, by)| {
+                let by = by / own[0];
+                (base - by * self.rows[0], by)
+            },
+        ));
     }
 
     /// One step. `volts` are all nets' voltages, `closed` the circuit's switches and `bias` the
