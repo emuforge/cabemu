@@ -414,16 +414,21 @@ impl Video {
             for (from, to) in edges.spans() {
                 let rules = rules.at(screen, from, regs.bank(from)[screen]);
                 let mut table = [EMPTY; 32];
-                for x in from..to {
+                let mut x = from;
+                while x < to {
                     let bits = strip[x];
                     let entry = &mut table[usize::from(bits & 31)];
                     if *entry == EMPTY {
                         *entry = rules.pixel(bits);
                     }
+                    // Most of the road is wide and plain.
+                    let plain = x + 8 <= to && strip[x..x + 8] == [bits; 8];
+                    let next = if plain { x + 8 } else { x + 1 };
                     if *entry != 0 {
-                        out[x] = *entry;
-                        lit[x] = true;
+                        out[x..next].fill(*entry);
+                        lit[x..next].fill(true);
                     }
+                    x = next;
                 }
             }
             for &(x, v) in sparks {
