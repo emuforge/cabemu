@@ -201,6 +201,11 @@ as it goes:
   `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`. With `--wavs`, the sweep keeps both
   sounds, as `cabemu.wav` and `mame.wav` in the game's folder, for comparing single effects.
 
+MAME runs one processor until its next timer ends, and then the others: where two talk to each
+other, one may wait milliseconds for an answer that the hardware gives in microseconds, and the
+game starts later. With `--mame-slice 20` they take turns at least every 20 microseconds (MAME is
+slower then). Use it when a game with more than one processor drifts from MAME in time.
+
 Each game runs in a child process; one whose cabemu part takes longer than 3
 minutes is stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given
 only the buttons MAME finds on the game.
@@ -344,7 +349,8 @@ frame. A board that runs its main CPU through `cab_drivers::trace::run_z80`
 entries marked `int`. A board that steps its 68000 itself (the FD1094 boards)
 writes the same lines with `cab_drivers::trace::m68k_before` and `m68k_after`. A 6809-family board writes
 `PC AB X Y U S CC DP cycles` through `cab_drivers::trace::write_lines` (`deco_dec8`). MAME's side also traces a
-6502 as `PC A X Y P S cycles`, which the Technos 6502 boards write. `cabemu-dev reference trace` traces both emulators from
+6502 as `PC A X Y P S cycles`, which the Technos 6502 boards write. A uPD7810 is
+`PC VA BC DE HL EA SP PSW cycles` (Metro's `audiocpu`). `cabemu-dev reference trace` traces both emulators from
 power on with nothing pressed, MAME through its debugger in the same layout,
 and prints the first instruction where the address, the registers or the
 cycles it took differ, with those before it:

@@ -76,6 +76,8 @@ const USAGE: &str = "usage:
       to --set (a random seed, so that both play the same game) go by the game's own count of
       its frames, the longword at --counter; --ram is where cabemu's work RAM starts (hex, MAME's
       addresses); also the frames the game dropped in each
+  --mame-slice N: MAME's processors take turns at least every N microseconds (slower); without
+      it one of them may wait milliseconds for another's answer
   --inputs-json PATH: the spans of `cabemu-dev run --inputs-json` (start, end, player,
   buttons), fed to both emulators from the compared run's frame 0; MAME gets each button
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
@@ -227,6 +229,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--mame-cache" => cache_dir = Some(val()?),
             "--refresh-mame-cache" => refresh = true,
             "--wavs" => wavs = true,
+            "--mame-slice" => {
+                mame::set_slice(val()?.parse().map_err(|_| "invalid --mame-slice")?);
+            }
             "--inputs-json" => inputs = schedule::read(&val()?)?,
             "--games-file" => {
                 let text = fs::read_to_string(val()?).map_err(|e| e.to_string())?;

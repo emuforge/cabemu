@@ -1,5 +1,5 @@
 -- Traces one of MAME's CPUs for `cabemu-dev reference trace`: frames @FROM@ to @TO@ from power
--- on, in the layout `cab_drivers::trace` writes (Z80, 68000 or 6809), into mame.tr. A V60/V70 line holds
+-- on, in the layout `cab_drivers::trace` writes (Z80, 68000, 6809 or uPD7810), into mame.tr. A V60/V70 line holds
 -- R0..R28, AP, FP, SP and PSW before the disassembly; cabemu has no V60 trace to compare it with.
 local from, to = @FROM@, @TO@
 local file = "@ROOT@/mame.tr"
@@ -19,7 +19,11 @@ end
 
 local cpu = find_cpu()
 local fmt
-if cpu[2].state["R0"] and cpu[2].state["PSW"] then
+if cpu[2].state["R0"] and cpu[2].state["PSW"] and not cpu[2].state["AP"] then
+  -- DEC T-11: PC, PSW, R0 to R5 and SP.
+  fmt = 'tracelog "%04X %02X %04X %04X %04X %04X %04X %04X %04X %d ",'
+    .. 'pc,psw,r0,r1,r2,r3,r4,r5,sp,totalcycles'
+elseif cpu[2].state["R0"] and cpu[2].state["PSW"] then
   -- NEC V60/V70: R0..R28, AP, FP, SP and PSW.
   local regs = {}
   for i = 0, 28 do regs[#regs + 1] = "r" .. i end
@@ -37,6 +41,10 @@ elseif cpu[2].state["D0"] then
     .. '%08X %08X %08X %d ",pc,sr,d0,d1,d2,d3,d4,d5,d6,d7,a0,a1,a2,a3,a4,a5,a6,'
     -- A7 is the active stack pointer: MAME's SP is the supervisor one, USP the user one.
     .. '((sr & 0x2000) != 0) * sp + ((sr & 0x2000) == 0) * usp,totalcycles'
+elseif cpu[2].state["EA"] and cpu[2].state["TMM"] then
+  -- uPD7810 family: PC, V and A, BC, DE, HL, EA, SP, PSW.
+  fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %02X %d ",'
+    .. 'pc,v,a,bc,de,hl,ea,sp,psw,totalcycles'
 else
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %04X %d ",'
     .. 'pc,a,f,bc,de,hl,ix,iy,sp,totalcycles'

@@ -205,6 +205,7 @@ impl Machine for Board {
                     (2, ArcadePad::BTN2),
                     (4, ArcadePad::BTN3),
                     (8, ArcadePad::BTN4),
+                    (8, ArcadePad::START),
                 ],
             );
             let turned = self.dials[p].turn(input, p, FEEL);
