@@ -8,7 +8,6 @@ mod appoooh;
 mod bankp;
 mod buggychl;
 mod chaknpop;
-#[expect(dead_code, reason = "some parts are for boards that are not here yet")]
 mod common;
 mod dynamski;
 mod exzisus;

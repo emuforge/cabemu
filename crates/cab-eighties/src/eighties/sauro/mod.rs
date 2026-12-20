@@ -206,7 +206,7 @@ impl Sauro {
             let flags = colours[col * 32 + row];
             Tile {
                 code: usize::from(tiles[col * 32 + row]) | usize::from(flags & 7) << 8,
-                pen: bank | u16::from(flags >> 4) * 16,
+                pen: bank + u16::from(flags >> 4) * 16,
                 clear: n as u32,
                 fx: flags & 8 != 0,
                 ..Tile::default()
@@ -235,7 +235,7 @@ impl Sauro {
             }
             let t = Tile {
                 code: usize::from(code) | usize::from(high) << 8,
-                pen: bank | u16::from(flags >> 4) * 16,
+                pen: bank + u16::from(flags >> 4) * 16,
                 clear: 1,
                 fx: flags & 4 != 0,
                 fy: doc && flags & 8 != 0,

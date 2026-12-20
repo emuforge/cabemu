@@ -106,12 +106,6 @@ impl Sheet {
         Self { w, h, mask: count - 1, dots, used }
     }
 
-    /// The number of tiles.
-    #[must_use]
-    pub const fn count(&self) -> usize {
-        self.mask + 1
-    }
-
     /// Tile `code`'s dots.
     #[inline]
     #[must_use]
@@ -462,7 +456,7 @@ mod tests {
     #[test]
     fn tiles_are_clipped_and_mirrored_and_their_clear_pens_left_out() {
         let s = sheet();
-        assert_eq!((s.count(), s.used(0), s.used(1)), (2, 1, 3));
+        assert_eq!((s.used(0), s.used(1)), (1, 3));
         let mut p = Picture::new(16, 16);
         p.fill(9);
         let clip = Clip::new(0, 16, 1, 16);

@@ -391,11 +391,6 @@ impl Opm {
         self.done + OPM_SAMPLE
     }
 
-    /// Adds the samples, each side to its own.
-    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
-        mixer.mix_stereo_streams(&mut self.sides, (gain * OPM_LEVEL * 65_536.0) as i32);
-    }
-
     /// Adds both sides to both, as a board with one loudspeaker does.
     pub fn mix_mono(&mut self, mixer: &mut AudioMixer, gain: f32) {
         for s in &mut self.sides {
@@ -651,6 +646,19 @@ mod tests {
         let out = mixer.finish_frame(false);
         assert_eq!(out[0], 0);
         assert!(out[1500].abs_diff(500) <= 1);
+    }
+
+    #[test]
+    fn a_psgs_ports_tell_what_they_give_anew() {
+        let mut p = Psg::ay(1_500_000);
+        let mut write = |register, value| {
+            p.address(register);
+            p.write_ports(value, 0)
+        };
+        assert_eq!(write(14, 5), [None, None]);
+        assert_eq!(write(7, 0x7F), [Some(5), None]);
+        assert_eq!(write(14, 6), [Some(6), None]);
+        assert_eq!(write(7, 0x80), [Some(0xFF), Some(0)]);
     }
 
     #[test]

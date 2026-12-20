@@ -732,6 +732,14 @@ problems here, and not to them.
     Steve Ellenoff, Phil Stroffolino, Tatsuyuki Satoh, Tomasz Slanina, Nicola Salmoria, Vas Crabb),
     `gsword.cpp`, `gsword.h`, `gsword_v.cpp` (`BSD-3-Clause`, Steve Ellenoff, Jarek Parchanski, Vas
     Crabb)
+  - `src/mame/sanritsu/bankp.cpp` (`BSD-3-Clause`, Nicola Salmoria), `appoooh.cpp` (`BSD-3-Clause`,
+    Tatsuyuki Satoh), `src/mame/sega/suprloco.cpp` and `src/mame/tecfri/sauro.cpp` (`BSD-3-Clause`,
+    Zsolt Vasvari)
+  - `src/mame/misc/shangkid.cpp`, `shangkid.h`, `shangkid_v.cpp` (`BSD-3-Clause`, Phil Stroffolino):
+    Shanghai Kid, Chinese Hero and Dynamic Ski; `flower.cpp`, `flower_a.cpp`, `flower_a.h`
+    (`BSD-3-Clause`, Angelo Salese)
+  - `src/mame/suna/suna8.cpp`, `suna8.h`, `suna8_v.cpp`, `suna8_a.cpp` (`BSD-3-Clause`, Luca Elia)
+  - The AY-3-8910's levels: Peter Sovietov's table, measured for `ayumi`
   - `src/mame/namco/toypop.cpp` (`BSD-3-Clause`, Angelo Salese): Libble Rabble; `namcoio.cpp`
     (`BSD-3-Clause`, Nicola Salmoria): the 56XX and 58XX input chips
   - `src/mame/namco/tceptor.cpp`, `tceptor_v.cpp` (`BSD-3-Clause`, BUT), `namco_c45road.cpp`

@@ -535,14 +535,14 @@ impl Board for Suna {
             Game::HardHead => gfx = roms::HARDHEAD_GFX1.place(&gfx),
             // Parts of the sockets read the same chip again.
             Game::StarFighter => {
-                for quarter in gfx.chunks_exact_mut(0x4_0000) {
+                for quarter in gfx.as_chunks_mut::<0x4_0000>().0 {
                     let (chip, again) = quarter.split_at_mut(0x2_0000);
                     again.copy_from_slice(chip);
                 }
             }
             Game::SparkMan => {
                 second = region(set, "gfx2")?.to_vec();
-                for half in second.chunks_exact_mut(0x8_0000) {
+                for half in second.as_chunks_mut::<0x8_0000>().0 {
                     for i in 1..8 {
                         half.copy_within(0..0x1_0000, i * 0x1_0000);
                     }

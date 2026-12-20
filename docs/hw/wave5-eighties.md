@@ -22,6 +22,14 @@ that are brought up to the cycle of each access.
 | `msisaac` | Taito: Metal Soldier Isaac II | Z80 at 4 MHz | Z80, 2x AY-3-8910, MSM5232 |
 | `pitnrun` | Taito: Pit & Run | Z80 at 3.072 MHz, MC68705P5 | Z80 at 2.5 MHz, 2x AY-3-8910 |
 | `jollyjgr` | Taito: Jolly Jogger | Z80 at 3 MHz | AY-3-8910 |
+| `bankp` | Sanritsu: Bank Panic, Combat Hawk | Z80 at 2.578 MHz | 3x SN76489A |
+| `appoooh` | Sanritsu: Appoooh, Robo Wres 2001 | Z80 at 3.072 MHz | 3x SN76489A, MSM5205 |
+| `suprloco` | Sega: Super Locomotive | Z80 at 4 MHz | Z80, 2x SN76489A |
+| `shangkid` | Taiyo: Shanghai Kid, Chinese Hero | 2x Z80 at 3.072 MHz | Z80, AY-3-8910, DAC |
+| `dynamski` | Taiyo: Dynamic Ski | Z80 at 3 MHz | AY-3-8910 |
+| `suna8` | SunA: Hard Head, Hard Head 2, Spark Man, Star Fighter, Brick Zone | Z80 at 6 MHz | 1 or 2 Z80s, YM3812, AY-3-8910, samples or 4 DACs |
+| `sauro` | Tecfri: Sauro, Tricky Doc | Z80 at 5 MHz | Z80, YM3812, SP0256 |
+| `flower` | Clarue: Flower | 2x Z80 at 4.608 MHz | Z80, 8 voices of samples |
 | `tceptor` | Namco: Thunder Ceptor | MC6809E, 68000 at 12.288 MHz, HD63701 | 2x 65C02, YM2151, CUS30, DAC |
 
 ## Processors that share RAM
@@ -128,3 +136,37 @@ Besides its latches, the 68705 puts an address together and reads and writes the
 ## The AY-3-8910's levels
 
 They are measured ones (Peter Sovietov's table), not the even steps of 3 dB that its manual draws.
+
+## Encrypted programs
+
+Robo Wres 2001 and Super Locomotive have Sega's Z80s that see an opcode and data differently
+(`cab-sega16`'s `crypt315`). SunA's boards swap two address lines in some 4 KiB of the program and data
+lines by the address, again apart for opcodes (`suna8/decrypt.rs`). Brick Zone's protection also
+changes how colours are kept, which bits of a sound command are swapped, whether the work RAM takes
+writes and whether opcodes come as data does, all through two registers.
+
+## Super Locomotive
+
+An 8255 hands commands to the sound Z80 with a handshake: its output that says the buffer is full is
+that Z80's NMI.
+
+## Shanghai Kid and Chinese Hero
+
+The two main Z80s share all their RAM and call each other with NMIs. A port of the AY-3-8910 calls the
+third Z80, and the other one tells it the sample. Objects have eight sizes each way.
+
+## SunA's pictures
+
+There is only one kind of object: blocks of tiles from a table of columns in RAM, two or four columns
+wide and up to the picture's height. A run of columns that follow each other is the background. Hard
+Head has lines of text among them, which hide what comes later in the list.
+
+## Sauro
+
+The SP0256's speech is not emulated; its requests for the next sound are there, a tenth of a second
+after each.
+
+## Flower
+
+Eight voices play from a ROM of samples, and another ROM looks up each sample's loudness. The two main
+Z80s run an instruction or two in turn.

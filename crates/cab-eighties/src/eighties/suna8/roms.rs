@@ -239,7 +239,7 @@ pub static BRICKZN: RomSetDesc = RomSetDesc {
     players: 2,
     buttons: 3,
     uses_pointer: false,
-    uses_analog: true,
+    uses_analog: false,
     regions: &[
         region(
             "maincpu",
