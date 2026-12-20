@@ -85,8 +85,10 @@ struct Hw {
     joined: bool,
     beam: Beam,
     ports: [u32; 3],
-    /// The cycle from which a change has to wait for the lines the beam has started.
-    line_due: u64,
+    /// Visible lines that the beam has started, 0 in a frame that is not drawn, and how many of
+    /// them are drawn.
+    started: usize,
+    drawn: usize,
     gfx: DecodedGfx,
     planes: u32,
     /// Block and tile list ROM.
@@ -100,25 +102,17 @@ struct Hw {
 impl Hw {
     /// Draws the lines that have started, before something they depend on changes.
     #[inline(always)]
-    fn before_change(&mut self, now: u64) {
-        if now >= self.line_due {
-            self.catch_up_picture(now);
+    fn before_change(&mut self) {
+        if self.started > self.drawn {
+            self.catch_up_picture();
         }
     }
 
     #[inline(never)]
-    fn catch_up_picture(&mut self, now: u64) {
-        if !self.render || self.beam.in_vblank(now) {
-            self.line_due = if self.render { self.beam.vblank_end() } else { u64::MAX };
-            return;
-        }
-        let (line, _) = self.beam.position(now);
-        let lines = self.picture.due(line, 1000);
+    fn catch_up_picture(&mut self) {
+        let lines = self.drawn..self.started;
+        self.drawn = self.started;
         self.draw(lines);
-        self.line_due = self.beam.line_start((line + 1) % LINES);
-        if self.line_due <= now {
-            self.line_due = u64::MAX;
-        }
     }
 
     fn draw(&mut self, lines: std::ops::Range<usize>) {
@@ -151,8 +145,8 @@ impl Hw {
     /// A register write; interrupts are asked for and answered here.
     fn reg_w(&mut self, at: usize, data: u32, mask: u32, now: u64) {
         let new = merge(self.regs[at], data, mask);
-        if at > 5 && new != self.regs[at] || at == 1 {
-            self.before_change(now);
+        if (at > 5 || at == 1) && new != self.regs[at] {
+            self.before_change();
         }
         self.regs[at] = new;
         match at {
@@ -203,18 +197,18 @@ impl Hw {
         match addr {
             0x20_0000..=0x20_007F => self.reg_w(at & 31, data, mask, now),
             0x20_0080..=0x20_00FF => {
-                self.before_change(now);
+                self.before_change();
                 let cell = &mut self.clip[at & 31];
                 *cell = merge(*cell, data, mask);
             }
             0x20_4000..=0x20_6FFF => merge16(&mut self.sprites[at & 0xFFF], data, mask),
             0x28_0000..=0x29_FFFF => {
-                self.before_change(now);
+                self.before_change();
                 let cell = &mut self.blocks[at & 0x7FFF];
                 *cell = merge(*cell, data, mask);
             }
             0x30_0000..=0x30_7FFF => {
-                self.before_change(now);
+                self.before_change();
                 let cell = &mut self.palette[at & 0x7FF];
                 let mut raw = to_555(*cell);
                 merge16(&mut raw, data, mask);
@@ -472,7 +466,8 @@ impl Mlc {
                 joined,
                 beam: Beam::new(clock, (58, 1), LINES, VBLANK, Blank::Lines(16)),
                 ports: [u32::MAX; 3],
-                line_due: 0,
+                started: 0,
+                drawn: 0,
                 gfx: decode_tiles(set.require_region("gfx1")?, planes),
                 planes: planes as u32,
                 lists: set.require_region("gfx2")?.to_vec(),
@@ -525,7 +520,7 @@ impl ArcadeDriver for Mlc {
         (hw.render, hw.render_audio) = (render_video, render_audio);
         hw.beam.begin();
         hw.shown.copy_from_slice(&*hw.sprites);
-        hw.line_due = if render_video { hw.beam.vblank_end() } else { u64::MAX };
+        (hw.started, hw.drawn) = (0, 0);
         // An interrupt comes as a line starts, and a program may ask for the next line's.
         for i in 1..=LINES {
             let end =
@@ -533,14 +528,17 @@ impl ArcadeDriver for Mlc {
             if hw.raster_at.is_some_and(|at| at <= self.cpu.cycles()) {
                 (hw.raster_at, hw.irq) = (None, true);
             }
+            // Slice `i` is raster line `VBLANK + i - 1`; visible line 0 is raster line 8.
+            if render_video {
+                hw.started = (i as usize).saturating_sub(16).min(HEIGHT);
+            }
             match &mut self.cpu {
                 Processor::Arm(cpu) => arm::run(cpu, hw, end),
                 Processor::Sh2(cpu) => cpu.run(hw, end),
             }
         }
         if render_video {
-            let rest = hw.picture.rest();
-            hw.draw(rest);
+            hw.draw(hw.drawn..HEIGHT);
         }
         hw.run_sound(hw.beam.end());
         self.mixer.begin_frame(hw.beam.samples(DEFAULT_SAMPLE_RATE));
