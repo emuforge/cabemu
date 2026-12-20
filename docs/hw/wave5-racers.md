@@ -12,6 +12,8 @@ The boards of `crates/cab-racers/`.
 | `lockon` | Lock-On | three V30 at 8 MHz, Z80 | YM2203 |
 | `tatsumi_aba011` | Cycle Warriors, Big Fight | two 68000 at 12.5 MHz, Z80 | YM2151, MSM6295 |
 | `namcofl` | Final Lap R, Speed Racer | i960KA at 20 MHz; the C75 (M37702) not run | C352 (silent) |
+| `amspdwy` | American Speedway | two Z80 at 3 MHz | YM2151 |
+| `sprint4` | Sprint 4 | 6502 at 756 kHz | discrete: motors, tyres, crashes |
 
 Every driving game uses one layout for the gamepad (`cab_board::drive`): the left stick steers, R2 is
 the gas, L2 the brake, R1 and L1 the gears.
@@ -198,3 +200,20 @@ here, so the board does its part for the i960: a sign of life in the shared RAM,
 the C75's cycles (60 a second, from its own timer); the buttons, and the pedals and wheel when low, as bits held
 and newly pressed; the eight converters; and the coins so far. The game's own part of the C75 program puts them
 there in MAME, at the same places. The C352 stays silent, and Final Lap R's shifter is not read.
+
+## American Speedway (`amspdwy.rs`)
+
+Two Z80s at 3 MHz in step: the first runs the game and reads the tracks' layouts from a ROM on its I/O
+ports, the second plays the YM2151, whose status the first reads too. One tilemap of 2-bit tiles, laid out by
+columns from the bottom, and 64 sprites. Each wheel reports the size and way of its last turn, a count that
+the stick moves by its lean, up to 16 a frame.
+
+## Sprint 4 (`sprint4.rs`)
+
+A 6502 at 756 kHz, a playfield of 1-bit characters, four cars of 12 by 16, and NMIs at lines 32, 96, 160
+and 224. The wheels and gear levers are read through comparators against a 4-bit latch: a wheel by two
+flip-flops, its count's fifth bit and the way it last turned. A car collides when one of its pixels lies on
+a lit pixel of the playfield. The motors, tyres and crashes are discrete circuits, built from
+`cab-golden2`'s parts as Super Bug's are: a motor's speed sets a current-controlled 555 whose output a 7492
+counts, the noise of a shift register gives the crash and, through a Schmitt trigger, the tyres. Cars 1 and
+2 are on the left, 3 and 4 on the right.

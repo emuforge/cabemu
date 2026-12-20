@@ -400,7 +400,7 @@ impl Board for NamcoFl {
         s.c169.state(io);
         s.c355.state(io);
         s.lines.state(io);
-        let mut raster = s.raster.map_or(u64::MAX, |r| r);
+        let mut raster = s.raster.unwrap_or(u64::MAX);
         raster.state(io);
         s.raster = (raster != u64::MAX).then_some(raster);
         self.gear.state(io);

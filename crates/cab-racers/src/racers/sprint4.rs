@@ -586,3 +586,25 @@ impl Board for Sprint4 {
         h
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_motors_are_silent_in_attract_mode_and_hum_when_a_game_runs() {
+        let mut s = Sound::new();
+        s.motor = [8; 4];
+        for _ in 0..4_800 {
+            s.step();
+        }
+        let quiet = s.out[0].iter().map(|&v| i32::from(v).abs()).max().unwrap_or(0);
+        s.quiet = false;
+        s.out[0].clear();
+        for _ in 0..4_800 {
+            s.step();
+        }
+        let loud = s.out[0].iter().map(|&v| i32::from(v).abs()).max().unwrap_or(0);
+        assert!(loud > quiet * 4 + 100, "{quiet} {loud}");
+    }
+}

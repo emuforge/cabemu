@@ -293,7 +293,7 @@ impl Board for Speedway {
             dips[0] |= 0x08;
         }
         if config.difficulty != Difficulty::Default {
-            dips[1] |= [0, 0, 4, 8, 12][config.difficulty.to_index().min(5) as usize - 1];
+            dips[1] |= [0, 0, 4, 8, 12][config.difficulty.to_index().min(5) - 1];
         }
         for (dip, set) in dips.iter_mut().zip([config.dip_a, config.dip_b]) {
             if set != 0 {
@@ -346,7 +346,7 @@ impl Board for Speedway {
                 }
             }
         }
-        for entry in s.sprites.chunks_exact(4) {
+        for entry in s.sprites.as_chunks::<4>().0 {
             let (y, x, attr) = (usize::from(entry[0]), usize::from(entry[1]), entry[3]);
             let code = usize::from(entry[2]) + (usize::from(attr & 8) << 5);
             let base = (attr & 7) << 2;
@@ -426,5 +426,17 @@ impl Board for Speedway {
 
     fn hints(&self) -> Vec<ControlHint> {
         drive::hints(Shifter::None, false, &[])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_palette_byte_is_inverted_with_blue_on_top() {
+        assert_eq!(color(0xFF), [0, 0, 0, 0xFF]);
+        assert_eq!(color(0x3F), [0, 0, 0xFF, 0xFF]);
+        assert_eq!(color(0xF8), [0xFF, 0, 0, 0xFF]);
     }
 }
