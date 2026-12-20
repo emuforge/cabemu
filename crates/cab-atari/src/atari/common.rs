@@ -467,6 +467,11 @@ impl<M: Machine> Cabinet<M> {
 }
 
 impl<M: Machine> ArcadeDriver for Cabinet<M> {
+    /// Cyberball has two monitors side by side.
+    fn monitors(&self) -> (u32, u32) {
+        if self.rom_set().screen.width > 1_000 { (2, 1) } else { (1, 1) }
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

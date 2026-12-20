@@ -1648,6 +1648,7 @@ fn cmd_hints(args: &[String]) -> Result<(), DevErr> {
         println!("{control:<18} {does}");
     }
     println!("{:<18} {}", "(on a touch screen)", console.controller());
+    println!("{:<18} {:.2} wide to 1 high", "(the picture)", console.display_aspect());
     Ok(())
 }
 

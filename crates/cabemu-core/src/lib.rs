@@ -770,11 +770,15 @@ impl Console {
         self.aims[player & 3]
     }
 
-    /// Returns the display aspect ratio (`4:3` landscape or `3:4` vertical upright).
-    #[inline]
+    /// Returns the display aspect ratio: `4:3` landscape or `3:4` vertical upright for one monitor,
+    /// and wider or taller for a cabinet with several ([`ArcadeDriver::monitors`]).
     #[must_use]
     pub fn display_aspect(&self) -> f64 {
-        Rotator::aspect_ratio(self.driver.rom_set().screen.orientation, self.settings.rotation)
+        let one =
+            Rotator::aspect_ratio(self.driver.rom_set().screen.orientation, self.settings.rotation);
+        let (across, down) = self.driver.monitors();
+        let shape = f64::from(across) / f64::from(down);
+        if one >= 1.0 { one * shape } else { one / shape }
     }
 
     /// Returns the native vertical refresh rate in Hz.
