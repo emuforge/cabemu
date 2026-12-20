@@ -14,12 +14,12 @@ use std::collections::VecDeque;
 
 use forge_state::{StateIo, Stateful, state_enum};
 
-use super::sy1font;
+use super::{sy1font, sy1service};
 
 /// Where the code hands over: a longword write of the stack pointer to `PORT + 4 * n` calls routine
 /// `n`. The motherboard has nothing at this address.
 pub const PAGE: u32 = 0x2F;
-const PORT: u32 = PAGE << 16;
+pub(super) const PORT: u32 = PAGE << 16;
 /// A word that is not 0 while the routine goes on, and then its answer.
 pub const BUSY: u32 = 0x400;
 /// The answer.
@@ -33,129 +33,37 @@ pub const SWITCH: u32 = 0x408;
 pub const CONTROLS: u32 = 0x40A;
 
 /// The calls of the table: 36 from `$100`, and after the data more from `$200`.
-const CALLS: u32 = 51;
+pub(super) const CALLS: u32 = 51;
 /// Where call `n` is.
-const fn address(n: u32) -> u32 {
+pub(super) const fn address(n: u32) -> u32 {
     if n < 36 { 0x100 + n * 6 } else { 0x200 + (n - 36) * 6 }
 }
 /// The sound computer's interrupt, which the cartridges leave to us.
-const ANSWERED: u32 = (0x17E - 0x100) / 6;
+pub(super) const ANSWERED: u32 = (0x17E - 0x100) / 6;
 /// The calls that no cartridge can make: the start, the vertical blank in the tests, a page of the
 /// tests.
-const START: u32 = 64;
-const BLANK: u32 = 65;
-const PAGES: u32 = 66;
+pub(super) const START: u32 = 64;
+pub(super) const BLANK: u32 = 65;
+pub(super) const PAGES: u32 = 66;
 
 /// The top of the stack, and of what a cartridge may use.
-const STACK: u32 = 0x40_1F00;
+pub(super) const STACK: u32 = 0x40_1F00;
 /// Words that a cartridge shares with the motherboard: whether a text goes on past a mark, the joystick
 /// or trackball as switches (its address is at `$1E0`), one that each vertical blank sets in the tests
 /// (its address is at `$1E4`), and a longword that counts them.
 const GO_ON: u32 = 0x40_1F00;
-const WAYS: u32 = 0x40_1F20;
-const TICK: u32 = 0x40_1F22;
+pub(super) const WAYS: u32 = 0x40_1F20;
+pub(super) const TICK: u32 = 0x40_1F22;
 const FRAMES: u32 = 0x40_1FF8;
 /// Where a cartridge reads the high scores.
 const SCORE_PLACES: u32 = 0x40_1F30;
 
 /// The cartridge's jumps and data.
-const CARTRIDGE: u32 = 0x1_0000;
+pub(super) const CARTRIDGE: u32 = 0x1_0000;
 const NUMBER: u32 = CARTRIDGE + 0x6E;
 const OPTIONS: u32 = CARTRIDGE + 0x70;
-/// Jumps that the tests make: the cartridge's pages, its controls as a word, and its options.
-const PAGE_SLOTS: [u32; 4] = [0x2A, 0x30, 0x36, 0x3C];
+/// The jump to its routine that gives its controls as a word.
 const CONTROLS_SLOT: u32 = CARTRIDGE + 0x42;
-const OPTIONS_SLOT: u32 = CARTRIDGE + 0x48;
-
-/// The 68010's code and its vectors, as the first 32 KiB of words.
-#[must_use]
-pub fn program() -> Vec<u16> {
-    let mut rom = vec![0u16; 0x4000];
-    let mut at = 0x400u32;
-    let mut code = |words: &[u16]| {
-        let here = at;
-        rom[at as usize / 2..][..words.len()].copy_from_slice(words);
-        at += words.len() as u32 * 2;
-        here
-    };
-    let port = |n: u32| [(PORT + n * 4 >> 16) as u16, (PORT + n * 4) as u16];
-    let word = |a: u32| [(PORT + a >> 16) as u16, (PORT + a) as u16];
-    let to = |a: u32| [(a >> 16) as u16, a as u16];
-    // MOVE.L SP,port; TST.W BUSY; BNE back; MOVE.L ANSWER,D0.
-    let call = |n: u32| {
-        let (p, b, d) = (port(n), word(BUSY), word(ANSWER));
-        vec![0x23CF, p[0], p[1], 0x4A79, b[0], b[1], 0x66F2, 0x2039, d[0], d[1]]
-    };
-    let rts = 0x4E75;
-    let rte = code(&[0x4E73]);
-    let mut stubs = Vec::new();
-    for n in 0..CALLS {
-        let mut c = call(n);
-        c.push(rts);
-        stubs.push(code(&c));
-    }
-    // The tests: MOVE #$2300,SR; then each page, which is ours (0) or a routine of the cartridge's.
-    // MOVEA.L D0,A0; BEQ back; JSR (A0); BRA back.
-    let mut c = vec![0x46FC, 0x2700, 0x4FF9, 0x0040, 0x1F00];
-    c.extend(&call(START)[..6]);
-    c.extend([0x46FC, 0x2300]);
-    c.extend(call(PAGES));
-    c.extend([0x4A80, 0x67E8, 0x2040, 0x4E90, 0x60E2]);
-    let tests = code(&c);
-    // The start: the stack, the board as a cartridge expects it, and the cartridge or the tests.
-    // MOVE #$2700,SR; LEA STACK,SP; START; TST.W SWITCH; BEQ on; JMP tests; MOVEQ #1,D0; JMP $10000.
-    let mut c = vec![0x46FC, 0x2700, 0x4FF9, 0x0040, 0x1F00];
-    c.extend(&call(START)[..6]);
-    let s = word(SWITCH);
-    c.extend([0x4A79, s[0], s[1], 0x6700, 8, 0x4EF9]);
-    c.extend(to(tests));
-    c.extend([0x7001, 0x4EF9, 0x0001, 0x0000]);
-    let start = code(&c);
-    // After an exception: LEA STACK,SP; MOVEQ #0,D0; JMP $10024.
-    let fault = code(&[0x4FF9, 0x0040, 0x1F00, 0x7000, 0x4EF9, 0x0001, 0x0024]);
-    // The vertical blank: TST.W TESTING; BNE ours; JMP $10006. Ours, in the tests: the registers
-    // go on the stack, BLANK, and back to the start when the switch is off. Then TST.W CONTROLS; BEQ
-    // on; JSR $10042; MOVE.W D0,CONTROLS.
-    let (t, p, s, c) = (word(TESTING), port(BLANK), word(SWITCH), word(CONTROLS));
-    let mut v = vec![0x4A79, t[0], t[1], 0x6606, 0x4EF9, 0x0001, 0x0006];
-    v.extend([0x48E7, 0xFFFE, 0x23CF, p[0], p[1], 0x4A79, s[0], s[1], 0x6606, 0x4EF9]);
-    v.extend(to(start));
-    v.extend([0x4A79, c[0], c[1], 0x670C, 0x4EB9, 0x0001, 0x0042, 0x33C0, c[0], c[1]]);
-    v.extend([0x4CDF, 0x7FFF, 0x4E73]);
-    let blank = code(&v);
-    // The sound computer's answer.
-    let p = port(ANSWERED);
-    let answer = code(&[0x23CF, p[0], p[1], 0x4E73]);
-
-    let mut long = |a: u32, v: u32| {
-        rom[a as usize / 2] = (v >> 16) as u16;
-        rom[a as usize / 2 + 1] = v as u16;
-    };
-    for v in 2..64 {
-        long(v * 4, if v < 16 { fault } else { rte });
-    }
-    long(0, STACK);
-    long(4, start);
-    for (level, slot) in [(2, 0x18), (3, 0x12), (6, 0x1E)] {
-        long((24 + level) * 4, CARTRIDGE + slot);
-    }
-    long(28 * 4, blank);
-    for (n, &stub) in stubs.iter().enumerate() {
-        let a = address(n as u32);
-        let target = match a {
-            0x17E => answer,
-            0x22A => tests,
-            _ => stub,
-        };
-        rom[a as usize / 2..][..3].copy_from_slice(&[0x4EF9, (target >> 16) as u16, target as u16]);
-    }
-    // The registers and words that a cartridge finds by their addresses.
-    for (a, v) in [(0x1D8, 0x82_0000), (0x1DC, 0x80_0000), (0x1E0, WAYS), (0x1E4, TICK)] {
-        rom[a as usize / 2] = (v >> 16) as u16;
-        rom[a as usize / 2 + 1] = v as u16;
-    }
-    rom
-}
 
 /// The board as the routines see it.
 pub trait Host {
@@ -187,7 +95,7 @@ pub trait Host {
     fn acknowledge(&mut self);
 }
 
-fn word(h: &dyn Host, a: u32) -> u16 {
+pub(super) fn word(h: &dyn Host, a: u32) -> u16 {
     u16::from_be_bytes([h.byte(a), h.byte(a + 1)])
 }
 
@@ -195,7 +103,7 @@ fn long(h: &dyn Host, a: u32) -> u32 {
     u32::from(word(h, a)) << 16 | u32::from(word(h, a + 2))
 }
 
-fn set_word(h: &mut dyn Host, a: u32, v: u16) {
+pub(super) fn set_word(h: &mut dyn Host, a: u32, v: u16) {
     for (i, b) in v.to_be_bytes().into_iter().enumerate() {
         h.set_byte(a + i as u32, b);
     }
@@ -208,7 +116,7 @@ fn set_long(h: &mut dyn Host, a: u32, v: u32) {
 
 /// What a text does by itself after it was asked for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Way {
+pub(super) enum Way {
     /// It comes and goes.
     #[default]
     Blink,
@@ -224,7 +132,7 @@ state_enum!(Way { Blink, Expire, Type, Climb });
 
 /// A text that does something by itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Timed {
+pub(super) struct Timed {
     /// The structure that the cartridge named.
     text: u32,
     attr: u16,
@@ -273,6 +181,8 @@ const PATIENCE: u8 = 12;
 const COINS: u8 = 3;
 /// A credit, in the parts that coins add.
 const CREDIT: i32 = 12;
+/// What Road Runner takes for an error beyond.
+const MOST_CREDIT: i32 = 25 * CREDIT;
 
 /// Where the EEPROM keeps things. All of it starts again when the mark or the cartridge's number is
 /// another one.
@@ -283,12 +193,12 @@ const SAVED_SCORES: usize = SAVED_NUMBERS + 4 * NUMBERS;
 const SAVED_RECORDS: usize = SAVED_SCORES + 8 * SCORES;
 /// Numbers that stay. The cartridges use `$C` as their option word and `$B` as the coins' options.
 const NUMBERS: usize = 24;
-const COIN_OPTION: u32 = 0xB;
-const GAME_OPTION: u32 = 0xC;
+pub(super) const COIN_OPTION: u32 = 0xB;
+pub(super) const GAME_OPTION: u32 = 0xC;
 /// Games started by one player (and, after it, by more), and games ended since the number was cleared.
-const STARTED: u32 = 2;
+pub(super) const STARTED: u32 = 2;
 const ENDED: u32 = 9;
-const COINS_COUNTED: u32 = 16;
+pub(super) const COINS_COUNTED: u32 = 16;
 /// High scores: a longword, three letters and a 0.
 const SCORES: usize = 10;
 /// A cartridge's own records.
@@ -300,7 +210,7 @@ const RECORDS: usize = 8;
 pub struct Os {
     running: Vec<Running>,
     result: u32,
-    texts: Vec<Timed>,
+    pub(super) texts: Vec<Timed>,
     /// Structures whose text was last drawn large.
     large: Vec<u32>,
     commands: VecDeque<u8>,
@@ -313,16 +223,16 @@ pub struct Os {
     credit: i32,
     /// The tests have the board; the page, its line, and the switches as they were.
     testing: bool,
-    page: u8,
-    line: u8,
+    pub(super) page: u8,
+    pub(super) line: u8,
     /// The start switches and ways that were on at the last look, and the ways now.
-    held: u16,
-    ways: u16,
+    pub(super) held: u16,
+    pub(super) ways: u16,
     /// The cartridge has a routine for its controls, and it runs.
     controls: bool,
     asking: bool,
     /// The cartridge's options.
-    options: u32,
+    pub(super) options: u32,
 }
 
 impl Stateful for Os {
@@ -352,10 +262,10 @@ impl Stateful for Os {
 }
 
 /// A text with its place, as a cartridge's structure has it.
-struct Text {
-    column: usize,
-    row: usize,
-    letters: Vec<u8>,
+pub(super) struct Text {
+    pub column: usize,
+    pub row: usize,
+    pub letters: Vec<u8>,
 }
 
 impl Os {
@@ -464,7 +374,7 @@ impl Os {
                 self.take(h, parts)
             }
             0x236 => {
-                self.result = self.price(h);
+                self.result = if self.free(h) { 0 } else { self.price(h) };
                 100
             }
             0x172 => self.ask(h, a[0] as u8, a[1]),
@@ -578,11 +488,11 @@ impl Os {
     fn start(&mut self, h: &mut dyn Host) {
         let credit = self.credit;
         let testing = h.switches() & 0x40 == 0;
-        let controls = jump(h, CONTROLS_SLOT);
+        let controls = sy1service::jump(h, CONTROLS_SLOT);
         *self = Self { credit, testing, controls, held: 0xFFFF, ..Self::default() };
         h.wipe();
         check(h);
-        colors(h);
+        sy1service::colors(h);
     }
 
     // Texts.
@@ -655,7 +565,7 @@ impl Os {
     }
 
     /// A frame for every text that does something by itself.
-    fn animate(&mut self, h: &mut dyn Host) -> u64 {
+    pub(super) fn animate(&mut self, h: &mut dyn Host) -> u64 {
         let mut time = 200;
         let mut texts = std::mem::take(&mut self.texts);
         texts.retain_mut(|t| {
@@ -723,7 +633,7 @@ impl Os {
     }
 
     /// Once for each vertical blank: the frames' count, the commands that wait, and the coins.
-    fn every_frame(&mut self, h: &mut dyn Host) {
+    pub(super) fn every_frame(&mut self, h: &mut dyn Host) {
         let frames = long(h, FRAMES);
         set_long(h, FRAMES, frames.wrapping_add(1));
         if self.asked != Asked::Nothing {
@@ -758,7 +668,7 @@ impl Os {
                     if new > 0 {
                         add(h, COINS_COUNTED + slot, new);
                         let price = self.price(h) as i32;
-                        self.credit = (self.credit + new as i32 * CREDIT / price).min(99 * CREDIT);
+                        self.credit = (self.credit + new as i32 * CREDIT / price).min(MOST_CREDIT);
                     }
                 }
             }
@@ -787,220 +697,6 @@ impl Os {
         }
         600
     }
-
-    // The tests.
-
-    /// The vertical blank in the tests.
-    fn blank(&mut self, h: &mut dyn Host) {
-        h.acknowledge();
-        self.every_frame(h);
-        self.animate(h);
-        set_word(h, TICK, 1);
-    }
-
-    /// One turn of the tests' loop, until the next vertical blank; the cartridge's routine to run
-    /// next, if any.
-    fn tests(&mut self, h: &mut dyn Host) -> u32 {
-        if word(h, TICK) == 0 {
-            return 0;
-        }
-        set_word(h, TICK, 0);
-        let now = !h.switches() & 3 | self.ways;
-        let new = now & !std::mem::replace(&mut self.held, now);
-        let mut page = self.page;
-        if new & 3 != 0 {
-            page += 1;
-        }
-        let pages = PAGE_SLOTS.map(|s| CARTRIDGE + s).into_iter();
-        let pages: Vec<u32> = pages.filter(|&s| jump(h, s)).collect();
-        // Page 1 is the options, and 2 the switches; then the cartridge's. 0 asks it for its options.
-        if usize::from(page) >= 3 + pages.len() {
-            page = 1;
-        }
-        let turned = page != self.page;
-        self.page = page;
-        if turned {
-            self.texts.clear();
-            for i in 0..0x800 {
-                *h.cell(i) = 0;
-            }
-            self.line = 0;
-            if page < 3 {
-                h.clear_picture();
-                colors(h);
-            }
-        }
-        match page {
-            0 => {
-                self.page = 1;
-                if jump(h, OPTIONS_SLOT) { OPTIONS_SLOT } else { 0 }
-            }
-            1 => {
-                self.options_page(h, new);
-                0
-            }
-            2 => {
-                self.switches_page(h, now);
-                0
-            }
-            _ if turned => {
-                say(h, 2, 29, "START OR FIRE: NEXT PAGE", WHITE);
-                pages[usize::from(page) - 3]
-            }
-            _ => 0,
-        }
-    }
-
-    /// The options: ours, then the cartridge's. A joystick or ball chooses and changes them.
-    fn options_page(&mut self, h: &mut dyn Host, new: u16) {
-        let mut all = vec![
-            Choice::of(COIN_OPTION, 0, 1, "COINS FOR A CREDIT", &["1", "2", "3", "4"]),
-            Choice::of(COIN_OPTION, 5, 7, "FREE PLAY", &["NO", "", "", "", "", "", "", "YES"]),
-        ];
-        all.extend(choices(h, self.options));
-        let last = all.len() as u8 - 1;
-        if new & 0x8000 != 0 {
-            self.line = self.line.checked_sub(1).unwrap_or(last);
-        }
-        if new & 0x4000 != 0 {
-            self.line = if self.line >= last { 0 } else { self.line + 1 };
-        }
-        let way = i32::from(new & 0x1000 != 0) - i32::from(new & 0x2000 != 0);
-        if way != 0 {
-            all[usize::from(self.line)].turn(h, way);
-        }
-        say(h, 2, 1, "OPTIONS", WHITE);
-        for (i, c) in all.iter().enumerate() {
-            let attr = if i == usize::from(self.line) { MARKED } else { WHITE };
-            let row = 3 + i * 2;
-            if row < 28 {
-                say(h, 2, row, &format!("{:<38.38}", c.name), attr);
-                let now = format!("{:<36.36}", c.now(h));
-                say(h, 4, row + 1, &now, attr);
-            }
-        }
-        say(h, 2, 29, "START OR FIRE: NEXT PAGE", WHITE);
-    }
-
-    /// The switches, and the coins that were counted.
-    fn switches_page(&mut self, h: &mut dyn Host, now: u16) {
-        say(h, 2, 1, "SWITCHES", WHITE);
-        let names = ["START 1", "START 2"].into_iter().zip([1, 2]);
-        let ways =
-            ["UP", "DOWN", "LEFT", "RIGHT"].into_iter().zip([0x8000, 0x4000, 0x2000, 0x1000]);
-        for (i, (name, bit)) in names.chain(ways).enumerate() {
-            let state = if now & bit != 0 { "ON " } else { "OFF" };
-            say(h, 2, 3 + i, &format!("{name:<10}{state}"), WHITE);
-        }
-        for slot in 0..3 {
-            let n = kept(h, COINS_COUNTED + slot);
-            say(h, 2, 11 + slot as usize, &format!("COINS {}   {n:<10}", slot + 1), WHITE);
-        }
-        for (i, name) in ["GAMES, 1 PLAYER", "GAMES, 2 PLAYERS"].into_iter().enumerate() {
-            let n = kept(h, STARTED + 1 + i as u32);
-            say(h, 2, 15 + i, &format!("{name:<18}{n:<10}"), WHITE);
-        }
-        say(h, 2, 29, "START OR FIRE: NEXT PAGE", WHITE);
-    }
-}
-
-/// White, and yellow for the second set, on black, until a cartridge sets its own.
-fn colors(h: &mut dyn Host) {
-    for i in 0..0x20 {
-        h.color(
-            i,
-            if i % 4 == 0 {
-                0
-            } else if i / 4 == 1 {
-                0xFFF0
-            } else {
-                0xFFFF
-            },
-        );
-    }
-}
-
-/// The tests' colours: the first set of the characters', and the same on its own ground.
-const WHITE: u16 = 0x0000;
-const MARKED: u16 = 0x0400;
-
-fn say(h: &mut dyn Host, column: usize, row: usize, text: &str, attr: u16) {
-    let text = Text { column, row, letters: text.as_bytes().to_vec() };
-    draw(h, &text, Some(attr), false, usize::MAX);
-}
-
-/// Whether the cartridge has a routine in this slot of its table.
-fn jump(h: &dyn Host, slot: u32) -> bool {
-    word(h, slot) == 0x4EF9
-}
-
-/// An option: where its bits are, and what their values are called. A value without a name is none.
-struct Choice {
-    number: u32,
-    first: u8,
-    last: u8,
-    name: String,
-    values: Vec<String>,
-}
-
-impl Choice {
-    fn of(number: u32, first: u8, last: u8, name: &str, values: &[&str]) -> Self {
-        let values = values.iter().map(|&v| v.into()).collect();
-        Self { number, first, last, name: name.into(), values }
-    }
-
-    fn mask(&self) -> u32 {
-        (1 << (self.last - self.first + 1)) - 1
-    }
-
-    fn value(&self, h: &dyn Host) -> usize {
-        (kept(h, self.number) >> self.first & self.mask()) as usize
-    }
-
-    fn now(&self, h: &dyn Host) -> &str {
-        self.values.get(self.value(h)).map_or("", String::as_str)
-    }
-
-    /// The next value that has a name, forwards or backwards.
-    fn turn(&self, h: &mut dyn Host, way: i32) {
-        let count = self.values.len() as i32;
-        let mut v = self.value(h) as i32;
-        for _ in 0..count {
-            v = (v + way).rem_euclid(count);
-            if !self.values[v as usize].is_empty() {
-                let others = kept(h, self.number) & !(self.mask() << self.first);
-                keep(h, self.number, others | (v as u32) << self.first);
-                return;
-            }
-        }
-    }
-}
-
-/// A cartridge's options at `a`: a byte with the last and the first of its bits, its name, and a name
-/// for each value they can have; an option without a name ends them.
-fn choices(h: &dyn Host, mut a: u32) -> Vec<Choice> {
-    let text = |a: &mut u32| {
-        let mut s = String::new();
-        while h.byte(*a) != 0 && s.len() < 64 {
-            s.push(char::from(h.byte(*a) & 0x7F));
-            *a += 1;
-        }
-        *a += 1;
-        s
-    };
-    let mut out = Vec::new();
-    while a != 0 && out.len() < 16 {
-        let bits = h.byte(a);
-        let (first, last) = (bits & 15, bits >> 4);
-        a += 1;
-        let name = text(&mut a);
-        if name.is_empty() || first > last || last - first > 3 {
-            break;
-        }
-        let values = (0..1 << (last - first + 1)).map(|_| text(&mut a)).collect();
-        out.push(Choice { number: GAME_OPTION, first, last, name, values });
-    }
-    out
 }
 
 /// The word of a place on the screen.
@@ -1009,7 +705,7 @@ const fn cell(column: usize, row: usize) -> usize {
 }
 
 /// Writes or erases up to `most` letters of a text, and returns the time.
-fn draw(h: &mut dyn Host, t: &Text, attr: Option<u16>, large: bool, most: usize) -> u64 {
+pub(super) fn draw(h: &mut dyn Host, t: &Text, attr: Option<u16>, large: bool, most: usize) -> u64 {
     let mut column = t.column;
     let mut put = |column: usize, row: usize, tile: u16| {
         *h.cell(cell(column, row)) = attr.map_or(0, |a| a & 0xFC00 | tile);
@@ -1051,7 +747,7 @@ fn grouped(v: u32) -> String {
     let digits = v.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -1090,11 +786,11 @@ fn save_long(h: &mut dyn Host, i: usize, v: u32) {
 }
 
 /// Number `n` of those that stay.
-fn kept(h: &dyn Host, n: u32) -> u32 {
+pub(super) fn kept(h: &dyn Host, n: u32) -> u32 {
     if n < NUMBERS as u32 { saved_long(h, SAVED_NUMBERS + n as usize * 4) } else { 0 }
 }
 
-fn keep(h: &mut dyn Host, n: u32, v: u32) {
+pub(super) fn keep(h: &mut dyn Host, n: u32, v: u32) {
     if n < NUMBERS as u32 {
         save_long(h, SAVED_NUMBERS + n as usize * 4, v);
     }
@@ -1136,3 +832,7 @@ fn insert(h: &mut dyn Host, n: usize, from: u32) {
         h.save(SAVED_SCORES + n * 8 + i, b);
     }
 }
+
+#[cfg(test)]
+#[path = "sy1os_tests.rs"]
+mod tests;

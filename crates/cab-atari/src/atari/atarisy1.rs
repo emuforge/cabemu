@@ -19,11 +19,11 @@ use super::common::{Cabinet, Colors, Common, Machine, Raster, Timing, bus, merge
 use super::dial::{Dial, Feel};
 use super::roms::{self, Title};
 use super::sticks;
-use super::sy1font;
 use super::sy1os::{self, Host, Os};
 use super::sy1sound::SoundBoard;
 use super::sy1video::{self, Graphics, Objects, WIDTH, next_timer};
 use super::tiles::{Tiles, alpha_row, irgb4444};
+use super::{sy1code, sy1font};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput};
 
 /// Unique driver identifier of the board.
@@ -233,7 +233,7 @@ impl Board {
         let mut rom = parts.program;
         let ours = rom[..0x4000].iter().all(|&w| w == 0);
         if ours {
-            rom[..0x4000].copy_from_slice(&sy1os::program());
+            rom[..0x4000].copy_from_slice(&sy1code::program());
         }
         let font = parts.characters.iter().all(|&b| b == 0).then(sy1font::rom);
         Self {
@@ -598,6 +598,8 @@ impl Host for Side<'_> {
             self.board.colors.set(i, 0);
         }
         self.board.set_control(0, self.at);
+        // A conversion that the tests began does not interrupt a cartridge that starts.
+        self.board.common.irqs.clear(2);
         self.board.common.irqs.clear(4);
         self.board.common.kick();
     }
@@ -618,7 +620,7 @@ impl Host for Side<'_> {
 }
 
 impl Machine for Board {
-    const STATE: ([u8; 4], u32) = (*b"ASY1", 2);
+    const STATE: ([u8; 4], u32) = (*b"ASY1", 1);
     /// The sound computer keeps within half a line of the 68010.
     const SLICES: u64 = 2;
 
@@ -804,7 +806,12 @@ impl Machine for Board {
         }
         self.turned.state(io);
         self.counters.state(io);
-        if let Some(os) = &mut self.os {
+        let ours = self.os.is_some();
+        let mut saved = ours;
+        saved.state(io);
+        if saved != ours {
+            io.fail("the state is of the board with another motherboard program");
+        } else if let Some(os) = &mut self.os {
             os.state(io);
         }
     }
@@ -994,6 +1001,6 @@ mod tests {
     fn the_saved_layout_is_the_first_one() {
         let mut probe = StateIo::probe();
         board("indytemp").state(&mut probe);
-        assert_eq!(probe.shape_hash(), 0x7AB6_000D_EE4A_B040);
+        assert_eq!(probe.shape_hash(), 0xC645_DACB_FB74_4EC3);
     }
 }

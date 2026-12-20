@@ -152,7 +152,7 @@ mod tests {
             }
         }
         assert_eq!(large(b'a'), large(b'A'));
-        assert_eq!(large(b'!').1, false);
+        assert!(!large(b'!').1);
     }
 
     #[test]
