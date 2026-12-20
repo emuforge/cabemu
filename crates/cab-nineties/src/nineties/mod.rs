@@ -44,6 +44,8 @@ pub mod silkroad;
 mod silkroad_roms;
 pub mod slapshot;
 mod slapshot_roms;
+pub mod sslam;
+mod sslam_roms;
 pub mod suna16;
 mod suna16_roms;
 mod suna_sound;
@@ -158,6 +160,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Playmark",
         create: playmark::create_driver,
     },
+    DriverFactory {
+        driver_id: sslam::DRIVER_ID,
+        family_name: "Playmark Super Slam",
+        create: sslam::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -190,6 +197,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         aquarium_roms::ROM_SETS,
         jchan_roms::ROM_SETS,
         playmark_roms::ROM_SETS,
+        sslam_roms::ROM_SETS,
     ]
     .concat()
 }

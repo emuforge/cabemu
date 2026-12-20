@@ -205,6 +205,32 @@ impl Canvas {
         }
     }
 
+    /// The pens and marks of each line from column `from` on.
+    #[must_use]
+    pub fn save_from(&self, from: usize) -> Vec<(u16, u8)> {
+        let lines = self.pens.chunks_exact(self.width).zip(self.marks.chunks_exact(self.width));
+        lines
+            .flat_map(|(p, m)| {
+                p[from.min(self.width)..]
+                    .iter()
+                    .copied()
+                    .zip(m[from.min(self.width)..].iter().copied())
+            })
+            .collect()
+    }
+
+    /// Puts back what [`Canvas::save_from`] took.
+    pub fn restore_from(&mut self, from: usize, kept: &[(u16, u8)]) {
+        let from = from.min(self.width);
+        let lines =
+            self.pens.chunks_exact_mut(self.width).zip(self.marks.chunks_exact_mut(self.width));
+        for ((p, m), kept) in lines.zip(kept.chunks_exact((self.width - from).max(1))) {
+            for ((pen, mark), &(kp, km)) in p[from..].iter_mut().zip(&mut m[from..]).zip(kept) {
+                (*pen, *mark) = (kp, km);
+            }
+        }
+    }
+
     /// Puts the picture on the screen.
     pub fn show(&self, colours: &[[u8; 4]], fb: &mut Framebuffer) {
         for (to, &pen) in fb.rgba_mut().as_chunks_mut::<4>().0.iter_mut().zip(&self.pens) {

@@ -24,6 +24,7 @@ The boards of `crates/cab-nineties/`.
 | `aquarium` | Excellent System ES-9206 | Aquarium |
 | `jchan` | Kaneko | Jackie Chan, Jackie Chan in Fists of Fire |
 | `playmark` | Playmark | Hard Times, World Beach Volley |
+| `sslam` | Playmark | Super Slam |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -260,3 +261,9 @@ Hard Times' tiles are 4 bits a pixel, its front map four pages of 32x32 tiles si
 are 6 bits (the sprites 5), its front map can scroll each line, its coins are high when pressed, and a 93C46
 keeps its settings: it comes zeroed, and the program waits for the chip to be busy after each write. Its palette
 cannot be read, nor the RAM between its maps.
+
+**Super Slam**: a 68000 at 12 MHz whose program shows every MiB of its space under the RAM at 400 and f00000,
+three maps and sprites of one or four 8x8 tiles. Words at 458 and 45a read back the last number written there times
+0xB1. The 87C751 that plays the MSM6295 is protected and not dumped; as in MAME, each command plays the sample of
+a table on a free voice, or starts a piece of music whose samples a sequencer at 250 Hz plays in turn from a
+second table. Past a scroll of 0x8C8 the middle map is cut at the right instead of wrapping.
