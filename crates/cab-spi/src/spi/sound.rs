@@ -124,12 +124,13 @@ impl Bus for SoundBoard {
             // JP1, "used when the game board is changed": both bits low where it stays in play.
             0x400a => 0xfc,
             0x4013 => self.coins,
-            0x6000..=0x600f => match &self.samples {
-                SampleMemory::Flash(f) if self.ymf.reads_memory(addr as u8) => {
-                    self.ymf.take_memory_byte(|at| f.read(at))
+            0x6000..=0x600f => {
+                self.ymf.sync(self.samples.cells());
+                match &self.samples {
+                    SampleMemory::Flash(f) => self.ymf.read_with(addr as u8, |at| f.read(at)),
+                    SampleMemory::Rom(r) => self.ymf.read(addr as u8, r),
                 }
-                samples => self.ymf.read(addr as u8, samples.cells()),
-            },
+            }
             _ => 0,
         }
     }
@@ -142,6 +143,7 @@ impl Bus for SoundBoard {
             0x4008 if self.two_way => self.to_main.push(val),
             0x401b => self.bank = val & 7,
             0x6000..=0x600f => {
+                self.ymf.sync(self.samples.cells());
                 if let Some((at, val)) = self.ymf.write_memory(addr as u8, val)
                     && let SampleMemory::Flash(f) = &mut self.samples
                 {
@@ -254,14 +256,24 @@ impl Sound {
         self.stopped = stopped;
     }
 
-    /// Runs the Z80 and the chip to a Z80 cycle; stereo samples go into `out`.
-    pub fn run(&mut self, until: u64, out: &mut Vec<i16>, stereo: bool) {
+    /// Runs the Z80 and the chip to a Z80 cycle.
+    pub fn run(&mut self, until: u64) {
         while self.next_sample <= until {
             self.run_cpu(self.next_sample);
             self.fraction += self.z80_hz * CLOCKS_PER_SAMPLE;
             self.next_sample += self.fraction / self.ymf_hz;
             self.fraction %= self.ymf_hz;
-            let ch = self.board.ymf.step_channels(self.board.samples.cells());
+            self.board.ymf.tick();
+        }
+        self.run_cpu(until);
+    }
+
+    /// Takes the stereo samples made since the last time: output channels 0 and 1 on a cartridge
+    /// board, all four together on a single one.
+    pub fn drain(&mut self, out: &mut Vec<i16>) {
+        let board = &mut self.board;
+        let stereo = board.two_way;
+        board.ymf.drain(board.samples.cells(), |ch| {
             if stereo {
                 out.extend([ch[0], ch[1]]);
             } else {
@@ -269,8 +281,7 @@ impl Sound {
                 let mixed = mixed.clamp(-32768, 32767) as i16;
                 out.extend([mixed, mixed]);
             }
-        }
-        self.run_cpu(until);
+        });
     }
 
     fn run_cpu(&mut self, until: u64) {

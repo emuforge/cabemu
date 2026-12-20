@@ -286,7 +286,7 @@ pub fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn Arcad
         rtc: Ds2404::default(),
         sound: Sound::new(Vec::new(), flash, true, z80_hz, 16_934_400),
         sent: 0,
-        inputs: u32::MAX,
+        inputs: !0x8000,
         system: u32::MAX,
     };
     let mut driver = SpiDriver {
@@ -323,7 +323,8 @@ impl SpiDriver {
             coins |= u8::from(pad.has(ArcadePad::COIN)) << p;
         }
         system |= u32::from(input.service_active) << 2;
-        self.main.inputs = !inputs;
+        // Bit 15 is the flip screen switch, which is closed in the normal position.
+        self.main.inputs = !(inputs | 0x8000);
         self.main.system = !system;
         self.main.sound.board.coins = !coins;
     }
@@ -363,8 +364,9 @@ impl ArcadeDriver for SpiDriver {
             self.cpu.run(&mut self.main, until);
             self.main.rtc.advance(self.cpu.cycles() - before, self.cpu_hz);
             let until = frame::line_end(n, self.z80_hz, VIDEO_HZ, LINE);
-            self.main.sound.run(until, &mut self.samples, true);
+            self.main.sound.run(until);
         }
+        self.main.sound.drain(&mut self.samples);
         if render_video {
             self.main.video.render(&self.graphics, &mut self.picture);
         }
