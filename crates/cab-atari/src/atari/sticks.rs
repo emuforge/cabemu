@@ -45,12 +45,24 @@ impl Converter {
 
     /// The last result at cycle `at`; the conversion of input `next` starts.
     pub fn read(&mut self, next: usize, at: u64) -> u8 {
+        let v = self.result(at);
+        self.start(next, at);
+        v
+    }
+
+    /// The last result at cycle `at`.
+    pub fn result(&mut self, at: u64) -> u8 {
         if self.done(at) {
             self.given = self.coming;
         }
+        self.given
+    }
+
+    /// Starts the conversion of input `next`.
+    pub fn start(&mut self, next: usize, at: u64) {
+        self.result(at);
         self.coming = self.inputs.get(next).copied().unwrap_or(0xFF);
         self.ready_at = at + self.time;
-        self.given
     }
 }
 

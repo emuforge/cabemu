@@ -199,12 +199,11 @@ impl Common {
         self.sound.as_ref().map_or((false, false), |s| (s.command_waits(), s.answer_waits()))
     }
 
-    /// Gives a JSA board the coin switches: player 1's coin is its bit `bits[0]`, and player 2's
-    /// `bits[1]`.
-    pub fn coins(&mut self, input: &FrameInput, bits: [u8; 2]) {
+    /// Gives a JSA board the coin switches: the coin of player `p` is its bit `bits[p]`.
+    pub fn coins<const N: usize>(&mut self, input: &FrameInput, bits: [u8; N]) {
         let coin = |p: usize| u8::from(input.pads[p].has(ArcadePad::COIN)) << bits[p];
         if let Some(s) = &mut self.sound {
-            s.set_switches(coin(0) | coin(1));
+            s.set_switches((0..N).fold(0, |v, p| v | coin(p)));
         }
     }
 
