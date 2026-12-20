@@ -283,6 +283,22 @@ gamepad (a driving or gun layout) still applies on cabemu's side, so a script fo
 game presses the buttons that give the same port bits in both. `sweep` takes a script too, in
 place of its own coin, start and play; frame `--attract` should come before its first input.
 
+**By the game's own frames.** Where loading or slowdown ends at another host frame in each
+emulator, `cabemu-dev reference play` lines them up by the game's count of its own frames, a
+longword in RAM. The script's spans and the pictures go by that count, and `--set` writes a
+longword in both at a count: with the game's random numbers alike, both play the same game.
+It prints the number of pixels that differ at each count, and how many game frames each dropped:
+
+```text
+cabemu-dev reference play --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR --out DIR \
+  --work-dir DIR --counter 0x0C1D1494 --ram 0x0C000000 --set 10:0C3EF59C=12345678 \
+  --inputs-json play.json dfkbl 2500 3300 4100
+```
+
+[The CV1000's page](hw/wave5-cv1k.md#comparing-with-mame) lists both addresses for its games. A
+script should not press or release a button at a count where the game drops a frame: which of
+the two blanks reads it is not defined.
+
 **Dials, sticks and pedals.** A span may have `"mame": {"P1_DIAL": 3}`, MAME's analog fields by
 input token (`P1_DIAL`, `P1_TRACKBALL_X`, `P1_AD_STICK_X`, `P1_PADDLE`, `P1_PEDAL`, ...). A dial
 or trackball turns by the value each frame; any other field holds the value, which is the port's own

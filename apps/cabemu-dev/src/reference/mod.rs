@@ -5,6 +5,7 @@ mod cab;
 mod cache;
 mod mame;
 mod pictures;
+mod play;
 mod schedule;
 mod smoke;
 mod sound;
@@ -68,6 +69,13 @@ const USAGE: &str = "usage:
       both emulators' pictures at each FRAME with nothing pressed (or the script's
       buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
   sweep --wavs keeps the two sounds it compares as DIR/GAME/cabemu.wav and mame.wav
+  cabemu-dev reference play --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
+      --counter ADDR --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--inputs-json PATH]
+      GAME COUNT...
+      as shot, from a first power-on, but the script's spans, the pictures and each longword
+      to --set (a random seed, so that both play the same game) go by the game's own count of
+      its frames, the longword at --counter; --ram is where cabemu's work RAM starts (hex, MAME's
+      addresses); also the frames the game dropped in each
   --inputs-json PATH: the spans of `cabemu-dev run --inputs-json` (start, end, player,
   buttons), fed to both emulators from the compared run's frame 0; MAME gets each button
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
@@ -153,6 +161,7 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
                 .collect::<Result<Vec<_>, _>>()?;
             shot(&o, g, &frames)
         }
+        Some("play") => play::run(&args[1..]),
         Some("trace") => {
             let mut rest = Vec::new();
             let mut cpu = cab_drivers::trace::MAIN.to_string();
@@ -725,6 +734,22 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
         }
     }
     Ok(())
+}
+
+/// Writes two pictures beside each other at their own size.
+fn side_by_side(c: &mame::Frame, mf: &mame::Frame, path: &Path) -> Result<(), String> {
+    let (w, h) = (c.w + 8 + mf.w, c.h.max(mf.h));
+    let mut rgb = vec![255u8; w * h * 3];
+    for (x0, p) in [(0, c), (c.w + 8, mf)] {
+        for y in 0..p.h {
+            let row = &p.rgb[y * p.w * 3..(y + 1) * p.w * 3];
+            rgb[(y * w + x0) * 3..(y * w + x0 + p.w) * 3].copy_from_slice(row);
+        }
+    }
+    let file = fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.write_header().and_then(|mut wr| wr.write_image_data(&rgb)).map_err(|e| e.to_string())
 }
 
 /// Writes both pictures at each of `frames` side by side as `GAME-FRAME.png` in `o.out`.
