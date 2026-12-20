@@ -34,8 +34,18 @@ pub enum Kind {
     Jsa1,
     /// JSA II: YM2151 and MSM6295.
     Jsa2,
+    /// Bad Lands' own: a YM2151 alone, on the JSA boards' map.
+    BadLands,
     /// JSA III: as JSA II, with more memory for the MSM6295 and a volume for everything.
     Jsa3,
+}
+
+impl Kind {
+    /// Whether it makes its own timed interrupt, and takes the YM2151's: the JSA boards. The
+    /// others are interrupted by the picture's lines.
+    const fn keeps_time(self) -> bool {
+        matches!(self, Self::Jsa1 | Self::Jsa2 | Self::Jsa3)
+    }
 }
 
 /// What a board is made of.
@@ -103,6 +113,7 @@ impl Chips {
         }
         let base = match self.kind {
             Kind::Gauntlet => (0.48 * YM_LEVEL, 0.80),
+            Kind::BadLands => (0.30 * YM_LEVEL, 0.0),
             Kind::Jsa1 => (0.60 * YM_LEVEL, 1.0),
             Kind::Jsa2 | Kind::Jsa3 => (0.60 * YM_LEVEL, 0.75 * OKI_LEVEL),
         };
@@ -503,7 +514,7 @@ impl Bus for Board {
 
     #[inline(always)]
     fn irq(&mut self) -> bool {
-        self.timed || (self.chips.ym.irq() && self.chips.kind != Kind::Gauntlet)
+        self.timed || (self.chips.ym.irq() && self.chips.kind.keeps_time())
     }
 }
 
@@ -671,7 +682,7 @@ impl SoundBoard {
         self.board.answer_waits
     }
 
-    /// Gauntlet's timed interrupt, from line 32 of every 64.
+    /// The timed interrupt of Gauntlet and Bad Lands, from a line of every 64.
     pub fn raise_timed(&mut self) {
         self.board.timed = true;
     }
@@ -682,7 +693,7 @@ impl SoundBoard {
             self.board.now = self.board.now.max(until);
             return;
         }
-        let jsa = self.board.chips.kind != Kind::Gauntlet;
+        let jsa = self.board.chips.kind.keeps_time();
         while self.board.now < until {
             let mut stop = until;
             if jsa {

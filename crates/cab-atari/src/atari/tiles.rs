@@ -90,6 +90,19 @@ impl Tiles {
         Self::from_pixels(8, 8, 16, pixels)
     }
 
+    /// The four-plane 8x8 tiles whose halves hold every other two pixels.
+    #[must_use]
+    pub fn halves4(rom: &[u8]) -> Self {
+        let h = rom.len() / 2 * 8;
+        let layout = Layout {
+            planes: &[0, 1, 2, 3],
+            x: &[h, h + 4, 0, 4, h + 8, h + 12, 8, 12],
+            y: &[0, 16, 32, 48, 64, 80, 96, 112],
+            step: 128,
+        };
+        Self::decode(rom, rom.len() / 32, &layout)
+    }
+
     /// The two-plane 8x8 characters of most boards: 16 bytes each, four pixels a byte.
     #[must_use]
     pub fn alpha(rom: &[u8]) -> Self {
@@ -207,6 +220,27 @@ pub fn overlay_row(
     }
 }
 
+/// Nothing is drawn here: what a row over others starts with, for [`overlay_wide`].
+pub const CLEAR: u16 = 0xFFFF;
+
+/// Fills `line` with `half`, each pixel twice.
+#[inline]
+pub fn widen(line: &mut [u16], half: &[u16]) {
+    for (pair, &p) in line.as_chunks_mut::<2>().0.iter_mut().zip(half) {
+        *pair = [p; 2];
+    }
+}
+
+/// Puts `half`, each pixel twice, over `line` where it is not [`CLEAR`].
+#[inline]
+pub fn overlay_wide(line: &mut [u16], half: &[u16]) {
+    for (pair, &p) in line.as_chunks_mut::<2>().0.iter_mut().zip(half) {
+        if p != CLEAR {
+            *pair = [p; 2];
+        }
+    }
+}
+
 /// Puts the characters' row over `line`: `cell(n)` gives the tile, its palette entry and whether
 /// its pen 0 is drawn too.
 #[inline(always)]
@@ -276,6 +310,15 @@ mod tests {
         assert_eq!(line, [3, 4, 5, 6, 7, 15, 14, 13, 12, 11, 10, 9]);
         playfield_row(&mut line, &tiles, 3, 0, |_| Cell { tile: 0, color: 0x10, flip: true });
         assert_eq!(line[..6], [0x14, 0x13, 0x12, 0x11, 0x10, 0x17]);
+    }
+
+    #[test]
+    fn a_half_row_is_drawn_twice_as_wide() {
+        let mut line = [0; 4];
+        widen(&mut line, &[5, 6]);
+        assert_eq!(line, [5, 5, 6, 6]);
+        overlay_wide(&mut line, &[CLEAR, 7]);
+        assert_eq!(line, [5, 5, 7, 7]);
     }
 
     #[test]
