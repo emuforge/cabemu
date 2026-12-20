@@ -16,6 +16,7 @@ mod gsword;
 mod halleys;
 mod kikikai;
 mod lsasquad;
+mod msisaac;
 mod nycaptor;
 mod retofinv;
 mod tceptor;
@@ -35,6 +36,7 @@ static DRIVERS: &[DriverFactory] = &[
     halleys::DRIVER,
     kikikai::DRIVER,
     lsasquad::DRIVER,
+    msisaac::DRIVER,
     nycaptor::DRIVER,
     retofinv::DRIVER,
     tceptor::DRIVER,
@@ -61,6 +63,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         halleys::ROM_SETS,
         kikikai::ROM_SETS,
         lsasquad::ROM_SETS,
+        msisaac::ROM_SETS,
         nycaptor::ROM_SETS,
         retofinv::ROM_SETS,
         tceptor::ROM_SETS,
