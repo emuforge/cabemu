@@ -868,7 +868,7 @@ fn write_png(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), Str
         .map_err(|e| format!("failed to write {path}: {e}"))
 }
 
-fn write_wav(path: &str, samples: &[i16], sample_rate: u32) -> Result<(), String> {
+pub(crate) fn write_wav(path: &str, samples: &[i16], sample_rate: u32) -> Result<(), String> {
     let data_bytes = (samples.len() * 2) as u32;
     let riff_size = 36u32.saturating_add(data_bytes);
     let byte_rate = sample_rate * 4;
