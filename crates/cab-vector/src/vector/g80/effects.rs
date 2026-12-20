@@ -7,7 +7,8 @@
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 
-use crate::circuit::{Circuit, RATE};
+use crate::circuit::RATE;
+use crate::circuit::player::Player;
 
 /// The PSG's clock, the processor's divided by 2.
 const PSG_CLOCK: u64 = super::CLOCK / 2;
@@ -37,50 +38,34 @@ impl Psg {
 
 /// A board.
 pub struct Effects {
-    circuit: Circuit,
-    /// The circuit at power on.
-    fresh: Circuit,
+    player: Player,
     /// The inputs that each bit of its two ports sets.
     inputs: [[Option<usize>; 8]; 2],
     ports: [u8; 2],
     psg: Option<Psg>,
-    /// What a volt is in the samples.
-    gain: f64,
-    /// Samples so far.
-    at: u64,
-    out: Vec<i16>,
 }
 
 impl Effects {
     /// The board that the circuit in `netlist` is, a volt of which is `gain` of full scale.
     pub fn new(netlist: &str, gain: f64) -> Self {
-        let circuit = Circuit::new(netlist, RATE, &[]).expect("the board's netlist is read");
-        let port =
-            |name: &str| std::array::from_fn(|bit| circuit.input(&format!("I_{name}_D{bit}")));
+        let player = Player::new(netlist, &[], gain, (super::CLOCK, 1));
+        let port = |name: &str| {
+            std::array::from_fn(|bit| player.circuit.input(&format!("I_{name}_D{bit}")))
+        };
         let inputs = [port("LO"), port("HI")];
-        let psg = circuit.voltage("AY").map(|input| Psg {
+        let psg = player.circuit.voltage("AY").map(|input| Psg {
             chip: Ym2149::ay38910(),
             address: 0,
             at: 0,
             input,
         });
-        Self {
-            fresh: circuit.clone(),
-            circuit,
-            inputs,
-            ports: [0; 2],
-            psg,
-            gain: gain * 32_767.0,
-            at: 0,
-            out: Vec::with_capacity(2048),
-        }
+        Self { player, inputs, ports: [0; 2], psg }
     }
 
     /// Power on again.
     pub fn reset(&mut self) {
-        self.circuit = self.fresh.clone();
+        self.player.reset();
         self.ports = [0; 2];
-        self.at = 0;
         if let Some(p) = &mut self.psg {
             (p.chip, p.address, p.at) = (Ym2149::ay38910(), 0, 0);
         }
@@ -88,29 +73,29 @@ impl Effects {
 
     /// Starts a frame of sound.
     pub fn begin_frame(&mut self) {
-        self.out.clear();
+        self.player.begin_frame();
     }
 
     /// Runs up to the processor's clock `at`.
     pub fn run_to(&mut self, at: u64) {
-        let due = at * u64::from(RATE) / super::CLOCK;
-        while self.at < due {
-            if let Some(p) = &mut self.psg {
-                let to = self.at * PSG_CLOCK / u64::from(RATE);
-                // The mean over the sample, of as many parts as its tones need.
-                let mut sum = 0.0;
-                let from = p.at;
-                for part in 1..=4 {
-                    let until = from + (to - from) * part / 4;
-                    p.chip.clock_many((until - p.at) as u32);
-                    p.at = until;
-                    sum += p.volts();
-                }
-                self.circuit.set_volts(p.input, sum / 4.0);
+        let Some(p) = &mut self.psg else {
+            self.player.run_to(at);
+            return;
+        };
+        let due = self.player.due(at);
+        while self.player.at() < due {
+            let to = self.player.at() * PSG_CLOCK / u64::from(RATE);
+            // The mean over the sample, of as many parts as its tones need.
+            let mut sum = 0.0;
+            let from = p.at;
+            for part in 1..=4 {
+                let until = from + (to - from) * part / 4;
+                p.chip.clock_many((until - p.at) as u32);
+                p.at = until;
+                sum += p.volts();
             }
-            self.at += 1;
-            let v = self.circuit.step() * self.gain;
-            self.out.push(v.clamp(-32_768.0, 32_767.0) as i16);
+            self.player.circuit.set_volts(p.input, sum / 4.0);
+            self.player.step();
         }
     }
 
@@ -122,7 +107,7 @@ impl Effects {
             if changed >> bit & 1 != 0
                 && let Some(input) = self.inputs[port][bit]
             {
-                self.circuit.set(input, value >> bit & 1 != 0);
+                self.player.circuit.set(input, value >> bit & 1 != 0);
             }
         }
     }
@@ -141,21 +126,20 @@ impl Effects {
 
     /// The frame's samples so far.
     pub fn samples(&self) -> &[i16] {
-        &self.out
+        self.player.samples()
     }
 }
 
 impl Stateful for Effects {
     fn state(&mut self, io: &mut StateIo) {
         io.section(*b"SGFX", 1, |io, _| {
-            self.circuit.state(io);
+            self.player.state(io);
             self.ports.state(io);
             if let Some(p) = &mut self.psg {
                 p.chip.state(io);
                 p.address.state(io);
                 p.at.state(io);
             }
-            self.at.state(io);
         });
     }
 }

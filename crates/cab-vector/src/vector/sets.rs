@@ -32,6 +32,11 @@ pub const fn rom(name: &'static str, size: usize, crc32: u32, offset: usize) -> 
     RomEntry { name, size, crc32, offset, flags: RomFlags::NONE }
 }
 
+/// A ROM whose bytes go into every other place.
+pub const fn even(name: &'static str, size: usize, crc32: u32, offset: usize) -> RomEntry {
+    RomEntry { name, size, crc32, offset, flags: RomFlags::SKIP_1 }
+}
+
 /// A PROM that nothing here reads.
 pub const fn unread(name: &'static str, size: usize, crc32: u32, offset: usize) -> RomEntry {
     RomEntry { name, size, crc32, offset, flags: RomFlags::OPTIONAL }

@@ -12,6 +12,7 @@ mod island;
 mod logic;
 mod math;
 mod net;
+pub mod player;
 
 use expr::Expr;
 use forge_state::{StateIo, Stateful};
@@ -190,6 +191,13 @@ impl Circuit {
         let Some(free) = self.free.iter_mut().find(|f| f.0 == input) else { return };
         self.logic.change(free.1, input, level);
         free.1 += 2.0;
+    }
+
+    /// As [`Self::set`], when the input is not at that level or going to it.
+    pub fn set_if_new(&mut self, input: usize, level: bool) {
+        if self.logic.going(input) != level {
+            self.set(input, level);
+        }
     }
 
     /// Sets an input voltage from the next sample on.
