@@ -139,9 +139,31 @@ impl Board {
         }
     }
 
+    /// The second processor's reset line resets the sound chips too. Hyper Duel shows it: it
+    /// restarts that processor before each stage and at once gives it a command, which the program
+    /// takes from an interrupt and then forgets as it ends its start-up, if a timer of the YM2151
+    /// still holds the line from before.
+    fn reset_sound(&mut self, at: u64) {
+        self.oki.run_to(at);
+        self.oki.reset();
+        match &mut self.fm {
+            Fm::Opm(fm) => {
+                fm.run_to(at);
+                fm.reset();
+            }
+            Fm::Opll(fm) => fm.reset(at),
+        }
+        self.sub_irqs = Irqs::default();
+    }
+
     fn control(&mut self, val: u16, at: u64) {
         match val {
-            0x0D | 0x0F | 0x01 => self.held = true,
+            0x0D | 0x0F | 0x01 => {
+                if !self.held {
+                    self.held = true;
+                    self.reset_sound(at);
+                }
+            }
             0x00 => {
                 self.started |= self.held;
                 self.held = false;
