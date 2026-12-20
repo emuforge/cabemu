@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 use cab_sched::AudioMixer;
+use cab_sched::levels::{DAC, HC55516, MSM6295, YM2151, route};
 use forge_hc55516::Hc55516;
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809};
 use forge_oki6295::Oki6295;
@@ -387,7 +388,9 @@ impl M6809Bus for MasterBus<'_> {
         let hw = &mut *self.0;
         if let Some(start) = hw.hidden_ram_start {
             let len = hw.hidden_ram.len();
-            if len > 0 && addr >= start {
+            // What lies over the small boards' ROM is in its bank 0 alone.
+            let there = !hw.hidden_ram_init_bank0 || hw.bank0 & 0x0F == 0;
+            if there && len > 0 && addr >= start {
                 let idx = usize::from(addr - start);
                 if idx < len {
                     return hw.hidden_ram[idx];
@@ -851,23 +854,28 @@ impl WilliamsSound {
         }
     }
 
-    /// Mixes all captured audio buffers for the frame into `mixer` and clears scratch buffers.
+    /// Mixes all captured audio buffers for the frame, at the gains of MAME's `williamssound.cpp`, into `mixer` and clears scratch buffers.
     pub fn flush_audio(&mut self, mixer: &mut AudioMixer) {
         if !self.ym_buf.is_empty() {
-            mixer.mix_resampled_stereo(&self.ym_buf, 128);
+            mixer.mix_resampled_sum(&self.ym_buf, route(0.10, YM2151));
             self.ym_buf.clear();
         }
         if !self.dac_buf.is_empty() {
-            let gain = if self.hw.kind == WilliamsSoundKind::Adpcm { 96 } else { 140 };
-            mixer.mix_resampled_mono(&self.dac_buf, gain);
+            let gain = match self.hw.kind {
+                WilliamsSoundKind::Adpcm => 0.10,
+                // The mean of two DACs.
+                WilliamsSoundKind::Narc => 0.50,
+                _ => 0.25,
+            };
+            mixer.mix_resampled_mono(&self.dac_buf, route(gain, DAC));
             self.dac_buf.clear();
         }
         if !self.cvsd_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.cvsd_buf, 180);
+            mixer.mix_resampled_mono(&self.cvsd_buf, route(0.60, HC55516));
             self.cvsd_buf.clear();
         }
         if !self.oki_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.oki_buf, 160);
+            mixer.mix_resampled_mono(&self.oki_buf, route(0.15, MSM6295));
             self.oki_buf.clear();
         }
     }
