@@ -203,6 +203,10 @@ impl Side for Audio {
     fn quiet_until(&self, _until: u64) -> u64 {
         self.cycle
     }
+
+    fn pass(&mut self, cycles: u64) {
+        self.cycle += cycles;
+    }
 }
 
 /// The first processor's side.
@@ -448,6 +452,10 @@ impl Side for Main {
 
     fn quiet_until(&self, until: u64) -> u64 {
         self.tick_at.min(until)
+    }
+
+    fn pass(&mut self, cycles: u64) {
+        self.tick(cycles);
     }
 }
 
