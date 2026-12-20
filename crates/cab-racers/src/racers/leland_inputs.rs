@@ -140,7 +140,7 @@ impl Ports {
                 (false, true) => 32_767,
                 _ => i32::from(input.axes[p][a]),
             };
-            (v + 32_768 >> 8) as u8
+            ((v + 32_768) >> 8) as u8
         };
         // The other way round, with the middle still at 128.
         let flip = |v: u8| 255 - v.saturating_sub(1);
@@ -151,13 +151,13 @@ impl Ports {
         match controls {
             Controls::Offroad | Controls::IndyHeat => {
                 let mut pressed = [0u8; 3];
-                for p in 0..3 {
+                for (p, pressed) in pressed.iter_mut().enumerate() {
                     let d = Drive::read(input, p);
                     let (wheel, gas) =
                         if controls == Controls::Offroad { (3 + p, p) } else { (p, 3 + p) };
                     self.turn(wheel, i32::from(d.steer) * WHEEL / 32_767);
                     self.analog[gas] = d.gas_in(0, 255);
-                    pressed[p] = u8::from(d.extra[0]);
+                    *pressed = u8::from(d.extra[0]);
                 }
                 let coin = |p: usize| u8::from(input.pads[p].has(COIN));
                 if controls == Controls::Offroad {
@@ -242,10 +242,10 @@ impl Ports {
                     low[0] |= low[0] << 4;
                     low[2] |= low[2] << 4;
                 }
-                for a in 0..2 {
+                for (a, at) in self.analog[..2].iter_mut().enumerate() {
                     let [one, two] = [0, 1].map(|p| level(p, 2 + a, 0, 0));
                     let v = if two.abs_diff(128) > one.abs_diff(128) { two } else { one };
-                    self.analog[a] = if a == 0 { v } else { flip(v) };
+                    *at = if a == 0 { v } else { flip(v) };
                 }
             }
             Controls::Football => {
@@ -357,5 +357,45 @@ impl Controls {
             ],
             Self::Ataxx => vec![("Left stick", "move"), ("A", "choose")],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dial_adds_up_its_steps_both_ways_and_says_which_way_it_went() {
+        let mut p = Ports::default();
+        p.turn(3, 5);
+        assert_eq!(p.dial(0, 3), 5);
+        assert_eq!(p.dial(0, 3), 5);
+        p.turn(3, -3);
+        assert_eq!(p.dial(0, 3), 0x80 | 8);
+        p.turn(3, 100);
+        assert_eq!(p.dial(0, 3), (8 + 0x1F) & 0x1F);
+    }
+
+    #[test]
+    fn nothing_pressed_leaves_every_switch_open_and_every_stick_in_its_middle() {
+        for c in [Controls::Baseball, Controls::Quarterback, Controls::Football, Controls::Bowling]
+        {
+            let mut p = Ports::default();
+            p.read(c, &FrameInput::default());
+            assert_eq!(p.switches, [0xFF; 6], "{c:?}");
+            assert_eq!(p.analog[..2], [0x80; 2], "{c:?}");
+        }
+    }
+
+    #[test]
+    fn one_player_has_both_sides_of_quarterback_until_a_second_one_starts() {
+        let mut p = Ports::default();
+        let mut input = FrameInput::default();
+        input.pads[0] = ArcadePad(B1 | UP);
+        p.read(Controls::Quarterback, &input);
+        assert_eq!((p.switches[0], p.switches[2]), (!0x11, !0x88));
+        input.pads[1] = ArcadePad(START);
+        p.read(Controls::Quarterback, &input);
+        assert_eq!((p.switches[0], p.switches[2]), (!0x01, !0x08));
     }
 }

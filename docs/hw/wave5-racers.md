@@ -6,6 +6,7 @@ The boards of `crates/cab-racers/`.
 |---|---|---|---|
 | `namco_polepos` | Pole Position, Pole Position II | Z80 and two Z8002 at 3.072 MHz | eight wavetable voices, the engine's samples, 52XX speech, 54XX noise |
 | `tatsumi_tx1` | Buggy Boy, Buggy Boy Junior, TX-1 | two 8086 at 5 MHz, arithmetic unit, Z80 | two YM2149 or an AY-3-8910, engines from a timer, tyres |
+| `leland` | Cerberus to Asylum, with Super Off Road, Quarterback, Pig Out, Ataxx, Danger Zone, Indy Heat | two Z80 at 6 MHz, from Redline Racer on an 80186 at 8 MHz for the sound | AY-3-8910 and two DACs, or DACs alone, or with a YM2151 |
 
 Every driving game uses one layout for the gamepad (`cab_board::drive`): the left stick steers, R2 is
 the gas, L2 the brake, R1 and L1 the gears.
@@ -80,3 +81,33 @@ moves by at most 5 a frame, as a jump of 8 or more reads as one the other way.
 speaker into both sides. MAME puts the same gain on the engines instead, which are a half louder there.
 
 MAME gives Buggy Boy 289 lines, though the game sets its CRTC to 288; cabemu follows MAME.
+
+## Cinematronics and Leland (`leland.rs`)
+
+The master Z80 runs the game and the slave draws, into one bitmap of 320 by 240 by 4 bits that both reach
+through ports. The last 4 KiB of the bitmap's memory do not show: the two leave each other messages there. The
+master's latch resets the slave and gives it interrupts, and a port says whether the slave is halted. Behind the
+bitmap lies a background of characters, which a PROM lays out and, from Ataxx on, RAM.
+
+The boards differ in where the master's ports lie, how its banks are chosen and how its ROMs' address lines are
+crossed; `SPECS` has each game's. With the master's interrupt on every sixteenth line and the bitmap drawn line
+by line as the beam passes, Pig Out and Cerberus run in step with MAME 0.289, RAM and pictures, and a race of
+Super Off Road is the same in both but for the money bags, which are random.
+
+**The 80186** is `forge-v30`'s, with its timers, DMA channels and interrupt controller (`i80186.rs`), from
+Intel's manual. It plays samples and music: 8254 timers give each DAC its pace, two DACs are fed by DMA and the
+program polls the others. Every write to the DACs in Super Off Road is the same as in MAME, in value and order.
+Redline Racer has the 80186's registers in memory and the later boards among the ports.
+
+**The first boards' sound** is an AY-3-8910, whose three channels meet at a resistor, and two DACs that take a byte
+each from the bitmap's blank at every line. Port A of the AY-3-8910 also chooses the background's bank. The later
+boards keep the chip for that port alone.
+
+**Controls.** Super Off Road, Indy Heat and Redline Racer have wheels without a middle, so the stick sets how fast
+they turn. Danger Zone and Viper have a sight that a ball moves; here it stands where the stick, the mouse or a
+finger points, as a light gun's does. Quarterback has the offense's controls on the left and the defense's on the
+right, and tells its players to change places: a player who is alone has both. The sprung stick that throws the ball
+is the right stick.
+
+Known differences: MAME plays the boards with an 80186 and an AY-3-8910 at half the level of the others, and so
+does cabemu. Demos whose teams or players are random show others than MAME's.

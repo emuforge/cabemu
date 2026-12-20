@@ -128,13 +128,14 @@ fn region(set: &LoadedRomSet, game: &str, name: &str) -> Result<Vec<u8>, String>
 /// Turns each bank of 32 KiB from 64 KiB on by 8 KiB, as the address lines are wired.
 fn turn(rom: &mut [u8]) {
     if let Some(banks) = rom.get_mut(0x1_0000..) {
-        for bank in banks.chunks_exact_mut(0x8000) {
+        for bank in banks.as_chunks_mut::<0x8000>().0 {
             bank.rotate_left(0x2000);
         }
     }
 }
 
-/// The AY-3-8910 and the two DACs that take their samples from the bitmap's blank.
+/// The AY-3-8910 and the two DACs that take their samples from the bitmap's blank. Next to an 80186 only
+/// the AY-3-8910's port is in use, and it makes no sound.
 struct Music {
     chip: Ym2149,
     register: u8,
@@ -378,8 +379,10 @@ impl Shared {
             }
             0x0A => self.music.register = data & 15,
             0x0B => {
-                let until = self.frame.on_chip(at, CLOCK, AY_RATE);
-                self.music.hear(until);
+                if self.sound.is_none() {
+                    let until = self.frame.on_chip(at, CLOCK, AY_RATE);
+                    self.music.hear(until);
+                }
                 let register = self.music.register;
                 self.music.chip.write(register, data);
                 let outward = self.music.chip.read(7) & 0x40 != 0;
@@ -942,6 +945,7 @@ impl Board for Leland {
             let end = frame.chip_end(sound::CLOCK);
             sound.run(end);
             sound.mix(end, mixer);
+            return;
         }
         s.music.hear(frame.chip_end(AY_RATE));
         s.music.stream.push(s.music.out.drain(..));
