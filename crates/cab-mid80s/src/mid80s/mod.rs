@@ -10,13 +10,15 @@ pub mod ladybug;
 mod ladybug_roms;
 pub mod mrdo;
 mod mrdo_roms;
+pub mod ninjakd2;
+mod ninjakd2_roms;
 mod shared;
 pub mod snk6502;
 mod snk6502_roms;
 mod snk6502_sound;
 
 static DRIVERS: &[DriverFactory] =
-    &[mrdo::DRIVER, ladybug::DRIVER, docastle::DRIVER, snk6502::DRIVER];
+    &[mrdo::DRIVER, ladybug::DRIVER, docastle::DRIVER, snk6502::DRIVER, ninjakd2::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -27,5 +29,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [mrdo::SETS, ladybug::SETS, docastle::SETS, snk6502::SETS].concat()
+    [mrdo::SETS, ladybug::SETS, docastle::SETS, snk6502::SETS, ninjakd2::SETS].concat()
 }

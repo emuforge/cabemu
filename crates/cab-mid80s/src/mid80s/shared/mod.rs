@@ -7,6 +7,7 @@ pub mod gfx;
 pub mod inputs;
 pub mod m6502;
 pub mod machine;
+pub mod opn;
 pub mod roms;
 pub mod sn76477;
 pub mod sound;
