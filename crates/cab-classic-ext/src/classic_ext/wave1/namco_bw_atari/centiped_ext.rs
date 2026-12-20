@@ -30,6 +30,11 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2149::{AY_CLOCKS_PER_STEP, Ym2149};
 
 use crate::classic::centiped::Er2055;
+use crate::classic::centiped_kit::{
+    BALLS_AT_POWER_ON, Balls, Beam, Object, PARTS, Planes, START, Tile, chosen, draw_object,
+    draw_tiles, object_clip,
+};
+use crate::mos6502::{self, Side};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for extended Atari Centipede-family hardware.
@@ -42,6 +47,9 @@ const TOTAL_SCANLINES: u16 = 256;
 const CYCLES_PER_FRAME: u32 = 25_200;
 /// Stereo output PCM frames per 60 Hz frame at `44,100 Hz`.
 const SAMPLES_PER_FRAME: usize = 735;
+
+/// Where the paddles stand at power on: MAME's ports at rest.
+const PADDLE_AT_REST: f32 = 128.0;
 
 /// Hardware sub-variant within the Atari Centipede board family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,15 +88,16 @@ pub struct CentipedExtDriver {
     config: DriverConfig,
 
     prg_rom: Vec<u8>,
-    gfx_rom: Vec<u8>,
+    planes: Planes,
     prom_rom: Vec<u8>,
-    centipedj_gfx: bool,
 
     // CPUs and sound chips
     cpu: Cpu6502,
     s2650: S2650Cpu,
     pokey1: Pokey,
     pokey2: Pokey,
+    /// The cycle that the sound chips have run to.
+    sound_at: u64,
     ay: Ym2149,
     ay_addr: u8,
     ay_accum: u32,
@@ -118,18 +127,12 @@ pub struct CentipedExtDriver {
     // Persistent high-score EAROM
     earom: Er2055,
 
-    // Scanline and interrupt state
+    /// Bull's Eye Darts' line.
     scanline: u16,
-    irq_line: bool,
-
-    // Trackball optical counter state (P1 X, P1 Y, P2 X, P2 Y)
-    track_pos: [u8; 4],
-    track_old: [u8; 4],
-    track_sign: [u8; 4],
-    track_frac_x: i32,
-    track_frac_y: i32,
-    pending_dx: i32,
-    pending_dy: i32,
+    /// The beam, with the interrupt and the watchdog.
+    beam: Beam,
+    /// The trackball's counters.
+    balls: Balls,
 
     // Warlords 4-player analog paddle positions (`29.0..=203.0`)
     paddle_pos: [f32; 4],
@@ -139,6 +142,9 @@ pub struct CentipedExtDriver {
 
     // Output buffers
     fb: Framebuffer,
+    /// Whether this frame is drawn, and how many of its lines are.
+    drawing: bool,
+    drawn: usize,
     mixer: AudioMixer,
     frame_count: u64,
 }
@@ -151,9 +157,13 @@ impl CentipedExtDriver {
     pub fn new(rom_set: &LoadedRomSet, config: &DriverConfig) -> Result<Self, String> {
         let variant = BoardVariant::from_shortname(rom_set.desc.shortname);
         let prg_rom = rom_set.require_region("maincpu")?.to_vec();
-        let gfx_rom = rom_set.require_region("gfx1")?.to_vec();
+        let gfx = rom_set.require_region("gfx1")?;
+        let planes = if rom_set.desc.shortname == "centipedj" && gfx.len() >= 0x1800 {
+            Planes::new(&gfx[..0x800], &gfx[0x1000..0x1800])
+        } else {
+            Planes::halves(gfx)
+        };
         let prom_rom = rom_set.region("proms").unwrap_or(&[]).to_vec();
-        let centipedj_gfx = rom_set.desc.shortname == "centipedj";
 
         let (warlords_bg_pal, warlords_spr_pal) = Self::build_warlords_palette(&prom_rom);
 
@@ -162,13 +172,13 @@ impl CentipedExtDriver {
             variant,
             config: *config,
             prg_rom,
-            gfx_rom,
+            planes,
             prom_rom,
-            centipedj_gfx,
             cpu: Cpu6502::new(Cpu6502Variant::Nmos),
             s2650: S2650Cpu::new(),
             pokey1: Pokey::new(),
             pokey2: Pokey::new(),
+            sound_at: START,
             ay: Ym2149::ay38910(),
             ay_addr: 0,
             ay_accum: 0,
@@ -194,17 +204,13 @@ impl CentipedExtDriver {
             rand_lfsr: 0xACE1,
             earom: Er2055::new(),
             scanline: 0,
-            irq_line: false,
-            track_pos: [0; 4],
-            track_old: [0; 4],
-            track_sign: [0; 4],
-            track_frac_x: 0,
-            track_frac_y: 0,
-            pending_dx: 0,
-            pending_dy: 0,
-            paddle_pos: [116.0; 4],
+            beam: Beam::default(),
+            balls: Balls::default(),
+            paddle_pos: [PADDLE_AT_REST; 4],
             input: FrameInput::default(),
             fb: Framebuffer::new(SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32),
+            drawing: false,
+            drawn: 0,
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             frame_count: 0,
         };
@@ -381,87 +387,33 @@ impl CentipedExtDriver {
             return;
         }
 
-        // Optical trackball input: Mouse/Pointer + Left Stick + Right Stick + Shoulder/D-pad fallbacks.
-        let ptr_dx_fp = (self.input.pointer.dx * 128.0 * sens).clamp(-32_768.0, 32_767.0) as i32;
-        let ptr_dy_fp = (self.input.pointer.dy * 128.0 * sens).clamp(-32_768.0, 32_767.0) as i32;
-
-        let lx = i32::from(self.input.axes[0][0]);
-        let ly = i32::from(self.input.axes[0][1]);
-        let rx = i32::from(self.input.axes[0][2]);
-        let ry = i32::from(self.input.axes[0][3]);
-
-        let stick_x = if lx.abs() >= rx.abs() { lx } else { rx };
-        let stick_y = if ly.abs() >= ry.abs() { ly } else { ry };
-
-        let mut analog_dx_fp = if stick_x.abs() > 3000 { (stick_x * 6) >> 7 } else { 0 };
-        // The ball counts up when it rolls down, and an axis is above zero when the stick is up.
-        let mut analog_dy_fp = if stick_y.abs() > 3000 { -((stick_y * 6) >> 7) } else { 0 };
-
-        // Shoulder/D-pad fallback for trackball-only games or fine control
+        // The D-pad and the shoulders roll Bull's Eye Darts' ball, and the shoulders the others'.
         let p1 = self.input.pads[0];
-        if p1.has(ArcadePad::BTN5) {
-            analog_dx_fp -= 512;
-        }
-        if p1.has(ArcadePad::BTN6) {
-            analog_dx_fp += 512;
-        }
+        let way = |less: u16, more: u16, by: i32| {
+            (i32::from(p1.has(more)) - i32::from(p1.has(less))) * by
+        };
+        let mut more = [way(ArcadePad::BTN5, ArcadePad::BTN6, 512), 0];
         if self.variant == BoardVariant::BullsEyeDarts {
-            if p1.has(ArcadePad::LEFT) {
-                analog_dx_fp -= 768;
-            }
-            if p1.has(ArcadePad::RIGHT) {
-                analog_dx_fp += 768;
-            }
-            if p1.has(ArcadePad::UP) {
-                analog_dy_fp -= 768;
-            }
-            if p1.has(ArcadePad::DOWN) {
-                analog_dy_fp += 768;
-            }
+            more[0] += way(ArcadePad::LEFT, ArcadePad::RIGHT, 768);
+            more[1] += way(ArcadePad::UP, ArcadePad::DOWN, 768);
         }
-
-        self.track_frac_x = self.track_frac_x.saturating_sub(ptr_dx_fp + analog_dx_fp);
-        self.track_frac_y = self.track_frac_y.saturating_add(ptr_dy_fp + analog_dy_fp);
-
-        let whole_x = self.track_frac_x / 256;
-        let whole_y = self.track_frac_y / 256;
-        self.track_frac_x -= whole_x * 256;
-        self.track_frac_y -= whole_y * 256;
-
-        self.pending_dx = whole_x.clamp(-28, 28);
-        self.pending_dy = whole_y.clamp(-28, 28);
-    }
-
-    fn step_trackball_slice(&mut self, slices_remaining: i32) {
-        if slices_remaining <= 0 {
-            return;
-        }
-        let step_x = (self.pending_dx / slices_remaining).clamp(-7, 7);
-        let step_y = (self.pending_dy / slices_remaining).clamp(-7, 7);
-        self.pending_dx -= step_x;
-        self.pending_dy -= step_y;
-
-        if step_x != 0 {
-            self.track_pos[0] = self.track_pos[0].wrapping_add(step_x as u8);
-            self.track_pos[2] = self.track_pos[2].wrapping_sub(step_x as u8);
-        }
-        if step_y != 0 {
-            self.track_pos[1] = self.track_pos[1].wrapping_add(step_y as u8);
-            self.track_pos[3] = self.track_pos[3].wrapping_sub(step_y as u8);
-        }
+        self.balls.roll(&self.input, more, self.config.analog_sensitivity_pct);
     }
 
     fn read_trackball(&mut self, axis: usize, switch_bits: u8) -> u8 {
-        let idx = if self.flip_screen { axis + 2 } else { axis };
+        let n = if self.flip_screen { axis + 2 } else { axis };
         if self.dsw_select {
-            return (switch_bits & 0x7F) | self.track_sign[idx];
+            return (switch_bits & 0x7F) | self.balls.sign[n];
         }
-        let newpos = self.track_pos[idx];
-        if newpos != self.track_old[idx] {
-            self.track_sign[idx] = newpos.wrapping_sub(self.track_old[idx]) & 0x80;
-            self.track_old[idx] = newpos;
+        (switch_bits & 0x70) | self.balls.read(n)
+    }
+
+    /// The balls' counters as the power comes on: those of MAME's ports at rest.
+    fn balls_at_power_on(&self) -> [u8; 4] {
+        match self.desc.shortname {
+            "centiped" => BALLS_AT_POWER_ON,
+            _ => [0xFF, 0, 0, 0xFF],
         }
-        (switch_bits & 0x70) | (self.track_old[idx] & 0x0F) | self.track_sign[idx]
     }
 
     fn read_dsw1(&self) -> u8 {
@@ -518,7 +470,7 @@ impl CentipedExtDriver {
         if p1.has(ArcadePad::START) {
             sw &= !0x20;
         }
-        if self.scanline >= SCREEN_HEIGHT as u16 {
+        if self.beam.blank() {
             sw |= 0x40;
         }
         self.read_trackball(0, sw)
@@ -595,7 +547,7 @@ impl CentipedExtDriver {
         if self.input.service_active || self.input.pads[0].has(ArcadePad::TEST) {
             v &= !0x20;
         }
-        if self.scanline >= SCREEN_HEIGHT as u16 {
+        if self.beam.blank() {
             v |= 0x40;
         }
         v
@@ -634,7 +586,7 @@ impl CentipedExtDriver {
 
     fn read_mazeinv_in0(&self) -> u8 {
         // Bits 0..6 = DIPs (English, 1 credit min => 0x00), Bit 7 = VBLANK (active high)
-        if self.scanline >= SCREEN_HEIGHT as u16 { 0x80 } else { 0x00 }
+        if self.beam.blank() { 0x80 } else { 0x00 }
     }
 
     fn read_mazeinv_in2(&self) -> u8 {
@@ -727,7 +679,7 @@ impl CentipedExtDriver {
         if self.input.service_active || self.input.pads[0].has(ArcadePad::TEST) {
             sw &= !0x20;
         }
-        if self.scanline >= SCREEN_HEIGHT as u16 {
+        if self.beam.blank() {
             sw |= 0x40;
         }
         self.read_trackball(0, sw)
@@ -792,422 +744,210 @@ impl CentipedExtDriver {
         v
     }
 
-    #[inline]
-    fn read_gfx_planes_slice(gfx_rom: &[u8], centipedj_gfx: bool, offset: usize) -> (u8, u8) {
-        if centipedj_gfx && gfx_rom.len() >= 0x1800 {
-            let o = offset & 0x07FF;
-            (gfx_rom[o], gfx_rom[0x1000 + o])
-        } else {
-            let half = (gfx_rom.len() / 2).max(1);
-            let o = offset % half;
-            (gfx_rom[o], gfx_rom[half + o])
+    /// Draws the lines of the picture that the beam has passed, before something in it changes.
+    #[inline(always)]
+    fn catch_up(&mut self) {
+        if self.drawing {
+            let line = self.beam.line();
+            if line > self.drawn {
+                self.draw(line);
+            }
         }
     }
 
-    fn render_frame(&mut self) {
+    /// Draws on to `line`: the 32x30 playfield, and the 16 motion objects over it.
+    fn draw(&mut self, line: usize) {
+        let lines = std::mem::replace(&mut self.drawn, line)..line;
+        let rgba = self.fb.rgba_mut();
+        let ram = &self.video_ram;
+        let (flip, bank) = (self.flip_screen, usize::from(self.gfx_bank));
+        let (field, sprites) = (&self.playfield_palette, &self.sprite_palette);
+        let pens = |colours: &[[u8; 4]], at: usize| [0, 1, 2, 3].map(|p| colours[at + p]);
         match self.variant {
-            BoardVariant::Warlords => self.render_warlords(),
-            BoardVariant::Millipede | BoardVariant::Multipede => self.render_milliped(),
-            BoardVariant::MazeInvaders => self.render_mazeinv(),
-            BoardVariant::BullsEyeDarts => self.render_bullsdrt(),
-            _ => self.render_centiped(),
-        }
-    }
-
-    fn render_warlords(&mut self) {
-        let rgba = self.fb.rgba_mut();
-        let half = (self.gfx_rom.len() / 2).max(0x400);
-
-        // 1. 32x30 playfield tiles (8x8x2 planar: plane 1 LSB at 0x000, plane 0 MSB at 0x400)
-        for ty in 0..30usize {
-            for tx in 0..32usize {
-                let tile_idx = ty * 32 + tx;
-                let data = self.video_ram[tile_idx];
-                let code = usize::from(data & 0x3F);
-                let flip_x = (data & 0x40) != 0;
-                let flip_y = (data & 0x80) != 0;
-                let color = ((tile_idx & 0x10) >> 4) | ((tile_idx & 0x200) >> 8);
-                let pal_base = (color & 7) * 4;
-                let tile_base = code * 8;
-
-                for py in 0..8usize {
-                    let sy = if flip_y { 7 - py } else { py };
-                    let p1 = self.gfx_rom.get(tile_base + sy).copied().unwrap_or(0);
-                    let p0 = self.gfx_rom.get(half + tile_base + sy).copied().unwrap_or(0);
-                    let dst_row = ((ty * 8 + py) * SCREEN_WIDTH + tx * 8) * 4;
-                    for px in 0..8usize {
-                        let sx = if flip_x { 7 - px } else { px };
-                        let shift = 7 - sx;
-                        let pen = usize::from((((p0 >> shift) & 1) << 1) | ((p1 >> shift) & 1));
-                        let c = self.warlords_bg_pal[pal_base + pen];
-                        let off = dst_row + px * 4;
-                        rgba[off..off + 4].copy_from_slice(&c);
-                    }
+            BoardVariant::Warlords => {
+                let (field, sprites) = (&self.warlords_bg_pal, &self.warlords_spr_pal);
+                draw_tiles(rgba, lines.clone(), &self.planes, |at| {
+                    let data = ram[at];
+                    let colour = (at & 0x10) >> 4 | (at & 0x200) >> 8;
+                    let (flip_x, flip_y) = (data & 0x40 != 0, data & 0x80 != 0);
+                    let code = usize::from(data & 0x3F);
+                    Tile { code, flip_x, flip_y, pens: pens(field, colour * 4) }
+                });
+                for n in 0..16 {
+                    let [picture, y, x] = [0, 0x10, 0x20].map(|o| self.sprite_ram[n + o]);
+                    let (x, y) = (i32::from(x), 248 - i32::from(y));
+                    // Each quarter of the screen has its colours.
+                    let base = ((y & 0x80) >> 6 | (x & 0x80) >> 7) as usize * 4;
+                    let object = Object {
+                        at: 0x200 + usize::from(picture & 0x3F) * 8,
+                        height: 8,
+                        x,
+                        y,
+                        flip_x: picture & 0x40 != 0,
+                        flip_y: picture & 0x80 != 0,
+                        pens: [
+                            None,
+                            Some(sprites[base + 1]),
+                            Some(sprites[base + 2]),
+                            Some(sprites[base + 3]),
+                        ],
+                    };
+                    draw_object(rgba, &lines, &(0..256), &self.planes, &object);
                 }
             }
-        }
-
-        // 2. 16 motion objects (8x8x2 planar: offset 0x200 in gfx1!)
-        for offs in 0..16usize {
-            let pic = self.sprite_ram[offs];
-            let code = usize::from(pic & 0x3F);
-            let flip_x = (pic & 0x40) != 0;
-            let flip_y = (pic & 0x80) != 0;
-            let sx_base = i32::from(self.sprite_ram[offs + 0x20]);
-            let sy_base = 248 - i32::from(self.sprite_ram[offs + 0x10]);
-            let color = (((sy_base as usize) & 0x80) >> 6) | (((sx_base as usize) & 0x80) >> 7);
-            let pal_base = (color & 7) * 4;
-            let spr_base = 0x200 + code * 8;
-
-            for py in 0..8i32 {
-                let dy = sy_base + py;
-                if !(0..SCREEN_HEIGHT as i32).contains(&dy) {
-                    continue;
-                }
-                let src_y = if flip_y { 7 - py } else { py } as usize;
-                let p1 = self.gfx_rom.get(spr_base + src_y).copied().unwrap_or(0);
-                let p0 = self.gfx_rom.get(half + spr_base + src_y).copied().unwrap_or(0);
-                let row_off = (dy as usize) * SCREEN_WIDTH * 4;
-                for px in 0..8i32 {
-                    let dx = sx_base + px;
-                    if !(0..SCREEN_WIDTH as i32).contains(&dx) {
-                        continue;
-                    }
-                    let src_x = if flip_x { 7 - px } else { px } as usize;
-                    let shift = 7 - src_x;
-                    let pen = usize::from((((p0 >> shift) & 1) << 1) | ((p1 >> shift) & 1));
-                    if pen == 0 {
-                        continue;
-                    }
-                    let c = self.warlords_spr_pal[pal_base + pen];
-                    let off = row_off + (dx as usize) * 4;
-                    rgba[off..off + 4].copy_from_slice(&c);
+            BoardVariant::Millipede | BoardVariant::Multipede | BoardVariant::MazeInvaders => {
+                let bank = if self.variant == BoardVariant::MazeInvaders { 0 } else { bank };
+                draw_tiles(rgba, lines.clone(), &self.planes, |at| {
+                    let data = ram[at];
+                    let colour = usize::from(data >> 6);
+                    let code = usize::from(data & 0x3F)
+                        + 0x40
+                        + (usize::from(data >> 6 & 1) | bank << 1) * 0x80;
+                    Tile { code, flip_x: flip, flip_y: flip, pens: pens(field, colour * 4) }
+                });
+                let maze = self.variant == BoardVariant::MazeInvaders;
+                for n in 0..16 {
+                    let [picture, y, x, colours] =
+                        [0, 0x10, 0x20, 0x30].map(|o| self.sprite_ram[n + o]);
+                    let code = usize::from((picture & 0x3E) >> 1 | (picture & 1) << 6)
+                        | if maze { 0 } else { bank << 7 };
+                    // Millipede turns its objects with the screen, Maze Invaders by their pictures.
+                    let (flip_x, flip_y) = if maze {
+                        (picture & 0x40 != 0, picture & 0x80 != 0)
+                    } else {
+                        (flip, (picture & 0x80 != 0) ^ flip)
+                    };
+                    let object = Object {
+                        at: code * 16,
+                        height: 16,
+                        x: i32::from(x),
+                        y: 240 - i32::from(y),
+                        flip_x,
+                        flip_y,
+                        pens: chosen(
+                            colours & 0x3F,
+                            &sprites[usize::from(colours >> 6) * 4..][..4],
+                        ),
+                    };
+                    draw_object(rgba, &lines, &object_clip(flip), &self.planes, &object);
                 }
             }
-        }
-    }
-
-    fn render_milliped(&mut self) {
-        let rgba = self.fb.rgba_mut();
-        let flip = self.flip_screen;
-
-        // 1. 32x30 playfield tiles (4 color banks of 4 colors)
-        for ty in 0..30usize {
-            for tx in 0..32usize {
-                let data = self.video_ram[ty * 32 + tx];
-                let bank = usize::from(((data >> 6) & 1) | (self.gfx_bank << 1));
-                let color_bank = usize::from((data >> 6) & 3);
-                let code = usize::from(data & 0x3F) + 0x40 + bank * 0x80;
-                let tile_base = code * 8;
-
-                for py in 0..8usize {
-                    let sy = if flip { 7 - py } else { py };
-                    let (b0, b1) = Self::read_gfx_planes_slice(
-                        &self.gfx_rom,
-                        self.centipedj_gfx,
-                        tile_base + sy,
-                    );
-                    let dst_row = ((ty * 8 + py) * SCREEN_WIDTH + tx * 8) * 4;
-                    for px in 0..8usize {
-                        let sx = if flip { 7 - px } else { px };
-                        let shift = 7 - sx;
-                        let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                        let c = self.playfield_palette[color_bank * 4 + pen];
-                        let off = dst_row + px * 4;
-                        rgba[off..off + 4].copy_from_slice(&c);
-                    }
+            BoardVariant::BullsEyeDarts => {
+                let banks = &self.bulls_tiles_bank;
+                draw_tiles(rgba, lines.clone(), &self.planes, |at| {
+                    let data = ram[at];
+                    let code = usize::from(data & 0x3F) + 0x40 * usize::from(banks[at % 32] & 0x0F);
+                    let (flip_x, flip_y) = (data & 0x40 != 0, data & 0x80 != 0);
+                    Tile { code, flip_x, flip_y, pens: pens(field, 0) }
+                });
+                for n in 0..16 {
+                    let [picture, y, x, colours] =
+                        [0, 0x10, 0x20, 0x30].map(|o| self.sprite_ram[n + o]);
+                    let code = usize::from((picture & 0x3E) >> 1 | (picture & 1) << 6)
+                        + usize::from(self.bulls_sprites_bank) * 0x20;
+                    let pick = |s: u8| Some(sprites[usize::from(colours >> s & 3)]);
+                    let object = Object {
+                        at: code * 16,
+                        height: 16,
+                        x: i32::from(x),
+                        y: 240 - i32::from(y),
+                        flip_x: true,
+                        flip_y: picture & 0x80 != 0,
+                        pens: [None, pick(0), pick(2), pick(4)],
+                    };
+                    draw_object(rgba, &lines, &object_clip(flip), &self.planes, &object);
                 }
             }
-        }
-
-        // 2. 16 motion objects (8x16x2 planar, 4 palette banks selected by color[7:6])
-        let (clip_min_x, clip_max_x) =
-            if flip { (8i32, SCREEN_WIDTH as i32) } else { (0i32, (SCREEN_WIDTH - 8) as i32) };
-
-        for offs in 0..16usize {
-            let pic = self.sprite_ram[offs];
-            let code = usize::from(((pic & 0x3E) >> 1) | ((pic & 0x01) << 6))
-                | (usize::from(self.gfx_bank) << 7);
-            let color = self.sprite_ram[offs + 0x30];
-            let bank_base = usize::from((color >> 6) & 3) * 4;
-            let flip_x = flip;
-            let flip_y = ((pic & 0x80) != 0) ^ flip;
-            let sx_base = i32::from(self.sprite_ram[offs + 0x20]);
-            let sy_base = 240 - i32::from(self.sprite_ram[offs + 0x10]);
-            let pen_col = [0u8, color & 0x03, (color >> 2) & 0x03, (color >> 4) & 0x03];
-            let spr_base = code * 16;
-
-            for py in 0..16i32 {
-                let dy = sy_base + py;
-                if !(0..SCREEN_HEIGHT as i32).contains(&dy) {
-                    continue;
-                }
-                let src_y = if flip_y { 15 - py } else { py } as usize;
-                let (b0, b1) = Self::read_gfx_planes_slice(
-                    &self.gfx_rom,
-                    self.centipedj_gfx,
-                    spr_base + src_y,
-                );
-                let row_off = (dy as usize) * SCREEN_WIDTH * 4;
-                for px in 0..8i32 {
-                    let dx = sx_base + px;
-                    if dx < clip_min_x || dx >= clip_max_x {
-                        continue;
+            _ => {
+                draw_tiles(rgba, lines.clone(), &self.planes, |at| {
+                    let data = ram[at];
+                    let (flip_x, flip_y) = (data & 0x40 != 0, data & 0x80 != 0);
+                    Tile {
+                        code: usize::from(data & 0x3F) + 0x40,
+                        flip_x,
+                        flip_y,
+                        pens: pens(field, 0),
                     }
-                    let src_x = if flip_x { 7 - px } else { px } as usize;
-                    let shift = 7 - src_x;
-                    let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                    if pen == 0 {
-                        continue;
-                    }
-                    let cidx = pen_col[pen];
-                    if cidx == 0 {
-                        continue;
-                    }
-                    let c = self.sprite_palette[bank_base + usize::from(cidx)];
-                    let off = row_off + (dx as usize) * 4;
-                    rgba[off..off + 4].copy_from_slice(&c);
+                });
+                for n in 0..16 {
+                    let [picture, y, x, colours] =
+                        [0, 0x10, 0x20, 0x30].map(|o| self.sprite_ram[n + o]);
+                    let object = Object {
+                        at: usize::from((picture & 0x3E) >> 1 | (picture & 1) << 6) * 16,
+                        height: 16,
+                        x: i32::from(x),
+                        y: 240 - i32::from(y),
+                        flip_x: picture & 0x40 != 0,
+                        flip_y: picture & 0x80 != 0,
+                        pens: chosen(colours, &sprites[..4]),
+                    };
+                    draw_object(rgba, &lines, &object_clip(flip), &self.planes, &object);
                 }
             }
         }
     }
 
-    fn render_mazeinv(&mut self) {
-        let rgba = self.fb.rgba_mut();
-        let flip = self.flip_screen;
-
-        for ty in 0..30usize {
-            for tx in 0..32usize {
-                let data = self.video_ram[ty * 32 + tx];
-                let bank = usize::from((data >> 6) & 1);
-                let color_bank = usize::from((data >> 6) & 3);
-                let code = usize::from(data & 0x3F) + 0x40 + bank * 0x80;
-                let tile_base = code * 8;
-                for py in 0..8usize {
-                    let sy = if flip { 7 - py } else { py };
-                    let (b0, b1) = Self::read_gfx_planes_slice(
-                        &self.gfx_rom,
-                        self.centipedj_gfx,
-                        tile_base + sy,
-                    );
-                    let dst_row = ((ty * 8 + py) * SCREEN_WIDTH + tx * 8) * 4;
-                    for px in 0..8usize {
-                        let sx = if flip { 7 - px } else { px };
-                        let shift = 7 - sx;
-                        let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                        let c = self.playfield_palette[color_bank * 4 + pen];
-                        let off = dst_row + px * 4;
-                        rgba[off..off + 4].copy_from_slice(&c);
-                    }
-                }
+    /// Whether `addr` is a sound chip's, which runs up to now first.
+    #[inline(always)]
+    fn sound_address(&self, addr: u16) -> bool {
+        match self.variant {
+            BoardVariant::Millipede | BoardVariant::MazeInvaders => {
+                matches!(addr & 0x7FFF, 0x0400..=0x040F | 0x0800..=0x080F)
             }
-        }
-
-        let (clip_min_x, clip_max_x) =
-            if flip { (8i32, SCREEN_WIDTH as i32) } else { (0i32, (SCREEN_WIDTH - 8) as i32) };
-
-        for offs in 0..16usize {
-            let pic = self.sprite_ram[offs];
-            let code = usize::from(((pic & 0x3E) >> 1) | ((pic & 0x01) << 6));
-            let color = self.sprite_ram[offs + 0x30];
-            let bank_base = usize::from((color >> 6) & 3) * 4;
-            let flip_x = (pic & 0x40) != 0;
-            let flip_y = (pic & 0x80) != 0;
-            let sx_base = i32::from(self.sprite_ram[offs + 0x20]);
-            let sy_base = 240 - i32::from(self.sprite_ram[offs + 0x10]);
-            let pen_col = [0u8, color & 0x03, (color >> 2) & 0x03, (color >> 4) & 0x03];
-            let spr_base = code * 16;
-
-            for py in 0..16i32 {
-                let dy = sy_base + py;
-                if !(0..SCREEN_HEIGHT as i32).contains(&dy) {
-                    continue;
-                }
-                let src_y = if flip_y { 15 - py } else { py } as usize;
-                let (b0, b1) = Self::read_gfx_planes_slice(
-                    &self.gfx_rom,
-                    self.centipedj_gfx,
-                    spr_base + src_y,
-                );
-                let row_off = (dy as usize) * SCREEN_WIDTH * 4;
-                for px in 0..8i32 {
-                    let dx = sx_base + px;
-                    if dx < clip_min_x || dx >= clip_max_x {
-                        continue;
-                    }
-                    let src_x = if flip_x { 7 - px } else { px } as usize;
-                    let shift = 7 - src_x;
-                    let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                    if pen == 0 {
-                        continue;
-                    }
-                    let cidx = pen_col[pen];
-                    if cidx == 0 {
-                        continue;
-                    }
-                    let c = self.sprite_palette[bank_base + usize::from(cidx)];
-                    let off = row_off + (dx as usize) * 4;
-                    rgba[off..off + 4].copy_from_slice(&c);
-                }
+            BoardVariant::Multipede => {
+                matches!(addr, 0x0400..=0x07FF | 0x0800..=0x080F | 0x1400..=0x140F)
             }
+            BoardVariant::Warlords => matches!(addr & 0x7FFF, 0x1000..=0x100F),
+            BoardVariant::BullsEyeDarts => false,
+            _ => matches!(addr & 0x3FFF, 0x1000..=0x100F),
         }
     }
 
-    fn render_centiped(&mut self) {
-        let rgba = self.fb.rgba_mut();
-        for ty in 0..30usize {
-            for tx in 0..32usize {
-                let raw = self.video_ram[ty * 32 + tx];
-                let code = usize::from(raw & 0x3F) + 0x40;
-                let flip_x = (raw & 0x40) != 0;
-                let flip_y = (raw & 0x80) != 0;
-                let tile_base = code * 8;
-                for py in 0..8usize {
-                    let sy = if flip_y { 7 - py } else { py };
-                    let (b0, b1) = Self::read_gfx_planes_slice(
-                        &self.gfx_rom,
-                        self.centipedj_gfx,
-                        tile_base + sy,
-                    );
-                    let dst_row = ((ty * 8 + py) * SCREEN_WIDTH + tx * 8) * 4;
-                    for px in 0..8usize {
-                        let sx = if flip_x { 7 - px } else { px };
-                        let shift = 7 - sx;
-                        let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                        let c = self.playfield_palette[pen];
-                        let off = dst_row + px * 4;
-                        rgba[off..off + 4].copy_from_slice(&c);
-                    }
-                }
+    /// Whether `addr` is a POKEY's random number.
+    #[inline(always)]
+    fn random_address(&self, addr: u16) -> bool {
+        match self.variant {
+            BoardVariant::Millipede | BoardVariant::MazeInvaders => {
+                matches!(addr & 0x7FFF, 0x040A | 0x080A)
             }
-        }
-
-        let (clip_min_x, clip_max_x) = if self.flip_screen {
-            (8i32, SCREEN_WIDTH as i32)
-        } else {
-            (0i32, (SCREEN_WIDTH - 8) as i32)
-        };
-        for offs in 0..16usize {
-            let pic = self.sprite_ram[offs];
-            let code = usize::from(((pic & 0x3E) >> 1) | ((pic & 0x01) << 6));
-            let color = self.sprite_ram[offs + 0x30] & 0x3F;
-            let flip_x = (pic & 0x40) != 0;
-            let flip_y = (pic & 0x80) != 0;
-            let sx_base = i32::from(self.sprite_ram[offs + 0x20]);
-            let sy_base = 240 - i32::from(self.sprite_ram[offs + 0x10]);
-            let pen_col = [0u8, color & 0x03, (color >> 2) & 0x03, (color >> 4) & 0x03];
-            let spr_base = code * 16;
-
-            for py in 0..16i32 {
-                let dy = sy_base + py;
-                if !(0..SCREEN_HEIGHT as i32).contains(&dy) {
-                    continue;
-                }
-                let src_y = if flip_y { 15 - py } else { py } as usize;
-                let (b0, b1) = Self::read_gfx_planes_slice(
-                    &self.gfx_rom,
-                    self.centipedj_gfx,
-                    spr_base + src_y,
-                );
-                let row_off = (dy as usize) * SCREEN_WIDTH * 4;
-                for px in 0..8i32 {
-                    let dx = sx_base + px;
-                    if dx < clip_min_x || dx >= clip_max_x {
-                        continue;
-                    }
-                    let src_x = if flip_x { 7 - px } else { px } as usize;
-                    let shift = 7 - src_x;
-                    let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                    if pen == 0 {
-                        continue;
-                    }
-                    let cidx = pen_col[pen];
-                    if cidx == 0 {
-                        continue;
-                    }
-                    let c = self.sprite_palette[usize::from(cidx)];
-                    let off = row_off + (dx as usize) * 4;
-                    rgba[off..off + 4].copy_from_slice(&c);
-                }
-            }
+            BoardVariant::Warlords => addr & 0x7FFF == 0x100A,
+            BoardVariant::CentipedeStd => addr & 0x3FFF == 0x100A,
+            _ => false,
         }
     }
 
-    fn render_bullsdrt(&mut self) {
-        let rgba = self.fb.rgba_mut();
-        for ty in 0..30usize {
-            for tx in 0..32usize {
-                let raw = self.video_ram[ty * 32 + tx];
-                let bank = usize::from(self.bulls_tiles_bank[tx] & 0x0F);
-                let code = usize::from(raw & 0x3F) + 0x40 * bank;
-                let flip_x = (raw & 0x40) != 0;
-                let flip_y = (raw & 0x80) != 0;
-                let tile_base = code * 8;
-                for py in 0..8usize {
-                    let sy = if flip_y { 7 - py } else { py };
-                    let (b0, b1) = Self::read_gfx_planes_slice(
-                        &self.gfx_rom,
-                        self.centipedj_gfx,
-                        tile_base + sy,
-                    );
-                    let dst_row = ((ty * 8 + py) * SCREEN_WIDTH + tx * 8) * 4;
-                    for px in 0..8usize {
-                        let sx = if flip_x { 7 - px } else { px };
-                        let shift = 7 - sx;
-                        let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                        let c = self.playfield_palette[pen];
-                        let off = dst_row + px * 4;
-                        rgba[off..off + 4].copy_from_slice(&c);
-                    }
-                }
+    /// Whether a write to `addr` changes the picture.
+    #[inline(always)]
+    fn picture_address(&self, addr: u16) -> bool {
+        match self.variant {
+            BoardVariant::Millipede | BoardVariant::MazeInvaders => {
+                matches!(addr & 0x7FFF, 0x1000..=0x13FF | 0x2480..=0x249F | 0x2506)
             }
+            BoardVariant::Multipede => {
+                matches!(addr, 0x0400..=0x07FF | 0x1000..=0x13FF | 0x2480..=0x249F | 0x2506 | 0xA480..=0xA49F | 0xA506 | 0xD000..=0xDFFF)
+            }
+            BoardVariant::Warlords => matches!(addr & 0x7FFF, 0x0400..=0x07FF),
+            BoardVariant::BullsEyeDarts => false,
+            _ => matches!(addr & 0x3FFF, 0x0400..=0x07FF | 0x1400..=0x140F | 0x1C07),
         }
+    }
 
-        let (clip_min_x, clip_max_x) = if self.flip_screen {
-            (8i32, SCREEN_WIDTH as i32)
-        } else {
-            (0i32, (SCREEN_WIDTH - 8) as i32)
-        };
-        for offs in 0..16usize {
-            let pic = self.sprite_ram[offs];
-            let code = usize::from(((pic & 0x3E) >> 1) | ((pic & 0x01) << 6))
-                | (usize::from(self.bulls_sprites_bank) * 0x20);
-            let color = self.sprite_ram[offs + 0x30] & 0x3F;
-            let flip_y = (pic & 0x80) != 0;
-            let sx_base = i32::from(self.sprite_ram[offs + 0x20]);
-            let sy_base = 240 - i32::from(self.sprite_ram[offs + 0x10]);
-            let pen_col = [0u8, color & 0x03, (color >> 2) & 0x03, (color >> 4) & 0x03];
-            let spr_base = code * 16;
-
-            for py in 0..16i32 {
-                let dy = sy_base + py;
-                if !(0..SCREEN_HEIGHT as i32).contains(&dy) {
-                    continue;
-                }
-                let src_y = if flip_y { 15 - py } else { py } as usize;
-                let (b0, b1) = Self::read_gfx_planes_slice(
-                    &self.gfx_rom,
-                    self.centipedj_gfx,
-                    spr_base + src_y,
-                );
-                let row_off = (dy as usize) * SCREEN_WIDTH * 4;
-                for px in 0..8i32 {
-                    let dx = sx_base + px;
-                    if dx < clip_min_x || dx >= clip_max_x {
-                        continue;
-                    }
-                    let src_x = (7 - px) as usize;
-                    let shift = 7 - src_x;
-                    let pen = usize::from((((b1 >> shift) & 1) << 1) | ((b0 >> shift) & 1));
-                    if pen == 0 {
-                        continue;
-                    }
-                    let cidx = pen_col[pen];
-                    let c = self.sprite_palette[usize::from(cidx)];
-                    let off = row_off + (dx as usize) * 4;
-                    rgba[off..off + 4].copy_from_slice(&c);
-                }
+    /// Runs the sound chips up to now.
+    fn run_sound(&mut self, render_audio: bool) {
+        let n = self.beam.cycle.saturating_sub(self.sound_at) as u32;
+        self.sound_at = self.sound_at.max(self.beam.cycle);
+        if n == 0 {
+            return;
+        }
+        match self.variant {
+            BoardVariant::CentipedeDb | BoardVariant::Caterplr | BoardVariant::Magworm => {
+                self.tick_ay(n, render_audio);
             }
+            BoardVariant::Millipede | BoardVariant::MazeInvaders | BoardVariant::Multipede => {
+                self.pokey1.tick(n);
+                self.pokey2.tick(n);
+            }
+            _ => self.pokey1.tick(n),
         }
     }
 
@@ -1416,8 +1156,8 @@ impl CentipedExtDriver {
                             _ => {}
                         }
                     }
-                    0x2600 => self.irq_line = false,
-                    0x2680 => {}
+                    0x2600 => self.beam.acknowledge(),
+                    0x2680 => self.beam.unwatched = 0,
                     0x2700 => self.earom.write_control(val),
                     0x2780..=0x27BF => self.earom.write_addr_data((a & 0x3F) as u8, val),
                     _ => {}
@@ -1430,7 +1170,7 @@ impl CentipedExtDriver {
                     0x0400..=0x07BF => self.video_ram[usize::from(a - 0x0400)] = val,
                     0x07C0..=0x07FF => self.sprite_ram[usize::from(a - 0x07C0)] = val,
                     0x1000..=0x100F => self.pokey1.write(a & 0x0F, val),
-                    0x1800 => self.irq_line = false,
+                    0x1800 => self.beam.acknowledge(),
                     0x1C00..=0x1C07 => {
                         let bit = (a & 7) as u8;
                         if (val & 0x80) != 0 {
@@ -1439,7 +1179,7 @@ impl CentipedExtDriver {
                             self.out_latch &= !(1 << bit);
                         }
                     }
-                    0x4000 => {}
+                    0x4000 => self.beam.unwatched = 0,
                     _ => {}
                 }
             }
@@ -1465,8 +1205,8 @@ impl CentipedExtDriver {
                         }
                     }
                     0x2580..=0x2583 => self.control_select = (a & 3) as u8,
-                    0x2600 => self.irq_line = false,
-                    0x2680 => {}
+                    0x2600 => self.beam.acknowledge(),
+                    0x2680 => self.beam.unwatched = 0,
                     0x2700 => self.earom.write_control(val),
                     0x2780..=0x27BF => self.earom.write_addr_data((a & 0x3F) as u8, val),
                     _ => {}
@@ -1500,7 +1240,7 @@ impl CentipedExtDriver {
                         _ => {}
                     }
                 }
-                0x2600 | 0xA600 => self.irq_line = false,
+                0x2600 | 0xA600 => self.beam.acknowledge(),
                 0xD000..=0xD7FF => {
                     self.gfx_bank = (self.prg_bank & 1) | ((val >> 6) & 2);
                 }
@@ -1540,7 +1280,7 @@ impl CentipedExtDriver {
                     0x1400..=0x140F => self.write_centiped_palette(usize::from(a & 0x0F), val),
                     0x1600..=0x163F => self.earom.write_addr_data((a & 0x3F) as u8, val),
                     0x1680 => self.earom.write_control(val),
-                    0x1800 => self.irq_line = false,
+                    0x1800 => self.beam.acknowledge(),
                     0x1C00..=0x1C07 => {
                         let bit = (a & 7) as u8;
                         let on = (val & 0x80) != 0;
@@ -1553,10 +1293,7 @@ impl CentipedExtDriver {
                             self.flip_screen = on;
                         }
                     }
-                    0x2400 => {
-                        self.track_pos = [0; 4];
-                        self.track_old = [0; 4];
-                    }
+                    0x2000 => self.beam.unwatched = 0,
                     _ => {}
                 }
             }
@@ -1614,25 +1351,57 @@ impl CentipedExtDriver {
     }
 }
 
-struct CentipedExt6502Bus<'a> {
-    drv: &'a mut CentipedExtDriver,
+impl Bus6502 for CentipedExtDriver {
+    #[inline(always)]
+    fn read(&mut self, addr: u16) -> u8 {
+        if self.sound_address(addr) {
+            self.run_sound(true);
+        }
+        let value = match self.random_address(addr).then(|| self.beam.number()).flatten() {
+            Some(n) => n,
+            None => self.cpu6502_read(addr),
+        };
+        self.beam.cycle += 1;
+        value
+    }
+
+    #[inline(always)]
+    fn write(&mut self, addr: u16, val: u8) {
+        if self.sound_address(addr) {
+            self.run_sound(true);
+        }
+        if self.picture_address(addr) {
+            self.catch_up();
+        }
+        self.cpu6502_write(addr, val);
+        self.beam.cycle += 1;
+    }
+
+    #[inline(always)]
+    fn irq(&mut self) -> bool {
+        self.beam.irq()
+    }
 }
 
-impl Bus6502 for CentipedExt6502Bus<'_> {
-    fn read(&mut self, addr: u16) -> u8 {
-        self.drv.cpu6502_read(addr)
+impl Side for CentipedExtDriver {
+    fn now(&self) -> u64 {
+        self.beam.cycle
     }
 
-    fn write(&mut self, addr: u16, val: u8) {
-        self.drv.cpu6502_write(addr, val);
+    fn quiet_until(&self, until: u64) -> u64 {
+        self.beam.quiet_until(until)
     }
 
-    fn nmi(&mut self) -> bool {
-        false
+    fn peek(&self, address: u16) -> Option<u8> {
+        (address < 0x0400).then(|| self.work_ram[usize::from(address)])
     }
 
-    fn irq(&mut self) -> bool {
-        self.drv.irq_line
+    fn pass(&mut self, cycles: u64) {
+        self.beam.cycle += cycles;
+    }
+
+    fn set_now(&mut self, at: u64) {
+        self.beam.cycle = at;
     }
 }
 
@@ -1734,19 +1503,13 @@ impl ArcadeDriver for CentipedExtDriver {
         self.earom.reset_control();
         self.earom.write_control(0);
         self.scanline = 0;
-        self.irq_line = false;
-        self.track_pos = [0; 4];
-        self.track_old = [0; 4];
-        self.track_sign = [0; 4];
-        self.track_frac_x = 0;
-        self.track_frac_y = 0;
-        self.pending_dx = 0;
-        self.pending_dy = 0;
-        self.paddle_pos = [116.0; 4];
+        (self.beam, self.sound_at) = (Beam::default(), START);
+        self.balls = Balls { at: self.balls_at_power_on(), ..Balls::default() };
+        self.paddle_pos = [PADDLE_AT_REST; 4];
         self.pokey1.reset();
         self.pokey2.reset();
         for p in 0..4 {
-            self.pokey1.set_pot(p, 116);
+            self.pokey1.set_pot(p, PADDLE_AT_REST as u8);
         }
         self.ay = Ym2149::ay38910();
         self.ay_addr = 0;
@@ -1768,17 +1531,14 @@ impl ArcadeDriver for CentipedExtDriver {
         self.ay_buf.clear();
         self.sn.clear();
 
-        let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
-        let frame_cycles = ((u64::from(CYCLES_PER_FRAME) * speed_pct) / 100) as u32;
-        let mut remaining_track_slices = 4i32;
-
         if self.variant == BoardVariant::BullsEyeDarts {
+            let speed_pct = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
+            let frame_cycles = ((u64::from(CYCLES_PER_FRAME) * speed_pct) / 100) as u32;
             let start = self.s2650.cycles() / u64::from(frame_cycles) * u64::from(frame_cycles);
             for line in 0..TOTAL_SCANLINES {
                 self.scanline = line;
                 if (line & 63) == 0 {
-                    self.step_trackball_slice(remaining_track_slices);
-                    remaining_track_slices -= 1;
+                    self.balls.turn(4 - i32::from(line / 64));
                 }
                 let target = ((u32::from(line) + 1) * frame_cycles) / u32::from(TOTAL_SCANLINES);
                 let desired = start + u64::from(target);
@@ -1791,58 +1551,33 @@ impl ArcadeDriver for CentipedExtDriver {
                 self.s2650 = cpu;
             }
             self.sn.run_to(self.sn_cycles);
+            if render_video {
+                self.drawn = 0;
+                self.draw(SCREEN_HEIGHT);
+            }
         } else {
-            let frame_start = self.cpu.cycles() / u64::from(frame_cycles) * u64::from(frame_cycles);
-            let dual_pokey = matches!(
-                self.variant,
-                BoardVariant::Millipede | BoardVariant::MazeInvaders | BoardVariant::Multipede
-            );
-            let uses_ay = matches!(
-                self.variant,
-                BoardVariant::CentipedeDb | BoardVariant::Caterplr | BoardVariant::Magworm
-            );
-
-            for line in 0..TOTAL_SCANLINES {
-                self.scanline = line;
-                if (line & 63) == 0 {
-                    self.step_trackball_slice(remaining_track_slices);
-                    remaining_track_slices -= 1;
+            (self.drawing, self.drawn) = (render_video, 0);
+            let (end, watchdog) = self.beam.frame();
+            if watchdog {
+                (self.out_latch, self.flip_screen) = (0, false);
+                self.cpu.reset();
+            }
+            let mut cpu = std::mem::replace(&mut self.cpu, Cpu6502::new(Cpu6502Variant::Nmos));
+            let speed = u64::from(self.config.cpu_speed_percent.clamp(50, 400));
+            for part in 0..PARTS {
+                if part % 4 == 0 {
+                    self.balls.turn(4 - part as i32 / 4);
                 }
-                if (line & 15) == 0 && (line & 16) != 0 {
-                    let prev = line.wrapping_sub(1);
-                    self.irq_line = (prev & 32) != 0;
-                }
-
-                let target = ((u32::from(line) + 1) * frame_cycles) / u32::from(TOTAL_SCANLINES);
-                let desired = frame_start + u64::from(target);
-
-                let mut cpu = std::mem::replace(&mut self.cpu, Cpu6502::new(Cpu6502Variant::Nmos));
-                let slice_start = cpu.cycles();
-                {
-                    let mut bus = CentipedExt6502Bus { drv: self };
-                    while cpu.cycles() < desired {
-                        cpu.step(&mut bus);
-                    }
-                }
-                let ran = (cpu.cycles() - slice_start) as u32;
-                self.cpu = cpu;
-
-                if ran > 0 {
-                    if uses_ay {
-                        self.tick_ay(ran, render_audio);
-                    } else {
-                        self.pokey1.tick(ran);
-                        if dual_pokey {
-                            self.pokey2.tick(ran);
-                        }
-                    }
-                }
+                let until = self.beam.part_end(part).min(end);
+                mos6502::run_at("maincpu", &mut cpu, self, until, speed);
+            }
+            self.cpu = cpu;
+            self.run_sound(render_audio);
+            if render_video {
+                self.draw(SCREEN_HEIGHT);
             }
         }
 
-        if render_video {
-            self.render_frame();
-        }
         if render_audio {
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
             match self.variant {
@@ -1902,7 +1637,7 @@ impl ArcadeDriver for CentipedExtDriver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CNTX", 1, |io, _| {
+        io.section(*b"CNTX", 2, |io, version| {
             self.cpu.state(io);
             self.s2650.state(io);
             self.pokey1.state(io);
@@ -1926,22 +1661,24 @@ impl ArcadeDriver for CentipedExtDriver {
             self.prg_bank.state(io);
             self.rand_lfsr.state(io);
             self.earom.state(io);
-            self.scanline.state(io);
-            self.irq_line.state(io);
-            self.track_pos.state(io);
-            self.track_old.state(io);
-            self.track_sign.state(io);
-            self.track_frac_x.state(io);
-            self.track_frac_y.state(io);
-            self.pending_dx.state(io);
-            self.pending_dy.state(io);
+            if version >= 2 {
+                self.scanline.state(io);
+                self.beam.state(io);
+                self.sound_at.state(io);
+                self.balls.state(io);
+            } else {
+                self.beam.old_state(io, self.cpu.cycles());
+                self.sound_at = self.beam.cycle;
+                self.balls.old_state(io);
+            }
             self.paddle_pos.state(io);
             self.mixer.state(io);
             self.frame_count.state(io);
         });
         if io.loading() {
             self.rebuild_palette();
-            self.render_frame();
+            self.drawn = 0;
+            self.draw(SCREEN_HEIGHT);
         }
     }
 }

@@ -174,7 +174,9 @@ impl Bus for Main {
             5..=7 => self.rom[a],
             _ if a < 0x4800 => {
                 let t = self.time(at);
-                self.pokey.read(address, t)
+                let random = address & 0x7FFF == 0x400A;
+                let same = if random { crate::trace::number(t, FRAME) } else { None };
+                same.unwrap_or_else(|| self.pokey.read(address, t))
             }
             _ => self.port(address, at),
         };

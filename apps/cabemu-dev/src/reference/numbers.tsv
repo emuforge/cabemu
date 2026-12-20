@@ -10,3 +10,8 @@ spacduel	maincpu	100a 140a
 mhavoc	gamma	2022 202a 2032 203a
 starwars	maincpu	4703
 esb	maincpu	4703
+centiped	maincpu	100a
+milliped	maincpu	040a 080a
+warlords	maincpu	100a
+mazeinv	maincpu	040a 080a
+missile	maincpu	400a

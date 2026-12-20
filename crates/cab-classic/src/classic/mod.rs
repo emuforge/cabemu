@@ -5,6 +5,7 @@
 //!   SC1 blitter for Defender, Stargate, Joust, Robotron: 2084, and Bubbles)
 
 pub mod centiped;
+pub mod centiped_kit;
 pub mod centiped_roms;
 pub mod dkong;
 pub mod dkong_roms;
@@ -445,6 +446,16 @@ mod tests {
         let cp_zip = build_stored_zip(&[("main.bin", &cp_main), ("gfx1.bin", &vec![0u8; 0x1000])]);
         let cp_loaded = load_rom_set(&CP_SYNTH, &cp_zip, &EmptyRomSource).expect("load centiped");
         verify_synthetic_driver_roundtrip(&cp_loaded);
+        let mut board = crate::registry::create_driver(&cp_loaded, &DriverConfig::default())
+            .expect("create centiped");
+        let mut probe = StateIo::probe();
+        board.state(&mut probe);
+        assert!(probe.shape().starts_with("CNTPv2{"), "{}", probe.shape());
+        assert_eq!(
+            probe.shape_hash(),
+            0x7B57_90EE_D2DD_F6B2,
+            "a changed layout needs a new version"
+        );
 
         // 3. Williams synthetic set (Joust standard board + SC1 blitter)
         static WM_REGIONS: &[RomRegionDesc] = &[
