@@ -134,6 +134,12 @@ impl Stateful for Lines {
 /// What a Z80 reaches, for boards whose interrupts come between its runs or from its own accesses.
 /// [`On`] makes a bus of it.
 pub trait Map {
+    /// Fetches an opcode, where an encrypted processor sees another byte.
+    #[inline(always)]
+    fn fetch(&mut self, address: u16, at: u64) -> u8 {
+        self.read(address, at)
+    }
+
     /// Reads memory.
     fn read(&mut self, address: u16, at: u64) -> u8;
 
@@ -156,6 +162,11 @@ pub trait Map {
 pub struct On<'a, M: Map>(pub &'a mut M);
 
 impl<M: Map> forge_z80::Bus for On<'_, M> {
+    #[inline(always)]
+    fn fetch(&mut self, address: u16, at: u64) -> u8 {
+        self.0.fetch(address, at)
+    }
+
     #[inline(always)]
     fn read(&mut self, address: u16, at: u64) -> u8 {
         self.0.read(address, at)
