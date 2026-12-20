@@ -201,7 +201,8 @@ impl Chips {
     fn set_sample_bank(&mut self, bank: u8) {
         self.sample_bank = bank & 3;
         if self.kind == Kind::Jsa3 && self.samples.len() >= 0x8_0000 {
-            let from = usize::from(self.sample_bank) * 0x2_0000;
+            // The first bank has two numbers.
+            let from = usize::from(self.sample_bank.saturating_sub(1)) * 0x2_0000;
             self.window[..0x2_0000].copy_from_slice(&self.samples[from..from + 0x2_0000]);
             self.window[0x2_0000..].copy_from_slice(&self.samples[0x6_0000..0x8_0000]);
         }
