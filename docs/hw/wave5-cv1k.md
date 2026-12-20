@@ -51,6 +51,11 @@ against 2,655,038 (1.5% more). The two differ on purpose in two places:
 - **The copy at power-on.** The program flash is 16 bits wide with ten waits, so the copy to RAM takes
   longer than in MAME, which reads 32 bits at once.
 
+What a player sees of all this is the frames a game drops. In the same 4,300 game frames of scripted
+play the drops come in the same scenes: 263 here and 238 in MAME in Espgaluda II, 103 and 96 in
+Deathsmiles, 463 and 504 in DaiFukkatsu, 409 and 385 in Futari Black Label. Neither is a measurement of
+the board.
+
 The blitter taking main RAM away from the processor while it fetches its list is not modelled, here or
 in MAME.
 
@@ -114,7 +119,8 @@ compares the games by their own frames. The offsets in main RAM:
 | `ddpdfk` | `1D1494` | `3E2EFC` |
 | `dfkbl` | `1D1494` | `3EF59C` |
 | `dsmbl` | `1D1494` | `3B5F18` (seeded again at the start of a game) |
-| `akatana`, `ddpsdoj` | `1D1494` | |
+| `akatana` | `1D1494` | `31AAA4` |
+| `ddpsdoj` | `1D1494` | `31D758` |
 | `futari15` | `051040` | `1ED590` |
 | `futaribl` | `051040` | `1E3EB8` |
 | `pinkswts` | `4AE8B4` | `19E08C` |
@@ -124,5 +130,5 @@ compares the games by their own frames. The offsets in main RAM:
 | `mushitam` | `0499A0` | |
 
 `pinkswts` and `mmpork` load from the flash while they play and move some things by the count of
-blanks (`002310`), so the two emulators' games part after a while. `akatana` and `ddpsdoj` are not in
-MAME 0.289, which left them out at the request of their rights holder.
+blanks (`002310`), so the two emulators' games part after a while. Set the random state early, before a
+game fills its tables from it: at count 10, but for `dsmbl`.
