@@ -9,6 +9,14 @@ The boards of `crates/cab-nineties/`.
 | `fuukifg3` | Fuuki FG-3J | Asura Blade, Asura Buster |
 | `rungun` | Konami GX247 | Run and Gun, on one monitor and on two |
 | `prmrsocr` | Konami GX101 | Premier Soccer |
+| `mcatadv` | Wintechno | Magical Cat Adventure, Nostradamus |
+| `exterm` | Premier Technology | Exterminator |
+| `slapshot` | Taito | Slap Shot, Operation Wolf 3 |
+| `gunbustr` | Taito | Gunbuster |
+| `unico` | Unico | Burglar X, Zero Point |
+| `drgnmst` | Unico | Dragon Master, Master's Fury |
+| `silkroad` | Unico | The Legend of Silkroad |
+| `suna16` | SunA | Back Street Soccer, Ultra Balloon, Best of Best |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -94,3 +102,89 @@ with one K054539.
   (bit 4), and chooses between the field's tiles and its map for the self test (bit 7). The high byte is the
   EEPROM's.
 - The field is in front of each layer whose priority in the K053251 is 30 or more.
+
+## Magical Cat Adventure and Nostradamus
+
+A 68000 at 16 MHz, two 038 tilemap chips with 16x16 tiles, sprites of up to 240x240 pixels, and a Z80 at 4 MHz
+with a YM2610 on one speaker.
+
+- Each tile and each sprite has a priority of 0 to 3. Of two tiles with the same one the second chip's is in
+  front, and a sprite is in front of tiles with a lower one.
+- The last sprite in the list is in front, and hides the sprites behind it even where a tile hides it.
+- The sprites and the register that chooses their page are copied at vertical blank.
+- A line's RAM holds its scroll in the first word and the row it shows in the second.
+- Magical Cat Adventure writes a text into RAM when it does not find it there and waits for the watchdog to reset
+  the board.
+
+## Exterminator
+
+Two TMS34010 at 40 MHz. The first one runs the game and draws the background, 256 words of 15-bit colour a line.
+The second one has no ROM: the first loads its program and its graphics through the host port and starts it with an
+NMI. It draws what moves, a byte a pixel, which is in front where it is not 0.
+
+| Address (bits) of the first | What |
+|---|---|
+| 0000000 | Video RAM, 64K words |
+| 0800000 | RAM, 256K words |
+| 1000000 | The second one's host port, a register every 100000 |
+| 1400000, 1440000 | A player's controls, with how far the joystick was twisted in bits 8 to 13 |
+| 1480000 | Switches |
+| 1500000 | Bits 0 and 1 clear the twist, bit 13 resets the second processor |
+| 1580000 | Sound command |
+| 1800000 | Palette, 2K words |
+| 2800000 | NVRAM |
+| 3000000 | ROM |
+
+The graphics go through the host port with a `PIXBLT` of 8-bit pixels, so the port has to see each word once.
+
+The sound board has a 6502 at 2 MHz for a DAC whose volume is a second DAC, and one for a YM2151 and two
+AY-3-8913. All of it is on one speaker.
+
+The joystick twists to aim, which the right stick does here; buttons 3 and 4 do it too.
+
+## Slap Shot and Operation Wolf 3
+
+A 68000 at 16 MHz with the F2 System's sprite lists, here in 64 colours a tile, a TC0480SCP, a TC0360PRI and the
+usual Z80 with a YM2610B behind a TC0140SYT. Interrupt 5 comes at vertical blank and interrupt 6 199,500 cycles
+later. There are no switches: the settings are in the battery RAM of an MK48T08 clock, whose clock stands still
+here.
+
+Operation Wolf 3 writes its settings when that RAM is blank, stops, and runs from the next time it is switched
+on, so the board is switched off and on once by itself, 400 frames after a first start. Its guns go through an
+ADC0808, whose interrupt 3 holds until the result is read. The program counts a step of the converter as two
+pixels, so a gun covers 160 steps across and 112 down. The test mode's "gun pos set" keeps what the
+guns gave at two crosses, which is 0 in a blank RAM and sends every shot to a corner; the first start
+puts in the values that fit the aim here.
+
+## Gunbuster
+
+A 68EC020 at 16 MHz, a TC0480SCP, and the F3 System's sound board, which is never held in reset. A sprite is
+32x32 or 64x64 pixels from a table of 16x16 tiles in ROM, and is drawn at any size from 1 to 128. The cabinet
+shows its monitor in a mirror, so the picture is turned over from left to right here. The guns' ADC0809 raises
+interrupt 5. The shared RAM at c00000 goes to a second cabinet, which is not connected.
+
+The left stick walks and the right one aims.
+
+## Unico
+
+**Burglar X and Zero Point**: a 68000 at 16 MHz, three maps of 64x64 tiles of 16x16 in 256 colours, and sprites
+of 1 to 16 tiles across, each with one of four places among the maps. A YM3812 and an MSM6295 make the sound. Zero
+Point's inputs and switches are the other way round, and its guns are read across and down a byte each. The
+program takes a gun whose readings do not change at all for one that is not there, so the lowest bit changes
+each frame. The tiles' ROMs hold every bit the other way round.
+
+**Dragon Master and Master's Fury**: a 68000 at 12 MHz, maps of 8x8, 16x16 and 32x32 tiles in 16 colours, the
+16x16 one with a scroll for each line, and sprites of up to 16x16 tiles, which are in front of the maps and copied
+at vertical blank. A register orders the maps; what its bits mean is not known, only the values that the two
+games write. Dragon Master's sound is a PIC16C55, whose program the set has as Intel HEX text, with two MSM6295;
+Master's Fury has a YM2151 and an MSM6295 on the 68000's bus.
+
+**The Legend of Silkroad**: a 68EC020 at 16 MHz, three maps of 16x16 tiles in 64 colours, sprites as wide as 16
+tiles, a YM2151 and two MSM6295.
+
+## SunA
+
+A 68000 draws nothing but sprites, which are made of 8x8 tiles from a page in their RAM. A Z80 plays the music on
+a YM2151 (Best of Best: a YM3526 and an AY-3-8910), and one or two more Z80 without RAM send samples from their ROM
+to DACs of 4 bits. Back Street Soccer and Best of Best raise interrupt 1 at vertical blank and interrupt 2 at the
+top of the screen. Best of Best has two sprite chips, and its picture runs at 59.1734 Hz.
