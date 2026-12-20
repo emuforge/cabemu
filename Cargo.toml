@@ -20,6 +20,7 @@ publish = false
 forge-6502 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-adsp21xx = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-app = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-arm26 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-arm7tdmi = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-ata = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-c = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
@@ -30,9 +31,11 @@ forge-es5505 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187e
 forge-extra-autofire = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-extra-speed = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-firmware = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-h8 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-hc55516 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-hd6309 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-huc6280 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-i386 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-i8080 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-irem-ga20 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-konami-snd = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
@@ -60,15 +63,18 @@ forge-pic16c5x = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e18
 forge-pokey = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-qsound = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-rf5c68 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-s14001a = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-s2650 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-scsi = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-segapcm = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-sh2 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-sh3 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-sn76489 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-state = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-sweep = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-tlcs90 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-tms34010 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-tms5220 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-upd7725 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-upd7759 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
 forge-v30 = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
@@ -112,6 +118,15 @@ cab-sh2 = { path = "crates/cab-sh2" }
 cab-shmup16 = { path = "crates/cab-shmup16" }
 cab-taito = { path = "crates/cab-taito" }
 cab-v60 = { path = "crates/cab-v60" }
+cab-early80s = { path = "crates/cab-early80s" }
+cab-mid80s = { path = "crates/cab-mid80s" }
+cab-atari-vector = { path = "crates/cab-atari-vector" }
+cab-atari = { path = "crates/cab-atari" }
+cab-cv1k = { path = "crates/cab-cv1k" }
+cab-spi = { path = "crates/cab-spi" }
+cab-deco32 = { path = "crates/cab-deco32" }
+cab-metro = { path = "crates/cab-metro" }
+cab-gaelco = { path = "crates/cab-gaelco" }
 cab-rom = { path = "crates/cab-rom" }
 cab-sched = { path = "crates/cab-sched" }
 cabemu-core = { path = "crates/cabemu-core" }

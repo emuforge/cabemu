@@ -1,0 +1,24 @@
+[package]
+name = "cab-atari-vector"
+description = "cabemu's Atari vector boards (DVG and AVG)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cab-board.workspace = true
+cab-rom.workspace = true
+cab-sched.workspace = true
+forge-state.workspace = true
+
+[features]
+# Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
+# quicker builds. The same results, slower; never in a published or measured build.
+dyn-bus = ["cab-board/dyn-bus"]

@@ -10,9 +10,10 @@ use std::sync::OnceLock;
 use cab_rom::{Catalog, DiskDesc, LoadedRomSet, Revision, RomSetDesc, SetDisks};
 
 use crate::{
-    ArcadeDriver, DriverConfig, capcom, classic, classic_ext, cps1, dataeast, golden, igs,
-    irem_seibu, konami, m68020_arcade, mid90s, midway, namco_snk, namco32, neogeo, sega16,
-    sh2_arcade, shmup16, taito, test_board, v60_arcade,
+    ArcadeDriver, DriverConfig, atari, atari_vector, capcom, classic, classic_ext, cps1, cv1k,
+    dataeast, deco32, early80s, gaelco, golden, igs, irem_seibu, konami, m68020_arcade, metro,
+    mid80s, mid90s, midway, namco_snk, namco32, neogeo, sega16, sh2_arcade, shmup16, spi, taito,
+    test_board, v60_arcade,
 };
 
 pub use cab_board::registry::{BUILTIN_DRIVERS, DriverConstructor, DriverFactory};
@@ -42,6 +43,15 @@ pub fn all_drivers() -> Vec<DriverFactory> {
     out.extend_from_slice(midway::drivers());
     out.extend_from_slice(namco32::drivers());
     out.extend_from_slice(v60_arcade::drivers());
+    out.extend_from_slice(early80s::drivers());
+    out.extend_from_slice(mid80s::drivers());
+    out.extend_from_slice(atari_vector::drivers());
+    out.extend_from_slice(atari::drivers());
+    out.extend_from_slice(cv1k::drivers());
+    out.extend_from_slice(spi::drivers());
+    out.extend_from_slice(deco32::drivers());
+    out.extend_from_slice(metro::drivers());
+    out.extend_from_slice(gaelco::drivers());
     out
 }
 
@@ -70,6 +80,15 @@ pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend(midway::rom_sets());
     out.extend(namco32::rom_sets());
     out.extend(v60_arcade::rom_sets());
+    out.extend(early80s::rom_sets());
+    out.extend(mid80s::rom_sets());
+    out.extend(atari_vector::rom_sets());
+    out.extend(atari::rom_sets());
+    out.extend(cv1k::rom_sets());
+    out.extend(spi::rom_sets());
+    out.extend(deco32::rom_sets());
+    out.extend(metro::rom_sets());
+    out.extend(gaelco::rom_sets());
     out
 }
 

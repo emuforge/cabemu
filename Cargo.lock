@@ -188,6 +188,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "cab-atari"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
+]
+
+[[package]]
+name = "cab-atari-vector"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
+]
+
+[[package]]
 name = "cab-board"
 version = "0.1.0"
 dependencies = [
@@ -285,6 +305,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cab-cv1k"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
+]
+
+[[package]]
 name = "cab-dataeast"
 version = "0.1.0"
 dependencies = [
@@ -310,20 +340,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "cab-deco32"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
+]
+
+[[package]]
 name = "cab-drivers"
 version = "0.1.0"
 dependencies = [
+ "cab-atari",
+ "cab-atari-vector",
  "cab-board",
  "cab-capcom",
  "cab-classic",
  "cab-classic-ext",
  "cab-cps1",
+ "cab-cv1k",
  "cab-dataeast",
+ "cab-deco32",
+ "cab-early80s",
+ "cab-gaelco",
  "cab-golden",
  "cab-igs",
  "cab-irem-seibu",
  "cab-konami",
  "cab-m68020",
+ "cab-metro",
+ "cab-mid80s",
  "cab-mid90s",
  "cab-midway",
  "cab-namco-snk",
@@ -333,8 +381,29 @@ dependencies = [
  "cab-sega16",
  "cab-sh2",
  "cab-shmup16",
+ "cab-spi",
  "cab-taito",
  "cab-v60",
+]
+
+[[package]]
+name = "cab-early80s"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
+]
+
+[[package]]
+name = "cab-gaelco"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
 ]
 
 [[package]]
@@ -441,6 +510,26 @@ dependencies = [
  "forge-state",
  "forge-ym2610",
  "forge-z80",
+]
+
+[[package]]
+name = "cab-metro"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
+]
+
+[[package]]
+name = "cab-mid80s"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
 ]
 
 [[package]]
@@ -634,6 +723,16 @@ dependencies = [
  "forge-ym2610",
  "forge-ymz280b",
  "forge-z80",
+]
+
+[[package]]
+name = "cab-spi"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
 ]
 
 [[package]]

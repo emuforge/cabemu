@@ -34,9 +34,18 @@ cab-sh2.workspace = true
 cab-shmup16.workspace = true
 cab-taito.workspace = true
 cab-v60.workspace = true
+cab-early80s.workspace = true
+cab-mid80s.workspace = true
+cab-atari-vector.workspace = true
+cab-atari.workspace = true
+cab-cv1k.workspace = true
+cab-spi.workspace = true
+cab-deco32.workspace = true
+cab-metro.workspace = true
+cab-gaelco.workspace = true
 cab-rom.workspace = true
 
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = ["cab-board/dyn-bus", "cab-capcom/dyn-bus", "cab-classic-ext/dyn-bus", "cab-classic/dyn-bus", "cab-cps1/dyn-bus", "cab-dataeast/dyn-bus", "cab-golden/dyn-bus", "cab-igs/dyn-bus", "cab-irem-seibu/dyn-bus", "cab-konami/dyn-bus", "cab-m68020/dyn-bus", "cab-mid90s/dyn-bus", "cab-midway/dyn-bus", "cab-namco-snk/dyn-bus", "cab-namco32/dyn-bus", "cab-neogeo/dyn-bus", "cab-sega16/dyn-bus", "cab-sh2/dyn-bus", "cab-shmup16/dyn-bus", "cab-taito/dyn-bus", "cab-v60/dyn-bus"]
+dyn-bus = ["cab-board/dyn-bus", "cab-capcom/dyn-bus", "cab-classic-ext/dyn-bus", "cab-classic/dyn-bus", "cab-cps1/dyn-bus", "cab-dataeast/dyn-bus", "cab-golden/dyn-bus", "cab-igs/dyn-bus", "cab-irem-seibu/dyn-bus", "cab-konami/dyn-bus", "cab-m68020/dyn-bus", "cab-mid90s/dyn-bus", "cab-midway/dyn-bus", "cab-namco-snk/dyn-bus", "cab-namco32/dyn-bus", "cab-neogeo/dyn-bus", "cab-sega16/dyn-bus", "cab-sh2/dyn-bus", "cab-shmup16/dyn-bus", "cab-taito/dyn-bus", "cab-v60/dyn-bus", "cab-early80s/dyn-bus", "cab-mid80s/dyn-bus", "cab-atari-vector/dyn-bus", "cab-atari/dyn-bus", "cab-cv1k/dyn-bus", "cab-spi/dyn-bus", "cab-deco32/dyn-bus", "cab-metro/dyn-bus", "cab-gaelco/dyn-bus"]

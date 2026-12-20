@@ -537,6 +537,15 @@ problems here, and not to them.
     `jaleco_ms32_sysctrl.cpp`, `bnstars.cpp` (`BSD-3-Clause`)
   - `src/mame/vsystem/pipedrm.cpp`, `tail2nos.cpp`, `src/mame/snk/mechatt.cpp`
     (`BSD-3-Clause`)
+- Wave 5 Gottlieb, Stern Berzerk and Punch-Out!! (`crates/cab-early80s/`):
+- Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
+- Wave 5 Atari vector games (`crates/cab-atari-vector/`):
+- Wave 5 Atari raster games (`crates/cab-atari/`):
+- Wave 5 Cave CV1000 (`crates/cab-cv1k/`):
+- Wave 5 Seibu SPI (`crates/cab-spi/`):
+- Wave 5 Data East ARM boards (`crates/cab-deco32/`):
+- Wave 5 Metro and Imagetek (`crates/cab-metro/`):
+- Wave 5 Gaelco and ESD 16-bit (`crates/cab-gaelco/`):
 
 ## Others
 
