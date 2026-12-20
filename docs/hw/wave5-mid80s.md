@@ -109,8 +109,23 @@ show, the same in both games:
 - Read that way, 27 of the 28 addresses that MAME lists lead to a phrase that ends at its stop
   code; Vanguard's next phrase follows within a byte. The other one, Fantasy's `$53FD`, lies inside
   another phrase.
-- All ten coefficients grow in the same direction, against the sign of the correlation, so a higher
-  K1 is a brighter sound. K3 to K10 look evenly spaced.
+- The amplitude is linear, and it is the level that comes out, not the strength of the source: read
+  so, an /n/ is 10 dB and an /s/ 19 dB below a vowel. The filter has to be normalized for it.
+- All ten coefficients grow with their index, with the sign of the correlation: index 0 of K1 is a
+  hiss, the middle a vowel, and the end a nasal.
 
-The values behind the indices are in the chip and in no document that was used here. Estimates from
-the statistics of speech exist, and what they say needs an ear.
+The values behind the indices are in the chip and in no document that was used here. They can be
+estimated. The programs show which phrase belongs to which part of the game, so the sounds of some
+phrases are known, and one table for each coefficient has to put the resonances of all of them where
+speech has them. `K = sin(a + b x)`, with `x` from 0 to 1 over the indices, does that with the
+ranges below (K1 is bent: `x + 0.5 x (1 - x)`). Phrases that were left out of the fit come out as
+well as those in it. With the indices reversed, or the sounds of the phrases mixed up, the fit is
+clearly worse. The signal that the encoder saw was pre-emphasized with about 0.85.
+
+| | K1 | K2 | K3 | K4 | K5 | K6 | K7 | K8 | K9 | K10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| first | -0.88 | -1.00 | -0.93 | -0.79 | -0.55 | -0.67 | -0.40 | -0.41 | -0.17 | -0.37 |
+| last | 1.00 | 0.75 | 0.77 | 0.52 | 0.59 | 0.42 | 0.68 | 0.48 | 0.39 | 0.25 |
+
+The pitch's period is taken as its value plus 20 samples at 8 kHz, which is an estimate by the
+voices.
