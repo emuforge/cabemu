@@ -322,7 +322,8 @@ impl M68kBus for Board {
 
     #[inline(always)]
     fn wait_cycles(&mut self, addr: u32, _at: u64) -> u64 {
-        if addr & 0xFF_FFFE == self.spec.map.io + 0xC { SEND_WAIT } else { 0 }
+        let command = addr & 0xFF_FFFE == self.spec.map.io + 0xC;
+        if command && self.sound.is_some() { SEND_WAIT } else { 0 }
     }
 
     fn ipl(&mut self, at: u64) -> u8 {
