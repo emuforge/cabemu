@@ -91,7 +91,7 @@ impl Main {
     fn sound_to(&mut self, at: u64) {
         let at = convert(at, CLOCK, SOUND_CLOCK);
         loop {
-            let beat = ((self.sound.beats + 1) * SOUND_CLOCK).div_ceil(480);
+            let beat = Grid::hz(480).at(SOUND_CLOCK, self.sound.beats + 1, 0, 1);
             let next = beat.min(self.sound.asks.unwrap_or(u64::MAX)).min(at);
             self.sound_cpu.run("audiocpu", &mut On(&mut self.sound), next);
             if self.sound.asks.is_some_and(|t| t <= next) {

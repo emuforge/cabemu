@@ -153,8 +153,7 @@ impl Board for Isaac {
             region(set, "audiocpu")?,
             vec![Psg::ay(2_000_000), Psg::ay(2_000_000)],
             1e-6,
-            // 60 times a second.
-            (200_000, 3),
+            Grid::hz(60),
             CLOCK,
             Levels { psg: 0.15, tones: 1.0, dac: 0.0 },
         );

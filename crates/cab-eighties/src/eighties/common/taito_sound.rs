@@ -11,7 +11,7 @@ use forge_z80::Bus;
 
 use super::roms::fixed;
 use super::sound::{Level, Psg, Tones};
-use super::{Side, convert};
+use super::{Grid, Side, convert};
 
 /// The Z80's clock; the sound chips have half of it.
 const CLOCK: u64 = 4_000_000;
@@ -132,8 +132,8 @@ struct Chips {
     to_main: Latch,
     nmi_open: bool,
     nmi_fell: bool,
-    /// The timer's interrupt: its period in cycles as a fraction, and how many have come.
-    period: (u64, u64),
+    /// The timer's interrupt: its rate, and how many have come.
+    timer: Grid,
     ticks: u64,
     irq: bool,
 }
@@ -171,7 +171,7 @@ impl Chips {
 
     /// The cycle of the timer's next interrupt.
     fn tick(&self) -> u64 {
-        ((self.ticks + 1) * self.period.0).div_ceil(self.period.1)
+        self.timer.at(CLOCK, self.ticks + 1, 0, 1)
     }
 
     fn psg_write(&mut self, port: usize, value: u8, at: u64) {
@@ -285,14 +285,14 @@ pub struct TaitoSound {
 
 impl TaitoSound {
     /// The sound half with its program, its PSGs, the MSM5232's capacitors in farads and the timer's
-    /// period in cycles as a fraction, beside a processor at `main` Hz.
+    /// rate, beside a processor at `main` Hz.
     #[must_use]
     pub fn new(
         map: Map,
         rom: &[u8],
         psg: Vec<Psg>,
         farads: f32,
-        period: (u64, u64),
+        timer: Grid,
         main: u64,
         levels: Levels,
     ) -> Self {
@@ -309,7 +309,7 @@ impl TaitoSound {
                 to_main: Latch::default(),
                 nmi_open: false,
                 nmi_fell: false,
-                period,
+                timer,
                 ticks: 0,
                 irq: false,
             },

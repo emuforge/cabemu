@@ -40,14 +40,18 @@ impl Grid {
         Self { num: rate, den: 1 }
     }
 
-    /// The last cycle before part `part` of `parts` of frame `frame` starts, on a `clock` Hz CPU, as
-    /// [`crate::frame::bounds_rate`] places frames.
+    /// The cycle of a `clock` Hz CPU at whose first instruction's end part `part` of `parts` of frame
+    /// `frame` starts. An event that falls on a cycle belongs to the instruction that starts with it,
+    /// or to the one that ends there: MAME counts time in attoseconds and drops what is left of a
+    /// cycle's and of a pixel's length, and whichever loses more decides.
     #[must_use]
     pub fn at(self, clock: u64, frame: u64, part: u64, parts: u64) -> u64 {
-        let n = u128::from(frame) * u128::from(parts) + u128::from(part);
-        let t = (n * u128::from(clock) * u128::from(self.den))
-            .div_ceil(u128::from(self.num) * u128::from(parts));
-        (t as u64).saturating_sub(1)
+        const SECOND: u128 = 1_000_000_000_000_000_000;
+        let period = SECOND / u128::from(self.num) * u128::from(self.den);
+        let within =
+            if part == parts { period } else { period / u128::from(parts) * u128::from(part) };
+        let cycle = SECOND / u128::from(clock);
+        ((u128::from(frame) * period + within) / cycle) as u64
     }
 
     /// The output samples of frame `frame`.
@@ -614,18 +618,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_grid_is_the_frame_modules() {
+    fn an_event_on_a_cycle_goes_to_the_side_that_mame_gives_it() {
+        // Dynamic Ski's 16th blank, seen in a trace of MAME: the instruction that ends at 799,999 is
+        // not yet interrupted. At 4 MHz a cycle is a whole number of attoseconds, and a frame is not.
+        assert_eq!(Grid::hz(60).at(3_000_000, 16, 0, 1), 800_000);
+        assert_eq!(Grid::hz(60).at(4_000_000, 3, 0, 1), 199_999);
+        // Between two cycles it is the last one before.
+        assert_eq!(Grid::hz(60).at(4_000_000, 1, 0, 1), 66_666);
         let g = Grid::raw(6_000_000, 384 * 264);
-        for k in [0u64, 1, 2, 59, 1000] {
-            let (_, end) = crate::frame::bounds_rate(
-                if k == 0 { 0 } else { g.at(4_000_000, k, 0, 1) },
-                4_000_000,
-                g.num,
-                g.den,
-            );
-            assert_eq!(end, g.at(4_000_000, k + 1, 0, 1));
+        assert_eq!(g.at(6_000_000, 2, 0, 1), 2 * 384 * 264);
+        assert_eq!(g.at(3_000_000, 2, 0, 1), 384 * 264 - 1);
+    }
+
+    #[test]
+    fn the_parts_of_a_frame_meet() {
+        for g in [Grid::raw(6_000_000, 384 * 264), Grid::hz(60), Grid { num: 119, den: 2 }] {
+            for clock in [1_664_000, 3_072_000, 6_000_000] {
+                assert_eq!(g.at(clock, 7, 5, 5), g.at(clock, 8, 0, 5));
+                assert!((1..=264).all(|i| g.at(clock, 7, i - 1, 264) <= g.at(clock, 7, i, 264)));
+            }
         }
-        assert_eq!(g.at(4_000_000, 7, 132, 264), g.at(4_000_000, 7, 1, 2));
     }
 
     /// A Z80 that halts with its interrupts on, and counts those it takes.

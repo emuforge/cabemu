@@ -231,7 +231,7 @@ impl Board for Buggy {
             region(set, "audiocpu")?,
             vec![Psg::ym2149(2_000_000), Psg::ym2149(2_000_000)],
             1e-6,
-            (32_768, 1),
+            Grid { num: 8_000_000, den: 0x1_0000 },
             CLOCK,
             Levels { psg: 0.5, tones: 1.0, dac: 0.0 },
         );

@@ -289,7 +289,7 @@ impl Board for FairylandStory {
             region(set, "audiocpu")?,
             vec![Psg::ym2149(2_000_000)],
             1e-6,
-            (32_768, 1),
+            Grid { num: 8_000_000, den: 0x1_0000 },
             clock,
             levels,
         );
