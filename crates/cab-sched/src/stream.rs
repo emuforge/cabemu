@@ -76,8 +76,9 @@ impl Stream {
         self.pos -= used as u64 * self.dst_hz;
     }
 
-    /// Adds the next `out.len() / 2` output samples to both sides of `out`, at `gain_q16`.
-    fn mix_into(&mut self, out: &mut [i32], gain_q16: i32) {
+    /// Adds the next `out.len() / 2` output samples to the left side of `out`, the right one or both,
+    /// at `gain_q16`.
+    fn mix_into<const LEFT: bool, const RIGHT: bool>(&mut self, out: &mut [i32], gain_q16: i32) {
         let frames = out.len() / 2;
         let last = (self.pos + self.src_hz * (frames as u64).saturating_sub(1)) / self.dst_hz;
         self.hold_until(last as usize + self.taps);
@@ -93,8 +94,12 @@ impl Stream {
                     sum = sum.wrapping_add(c.wrapping_mul(i32::from(s)));
                 }
                 let v = ((i64::from(sum >> 15) * i64::from(gain_q16)) >> 16) as i32;
-                pair[0] = pair[0].saturating_add(v);
-                pair[1] = pair[1].saturating_add(v);
+                if LEFT {
+                    pair[0] = pair[0].saturating_add(v);
+                }
+                if RIGHT {
+                    pair[1] = pair[1].saturating_add(v);
+                }
                 pos += self.src_hz;
             }
         }
@@ -112,7 +117,13 @@ impl Stateful for Stream {
 impl AudioMixer {
     /// Mixes the frame's part of `stream` into both sides at `gain_q16` (`65536` = unity).
     pub fn mix_stream(&mut self, stream: &mut Stream, gain_q16: i32) {
-        stream.mix_into(self.accum_mut(), gain_q16);
+        stream.mix_into::<true, true>(self.accum_mut(), gain_q16);
+    }
+
+    /// Mixes the frame's part of a left and a right stream, each into its side, at `gain_q16`.
+    pub fn mix_stereo_streams(&mut self, sides: &mut [Stream; 2], gain_q16: i32) {
+        sides[0].mix_into::<true, false>(self.accum_mut(), gain_q16);
+        sides[1].mix_into::<false, true>(self.accum_mut(), gain_q16);
     }
 }
 
@@ -187,5 +198,17 @@ mod tests {
             m.finish_frame(false).to_vec()
         };
         assert_eq!(next(&mut a), next(&mut b));
+    }
+
+    #[test]
+    fn a_stereo_pair_keeps_its_sides() {
+        let mut sides = [Stream::new(44_100, 44_100), Stream::new(44_100, 44_100)];
+        sides[0].push([1000; 200]);
+        sides[1].push([-500; 200]);
+        let mut mixer = AudioMixer::new(44_100);
+        mixer.begin_frame(100);
+        mixer.mix_stereo_streams(&mut sides, 65_536);
+        let out = mixer.finish_frame(false);
+        assert!(out[120].abs_diff(1000) <= 1 && out[121].abs_diff(-500) <= 1);
     }
 }
