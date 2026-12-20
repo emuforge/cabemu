@@ -1,0 +1,6 @@
+# Boards with a vector screen, whose MAME pictures are its snapshots, and the MAME tag of their main CPU.
+atari_dvg	maincpu
+atari_tempest	maincpu
+atari_bzone	maincpu
+atari_bwidow	maincpu
+atari_mhavoc	alpha

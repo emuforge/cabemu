@@ -8,6 +8,7 @@ use std::process::Command;
 use super::cache::{Cache, Call, Files, Job};
 use super::schedule::{self, Span};
 use super::sound::Wav;
+use super::vector;
 
 /// The MAME version the reference must be.
 pub const VERSION: &str = "0.289";
@@ -282,7 +283,13 @@ impl Mame {
         if record {
             args.extend(["-wavwrite".to_string(), format!("{root}/mame.wav")]);
         }
-        Call { args, script: lua(total, spans, checkpoints, record, &root, start) }
+        let mut script = lua(total, spans, checkpoints, record, &root, start);
+        let zip = roms.join(format!("{game}.zip"));
+        if let Some(screen) = vector::screen(&zip, checkpoints.len()).filter(|_| record) {
+            args.extend(screen.args());
+            script = screen.script(&script);
+        }
+        Call { args, script }
     }
 
     /// Runs `calls` one after another, each with its script as `work/script`; returns what
@@ -455,12 +462,15 @@ fn lua(
     let sp: Vec<String> = spans
         .iter()
         .map(|s| {
-            let b: Vec<String> = s
+            let tokens = s
                 .buttons
                 .iter()
                 .filter(|b| !schedule::cabemu_only(b))
-                .map(|b| {
-                    let token = format!("\"{}\"", schedule::mame_token(b, s.player));
+                .map(|b| schedule::mame_token(b, s.player))
+                .chain(s.keys.iter().cloned());
+            let b: Vec<String> = tokens
+                .map(|t| {
+                    let token = format!("\"{t}\"");
                     if !TRACKED.contains(&token.as_str()) && !more.contains(&token) {
                         more.push(token.clone());
                     }
