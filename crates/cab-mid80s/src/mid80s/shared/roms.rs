@@ -16,6 +16,12 @@ pub const fn opt(name: &'static str, size: usize, crc32: u32, offset: usize) -> 
     RomEntry { name, size, crc32, offset, flags: RomFlags::OPTIONAL }
 }
 
+/// As [`rom`], for a ROM on every other byte from `offset`.
+#[must_use]
+pub const fn half(name: &'static str, size: usize, crc32: u32, offset: usize) -> RomEntry {
+    RomEntry { name, size, crc32, offset, flags: RomFlags::SKIP_1 }
+}
+
 /// A region filled with zeros where no ROM is.
 #[must_use]
 pub const fn region(

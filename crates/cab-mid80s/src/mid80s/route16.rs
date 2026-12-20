@@ -385,7 +385,12 @@ impl Board for Route16 {
                 ports,
                 frame,
             };
-            crate::trace::run_z80_as("cpu1", &mut self.cpu, &mut bus, self.second.cycles() + 1);
+            crate::trace::run_z80_as(
+                "cpu1",
+                &mut self.cpu,
+                &mut bus,
+                (self.second.cycles() + 1).min(end),
+            );
             let mut bus = Second {
                 rom: &self.second_rom,
                 ram: &mut self.ram,

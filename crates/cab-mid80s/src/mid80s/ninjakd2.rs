@@ -508,7 +508,7 @@ struct Upl {
 
 /// Moves address bit `bit` to the bottom, under the bits below it: the older games' graphics
 /// ROMs have it elsewhere.
-fn unswap(rom: &[u8], bit: u32) -> Vec<u8> {
+pub fn unswap(rom: &[u8], bit: u32) -> Vec<u8> {
     let mask = (1usize << (bit + 1)) - 1;
     let mut out = vec![0; rom.len()];
     for (from, &v) in rom.iter().enumerate() {

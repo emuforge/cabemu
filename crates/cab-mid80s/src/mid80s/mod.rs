@@ -20,6 +20,8 @@ pub mod mrdo;
 mod mrdo_roms;
 pub mod ninjakd2;
 mod ninjakd2_roms;
+pub mod nova2001;
+mod nova2001_roms;
 pub mod route16;
 mod route16_roms;
 mod shared;
@@ -38,6 +40,7 @@ static DRIVERS: &[DriverFactory] = &[
     freekick::DRIVER,
     jack::DRIVER,
     bagman::DRIVER,
+    nova2001::DRIVER,
 ];
 
 /// This family's board drivers.
@@ -60,6 +63,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         freekick::SETS,
         jack::SETS,
         bagman::SETS,
+        nova2001::SETS,
     ]
     .concat()
 }
