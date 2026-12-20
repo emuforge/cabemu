@@ -464,27 +464,25 @@ pub struct Es8712 {
 const ES_BYTES: u32 = 0x10_0000;
 
 impl Es8712 {
+    /// One sample: the MSM6585's clock has the counter give the next nibble, which it then takes.
     fn step(&mut self) {
-        let sample = if self.playing { self.msm.step_vck() } else { 0 };
-        self.out.push(sample);
         self.done += 1;
-        if !self.playing {
-            return;
-        }
-        if self.at >= ES_BYTES || self.at > self.end {
+        if self.playing && (self.at >= ES_BYTES || self.at > self.end) {
             self.playing = false;
             self.low_nibble = false;
             self.msm.set_reset(true);
             self.ended = true;
+        }
+        if !self.playing {
+            self.out.push(0);
             return;
         }
         let at = self.at as usize + if self.bank { ES_BYTES as usize } else { 0 };
         let b = self.rom.get(at).copied().unwrap_or(0);
         self.msm.write_data(if self.low_nibble { b & 15 } else { b >> 4 });
-        if self.low_nibble {
-            self.at += 1;
-        }
+        self.at += u32::from(self.low_nibble);
         self.low_nibble = !self.low_nibble;
+        self.out.push(self.msm.step_vck());
     }
 
     fn run_to(&mut self, at: u64) {
@@ -1036,7 +1034,7 @@ impl Sound {
 /// How loud forge's chips are for a MAME route of 1, as both play the same music.
 pub(super) const OPLL: f64 = 4.88;
 /// See [`OPLL`].
-pub(super) const OPM: f64 = 8.0;
+pub(super) const OPM: f64 = 7.5;
 /// See [`OPLL`].
 pub(super) const OKI: f64 = 4.0;
 /// See [`OPLL`].

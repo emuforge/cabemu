@@ -383,6 +383,8 @@ impl MetroBus {
                     0
                 }
             }
+            // Mouja's MSM6295 is on both bytes.
+            P::Oki if self.game.io == Io::Mouja => u16::from(self.snd.read(0x10, at)) * 0x101,
             P::Oki => u16::from(self.snd.read(0x10, at)),
             P::RozRam => self.roz.as_ref().map_or(0, |r| r.ram[(addr >> 1 & 0x1_FFFF) as usize]),
             _ => 0,
@@ -409,7 +411,14 @@ impl MetroBus {
                 self.snd.write(reg, val as u8, at);
                 self.sound_changed(at);
             }
-            P::Oki if low => self.snd.write(0x10, val as u8, at),
+            P::Oki => {
+                if self.game.io == Io::Mouja && mask & 0xFF00 != 0 {
+                    self.snd.write(0x10, (val >> 8) as u8, at);
+                }
+                if low {
+                    self.snd.write(0x10, val as u8, at);
+                }
+            }
             P::Es => {
                 if mask & 0xFF00 != 0 && reg == 0 {
                     self.snd.write(0x11, 0, at);
