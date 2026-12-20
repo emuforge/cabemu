@@ -19,6 +19,7 @@ mod epos;
 mod equites;
 mod exidy;
 mod killcom;
+mod looping;
 mod missile;
 mod mmagic;
 mod mouser;
@@ -52,6 +53,7 @@ static DRIVERS: &[DriverFactory] = &[
     equites::DRIVER,
     exidy::DRIVER,
     killcom::DRIVER,
+    looping::DRIVER,
     missile::DRIVER,
     mmagic::DRIVER,
     mouser::DRIVER,
@@ -100,6 +102,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         equites::ROM_SETS,
         exidy::ROM_SETS,
         killcom::ROM_SETS,
+        looping::ROM_SETS,
         missile::ROM_SETS,
         mmagic::ROM_SETS,
         mouser::ROM_SETS,
