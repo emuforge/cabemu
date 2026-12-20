@@ -4,7 +4,9 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+mod cheekyms;
 mod circus;
+mod cosmic;
 mod exidy;
 mod mmagic;
 mod n8080;
@@ -14,7 +16,9 @@ mod taito8080;
 mod victory;
 
 static DRIVERS: &[DriverFactory] = &[
+    cheekyms::DRIVER,
     circus::DRIVER,
+    cosmic::DRIVER,
     exidy::DRIVER,
     mmagic::DRIVER,
     n8080::DRIVER,
@@ -35,7 +39,9 @@ pub fn drivers() -> &'static [DriverFactory] {
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
+        cheekyms::ROM_SETS,
         circus::ROM_SETS,
+        cosmic::ROM_SETS,
         exidy::ROM_SETS,
         mmagic::ROM_SETS,
         n8080::ROM_SETS,

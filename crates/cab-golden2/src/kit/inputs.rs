@@ -1,10 +1,12 @@
 //! A set's input ports: [`crate::ports`] with the switches that the core's settings move.
 //!
 //! A table's line has one more column than [`crate::ports`] reads, with `F/PORT/MASK/VALUE` for
-//! the switches that give free play and `D/PORT/MASK/VALUES` for the difficulty, easiest first.
+//! the switches that give free play, `D/PORT/MASK/VALUES` for the difficulty, easiest first, and `W`
+//! for a joystick of four ways.
 //! The settings' two DIP banks replace the first two ports that have switches, when not zero.
 
 use cab_rom::RomSetDesc;
+use forge_state::{StateIo, Stateful};
 
 use crate::ports::Ports;
 use crate::{ArcadePad, Difficulty, DriverConfig, FrameInput};
@@ -20,7 +22,14 @@ pub struct Inputs {
     difficulty: Option<(usize, u8, Vec<u8>)>,
     /// The stick stands for the D-pad.
     stick: bool,
+    /// The joysticks have four ways.
+    four: bool,
+    /// Each pad's ways in the last frame, as they were held and as the game saw them.
+    ways: [[u16; 2]; 4],
 }
+
+const WAYS: u16 = ArcadePad::LEFT | ArcadePad::RIGHT | ArcadePad::UP | ArcadePad::DOWN;
+const ACROSS: u16 = ArcadePad::LEFT | ArcadePad::RIGHT;
 
 impl Inputs {
     /// The ports of `desc`'s line in `table`, or of its parent's.
@@ -46,20 +55,30 @@ impl Inputs {
                 switches[i] |= hex(mask);
             }
         }
-        let (mut free, mut difficulty) = (Vec::new(), None);
+        let (mut free, mut difficulty, mut four) = (Vec::new(), None, false);
         for x in columns.next().unwrap_or("").split(' ').filter(|x| !x.is_empty()) {
             let p: Vec<&str> = x.split('/').collect();
             if let [kind, port, mask, values] = p[..] {
                 let port = port.parse::<usize>().unwrap_or(0);
                 let values: Vec<u8> = values.split(',').map(hex).collect();
                 match kind {
+                    "W" => four = true,
                     "F" => free.push((port, hex(mask), values[0])),
                     _ => difficulty = Some((port, hex(mask), values)),
                 }
             }
         }
         let factory = ports.idle.clone();
-        Ok(Self { ports, factory, switches, free, difficulty, stick: true })
+        Ok(Self {
+            ports,
+            factory,
+            switches,
+            free,
+            difficulty,
+            stick: true,
+            four,
+            ways: [[0; 2]; 4],
+        })
     }
 
     /// Sets the switches as `config` asks.
@@ -94,7 +113,7 @@ impl Inputs {
     }
 
     /// Each port's value with `input` held, the left sticks standing for the D-pads.
-    pub fn read(&self, input: &FrameInput) -> Vec<u8> {
+    pub fn read(&mut self, input: &FrameInput) -> Vec<u8> {
         if !self.stick {
             return self.ports.read(input);
         }
@@ -110,7 +129,29 @@ impl Inputs {
                 }
             }
         }
+        if self.four {
+            for (pad, [held, seen]) in input.pads.iter_mut().zip(&mut self.ways) {
+                let now = pad.0 & WAYS;
+                let diagonal = |w: u16| w & ACROSS != 0 && w & !ACROSS != 0;
+                if now != *held {
+                    // Between two ways, the newer one counts, and then the one across.
+                    let newer = now & !*held;
+                    *seen = match (diagonal(now), diagonal(newer)) {
+                        (false, _) => now,
+                        (_, false) => newer,
+                        _ => now & ACROSS,
+                    };
+                    *held = now;
+                }
+                pad.0 = pad.0 & !WAYS | *seen;
+            }
+        }
         self.ports.read(&input)
+    }
+
+    /// What a savestate holds.
+    pub fn state(&mut self, io: &mut StateIo) {
+        self.ways.state(io);
     }
 }
 

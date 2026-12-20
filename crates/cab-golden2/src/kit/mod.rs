@@ -208,6 +208,7 @@ impl<B: Board> ArcadeDriver for Shell<B> {
             self.frames.state(io);
             self.sample_rem.state(io);
             self.blocked.state(io);
+            self.inputs.state(io);
         });
         self.board.state(io);
         self.mixer.state(io);

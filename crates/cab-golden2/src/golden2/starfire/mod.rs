@@ -14,7 +14,7 @@ use forge_z80::{Bus, Cpu};
 pub use roms::ROM_SETS;
 use sound::Sound;
 
-use crate::kit::{BLACK, Board, Rgba, Screen, Shell, region_in, run_z80};
+use crate::kit::{Board, Rgba, Screen, Shell, region_in, run_z80};
 use crate::registry::DriverFactory;
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, state_all};
 
