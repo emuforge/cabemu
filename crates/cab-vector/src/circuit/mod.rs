@@ -207,7 +207,7 @@ impl Circuit {
 
     /// The next sample: the output's voltage.
     pub fn step(&mut self) -> f64 {
-        let Self { logic, volts, drivers, driven, mixed, .. } = self;
+        let Self { logic, volts, drivers, driven, mixed, timers, .. } = self;
         for r in &mut self.rests {
             r.left = if r.inputs.iter().all(|i| logic.level[*i]) {
                 r.left.saturating_sub(1)
@@ -231,7 +231,12 @@ impl Circuit {
         logic.means(|s, high| {
             for &d in &driven[s] {
                 let d = &drivers[d];
+                let was = volts[d.net];
                 volts[d.net] = d.low + (d.high - d.low) * high;
+                // A timer hears a low pulse on its trigger, however short it is.
+                if was == d.high && high > 0.0 && timers.iter().any(|t| t.trigger == d.net) {
+                    volts[d.net] = d.low;
+                }
             }
             mixed.push(s);
         });
