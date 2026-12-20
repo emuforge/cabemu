@@ -52,3 +52,6 @@ pub const fn low(word: u16, bit: u32, held: bool) -> u16 {
 pub fn coins(input: &FrameInput, n: usize) -> u16 {
     (0..n).fold(0xFFFF, |w, p| low(w, p as u32, input.pads[p].has(ArcadePad::COIN)))
 }
+
+/// The buttons of a six-button game's second row.
+pub const KICKS: [u16; 3] = [ArcadePad::BTN4, ArcadePad::BTN5, ArcadePad::BTN6];
