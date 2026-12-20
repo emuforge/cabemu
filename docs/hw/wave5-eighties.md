@@ -170,3 +170,20 @@ after each.
 
 Eight voices play from a ROM of samples, and another ROM looks up each sample's loudness. The two main
 Z80s run an instruction or two in turn.
+
+## An event that falls on a cycle
+
+MAME counts time in attoseconds and drops the rest of a cycle's length and of a frame's. When a frame's
+end or a timer falls exactly on a cycle, whichever of the two loses more decides whether the
+instruction that ends there sees it. `Grid::at` and the boards' timers follow the same rule
+(Dynamic Ski at 3 MHz and 60 Hz sees its blank a cycle later than a board at 4 MHz would).
+
+## Where these boards still part from MAME
+
+- Ben Bero Beh: an interrupt one instruction apart at frame 89, not explained.
+- Land Sea Air Squad, Daikaiju no Gyakushu: waits for the 68705 end a poll apart.
+- N.Y. Captor: from frame 59, where two Z80s and the 68705 share RAM and MAME's slices differ.
+- Shanghai Kid, Chinese Hero: the two main Z80s share all their RAM; MAME's 600 turns a second do
+  not bring them closer.
+- Kick and Run, Libble Rabble, Toypop, Forty-Love, The FairyLand Story: races between processors
+  or random numbers, from block 1.
