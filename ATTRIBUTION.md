@@ -713,6 +713,14 @@ problems here, and not to them.
     (`BSD-3-Clause`, Aaron Giles, Paul Leaman) and `leland_v.cpp` (`BSD-3-Clause`, Aaron Giles):
     Cinematronics' and Leland's boards; `src/devices/sound/ay8910.cpp` (`BSD-3-Clause`, Couriersud): what an
     AY-3-8910's output conducts; `src/devices/sound/dac.cpp` (`BSD-3-Clause`, smf): the DACs' levels
+  - `src/mame/taito/superchs.cpp`, `superchs_v.cpp`, `undrfire.cpp`, `undrfire_v.cpp` and `groundfx.cpp`
+    (`BSD-3-Clause`, Bryan McPhail, David Graves): Taito's 68020 boards
+  - `src/mame/taito/topspeed.cpp` (`BSD-3-Clause`, David Graves) and `pc080sn.cpp` (`BSD-3-Clause`,
+    Nicola Salmoria): Top Speed
+  - `src/mame/tatsumi/lockon.cpp`, `lockon.h` and `lockon_v.cpp` (`BSD-3-Clause`, Philip Bennett): Lock-On
+  - `src/mame/tatsumi/cyclwarr.cpp`, `tatsumi.cpp` and `tzbx15_sprites.cpp` (`BSD-3-Clause`, Bryan
+    McPhail, Angelo Salese) and `src/devices/machine/cxd1095.cpp` (`BSD-3-Clause`, AJR): Tatsumi's
+    ABA-011 board
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
   - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
     `arabian.cpp` (`BSD-3-Clause`, Dan Boris)
