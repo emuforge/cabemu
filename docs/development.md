@@ -292,8 +292,11 @@ It prints the number of pixels that differ at each count, and how many game fram
 ```text
 cabemu-dev reference play --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR --out DIR \
   --work-dir DIR --counter 0x0C1D1494 --ram 0x0C000000 --set 10:0C3EF59C=12345678 \
-  --inputs-json play.json dfkbl 2500 3300 4100
+  --inputs-json play.json --colour-bits 5 dfkbl 2500 3300 4100
 ```
+
+`--colour-bits N` compares the upper N bits of each colour, for a board whose colours have fewer
+than eight and whose picture fills the others in its own way.
 
 [The CV1000's page](hw/wave5-cv1k.md#comparing-with-mame) lists both addresses for its games. A
 script should not press or release a button at a count where the game drops a frame: which of

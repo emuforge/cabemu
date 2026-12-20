@@ -21,6 +21,8 @@ pub struct Play {
     pub pokes: Vec<(i64, u32, u32)>,
     /// The most host frames to run.
     pub limit: i64,
+    /// Which bits of a colour are compared.
+    pub colour: u8,
 }
 
 impl Play {
@@ -29,7 +31,7 @@ impl Play {
         let hex = |v: &str| {
             u32::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("invalid {v}"))
         };
-        let mut p = Self { counter: 0, ram: 0, pokes: Vec::new(), limit: 20_000 };
+        let mut p = Self { counter: 0, ram: 0, pokes: Vec::new(), limit: 20_000, colour: 0xFF };
         let (mut counter, mut ram) = (None, None);
         let mut rest = Vec::new();
         let mut it = args.iter();
@@ -38,6 +40,10 @@ impl Play {
             match a.as_str() {
                 "--counter" => counter = Some(hex(val()?)?),
                 "--ram" => ram = Some(hex(val()?)?),
+                "--colour-bits" => {
+                    let n: u32 = val()?.parse().map_err(|_| "invalid --colour-bits")?;
+                    p.colour = !(0xFFu32 >> n.min(8)) as u8;
+                }
                 "--limit" => p.limit = val()?.parse().map_err(|_| "invalid --limit")?,
                 "--set" => {
                     let v = val()?;
@@ -133,7 +139,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             continue;
         }
         let (a, b) = (a.rgb.as_chunks::<3>().0, b.rgb.as_chunks::<3>().0);
-        let differ = a.iter().zip(b).filter(|(x, y)| x != y).count();
+        let differ =
+            a.iter().zip(b).filter(|(x, y)| (0..3).any(|k| (x[k] ^ y[k]) & p.colour != 0)).count();
         same += usize::from(differ == 0);
         println!("{game} {n}: {differ} of {} pixels differ  {}", a.len(), path.display());
     }

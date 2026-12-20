@@ -70,7 +70,7 @@ const USAGE: &str = "usage:
       buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
   sweep --wavs keeps the two sounds it compares as DIR/GAME/cabemu.wav and mame.wav
   cabemu-dev reference play --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
-      --counter ADDR --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--inputs-json PATH]
+      --counter ADDR --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--colour-bits N] [--inputs-json PATH]
       GAME COUNT...
       as shot, from a first power-on, but the script's spans, the pictures and each longword
       to --set (a random seed, so that both play the same game) go by the game's own count of
