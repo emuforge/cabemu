@@ -5,7 +5,7 @@
 //! through a shifter and an ALU that also note collisions ("magic RAM"); a second RAM gives each
 //! 4x4 block its colour. Speech is an S14001A, and a 6840 and a shift register make the effects.
 
-mod effects;
+pub mod effects;
 mod roms;
 mod speech;
 
