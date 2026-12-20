@@ -142,8 +142,7 @@ impl Board for FortyLove {
             region(set, "audiocpu")?,
             vec![Psg::ym2149(2_000_000)],
             1e-6,
-            // 120 times a second.
-            (100_000, 3),
+            Grid::hz(120),
             CLOCK,
             Levels { psg: 0.1, tones: 1.0, dac: 0.2 },
         );

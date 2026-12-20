@@ -9,7 +9,7 @@ use forge_z80::Bus;
 use super::{CLOCK, Game};
 use crate::eighties::common::roms::fixed;
 use crate::eighties::common::sound::{Level, Opl, Psg};
-use crate::eighties::common::{Lines, Map, On, Side, region};
+use crate::eighties::common::{Grid, Lines, Map, On, Side, region};
 
 /// The YM3812's clock; the AY-3-8910 has half of it.
 const CHIP_CLOCK: u64 = 3_000_000;
@@ -124,8 +124,8 @@ impl Chips {
     }
 
     /// The cycle of the next of the 240 interrupts a second.
-    const fn beat(&self) -> u64 {
-        ((self.beats + 1) * CHIP_CLOCK * self.ratio).div_ceil(240)
+    fn beat(&self) -> u64 {
+        Grid::hz(240).at(CHIP_CLOCK * self.ratio, self.beats + 1, 0, 1)
     }
 
     fn psg_write(&mut self, value: u8, at: u64) {

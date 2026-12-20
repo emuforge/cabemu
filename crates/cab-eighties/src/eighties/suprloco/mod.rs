@@ -90,7 +90,7 @@ struct Main {
 impl Main {
     fn sound_to(&mut self, at: u64) {
         loop {
-            let beat = ((self.sound.beats + 1) * CLOCK).div_ceil(240);
+            let beat = Grid::hz(240).at(CLOCK, self.sound.beats + 1, 0, 1);
             self.sound_cpu.run("audiocpu", &mut On(&mut self.sound), beat.min(at));
             if beat > at {
                 return;

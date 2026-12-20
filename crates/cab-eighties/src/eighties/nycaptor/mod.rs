@@ -258,7 +258,7 @@ impl Board for Captor {
             region(set, "audiocpu")?,
             vec![Psg::ay(2_000_000), Psg::ay(2_000_000)],
             1e-6,
-            (32_768, 1),
+            Grid { num: 8_000_000, den: 0x1_0000 },
             CLOCK,
             Levels { psg: 0.15, tones: 1.0, dac: 0.25 },
         );
