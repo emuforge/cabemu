@@ -15,6 +15,7 @@ The boards of `crates/cab-racers/`.
 | `amspdwy` | American Speedway | two Z80 at 3 MHz | YM2151 |
 | `sprint4` | Sprint 4 | 6502 at 756 kHz | discrete: motors, tyres, crashes |
 | `sprint1` | Sprint 1 | 6502 at 756 kHz | discrete: motor, tyres, crashes |
+| `sprint8` | Sprint 8 | 6800 at 1 MHz | discrete: motors, crashes, tyres |
 
 Every driving game uses one layout for the gamepad (`cab_board::drive`): the left stick steers, R2 is
 the gas, L2 the brake, R1 and L1 the gears.
@@ -226,3 +227,17 @@ service switch holds it. The wheel reports the way it last turned; the gear leve
 lines that the program reads, and the fourth is none of them. A driven car's collision says whether one of its
 pixels lay on black or another car, and whether on white. The motor, tyres and crash are the same discrete
 circuits as Sprint 4's, for one car and to one speaker.
+
+## Sprint 8 (`sprint8.rs`)
+
+A 6800 at 1 MHz, sixteen cars (eight to drive, eight drones) and one playfield map read two ways: as the
+picture, and as the lines that cars collide with. At each blank the board finds where a car lies on such a line,
+and the last place found, in the beam's order, becomes an interrupt when the beam reaches it in the next frame,
+with the car's number to read; a latch bit lets it through and clears it. Teams change the cars' colours. The
+wheels report whether and which way they turned, a sixteenth of a turn at a time. The front end has four
+players, so the other four cars stay with the drones.
+
+The sound is the first of the cabinet's four speaker pairs, as MAME plays it: cars 1 and 2 with the crash and
+tyres. Each motor is a 555 whose control voltage its car's motor line raises slowly, triggering a one-shot
+whose pulses a band-pass shapes; the crash is the noise of a shift register under an envelope that each crash
+starts. Its level follows MAME's; the crash is brighter than MAME's.

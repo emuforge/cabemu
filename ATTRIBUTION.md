@@ -728,6 +728,8 @@ problems here, and not to them.
     Derrick Renaud): Sprint 4
   - `src/mame/atari/sprint2.cpp` (`BSD-3-Clause`, Mike Balfour) and `sprint2_a.cpp` (`BSD-3-Clause`,
     Hans Andersson): Sprint 1
+  - `src/mame/atari/sprint8.cpp` (`BSD-3-Clause`, Stefan Jokisch) and `sprint8_a.cpp` (`BSD-3-Clause`,
+    Derrick Renaud): Sprint 8
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
   - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
     `arabian.cpp` (`BSD-3-Clause`, Dan Boris)
