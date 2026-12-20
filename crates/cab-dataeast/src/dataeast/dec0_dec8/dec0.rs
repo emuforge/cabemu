@@ -2067,6 +2067,11 @@ impl Dec0Driver {
 }
 
 impl ArcadeDriver for Dec0Driver {
+    /// Every game here has a joystick.
+    fn left_stick_is_pad(&self) -> bool {
+        true
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

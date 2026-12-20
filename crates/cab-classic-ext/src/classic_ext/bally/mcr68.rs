@@ -1824,6 +1824,11 @@ impl Mcr68MainBus<'_> {
 }
 
 impl ArcadeDriver for Mcr68Driver {
+    /// Zwackery has a joystick beside the dial.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.rom_set().canonical_parent(), "zwackery")
+    }
+
     fn control_hints(&self) -> Vec<ControlHint> {
         if self.game == Mcr68Game::SpyHunt2 {
             crate::drive::hints(

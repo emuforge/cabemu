@@ -270,7 +270,7 @@ impl Gottlieb {
         // A stick is a D-pad too, but for what reads its angle.
         let mut sticks = *input;
         for p in 0..sticks.pads.len() {
-            sticks.pads[p].0 |= controls::left_stick(input, p);
+            sticks.pads[p].0 |= input.left_stick_as_pad(p).0;
         }
         let mut one = self.game.idle[0];
         let mut four = self.game.idle[1];

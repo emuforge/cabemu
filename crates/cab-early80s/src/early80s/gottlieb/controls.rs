@@ -114,22 +114,6 @@ fn directions(input: &FrameInput, p: usize) -> u16 {
     held
 }
 
-/// The left stick of player `p` as D-pad buttons, in eight equal ways.
-#[must_use]
-pub fn left_stick(input: &FrameInput, p: usize) -> u16 {
-    const TAN_22: f32 = 0.414;
-    let [x, y] = [input.axes[p][0], input.axes[p][1]].map(f32::from);
-    if x * x + y * y < PUSHED * PUSHED {
-        return 0;
-    }
-    let way = |v: f32, other: f32, less: u16, more: u16| match v.abs() > TAN_22 * other.abs() {
-        true if v > 0.0 => more,
-        true => less,
-        false => 0,
-    };
-    way(x, y, ArcadePad::LEFT, ArcadePad::RIGHT) | way(y, x, ArcadePad::DOWN, ArcadePad::UP)
-}
-
 /// The right stick of player `p`, or the diamond of face buttons, as `[up, down, left, right]`.
 #[must_use]
 pub fn second_stick(input: &FrameInput, p: usize) -> [bool; 4] {
@@ -309,7 +293,7 @@ mod tests {
             (14_000, 30_000, ArcadePad::UP | ArcadePad::RIGHT),
             (-20_000, -20_000, ArcadePad::DOWN | ArcadePad::LEFT),
         ] {
-            assert_eq!(left_stick(&stick(x, y), 0), way, "{x} {y}");
+            assert_eq!(stick(x, y).left_stick_as_pad(0).0, way, "{x} {y}");
         }
     }
 

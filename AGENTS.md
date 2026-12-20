@@ -154,6 +154,10 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   `+Y = up` on both stick and D-pad); face buttons and triggers (`BTN1`/`BTN2`,
   `R2`/`L2`) = Fire / Lock-on; Right Stick Y or `L2`/`R2` (plus `BTN3`/`BTN4`) =
   Throttle where present.
+- **Joysticks of analog sets:** the app does not press the D-pad from the left stick in a set
+  with `uses_analog`. A board that reads such a set's joystick from the pad says so with
+  `ArcadeDriver::left_stick_is_pad`, and a dial turns with `FrameInput::axis_turn`. Try the stick by
+  itself (`"axes"` in an input script), not only the D-pad.
 - **Twin-stick shooters** (Robotron, Smash TV): Left Stick and D-pad = Move;
   Right Stick and 4-way face-button diamond (`BTN4` North = Up, `BTN1` South =
   Down, `BTN3` West = Left, `BTN2` East = Right) = Aim / Fire.

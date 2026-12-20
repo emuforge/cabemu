@@ -468,7 +468,7 @@ impl Console {
         } else {
             [GunInput::default(); 4]
         };
-        let frame_input = FrameInput {
+        let mut frame_input = FrameInput {
             pads,
             axes,
             triggers,
@@ -479,6 +479,11 @@ impl Console {
             dip_b: self.settings.dip_b,
             service_active,
         };
+        if self.driver.left_stick_is_pad() {
+            for p in 0..4 {
+                frame_input.pads[p].0 |= frame_input.left_stick_as_pad(p).0;
+            }
+        }
         self.driver.step_frame(&frame_input, render_video, render_audio);
         self.frame_count = self.frame_count.wrapping_add(1);
         // Clear one-frame pointer delta after delivery.

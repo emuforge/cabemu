@@ -1180,6 +1180,11 @@ impl Cps2Board {
 }
 
 impl ArcadeDriver for Cps2Board {
+    /// Eco Fighters and Puzz Loop 2 have a joystick beside the dial.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.rom_set().canonical_parent(), "ecofghtr" | "pzloop2")
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }

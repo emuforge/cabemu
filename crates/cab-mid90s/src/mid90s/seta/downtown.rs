@@ -1353,6 +1353,11 @@ impl DowntownDriver {
 }
 
 impl ArcadeDriver for DowntownDriver {
+    /// DownTown and Caliber 50 have a rotary joystick, which turns with the right stick.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.rom_set().canonical_parent(), "downtown" | "calibr50")
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.rom_set
     }
