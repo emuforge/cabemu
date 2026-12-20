@@ -298,8 +298,8 @@ fn run_6809(tag: &str, cpu: &mut forge_m6809::Cpu, bus: &mut impl Bus6809, until
                 cpu.cycles().wrapping_add(ahead)
             );
             let s = cpu.s;
-            // An interrupt's entry stacks every register in 19 cycles.
-            let entry = cpu.step(bus) == 19 && cpu.s == s.wrapping_sub(12);
+            // An interrupt's entry stacks every register in 19 cycles, and a fast one's three bytes in 10.
+            let entry = matches!((cpu.step(bus), s.wrapping_sub(cpu.s)), (19, 12) | (10, 3));
             crate::trace::write_lines(&(line + if entry { " int\n" } else { "\n" }));
             continue;
         }
