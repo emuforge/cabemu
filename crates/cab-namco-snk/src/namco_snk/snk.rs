@@ -19,6 +19,7 @@
 //! - `src/devices/sound/snkwave.cpp` & `src/devices/sound/snkwave.h` (`BSD-3-Clause`)
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{OPL, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_opl::{OPL_CLOCKS_PER_SAMPLE, Opl};
 use forge_state::{StateIo, Stateful};
@@ -3397,7 +3398,7 @@ impl SnkBoard {
                         }
                     }
                     if render_audio {
-                        let s = (sum * 0.25 * 9_000.0).clamp(-32768.0, 32767.0) as i16;
+                        let s = (sum * 0.25 * 5_000.0) as i16;
                         self.ay_buf.push(s);
                     }
                 }
@@ -3437,7 +3438,7 @@ impl SnkBoard {
                         }
                     }
                     if render_audio {
-                        let s = (sum * 0.25 * 10_000.0).clamp(-32768.0, 32767.0) as i16;
+                        let s = (sum * 0.25 * 5_000.0) as i16;
                         self.ay_buf.push(s);
                     }
                 }
@@ -4218,18 +4219,24 @@ impl ArcadeDriver for SnkBoard {
             self.mixer.begin_frame(out_frames);
             match self.hw.spec.sound {
                 SoundKind::MarvinsAyWave => {
-                    self.mixer.mix_resampled_mono(&self.ay_buf, 220);
-                    self.mixer.mix_resampled_mono(&self.wave_buf, 110);
+                    self.mixer.mix_resampled_mono(&self.ay_buf, route(0.35, ssg(5_000.0)));
+                    self.mixer.mix_resampled_mono(&self.wave_buf, 64);
                 }
                 SoundKind::JcrossAy | SoundKind::Hal21Ay => {
-                    self.mixer.mix_resampled_mono(&self.ay_buf, 240);
+                    self.mixer.mix_resampled_mono(&self.ay_buf, route(0.35, ssg(5_000.0)));
                 }
                 _ => {
+                    let football = self.hw.spec.mem_map == MemMapKind::Tdfever;
+                    let (first, second) = match self.hw.spec.sound {
+                        _ if football => (1.0, 1.0),
+                        SoundKind::Ym3812Y8950 => (1.0, 2.0),
+                        _ => (2.0, 2.0),
+                    };
                     if !self.ym1_buf.is_empty() {
-                        self.mixer.mix_resampled_mono(&self.ym1_buf, 220);
+                        self.mixer.mix_resampled_mono(&self.ym1_buf, route(first, OPL));
                     }
                     if !self.ym2_buf.is_empty() {
-                        self.mixer.mix_resampled_mono(&self.ym2_buf, 220);
+                        self.mixer.mix_resampled_mono(&self.ym2_buf, route(second, OPL));
                     }
                 }
             }

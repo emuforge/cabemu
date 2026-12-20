@@ -14,6 +14,7 @@
 //!   double-buffered SNK scaling sprite banks with external 64 KiB scale-table ROMs.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2610_ADPCM_A, YM2610_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -379,7 +380,12 @@ impl BbustersState {
             soundlatch_main_to_snd: 0,
             soundlatch_snd_to_main: 0,
             z80_nmi_pending: false,
-            ym2610: Ym2610::new(),
+            ym2610: {
+                let mut ym = Ym2610::new();
+                ym.set_ssg_level(route(1.0, YM2610_SSG));
+                ym.set_adpcm_a_level(route(1.0, YM2610_ADPCM_A));
+                ym
+            },
             last_z80_audio_cycle: 0,
             ym_cycle_rem: 0,
             ym_stereo_buf: Vec::with_capacity(2048),

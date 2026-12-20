@@ -12,6 +12,7 @@
 //!   with resistor-weighted PROM color palette and per-tile priority.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_15XX, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809};
 use forge_namco_wsg::NamcoWsg;
@@ -1107,7 +1108,7 @@ impl ArcadeDriver for MappyDriver {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_mono(&self.wsg_buf, 256);
+            self.mixer.mix_resampled_mono(&self.wsg_buf, route(1.0, NAMCO_15XX));
             self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

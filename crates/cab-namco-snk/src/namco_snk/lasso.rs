@@ -16,6 +16,7 @@
 //!   `256 x 224` Rotate90 @ 59 Hz.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{SN76489, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_sn76489::{Kind as SnKind, Psg as Sn76489};
@@ -792,7 +793,7 @@ impl LassoState {
                 self.pinbo_ay_step_cnt += 1;
                 if self.pinbo_ay_step_cnt >= PINBO_AY_STEPS_PER_SAMPLE {
                     let avg = self.pinbo_ay_step_acc / f32::from(PINBO_AY_STEPS_PER_SAMPLE);
-                    let pcm = (avg * 10_000.0).clamp(-32_768.0, 32_767.0) as i16;
+                    let pcm = (avg * 5_000.0) as i16;
                     self.ay_mono_buf.push(pcm);
                     self.pinbo_ay_step_acc = 0.0;
                     self.pinbo_ay_step_cnt = 0;
@@ -1268,7 +1269,7 @@ impl ArcadeDriver for LassoBoard {
         if self.state.variant == LassoVariant::Pinbo {
             if render_audio {
                 self.mixer.begin_frame(out_frames);
-                self.mixer.mix_resampled_mono(&self.state.ay_mono_buf, 256);
+                self.mixer.mix_resampled_mono(&self.state.ay_mono_buf, route(0.50, ssg(5_000.0)));
                 let _ = self.mixer.finish_frame(false);
             }
         } else {
@@ -1277,8 +1278,8 @@ impl ArcadeDriver for LassoBoard {
             self.state.sn[1].run_to(sn_end);
             if render_audio {
                 self.mixer.begin_frame(out_frames);
-                self.mixer.mix_resampled_stereo(self.state.sn[0].samples(), 180);
-                self.mixer.mix_resampled_stereo(self.state.sn[1].samples(), 180);
+                self.mixer.mix_resampled_stereo(self.state.sn[0].samples(), route(0.50, SN76489));
+                self.mixer.mix_resampled_stereo(self.state.sn[1].samples(), route(0.50, SN76489));
                 let _ = self.mixer.finish_frame(false);
             }
             self.state.sn[0].clear();

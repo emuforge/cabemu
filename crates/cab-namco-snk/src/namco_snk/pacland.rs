@@ -10,6 +10,7 @@
 //!   topmost priority, `0x7F`/`0xFF` transparent), and 4x 256-color bank-switched PROM palettes.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_15XX, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6800::{Bus as M6800Bus, Cpu as M6800, Variant as M6800Variant};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809};
@@ -598,7 +599,7 @@ impl ArcadeDriver for PaclandDriver {
 
         if render_audio {
             self.mixer.begin_frame(out_frames);
-            self.mixer.mix_resampled_mono(&self.wsg_buf, 256);
+            self.mixer.mix_resampled_mono(&self.wsg_buf, route(2.0, NAMCO_15XX));
             self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

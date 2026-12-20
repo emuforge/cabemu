@@ -11,6 +11,7 @@
 //!   or `256x224` (Loco-Motion/Commando) at `60.606 Hz`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_WSG, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_namco_wsg::NamcoWsg;
 use forge_state::{StateIo, Stateful};
@@ -1021,8 +1022,8 @@ impl ArcadeDriver for RallyxDriver {
                         let s = if self.sound_muted {
                             0
                         } else {
-                            let mix = (self.ay1.output() + self.ay2.output()) * 9_000.0;
-                            mix.clamp(-32_768.0, 32_767.0) as i16
+                            let mix = (self.ay1.output() + self.ay2.output()) * 5_000.0;
+                            mix as i16
                         };
                         self.ay_buf.push(s);
                     }
@@ -1042,10 +1043,10 @@ impl ArcadeDriver for RallyxDriver {
         if render_audio {
             self.mixer.begin_frame(out_frames);
             if self.variant.is_namco() {
-                self.mixer.mix_resampled_mono(&self.wsg_buf, 224);
-                self.mixer.mix_resampled_mono(&self.bang_buf, 192);
+                self.mixer.mix_resampled_mono(&self.wsg_buf, route(1.5, NAMCO_WSG));
+                self.mixer.mix_resampled_mono(&self.bang_buf, 256);
             } else {
-                self.mixer.mix_resampled_mono(&self.ay_buf, 256);
+                self.mixer.mix_resampled_mono(&self.ay_buf, route(0.60, ssg(5_000.0)));
             }
             self.mixer.finish_frame(false);
         } else {

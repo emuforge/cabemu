@@ -21,6 +21,7 @@
 //! - `src/devices/sound/namco.cpp`
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_15XX, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6800::{Bus as M6800Bus, Cpu as M6800Cpu, Variant as M6800Variant, cc as m6800_cc};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
@@ -1152,10 +1153,10 @@ impl ArcadeDriver for NamcoS86Driver {
 
         self.mixer.begin_frame(stereo_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ym_buf, 160);
-            self.mixer.mix_resampled_mono(&self.cus30_buf, 130);
+            self.mixer.mix_resampled_mono(&self.ym_buf, route(0.60, YM2151));
+            self.mixer.mix_resampled_mono(&self.cus30_buf, route(0.50 * 2.0, NAMCO_15XX));
             if self.board.variant.has_expansion_board() {
-                self.mixer.mix_resampled_mono(&self.voice_buf, 220);
+                self.mixer.mix_resampled_mono(&self.voice_buf, 256);
             }
         }
         let _ = self.mixer.finish_frame(false);
