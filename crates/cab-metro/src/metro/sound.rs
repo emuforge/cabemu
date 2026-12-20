@@ -545,6 +545,7 @@ struct Z80BoardBus {
     bank: u8,
     latch: u8,
     ym: Box<Ym2610>,
+    mono: bool,
     adpcm: [Box<[u8]>; 2],
     rate: Rate,
     done: u64,
@@ -557,7 +558,11 @@ impl Z80BoardBus {
         let to = self.rate.at(at);
         while self.done < to {
             let (l, r) = self.ym.step_sample(&self.adpcm[0], &self.adpcm[1]);
-            self.out.extend([l, r]);
+            if self.mono {
+                self.out.push(((i32::from(l) + i32::from(r)) / 2) as i16);
+            } else {
+                self.out.extend([l, r]);
+            }
             self.done += 1;
         }
     }
@@ -694,7 +699,7 @@ impl Sound {
             rate: Rate::new(33_868_800, 768, main_hz),
             done: 0,
             out: Vec::with_capacity(4096),
-            gain: gain(1.0, 1.0),
+            gain: gain(1.0, OPL4),
         }))
     }
 
@@ -711,7 +716,7 @@ impl Sound {
             rate: Rate::new(640_000, 40, main_hz),
             done: 0,
             out: Vec::with_capacity(1024),
-            gain: gain(1.0, 1.0),
+            gain: gain(1.0, MSM),
             playing: false,
             low_nibble: false,
             at: 0,
@@ -723,9 +728,12 @@ impl Sound {
         }))
     }
 
-    /// The Z80 board, its Z80 at 8 MHz.
+    /// The Z80 board, its Z80 at 8 MHz: Blazing Tornado's in stereo, Grand Striker 2's with both
+    /// sides on one speaker (`mono`).
     #[must_use]
-    pub fn z80(region: Region, main_hz: u64) -> Self {
+    pub fn z80(region: Region, main_hz: u64, mono: bool) -> Self {
+        let mut ym = Box::new(Ym2610::new());
+        ym.set_adpcm_a_level(489);
         Self::Z80(Box::new(Z80Board {
             cpu: cab_board::z80::power_on(),
             bus: Z80BoardBus {
@@ -733,12 +741,13 @@ impl Sound {
                 ram: Box::new([0; 0x2000]),
                 bank: 0,
                 latch: 0,
-                ym: Box::new(Ym2610::new()),
+                ym,
+                mono,
                 adpcm: [region("ymsnd:adpcma"), region("ymsnd:adpcmb")],
                 rate: Rate::new(8_000_000, 144, 8_000_000),
                 done: 0,
                 out: Vec::with_capacity(4096),
-                gain: gain(1.0, 1.0),
+                gain: if mono { gain(0.25, 1.0) } else { gain(1.0, 1.0) },
             },
             scale: Rate::new(8_000_000, 1, main_hz),
         }))
@@ -905,7 +914,11 @@ impl Sound {
             Self::Z80(z) => {
                 z.bus.run_to(z.scale.at(at));
                 if on {
-                    mixer.mix_resampled_stereo(&z.bus.out, z.bus.gain);
+                    if z.bus.mono {
+                        mixer.mix_resampled_mono(&z.bus.out, z.bus.gain * 2);
+                    } else {
+                        mixer.mix_resampled_stereo(&z.bus.out, z.bus.gain);
+                    }
                 }
                 z.bus.out.clear();
             }
@@ -1021,6 +1034,10 @@ const OPLL: f64 = 4.88;
 const OPM: f64 = 8.0;
 /// See [`OPLL`].
 const OKI: f64 = 4.0;
+/// See [`OPLL`].
+const OPL4: f64 = 1.92;
+/// See [`OPLL`].
+const MSM: f64 = 0.5;
 
 /// The mixer's gain, with 8 fraction bits, for a MAME route of `of` to a chip of `level`.
 const fn gain(of: f64, level: f64) -> i32 {

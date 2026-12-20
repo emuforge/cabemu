@@ -584,7 +584,7 @@ impl Metro {
             SoundKind::Upd { opm, pin7 } => Sound::upd(&region, hz, opm, pin7),
             SoundKind::Opl4 => Sound::opl4(&region, hz),
             SoundKind::Es8712 => Sound::es8712(&region, hz),
-            SoundKind::Z80 => Sound::z80(&region, hz),
+            SoundKind::Z80 => Sound::z80(&region, hz, game.roz.is_some_and(|(_, _, big)| big)),
             SoundKind::Direct => Sound::direct(&region, hz),
         };
         let (w, h) = (desc.screen.width, desc.screen.height);
