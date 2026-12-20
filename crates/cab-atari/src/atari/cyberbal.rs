@@ -1,5 +1,5 @@
 //! Cyberball 2072 for two players (1989): a 68000, a playfield and characters of double width,
-//! motion objects, and a JSA II.
+//! motion objects, and a JSA II. The cabinet with two monitors is in `cyberbal4`.
 //!
 //! Ported from MAME 0.289's `atari/cyberbal.cpp` (BSD-3-Clause, Aaron Giles).
 
@@ -23,7 +23,7 @@ pub const DRIVER_ID: &str = "atari_cyberbal2p";
 pub const FAMILY_NAME: &str = "Atari Cyberball 2072 (68000 + 6502, YM2151, MSM6295)";
 
 /// Two pixels to each cycle of the 68000.
-const TIMING: Timing = Timing { width: 672, ..Timing::NTSC };
+pub(super) const TIMING: Timing = Timing { width: 672, ..Timing::NTSC };
 
 /// The board's ROM sets.
 pub static ROM_SETS: &[RomSetDesc] = &[RomSetDesc {
@@ -64,7 +64,7 @@ const MOTION_RAM: usize = 0x1800;
 
 /// What the characters' hidden columns set, every eight lines.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Registers {
+pub(super) struct Registers {
     /// The playfield's bank of colours.
     colors: u16,
     /// Its scrolling: the column, and the line at the picture's top.
@@ -101,17 +101,95 @@ impl Stateful for Registers {
     }
 }
 
+/// The tiles of a board.
+pub(super) struct Graphics {
+    pub field: Tiles,
+    pub characters: Tiles,
+    pub objects: Tiles,
+}
+
+/// One monitor's picture.
+pub(super) struct Screen {
+    /// Where its memory starts in the RAM, in words, and its colours in the palette.
+    ram: usize,
+    colors: u16,
+    pub registers: Registers,
+    objects: MotionObjects,
+}
+
+impl Screen {
+    pub fn new(ram: usize, colors: u16, shift: i32) -> Self {
+        let mut objects = MotionObjects::new(MOTION, TIMING.width, TIMING.height);
+        objects.scroll = (shift, 0);
+        Self { ram, colors, registers: Registers::default(), objects }
+    }
+
+    /// What its characters say at line `y`: a row of them speaks for the one after it, and the
+    /// last for the first.
+    pub fn steered(&self, ram: &[u16], y: i32) -> Registers {
+        let row = (y as usize / 8 + 31) & 31;
+        let mut new = self.registers;
+        new.take(&ram[self.ram + ALPHA_RAM + row * 64..][..64], y);
+        new
+    }
+
+    /// Draws its motion objects on the lines `lines`.
+    pub fn prepare(&mut self, ram: &[u16], graphics: &Graphics, lines: (i32, i32)) {
+        let from = self.ram + MOTION_RAM;
+        let slip = [self.registers.slip];
+        self.objects.draw(&ram[from..from + 0x400], &slip, &graphics.objects, lines);
+    }
+
+    /// Line `y`, once its motion objects are drawn.
+    pub fn row(&self, line: &mut [u16], ram: &[u16], graphics: &Graphics, y: i32) {
+        let ram = &ram[self.ram..];
+        let [x, down] = self.registers.scroll.map(usize::from);
+        let bank = self.registers.colors << 8;
+        let mut half = [0u16; TIMING.width / 2];
+        let row = (y as usize + down) & 0x1FF;
+        playfield_row(&mut half, &graphics.field, x, row & 7, |column| {
+            let v = ram[row >> 3 << 6 | column & 63];
+            Cell {
+                tile: u32::from(v & 0x1FFF),
+                color: bank | (v >> 11 & 15) << 4,
+                flip: v & 0x8000 != 0,
+            }
+        });
+        widen(line, &half);
+        if let Some(objects) = self.objects.row(y as usize) {
+            for (p, &o) in line.iter_mut().zip(objects) {
+                if o != EMPTY {
+                    *p = o;
+                }
+            }
+        }
+        half.fill(CLEAR);
+        let characters = &ram[ALPHA_RAM + (y as usize >> 3 << 6)..][..64];
+        overlay_row(&mut half, &graphics.characters, 0, y as usize & 7, |n| {
+            let v = characters[n];
+            Cell {
+                tile: u32::from(v & 0xFFF),
+                color: 0x780 | (v >> 12 & 7) << 4,
+                flip: v & 0x8000 != 0,
+            }
+        });
+        overlay_wide(line, &half);
+        if self.colors != 0 {
+            for p in line {
+                *p += self.colors;
+            }
+        }
+    }
+}
+
 struct Board {
     common: Common,
     rom: Vec<u16>,
     ram: Box<[u16; 0x8000]>,
     colors: Colors,
-    registers: Registers,
     ports: [u16; 2],
-    tiles: Tiles,
-    characters: Tiles,
-    sprites: Tiles,
-    objects: MotionObjects,
+    graphics: Graphics,
+    screen: Screen,
     raster: Raster,
 }
 
@@ -237,61 +315,21 @@ impl Machine for Board {
         if y & 63 == 0 {
             self.draw_to(y - 1);
         }
-        // A row of the characters speaks for the one after it, and the last for the first.
         if y & 7 == 0 {
-            let row = (y as usize / 8 + 31) & 31;
-            let mut new = self.registers;
-            new.take(&self.ram[ALPHA_RAM + row * 64..][..64], y);
-            if new != self.registers {
+            let new = self.screen.steered(&self.ram[..], y);
+            if new != self.screen.registers {
                 self.draw_to(y - 1);
-                self.registers = new;
+                self.screen.registers = new;
             }
         }
     }
 
     fn draw_to(&mut self, last: i32) {
-        let Some((first, last)) = self.raster.take(last) else { return };
-        let ram = &self.ram;
-        let registers = self.registers;
-        self.objects.draw(
-            &ram[MOTION_RAM..MOTION_RAM + 0x400],
-            &[registers.slip],
-            &self.sprites,
-            (first, last),
-        );
-        let [x, down] = registers.scroll.map(usize::from);
-        let bank = registers.colors << 8;
-        let mut half = [0u16; TIMING.width / 2];
+        let Some(lines) = self.raster.take(last) else { return };
+        self.screen.prepare(&self.ram[..], &self.graphics, lines);
         let mut line = [0u16; TIMING.width];
-        for y in first..=last {
-            let row = (y as usize + down) & 0x1FF;
-            playfield_row(&mut half, &self.tiles, x, row & 7, |column| {
-                let v = ram[row >> 3 << 6 | column & 63];
-                Cell {
-                    tile: u32::from(v & 0x1FFF),
-                    color: bank | (v >> 11 & 15) << 4,
-                    flip: v & 0x8000 != 0,
-                }
-            });
-            widen(&mut line, &half);
-            if let Some(objects) = self.objects.row(y as usize) {
-                for (p, &o) in line.iter_mut().zip(objects) {
-                    if o != EMPTY {
-                        *p = o;
-                    }
-                }
-            }
-            half.fill(CLEAR);
-            let characters = &ram[ALPHA_RAM + (y as usize >> 3 << 6)..][..64];
-            overlay_row(&mut half, &self.characters, 0, y as usize & 7, |n| {
-                let v = characters[n];
-                Cell {
-                    tile: u32::from(v & 0xFFF),
-                    color: 0x780 | (v >> 12 & 7) << 4,
-                    flip: v & 0x8000 != 0,
-                }
-            });
-            overlay_wide(&mut line, &half);
+        for y in lines.0..=lines.1 {
+            self.screen.row(&mut line, &self.ram[..], &self.graphics, y);
             self.raster.put(y, &line, &self.colors.rgba);
         }
     }
@@ -307,7 +345,7 @@ impl Machine for Board {
             v.state(io);
         }
         self.colors.state(io);
-        self.registers.state(io);
+        self.screen.registers.state(io);
     }
 
     fn ram(&self) -> &[u16] {
@@ -324,7 +362,7 @@ impl Machine for Board {
 }
 
 /// The motion objects' tiles: 16 by 8 pixels, two from each quarter of the ROMs in turn.
-fn object_tiles(rom: &[u8]) -> Tiles {
+pub(super) fn object_tiles(rom: &[u8]) -> Tiles {
     let q = rom.len() / 4 * 8;
     let x: Vec<usize> = (0..16).map(|i| (3 - i / 2 % 4) * q + i / 8 * 8 + i % 2 * 4).collect();
     let layout =
@@ -354,19 +392,18 @@ pub fn create_driver(
     if let Some(kept) = set.region("eeprom") {
         common.eeprom.load(kept);
     }
-    let mut objects = MotionObjects::new(MOTION, TIMING.width, TIMING.height);
-    objects.scroll = (5, 0);
     let board = Board {
         common,
         rom: roms::program(set, &[])?,
         ram: Box::new([0; 0x8000]),
         colors: Colors::new(0x800, irgb1555),
-        registers: Registers::default(),
         ports: [0xFFFF; 2],
-        tiles: Tiles::packed4(set.require_region("tiles")?),
-        characters: Tiles::packed4(set.require_region("chars")?),
-        sprites: object_tiles(set.require_region("sprites")?),
-        objects,
+        graphics: Graphics {
+            field: Tiles::packed4(set.require_region("tiles")?),
+            characters: Tiles::packed4(set.require_region("chars")?),
+            objects: object_tiles(set.require_region("sprites")?),
+        },
+        screen: Screen::new(0, 0, 5),
         raster: Raster::new(&TIMING),
     };
     Ok(Box::new(Cabinet::new(set.desc, FAMILY_NAME, Cpu::new(), board)))

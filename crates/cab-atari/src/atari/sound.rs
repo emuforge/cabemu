@@ -429,7 +429,7 @@ impl Board {
                     self.chips.set_sample_bank(self.chips.sample_bank & 2 | v >> 1 & 1);
                 }
             }
-            0x0A06 => {
+            0x0A06 if self.chips.kind != Kind::BadLands => {
                 self.chips.volume_ym = sevenths(v >> 1);
                 if self.chips.kind == Kind::Jsa1 {
                     self.chips.volume_voice = thirds(v >> 6);

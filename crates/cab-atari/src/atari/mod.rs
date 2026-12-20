@@ -16,6 +16,7 @@ pub mod blstroid;
 mod blstroid_roms;
 pub mod common;
 pub mod cyberbal;
+pub mod cyberbal4;
 mod cyberbal_roms;
 pub mod dial;
 pub mod eeprom;
@@ -32,6 +33,7 @@ pub mod rampart;
 mod rampart_roms;
 pub mod rle;
 mod roms;
+pub mod sac;
 pub mod skate;
 pub mod skullxbo;
 mod skullxbo_roms;
@@ -66,6 +68,7 @@ static DRIVERS: &[DriverFactory] = &[
     board(badlands::DRIVER_ID, badlands::FAMILY_NAME, badlands::create_driver),
     board(blstroid::DRIVER_ID, blstroid::FAMILY_NAME, blstroid::create_driver),
     board(cyberbal::DRIVER_ID, cyberbal::FAMILY_NAME, cyberbal::create_driver),
+    board(cyberbal4::DRIVER_ID, cyberbal4::FAMILY_NAME, cyberbal4::create_driver),
     board(eprom::DRIVER_ID, eprom::FAMILY_NAME, eprom::create_driver),
     board(foodf::DRIVER_ID, foodf::FAMILY_NAME, foodf::create_driver),
     board(gauntlet::DRIVER_ID, gauntlet::FAMILY_NAME, gauntlet::create_driver),
@@ -94,6 +97,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         badlands::ROM_SETS,
         blstroid::ROM_SETS,
         cyberbal::ROM_SETS,
+        cyberbal4::ROM_SETS,
         eprom::ROM_SETS,
         foodf::ROM_SETS,
         gauntlet::ROM_SETS,
