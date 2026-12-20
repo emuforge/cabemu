@@ -518,6 +518,175 @@ impl DecoSpr {
         }
     }
 
+    /// Draws the sprite list, both formats, as [`Self::draw_to_raw_bitmap`] does its own: each pixel
+    /// of `raw` gets its sprite's colour field above [`Self::raw_shift`] bits and its pen, and
+    /// the list's last sprite is in front. The colour field is bits 9 to 15 of the standard format's
+    /// X word with bit 15 of its Y word above them, or the alternate format's whole low byte. `raw`
+    /// has `width` pixels a line, its first line at raster line `top`.
+    pub fn draw_list(
+        &self,
+        raw: &mut [u16],
+        width: usize,
+        top: i32,
+        gfx: &DecodedGfx,
+        list: &[u16],
+        odd_frame: bool,
+    ) {
+        raw.fill(0);
+        if gfx.count == 0 || width == 0 {
+            return;
+        }
+        for s in list.as_chunks::<4>().0 {
+            if self.alt_format {
+                self.draw_block(raw, width, top, gfx, s, odd_frame);
+            } else {
+                self.draw_column(raw, width, top, gfx, s, odd_frame);
+            }
+        }
+    }
+
+    /// A sprite of the standard format: 1 to 8 tiles high, 1 or 2 wide.
+    fn draw_column(
+        &self,
+        raw: &mut [u16],
+        width: usize,
+        top: i32,
+        gfx: &DecodedGfx,
+        s: &[u16; 4],
+        odd_frame: bool,
+    ) {
+        let (attr, word_x) = (s[0], s[2]);
+        if attr & 0x1000 != 0 && odd_frame {
+            return;
+        }
+        let colour = ((word_x >> 9) | (attr >> 15 << 7)) << self.raw_shift;
+        let (mut fx, mut fy) = (attr & 0x2000 != 0, attr & 0x4000 != 0);
+        let high = 1i32 << ((attr >> 9) & 3);
+        let (edge, right) = if width > 256 { (320, 304) } else { (256, 240) };
+        let x_offset = if self.flip_screen { -self.x_offset } else { self.x_offset };
+        let mut x = (i32::from(word_x) + x_offset) & 0x1FF;
+        let mut y = (i32::from(attr) + self.y_offset) & 0x1FF;
+        if x >= edge {
+            x -= 512;
+        }
+        if y >= 256 {
+            y -= 512;
+        }
+        (x, y) = (right - x, 240 - y);
+        let code = i32::from(s[1]) & !(high - 1);
+        // Tile `k` from the sprite's bottom (its top when the screen is flipped).
+        let (first, inc) = if fy { (code, 1) } else { (code + high - 1, -1) };
+        let mut step = -16;
+        if self.flip_screen {
+            y = 240 - y;
+            fy = !fy;
+            step = 16;
+        }
+        if self.flip_screen ^ self.flipallx {
+            x = right - x;
+            fx = !fx;
+        }
+        let x2 = if self.flip_screen { x + 16 } else { x - 16 };
+        for k in 0..high {
+            let y = y + step * k - top;
+            let code = first + inc * k;
+            self.blit(raw, width, gfx, code, colour, fx, fy, x, y);
+            if attr & 0x0800 != 0 {
+                self.blit(raw, width, gfx, code - high, colour, fx, fy, x2, y);
+            }
+        }
+    }
+
+    /// A sprite of the alternate format: a block of up to 15 by 15 tiles, numbered down its columns.
+    fn draw_block(
+        &self,
+        raw: &mut [u16],
+        width: usize,
+        top: i32,
+        gfx: &DecodedGfx,
+        s: &[u16; 4],
+        odd_frame: bool,
+    ) {
+        if s[0] & 0x2000 != 0 && odd_frame {
+            return;
+        }
+        let colour = (s[2] & 0xFF) << self.raw_shift;
+        let (h, w) = (i32::from(s[2] >> 12), i32::from((s[2] >> 8) & 15));
+        let mut fx = s[0] & 0x4000 == 0;
+        let mut fy = s[0] & 0x8000 == 0;
+        let (mut x, mut y) = (i32::from(s[1] & 0x1FF), i32::from(s[0] & 0x1FF));
+        // The place of the block's last column and row, and the way to the ones before.
+        let (dx, dy);
+        if self.flip_screen {
+            (fx, fy) = (!fx, !fy);
+            x = 304 - if x & 0x100 != 0 { x - 512 } else { x };
+            y = 240 - if y & 0x100 != 0 { y - 512 } else { y };
+            if x >= 432 {
+                x -= 512;
+            }
+            if y >= 384 {
+                y -= 512;
+            }
+            (dx, x) = if fx { (-16, x + 16) } else { (16, x - 16 * w) };
+            (dy, y) = if fy { (-16, y + 16) } else { (16, y - 16 * h) };
+        } else {
+            if x > 0x180 {
+                x -= 512;
+            }
+            if y > 0x180 {
+                y -= 512;
+            }
+            (dx, x) = if fx { (-16, x + 16 * w) } else { (16, x - 16) };
+            (dy, y) = if fy { (-16, y + 16 * h) } else { (16, y - 16) };
+        }
+        for i in 0..w {
+            for j in 0..h {
+                let code = i32::from(s[3]) + j + h * i;
+                let (x, y) = (x + dx * (w - i), y + dy * (h - j) - top);
+                self.blit(raw, width, gfx, code, colour, fx, fy, x, y);
+                self.blit(raw, width, gfx, code, colour, fx, fy, x, y - 512);
+            }
+        }
+    }
+
+    /// One 16x16 tile at `(x, y)` of `raw`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn blit(
+        &self,
+        raw: &mut [u16],
+        width: usize,
+        gfx: &DecodedGfx,
+        code: i32,
+        colour: u16,
+        fx: bool,
+        fy: bool,
+        x: i32,
+        y: i32,
+    ) {
+        let height = (raw.len() / width) as i32;
+        if x <= -16 || y <= -16 || x >= width as i32 || y >= height {
+            return;
+        }
+        let Some(tile) = gfx.tile(code as usize).first_chunk::<256>() else { return };
+        let tile = tile.as_chunks::<16>().0;
+        let (from, to) = ((-x).max(0) as usize, (width as i32 - x).min(16) as usize);
+        for row in (-y).max(0)..(height - y).min(16) {
+            let pixels = &tile[if fy { 15 - row } else { row } as usize];
+            let at = (y + row) as usize * width + (x + from as i32) as usize;
+            let out = &mut raw[at..at + to - from];
+            let put = |d: &mut u16, pen: u8| {
+                *d = if pen == self.transpen { *d } else { colour | u16::from(pen) };
+            };
+            if fx {
+                let pixels = pixels[16 - to..16 - from].iter().rev();
+                out.iter_mut().zip(pixels).for_each(|(d, &pen)| put(d, pen));
+            } else {
+                out.iter_mut().zip(&pixels[from..to]).for_each(|(d, &pen)| put(d, pen));
+            }
+        }
+    }
+
     /// Copies pixels from a raw sprite buffer matching `(pix & priority_mask) == pri` onto `fb`
     /// with optional alpha blending (`alpha = 255` opaque).
     #[allow(clippy::too_many_arguments)]

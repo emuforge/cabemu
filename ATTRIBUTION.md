@@ -590,6 +590,21 @@ problems here, and not to them.
   - `src/devices/machine/ds2404.cpp` (`BSD-3-Clause`, Aaron Giles): the clock chip's registers
   - `src/devices/machine/7200fifo.cpp` (`BSD-3-Clause`, hap): the FIFOs' flags
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
+  - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
+    `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,
+    `dragngun.cpp` (`BSD-3-Clause`, Bryan McPhail)
+  - `src/mame/dataeast/simpl156.cpp`, `backfire.cpp`, `deco104.cpp` (`BSD-3-Clause`,
+    David Haywood)
+  - `src/mame/dataeast/deco146.cpp` (`BSD-3-Clause`, David Haywood, Charles MacDonald)
+  - `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
+  - `src/mame/dataeast/decocrpt.cpp` (`BSD-3-Clause`, Nicola Salmoria)
+  - `src/mame/dataeast/deco_irq.cpp`, `src/devices/sound/lc7535.cpp`,
+    `src/devices/machine/adc0808.cpp` (`BSD-3-Clause`, Dirk Best)
+  - `src/mame/shared/namco_c355spr.cpp` (`BSD-3-Clause`, David Haywood, Phil Stroffolino,
+    Bryan McPhail)
+  - `src/mame/shared/decobsmt.cpp` (`BSD-3-Clause`, R. Belmont): Tattoo Assassins' sound
+    board; `src/devices/sound/bsmt2000.cpp` (`BSD-3-Clause`, Aaron Giles): the BSMT2000's
+    pins. Its program is not used, and was not read
 - Wave 5 Metro and Imagetek (`crates/cab-metro/`):
   - `src/mame/metro/metro.cpp`, `metro.h`, `metro_v.cpp` (`BSD-3-Clause`, Luca Elia and
     David Haywood): the boards, their ports and DIP switches, ROM sets and sound
