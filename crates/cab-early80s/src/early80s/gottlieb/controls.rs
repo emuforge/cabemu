@@ -11,7 +11,7 @@ const PUSHED: f32 = 11_000.0;
 /// D-pad's corner presses one of its two directions first.
 const ALONE: u8 = 3;
 
-/// The four hops, as the bits of Q*bert's port: down-right, up-left, up-right, down-left.
+/// The four hops, in the order of Q*bert's port bits: down-right, up-left, up-right, down-left.
 const DOWN_RIGHT: u8 = 1;
 const UP_LEFT: u8 = 2;
 const UP_RIGHT: u8 = 4;
@@ -34,15 +34,15 @@ pub struct HopStick {
 }
 
 impl HopStick {
-    /// The port bits for player `p`'s pad this frame.
-    pub fn read(&mut self, input: &FrameInput, p: usize) -> u8 {
+    /// The hop for player `p`'s pad this frame; `face` says whether the face buttons are hops.
+    pub fn read(&mut self, input: &FrameInput, p: usize, face: bool) -> u8 {
         let pad = input.pads[p];
         let [l2, r2] = input.triggers[p];
         for (held, hop) in [
-            (pad.has(ArcadePad::BTN5) || pad.has(ArcadePad::BTN3), UP_LEFT),
-            (pad.has(ArcadePad::BTN6) || pad.has(ArcadePad::BTN4), UP_RIGHT),
-            (l2 >= 64 || pad.has(ArcadePad::BTN1), DOWN_LEFT),
-            (r2 >= 64 || pad.has(ArcadePad::BTN2), DOWN_RIGHT),
+            (pad.has(ArcadePad::BTN5) || face && pad.has(ArcadePad::BTN3), UP_LEFT),
+            (pad.has(ArcadePad::BTN6) || face && pad.has(ArcadePad::BTN4), UP_RIGHT),
+            (l2 >= 64 || face && pad.has(ArcadePad::BTN1), DOWN_LEFT),
+            (r2 >= 64 || face && pad.has(ArcadePad::BTN2), DOWN_RIGHT),
         ] {
             if held {
                 (self.last, self.alone, self.frames) = (hop, 0, 0);
@@ -114,6 +114,22 @@ fn directions(input: &FrameInput, p: usize) -> u16 {
     held
 }
 
+/// The left stick of player `p` as D-pad buttons, in eight equal ways.
+#[must_use]
+pub fn left_stick(input: &FrameInput, p: usize) -> u16 {
+    const TAN_22: f32 = 0.414;
+    let [x, y] = [input.axes[p][0], input.axes[p][1]].map(f32::from);
+    if x * x + y * y < PUSHED * PUSHED {
+        return 0;
+    }
+    let way = |v: f32, other: f32, less: u16, more: u16| match v.abs() > TAN_22 * other.abs() {
+        true if v > 0.0 => more,
+        true => less,
+        false => 0,
+    };
+    way(x, y, ArcadePad::LEFT, ArcadePad::RIGHT) | way(y, x, ArcadePad::DOWN, ArcadePad::UP)
+}
+
 /// The right stick of player `p`, or the diamond of face buttons, as `[up, down, left, right]`.
 #[must_use]
 pub fn second_stick(input: &FrameInput, p: usize) -> [bool; 4] {
@@ -139,9 +155,19 @@ pub struct Knob {
 }
 
 impl Knob {
-    /// Turns by a frame's input; `speed` is the counts a frame at full turn.
+    /// Turns by a frame's right stick and shoulder buttons; `speed` is the counts a frame at full
+    /// turn.
     pub fn turn(&mut self, input: &FrameInput, speed: i32) {
-        let x = i32::from(input.axes[0][2]);
+        self.turn_by(input, 2, [ArcadePad::BTN5, ArcadePad::BTN6], speed);
+    }
+
+    /// As [`Self::turn`], by the left stick and the D-pad.
+    pub fn walk(&mut self, input: &FrameInput, speed: i32) {
+        self.turn_by(input, 0, [ArcadePad::LEFT, ArcadePad::RIGHT], speed);
+    }
+
+    fn turn_by(&mut self, input: &FrameInput, axis: usize, buttons: [u16; 2], speed: i32) {
+        let x = i32::from(input.axes[0][axis]);
         let dead = 3_500;
         let mut by = if x.abs() > dead {
             // Finer near the middle.
@@ -152,7 +178,7 @@ impl Knob {
             0
         };
         let pad = input.pads[0];
-        for (bit, way) in [(ArcadePad::BTN5, -1), (ArcadePad::BTN6, 1)] {
+        for (bit, way) in buttons.into_iter().zip([-1, 1]) {
             if pad.has(bit) {
                 by += way * speed * 256 * 3 / 5;
             }
@@ -227,21 +253,21 @@ mod tests {
             (pad(ArcadePad::BTN5), UP_LEFT),
             (pad(ArcadePad::BTN4), UP_RIGHT),
         ] {
-            assert_eq!(HopStick::default().read(&input, 0), hop);
+            assert_eq!(HopStick::default().read(&input, 0, true), hop);
         }
     }
 
     #[test]
     fn rolling_onto_a_corner_gives_only_that_corner() {
         let mut s = HopStick::default();
-        assert_eq!(s.read(&pad(ArcadePad::RIGHT), 0), 0);
-        assert_eq!(s.read(&pad(ArcadePad::RIGHT), 0), 0);
-        assert_eq!(s.read(&pad(ArcadePad::RIGHT | ArcadePad::UP), 0), UP_RIGHT);
+        assert_eq!(s.read(&pad(ArcadePad::RIGHT), 0, true), 0);
+        assert_eq!(s.read(&pad(ArcadePad::RIGHT), 0, true), 0);
+        assert_eq!(s.read(&pad(ArcadePad::RIGHT | ArcadePad::UP), 0, true), UP_RIGHT);
         // And off it again.
         for _ in 0..10 {
-            assert_eq!(s.read(&pad(ArcadePad::UP), 0), UP_RIGHT);
+            assert_eq!(s.read(&pad(ArcadePad::UP), 0, true), UP_RIGHT);
         }
-        assert_eq!(s.read(&pad(0), 0), 0);
+        assert_eq!(s.read(&pad(0), 0, true), 0);
     }
 
     #[test]
@@ -253,7 +279,7 @@ mod tests {
             (ArcadePad::LEFT, UP_LEFT),
         ] {
             let mut s = HopStick::default();
-            let got: Vec<u8> = (0..5).map(|_| s.read(&pad(bit), 0)).collect();
+            let got: Vec<u8> = (0..5).map(|_| s.read(&pad(bit), 0, true)).collect();
             assert_eq!(got, [0, 0, 0, hop, hop]);
         }
     }
@@ -272,5 +298,35 @@ mod tests {
         right.axes[0][2] = -32_767;
         k.turn(&right, 6);
         assert_eq!(k.value(), 250);
+    }
+
+    #[test]
+    fn the_left_stick_is_a_d_pad_in_eight_equal_ways() {
+        for (x, y, way) in [
+            (9_000, 0, 0),
+            (-20_000, 0, ArcadePad::LEFT),
+            (6_000, 30_000, ArcadePad::UP),
+            (14_000, 30_000, ArcadePad::UP | ArcadePad::RIGHT),
+            (-20_000, -20_000, ArcadePad::DOWN | ArcadePad::LEFT),
+        ] {
+            assert_eq!(left_stick(&stick(x, y), 0), way, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn a_fire_button_is_no_hop_where_the_game_has_one() {
+        assert_eq!(HopStick::default().read(&pad(ArcadePad::BTN1), 0, false), 0);
+        assert_eq!(HopStick::default().read(&pad(ArcadePad::BTN6), 0, false), UP_RIGHT);
+    }
+
+    #[test]
+    fn a_wall_is_walked_by_the_left_stick_and_a_ship_turned_by_the_right_one() {
+        let (mut wall, mut ship) = (Knob::default(), Knob::default());
+        wall.walk(&stick(32_767, 0), 12);
+        ship.turn(&stick(32_767, 0), 12);
+        assert_eq!((wall.value(), ship.value()), (12, 0));
+        wall.walk(&pad(ArcadePad::LEFT), 10);
+        ship.turn(&pad(ArcadePad::BTN5), 10);
+        assert_eq!((wall.value(), ship.value()), (6, 250));
     }
 }
