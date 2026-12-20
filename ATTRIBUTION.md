@@ -601,6 +601,9 @@ problems here, and not to them.
   - `src/devices/machine/eeprompar.cpp` (`BSD-3-Clause`, Aaron Giles) and `x2212.cpp`
     (`BSD-3-Clause`, smf, Barry Rodewald): the
     parallel EEPROMs and the X2212
+  - System 1's motherboard program and characters (`sy1code.rs`, `sy1os.rs`, `sy1service.rs`,
+    `sy1font.txt`) are cabemu's own, written from what the cartridges call and read; the original
+    was not disassembled or read, and none of its bytes are here (`docs/hw/wave5-atari-system1.md`)
 - Wave 5 Cave CV1000 (`crates/cab-cv1k/`): the board (`src/mame/cave/cv1k.cpp`) and its
   blitter (`src/mame/cave/cv1k_v.cpp`, `cv1k_v.h`, `cv1k_v_in.ipp`, `cv1k_v_pixel.ipp`), BSD-3-Clause,
   David Haywood, Luca Elia and MetalliC; the YMZ770 (`src/devices/sound/ymz770.cpp`, `ymz770.h`),

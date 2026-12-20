@@ -19,9 +19,11 @@ use super::common::{Cabinet, Colors, Common, Machine, Raster, Timing, bus, merge
 use super::dial::{Dial, Feel};
 use super::roms::{self, Title};
 use super::sticks;
+use super::sy1os::{self, Host, Os};
 use super::sy1sound::SoundBoard;
 use super::sy1video::{self, Graphics, Objects, WIDTH, next_timer};
 use super::tiles::{Tiles, alpha_row, irgb4444};
+use super::{sy1code, sy1font};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput};
 
 /// Unique driver identifier of the board.
@@ -165,6 +167,8 @@ impl Stateful for Converter {
 struct Board {
     common: Common,
     game: &'static Game,
+    /// Our own motherboard program, when the player has no `atarisy1` set.
+    os: Option<Os>,
     rom: Vec<u16>,
     slapstic: Slapstic,
     /// The word that the 68010 has fetched ahead.
@@ -226,17 +230,24 @@ impl Board {
         } else {
             Graphics::new(parts.tiles, parts.proms)
         };
+        let mut rom = parts.program;
+        let ours = rom[..0x4000].iter().all(|&w| w == 0);
+        if ours {
+            rom[..0x4000].copy_from_slice(&sy1code::program());
+        }
+        let font = parts.characters.iter().all(|&b| b == 0).then(sy1font::rom);
         Self {
             common: Common::new(TIMING, None, 6, 0x200, 8).idle_low(),
             game,
-            rom: parts.program,
+            os: ours.then(Os::default),
+            rom,
             slapstic: Slapstic::new(game.slapstic),
             ahead: 0,
             ram: Box::new([0; RAM_WORDS]),
             colors: Colors::new(0x400, irgb4444),
             sound: SoundBoard::new(parts.sound.to_vec(), game.speech),
             graphics,
-            characters: Tiles::alpha(parts.characters),
+            characters: Tiles::alpha(font.as_deref().unwrap_or(parts.characters)),
             objects: Objects::default(),
             raster: Raster::new(&TIMING),
             converter: Converter {
@@ -309,6 +320,10 @@ impl Board {
     #[inline(never)]
     fn io_read(&mut self, page: u32, a: u32, at: u64) -> u16 {
         match page {
+            sy1os::PAGE => {
+                let switch = self.common.service;
+                self.os.as_mut().map_or(0, |os| os.read(a, switch, at))
+            }
             0x2E => u16::from(self.timed) << 7,
             0xF0 => u16::from(self.common.eeprom.read((a >> 1 & 0x1FF) as usize)),
             0xF2 => {
@@ -354,6 +369,7 @@ impl Board {
     fn io_write(&mut self, page: u32, a: u32, v: u16, mask: u16, at: u64) {
         let low = mask & 0xFF != 0;
         match page {
+            sy1os::PAGE => self.ask_os(a, v, at),
             0x80 => {
                 let new = merge(self.x_scroll, v, mask);
                 if new != self.x_scroll {
@@ -388,6 +404,20 @@ impl Board {
             }
             _ => {}
         }
+    }
+
+    /// Our motherboard program's code calls a routine, with the upper and the lower half of its stack
+    /// pointer, or says how the controls stand.
+    fn ask_os(&mut self, a: u32, v: u16, at: u64) {
+        let Some(mut os) = self.os.take() else { return };
+        let offset = a & 0xFFE;
+        let mut side = Side { board: self, at };
+        if offset == sy1os::CONTROLS {
+            os.set_controls(v, &mut side);
+        } else if offset < sy1os::BUSY && offset & 2 != 0 {
+            os.call(offset >> 2, 0x40_0000 | u32::from(v & 0x1FFF), at, &mut side);
+        }
+        self.os = Some(os);
     }
 
     fn set_control(&mut self, v: u8, at: u64) {
@@ -486,7 +516,7 @@ impl Board {
     }
 
     const fn quiet(&self, a: u32) -> bool {
-        a >> 23 & 1 == 0 || a >> 21 & 3 == 1
+        a >> 23 & 1 == 0 && a >> 16 & 0xFF != sy1os::PAGE || a >> 21 & 3 == 1
     }
 
     #[inline(always)]
@@ -496,6 +526,98 @@ impl Board {
 }
 
 bus!(Board; fetch);
+
+/// The board at a cycle, as our motherboard program has it.
+struct Side<'a> {
+    board: &'a mut Board,
+    at: u64,
+}
+
+impl Host for Side<'_> {
+    fn byte(&self, a: u32) -> u8 {
+        let b = &*self.board;
+        let w = match Board::place(a & 0xFF_FFFE) {
+            Place::Rom(i) => b.rom[i],
+            Place::Protected(i) => b.rom[0x4_0000 | b.slapstic.bank() << 12 | i],
+            Place::Ram(i) => b.ram[i],
+            _ => 0,
+        };
+        w.to_be_bytes()[a as usize & 1]
+    }
+
+    fn set_byte(&mut self, a: u32, v: u8) {
+        if let Place::Ram(i) = Board::place(a & 0xFF_FFFE) {
+            let mask = if a & 1 == 0 { 0xFF00 } else { 0x00FF };
+            self.board.ram[i] = merge(self.board.ram[i], u16::from(v) * 0x101, mask);
+        }
+    }
+
+    fn cell(&mut self, i: usize) -> &mut u16 {
+        &mut self.board.ram[ALPHA_RAM | i & 0x7FF]
+    }
+
+    fn saved(&self, i: usize) -> u8 {
+        self.board.common.eeprom.data().get(i).copied().unwrap_or(0)
+    }
+
+    fn save(&mut self, i: usize, v: u8) {
+        self.board.common.eeprom.unlock();
+        self.board.common.eeprom.write(i, v);
+    }
+
+    fn send(&mut self, v: u8) -> bool {
+        self.board.catch_up(self.at);
+        let free = !self.board.sound.waiting().0;
+        if free {
+            self.board.sound.command(v);
+        }
+        free
+    }
+
+    fn answer(&mut self) -> u8 {
+        self.board.catch_up(self.at);
+        self.board.common.irqs.clear(6);
+        self.board.sound.take_answer()
+    }
+
+    fn control(&mut self, v: u8) {
+        self.board.set_control(v, self.at);
+    }
+
+    fn switches(&mut self) -> u16 {
+        self.board.io_read(0xF6, 0, self.at)
+    }
+
+    fn color(&mut self, i: usize, v: u16) {
+        self.board.colors.set(i, v);
+    }
+
+    fn wipe(&mut self) {
+        self.board.ram.fill(0);
+        for i in 0..0x400 {
+            self.board.colors.set(i, 0);
+        }
+        self.board.set_control(0, self.at);
+        // A conversion that the tests began does not interrupt a cartridge that starts.
+        self.board.common.irqs.clear(2);
+        self.board.common.irqs.clear(4);
+        self.board.common.kick();
+    }
+
+    fn clear_picture(&mut self) {
+        let b = &mut *self.board;
+        b.ram[..ALPHA_RAM].fill(0);
+        for i in 0x100..0x400 {
+            b.colors.set(i, 0);
+        }
+        (b.x_scroll, b.y_scroll, b.top) = (0, 0, 0);
+    }
+
+    fn acknowledge(&mut self) {
+        self.board.common.irqs.clear(4);
+        self.board.common.kick();
+    }
+}
 
 impl Machine for Board {
     const STATE: ([u8; 4], u32) = (*b"ASY1", 1);
@@ -650,6 +772,9 @@ impl Machine for Board {
 
     fn restart(&mut self) {
         self.slapstic.reset();
+        if let Some(os) = &mut self.os {
+            os.reset();
+        }
         self.sound.hold(true);
         self.control = 0;
         self.timer = None;
@@ -681,6 +806,14 @@ impl Machine for Board {
         }
         self.turned.state(io);
         self.counters.state(io);
+        let ours = self.os.is_some();
+        let mut saved = ours;
+        saved.state(io);
+        if saved != ours {
+            io.fail("the state is of the board with another motherboard program");
+        } else if let Some(os) = &mut self.os {
+            os.state(io);
+        }
     }
 
     fn ram(&self) -> &[u16] {
@@ -868,6 +1001,6 @@ mod tests {
     fn the_saved_layout_is_the_first_one() {
         let mut probe = StateIo::probe();
         board("indytemp").state(&mut probe);
-        assert_eq!(probe.shape_hash(), 0x7AB6_000D_EE4A_B040);
+        assert_eq!(probe.shape_hash(), 0xC645_DACB_FB74_4EC3);
     }
 }

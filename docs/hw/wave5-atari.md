@@ -109,7 +109,8 @@ slapstic (137412-101) is the kind with an 8-bit bus.
 
 **System 1.** A motherboard with the processors and the video, and a cartridge with the game. The first
 32 KiB of the 68010's addresses are the motherboard's own program, and the characters' tiles are the
-motherboard's too; both are in a set of their own, `atarisy1`.
+motherboard's too; both are in a set of their own, `atarisy1`. Without it cabemu runs
+[a program and characters of its own](wave5-atari-system1.md).
 
 The playfield is 64 by 64 tiles. A tile's upper byte and the playfield's bank go through two PROMs, which give
 the graphics ROMs, the number of planes (4, 5 or 6) and the colour. The motion objects' tiles go through the
