@@ -176,6 +176,15 @@ impl Lines<'_> {
         }
     }
 
+    /// VBLANK, once its cycle has come.
+    #[inline]
+    fn vsync(&mut self) {
+        if self.ram.now >= self.ram.ends[0] {
+            self.ram.ends = [self.ram.ends[1], u64::MAX];
+            self.ram.irq |= self.ram.irq_on;
+        }
+    }
+
     #[cold]
     fn device(&mut self, address: u16, value: u8) {
         let page = (address >> 8) as u8;
@@ -198,6 +207,7 @@ impl Lines<'_> {
                 }
                 (2, _) => {
                     self.ram.flip = value & 1 != 0;
+                    self.vsync();
                     self.ram.irq_on = value & 2 != 0;
                 }
                 (3, Map::Sasuke | Map::Satan) => self.ram.back_color = value & 3,
@@ -257,10 +267,7 @@ impl Bus for Lines<'_> {
 
     #[inline]
     fn irq(&mut self) -> bool {
-        if self.ram.now >= self.ram.ends[0] {
-            self.ram.ends = [self.ram.ends[1], u64::MAX];
-            self.ram.irq |= self.ram.irq_on;
-        }
+        self.vsync();
         self.ram.irq
     }
 }

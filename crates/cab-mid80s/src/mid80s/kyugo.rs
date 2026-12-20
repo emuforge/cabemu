@@ -80,6 +80,8 @@ struct Ram {
     rear_bank: bool,
     text_color: bool,
     nmi_on: bool,
+    /// The NMI was on when VBLANK began.
+    armed: bool,
     flip: bool,
     nmi: bool,
     irq: bool,
@@ -97,6 +99,7 @@ forge_state::state_struct!(Ram {
     rear_bank,
     text_color,
     nmi_on,
+    armed,
     flip,
     nmi,
     irq,
@@ -115,6 +118,7 @@ impl Ram {
             rear_bank: false,
             text_color: false,
             nmi_on: false,
+            armed: false,
             flip: false,
             nmi: false,
             irq: false,
@@ -129,6 +133,8 @@ struct First<'a> {
     ram: &'a mut Ram,
     /// The shared RAM is at $E000 as well as at $F000.
     twice: bool,
+    /// The frame's last cycle.
+    vblank: u64,
 }
 
 impl First<'_> {
@@ -176,7 +182,12 @@ impl Bus for First<'_> {
     fn output(&mut self, port: u16, value: u8, at: u64) -> u32 {
         let on = value & 1 != 0;
         match port & 7 {
-            0 => self.ram.nmi_on = on,
+            0 => {
+                self.ram.nmi_on = on;
+                if at <= self.vblank {
+                    self.ram.armed = on;
+                }
+            }
             1 => self.ram.flip = on,
             2 => {
                 if on && !self.ram.running {
@@ -371,9 +382,11 @@ impl Board for Kyugo {
     }
 
     fn run(&mut self, frame: Frame, ports: &[u8; PORTS], _pads: &FrameInput) {
-        if frame.index > 0 && self.ram.nmi_on {
+        if frame.index > 0 && self.ram.armed {
             self.ram.nmi = true;
         }
+        self.ram.armed = self.ram.nmi_on;
+        let vblank = frame.cycles(CLOCK).1;
         // The CPUs talk through the shared RAM, so the one that is behind always goes on.
         for line in 0..LINES {
             // The frame starts at line 240; the second CPU is interrupted at lines 32, 96, 160
@@ -388,8 +401,12 @@ impl Board for Kyugo {
                     self.second = crate::z80::power_on();
                     self.second.set_cycles(now);
                     self.ram.since = now;
-                    let mut bus =
-                        First { rom: &self.rom, ram: &mut self.ram, twice: self.map.own_ram };
+                    let mut bus = First {
+                        rom: &self.rom,
+                        ram: &mut self.ram,
+                        twice: self.map.own_ram,
+                        vblank,
+                    };
                     crate::trace::run_z80(&mut self.cpu, &mut bus, now + 1);
                     continue;
                 }
@@ -397,7 +414,8 @@ impl Board for Kyugo {
                     self.second.set_cycles(self.ram.since);
                 }
                 let ahead = self.second.cycles().min(until);
-                let mut bus = First { rom: &self.rom, ram: &mut self.ram, twice: self.map.own_ram };
+                let mut bus =
+                    First { rom: &self.rom, ram: &mut self.ram, twice: self.map.own_ram, vblank };
                 crate::trace::run_z80(&mut self.cpu, &mut bus, ahead.max(1));
                 let ahead = self.cpu.cycles().min(until) + 1;
                 let mut bus = Second {

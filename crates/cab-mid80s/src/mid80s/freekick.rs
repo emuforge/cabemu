@@ -10,7 +10,7 @@ use cab_sega16::sega16::crypt315::mc8123_decode_rom;
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus, Cpu};
 
-use super::shared::dial::Dial;
+use super::shared::dial::{Dial, Gear};
 use super::shared::gfx::{Bitmap, Clip, Draw, Gfx, Layout, Skip, draw_map, steps};
 use super::shared::inputs::{Dip, Dips, Inputs, PORTS};
 use super::shared::machine::{Board, Frame, Machine};
@@ -27,6 +27,9 @@ pub const RATE: (u64, u64) = (6_000_000, 384 * 263);
 pub const OMEGA_RATE: (u64, u64) = (6_144_000, 384 * 263);
 /// The timer interrupt's rate, measured on a board.
 const TIMER: u64 = 120;
+
+/// The D-pad turns the dial as fast as a key does in MAME.
+const GEAR: Gear = Gear { stick: 12 * 256, pad: 1_152, mouse: 65_536.0 };
 
 /// The board's registry entry.
 pub const DRIVER: DriverFactory =
@@ -54,6 +57,8 @@ struct Ram {
     flip: [bool; 2],
     second_dial: bool,
     nmi_on: bool,
+    /// The NMI was on when VBLANK began.
+    armed: bool,
     nmi_line: bool,
     nmi: bool,
     irq: bool,
@@ -71,6 +76,7 @@ forge_state::state_struct!(Ram {
     flip,
     second_dial,
     nmi_on,
+    armed,
     nmi_line,
     nmi,
     irq,
@@ -88,6 +94,7 @@ impl Ram {
             flip: [false; 2],
             second_dial: false,
             nmi_on: false,
+            armed: false,
             nmi_line: false,
             nmi: false,
             irq: false,
@@ -111,6 +118,8 @@ struct Lines<'a> {
     clock: u64,
     /// The next timer interrupt.
     tick: u64,
+    /// The frame's last cycle.
+    vblank: u64,
 }
 
 impl Lines<'_> {
@@ -119,13 +128,16 @@ impl Lines<'_> {
         !self.ram.dials[usize::from(self.ram.second_dial)].count()
     }
 
-    fn output_latch(&mut self, bit: u16, on: bool) {
+    fn output_latch(&mut self, bit: u16, on: bool, at: u64) {
         match bit {
             0 => self.ram.flip[0] = !on,
             1 => self.ram.flip[1] = !on,
             4 => {
                 self.ram.nmi_on = on;
                 self.ram.nmi_line &= on;
+                if at <= self.vblank {
+                    self.ram.armed = on;
+                }
             }
             6 if self.kick => self.ram.second_dial = on,
             _ => {}
@@ -184,10 +196,10 @@ impl Bus for Lines<'_> {
                 self.sn[a & 3].write(value, self.frame.on_chip(at, self.clock, self.clock));
             }
             0xC000..=0xDFFF if !self.kick => self.ram.ram[a - 0xC000] = value,
-            0xE000..=0xE007 if !self.kick => self.output_latch(address & 7, value & 1 != 0),
+            0xE000..=0xE007 if !self.kick => self.output_latch(address & 7, value & 1 != 0, at),
             0xF000 if !self.kick => self.ram.bank = value & 1 != 0 && self.rom.len() > 0xC000,
             0xD000..=0xE8FF if self.kick => self.ram.ram[a - 0xC000] = value,
-            0xF800..=0xF807 if self.kick => self.output_latch(address & 7, value & 1 != 0),
+            0xF800..=0xF807 if self.kick => self.output_latch(address & 7, value & 1 != 0, at),
             0xEC00 if self.kick => {
                 self.ram.sound_at = self.ram.sound_at & 0xFF00 | u16::from(value)
             }
@@ -334,13 +346,17 @@ impl Board for Nihon {
     fn run(&mut self, frame: Frame, ports: &[u8; PORTS], pads: &FrameInput) {
         if has_dial(self.name) {
             for (player, dial) in self.ram.dials.iter_mut().enumerate() {
-                dial.turn(pads, player);
+                // The stick that is pushed further.
+                let [left, _, right, _] = pads.axes[player];
+                let further = left.unsigned_abs() >= right.unsigned_abs();
+                dial.turn(pads, player, if further { left } else { right }, GEAR);
             }
         }
-        if frame.index > 0 && self.ram.nmi_on && !self.ram.nmi_line {
-            self.ram.nmi_line = true;
+        if frame.index > 0 && self.ram.armed && !self.ram.nmi_line {
+            self.ram.nmi_line = self.ram.nmi_on;
             self.ram.nmi = true;
         }
+        self.ram.armed = self.ram.nmi_on;
         let (_, end) = frame.cycles(self.clock);
         let mut bus = Lines {
             rom: &self.rom,
@@ -353,6 +369,7 @@ impl Board for Nihon {
             ports,
             frame,
             clock: self.clock,
+            vblank: end,
         };
         crate::trace::run_z80(&mut self.cpu, &mut bus, end);
     }

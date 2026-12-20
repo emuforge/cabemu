@@ -4,6 +4,8 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+pub mod bagman;
+mod bagman_roms;
 pub mod docastle;
 mod docastle_roms;
 pub mod freekick;
@@ -35,6 +37,7 @@ static DRIVERS: &[DriverFactory] = &[
     route16::DRIVER,
     freekick::DRIVER,
     jack::DRIVER,
+    bagman::DRIVER,
 ];
 
 /// This family's board drivers.
@@ -56,6 +59,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         route16::SETS,
         freekick::SETS,
         jack::SETS,
+        bagman::SETS,
     ]
     .concat()
 }
