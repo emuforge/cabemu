@@ -3359,22 +3359,6 @@ impl Stateful for CoinImpulse {
     }
 }
 
-/// Converts a gamepad right-stick `(rx, ry)` vector (`-32767..=32767`, up positive)
-/// into a 12-way positional index (`0..=11`, `0` = Up, clockwise), or `None` inside deadzone.
-#[must_use]
-pub fn right_stick_to_rotary12(rx: i16, ry: i16) -> Option<u8> {
-    let x = f32::from(rx);
-    let y = f32::from(ry);
-    if x * x + y * y < 10_000.0 * 10_000.0 {
-        return None;
-    }
-    // atan2(x, y): 0 = Up (0, +1), +PI/2 = Right (+1, 0), +-PI = Down, -PI/2 = Left
-    let angle = x.atan2(y);
-    let norm = if angle < 0.0 { angle + std::f32::consts::TAU } else { angle };
-    let step = ((norm / std::f32::consts::TAU) * 12.0 + 0.5).floor() as i32;
-    Some((step.rem_euclid(12)) as u8)
-}
-
 /// Trackball accumulator combining mouse/pointer deltas, Left/Right analog sticks, and D-pad.
 #[derive(Clone, Debug, Default)]
 pub struct TrackballState {

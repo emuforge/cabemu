@@ -173,7 +173,7 @@ impl GameProfile {
                 pow_sprite_tiles: false,
                 has_upd: true,
                 has_rotary: true,
-                facing: Some(Facing::new([0x60F, 0x64F], 0)),
+                facing: Some(Facing::new([0x197, 0x19B], 0)),
                 bitswap_sprites: false,
             },
         }
@@ -1471,14 +1471,14 @@ mod tests {
         assert_eq!(state.rotary_2_r(), 0xFF00);
         assert_eq!(state.rotary_lsb_r(), 0xDF00);
 
-        // He faces down-right (byte $60F counts eighths): the stick to the left turns him on clockwise.
-        state.wram[0x60F] = 3;
+        // He faces down-right (byte $197 counts eighths): the stick to the left turns him on clockwise.
+        state.wram[0x197] = 3;
         state.input.axes[0] = [0, 0, -30_000, 0];
         state.update_rotary();
         assert_eq!(state.rotary[0].clockwise(), 1);
         assert_eq!(state.rotary_1_r(), 0xFF00);
         assert_eq!(state.rotary_lsb_r(), 0xD700);
-        state.wram[0x60F] = 6;
+        state.wram[0x197] = 6;
         for _ in 0..20 {
             state.update_rotary();
         }

@@ -27,6 +27,9 @@ const HOLD_ON: f64 = 0.1;
 /// Frames that a notch is held at least: the games read the grip once a frame or every other one.
 const NOTCH_FRAMES: u8 = 2;
 
+/// The most that the grip turns at once, as a part of a turn: one notch, or two of 16 steps.
+const AT_ONCE: u8 = 8;
+
 /// Frames to wait for the game to turn the player before the next notch.
 const ANSWER_FRAMES: u8 = 8;
 
@@ -79,7 +82,7 @@ impl Facing {
 }
 
 /// One player's grip, kept from frame to frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rotary {
     /// The notch that the grip is in, clockwise from the board's position 0.
     notch: u8,
@@ -91,6 +94,12 @@ pub struct Rotary {
     from: u8,
     /// Frames since the last notch.
     since: u8,
+}
+
+impl Default for Rotary {
+    fn default() -> Self {
+        Self { notch: 0, held: 0, facing: 0, from: 0, since: ANSWER_FRAMES }
+    }
 }
 
 impl Rotary {
@@ -107,13 +116,14 @@ impl Rotary {
     }
 
     /// Puts the grip in a notch (clockwise from position 0) and forgets the rest.
-    pub const fn set(&mut self, notch: u8) {
-        *self = Self { notch: notch % NOTCHES, held: 0, facing: 0, from: 0, since: ANSWER_FRAMES };
+    pub fn set(&mut self, notch: u8) {
+        *self = Self { notch: notch % NOTCHES, ..Self::default() };
     }
 
     /// One frame of a game that turns the player by one of `ways` for each notch. `facing` is the way that
     /// the game says he faces, clockwise from up; without it the notches are counted. `buttons` are the pad's
-    /// bits that turn the grip anticlockwise and clockwise. Returns the notches turned: -1, 0 or 1.
+    /// bits that turn the grip anticlockwise and clockwise. Returns the steps turned, clockwise above zero: at
+    /// most an eighth of a turn.
     pub fn turn(
         &mut self,
         input: &FrameInput,
@@ -137,7 +147,8 @@ impl Rotary {
         if self.since < NOTCH_FRAMES || !answered || off.abs() <= 0.5 + HOLD_ON {
             return 0;
         }
-        let step = if off > 0.0 { 1 } else { -1 };
+        let most = f64::from((ways / AT_ONCE).max(1));
+        let step = off.clamp(-most, most).round() as i8;
         self.step(step, ways);
         step
     }
@@ -145,13 +156,10 @@ impl Rotary {
     /// One frame of a game where the player faces as the grip does: up in the notch `up`, and a twelfth of a
     /// turn further for each one.
     pub fn point(&mut self, input: &FrameInput, player: usize, buttons: [u16; 2], up: u8) {
-        if let Some(angle) = right_stick_turn(input, player) {
+        let facing = (self.notch + NOTCHES - up % NOTCHES) % NOTCHES;
+        if let Some(way) = stick_way(input, player, NOTCHES, Some(facing)) {
             self.held = 0;
-            let facing = (self.notch + NOTCHES - up % NOTCHES) % NOTCHES;
-            if offset(angle, facing, NOTCHES).abs() > 0.5 + HOLD_ON {
-                let way = (angle * f64::from(NOTCHES)).round() as u8;
-                self.notch = (way + up) % NOTCHES;
-            }
+            self.notch = (way + up) % NOTCHES;
         } else {
             let step = self.button_step(input, player, buttons);
             self.step(step, NOTCHES);
@@ -218,6 +226,17 @@ fn right_stick_turn(input: &FrameInput, player: usize) -> Option<f64> {
     }
     let turn = x.atan2(y) / std::f64::consts::TAU;
     Some(if turn < 0.0 { turn + 1.0 } else { turn })
+}
+
+/// Which of `ways`, clockwise from up, the right stick points to, if it is pushed. The stick stays with
+/// `facing` a little past the line to the next.
+#[must_use]
+pub fn stick_way(input: &FrameInput, player: usize, ways: u8, facing: Option<u8>) -> Option<u8> {
+    let turn = right_stick_turn(input, player)?;
+    match facing {
+        Some(way) if offset(turn, way, ways).abs() <= 0.5 + HOLD_ON => Some(way),
+        _ => Some((turn * f64::from(ways)).round() as u8 % ways),
+    }
 }
 
 /// How many of `ways` lie between `way` and the stick, clockwise above zero, the short way round.
@@ -369,6 +388,24 @@ mod tests {
             input.axes[0][3] = (angle.cos() * 32_000.0) as i16;
             assert_eq!(grip.turn(&input, 0, TURN, 8, Some(0)), 0);
         }
+    }
+
+    #[test]
+    fn a_game_with_sixteen_ways_turns_as_fast_as_one_with_eight() {
+        let mut grip = Rotary::default();
+        let mut facing = 0u8;
+        for _ in 0..8 {
+            facing =
+                (facing + 16).wrapping_add_signed(grip.turn(&stick(4), 0, TURN, 16, Some(facing)))
+                    % 16;
+        }
+        assert_eq!(facing, 8);
+        for _ in 0..8 {
+            facing =
+                (facing + 16).wrapping_add_signed(grip.turn(&stick(1), 0, TURN, 16, Some(facing)))
+                    % 16;
+        }
+        assert_eq!(facing, 2);
     }
 
     #[test]
