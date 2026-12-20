@@ -68,6 +68,8 @@ const USAGE: &str = "usage:
       both emulators' pictures at each FRAME with nothing pressed (or the script's
       buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
   sweep --wavs keeps the two sounds it compares as DIR/GAME/cabemu.wav and mame.wav
+  --mame-slice N: MAME's processors take turns at least every N microseconds (slower); without
+      it one of them may wait milliseconds for another's answer
   --inputs-json PATH: the spans of `cabemu-dev run --inputs-json` (start, end, player,
   buttons), fed to both emulators from the compared run's frame 0; MAME gets each button
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
@@ -217,6 +219,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--mame-cache" => cache_dir = Some(val()?),
             "--refresh-mame-cache" => refresh = true,
             "--wavs" => wavs = true,
+            "--mame-slice" => {
+                mame::set_slice(val()?.parse().map_err(|_| "invalid --mame-slice")?);
+            }
             "--inputs-json" => inputs = schedule::read(&val()?)?,
             "--games-file" => {
                 let text = fs::read_to_string(val()?).map_err(|e| e.to_string())?;

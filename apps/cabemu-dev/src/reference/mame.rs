@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::cache::{Cache, Call, Files, Job};
 use super::schedule::{self, Span};
@@ -449,6 +450,29 @@ const TRACKED: [&str; 9] = [
     "\"P1_BUTTON3\"",
 ];
 
+/// Microseconds that MAME's processors run at most before they take turns, 0 for as long as MAME
+/// likes: set by `--mame-slice`.
+static SLICE: AtomicU32 = AtomicU32::new(0);
+
+/// Sets `--mame-slice`.
+pub fn set_slice(microseconds: u32) {
+    SLICE.store(microseconds, Ordering::Relaxed);
+}
+
+/// What a script ends with: a wait that comes again and again, whose timer ends the
+/// processors' time slices. MAME crashes when it exits during one, so the last ends before that.
+/// Nothing without `--mame-slice`.
+fn slices() -> String {
+    match SLICE.load(Ordering::Relaxed) {
+        0 => String::new(),
+        n => format!(
+            "\ncoroutine.wrap(function()\n  while not manager.machine.exit_pending do \
+             emu.wait({:.6}) end\nend)()\n",
+            f64::from(n) / 1e6
+        ),
+    }
+}
+
 fn lua(
     total: i64,
     spans: &[Span],
@@ -503,6 +527,7 @@ fn lua(
         .replace("@ROOT@", root)
         .replace("@STARTPC@", &start.map_or("nil".into(), |s| s.pc_below.to_string()))
         .replace("@STARTMAX@", &start.map_or(0, |s| s.max_frames).to_string())
+        + &slices()
 }
 
 /// The raw frames file: a little-endian u32 frame, u16 width and u16 height, then width *
@@ -548,7 +573,8 @@ impl Mame {
             .replace("@CPU@", cpu)
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
-            .replace("@ROOT@", &root);
+            .replace("@ROOT@", &root)
+            + &slices();
         let seconds = (to / 20 + 30).to_string();
         let args = [
             game,
