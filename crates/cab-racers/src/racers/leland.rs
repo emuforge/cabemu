@@ -92,7 +92,7 @@ static SPECS: &[Spec] = &[
     spec("offroad", (0x40, 0x80), Banks::Offroad, Some(Kind::Leland), 2, Controls::Offroad),
     spec("offroadt", (0x80, 0x40), Banks::Offroad, Some(Kind::Leland), 2, Controls::Offroad),
     spec("pigout", (0x00, 0x40), Banks::Offroad, Some(Kind::Leland), 2, Controls::PigOut),
-    spec("quarterb", (0x40, 0x80), Banks::Viper, Some(Kind::Leland), 0, Controls::Football),
+    spec("quarterb", (0x40, 0x80), Banks::Viper, Some(Kind::Leland), 0, Controls::Quarterback),
     spec("teamqb", (0x40, 0x80), Banks::Viper, Some(Kind::Leland), 2, Controls::Football),
     spec("aafb", (0x00, 0xC0), Banks::Viper, Some(Kind::Leland), 2, Controls::Football),
     spec("viper", (0x00, 0xC0), Banks::Viper, Some(Kind::Leland), 2, Controls::Sight),
@@ -412,8 +412,8 @@ impl Shared {
             (Controls::Offroad, 0xFB) => Some(i.dial(1, 4)),
             (Controls::Redline, 0xF8) => Some(i.dial(1, 1)),
             (Controls::Redline, 0xFB) => Some(i.dial(0, 0)),
-            (Controls::Football, 0x7C) if self.spec.name != "quarterb" => Some(i.switches[4]),
-            (Controls::Football, 0x7F) if self.spec.name != "quarterb" => Some(i.switches[5]),
+            (Controls::Football, 0x7C) => Some(i.switches[4]),
+            (Controls::Football, 0x7F) => Some(i.switches[5]),
             (Controls::PigOut, 0x7F) => Some(i.switches[4]),
             (Controls::Sight, _) => {
                 let (upper, y, x) =

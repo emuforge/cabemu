@@ -24,7 +24,9 @@ pub enum Controls {
     Bowling,
     /// A sight that a ball moves, and two buttons.
     Sight,
-    /// Two or four joysticks, and a sprung stick that throws the ball.
+    /// Two joysticks, of which one player alone has both, and a sprung stick that throws the ball.
+    Quarterback,
+    /// Four joysticks, and a sprung stick for each team.
     Football,
     /// Three joysticks.
     PigOut,
@@ -48,11 +50,20 @@ pub struct Ports {
     /// What the dials read last and gave.
     last: [(u8, u8); 4],
     coins: u8,
+    /// The game is for two: the second player's start button came last.
+    two: bool,
 }
 
 impl Default for Ports {
     fn default() -> Self {
-        Self { switches: [0xFF; 6], analog: [0; 6], sight: [512; 2], last: [(0, 0); 4], coins: 0 }
+        Self {
+            switches: [0xFF; 6],
+            analog: [0; 6],
+            sight: [512; 2],
+            last: [(0, 0); 4],
+            coins: 0,
+            two: false,
+        }
     }
 }
 
@@ -66,6 +77,7 @@ impl Stateful for Ports {
             l.1.state(io);
         }
         self.coins.state(io);
+        self.two.state(io);
     }
 }
 
@@ -216,6 +228,26 @@ impl Ports {
                 low[0] = u8::from(g.fire) << 5 | u8::from(g.second) << 6;
                 self.sight = [g.x, g.y].map(|v| (v * 1023 / gun::AIM_ONE).clamp(0, 1023) as u16);
             }
+            Controls::Quarterback => {
+                if input.pads[1].has(START) {
+                    self.two = true;
+                } else if input.pads[0].has(START) {
+                    self.two = false;
+                }
+                low[0] = held(input, 1, &[(0x10, B1)]) | held(input, 0, &[(1, B1)]);
+                low[2] = held(input, 1, &WAYS) << 4 | held(input, 0, &WAYS);
+                if !self.two {
+                    // The offense plays on the left and the defense on the right, so a player who is
+                    // alone has both.
+                    low[0] |= low[0] << 4;
+                    low[2] |= low[2] << 4;
+                }
+                for a in 0..2 {
+                    let [one, two] = [0, 1].map(|p| level(p, 2 + a, 0, 0));
+                    let v = if two.abs_diff(128) > one.abs_diff(128) { two } else { one };
+                    self.analog[a] = if a == 0 { v } else { flip(v) };
+                }
+            }
             Controls::Football => {
                 low[0] = held(input, 0, &[(0x10, B1)]) | held(input, 1, &[(1, B1)]);
                 low[2] = held(input, 0, &WAYS) << 4 | held(input, 1, &WAYS);
@@ -287,7 +319,7 @@ impl Controls {
     /// Whether the left stick is a joystick that the game reads as switches.
     #[must_use]
     pub const fn stick_is_pad(self) -> bool {
-        matches!(self, Self::Football)
+        matches!(self, Self::Quarterback | Self::Football)
     }
 
     /// The menu's hints.
@@ -318,7 +350,7 @@ impl Controls {
             Self::Sight => {
                 vec![("Either stick", "aim"), ("R2 or A", "shoot"), ("L2 or B", "second weapon")]
             }
-            Self::Football => vec![
+            Self::Quarterback | Self::Football => vec![
                 ("Left stick", "run"),
                 ("Right stick", "pull back and let go: pass, kick"),
                 ("A", "choose"),
