@@ -1748,6 +1748,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-tms5220"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=4f4866e2e187eb2cc2034e2e0168a51b2cdcac38#4f4866e2e187eb2cc2034e2e0168a51b2cdcac38"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-upd7725"
 version = "0.1.0"
 source = "git+https://github.com/emuforge/forge?rev=4f4866e2e187eb2cc2034e2e0168a51b2cdcac38#4f4866e2e187eb2cc2034e2e0168a51b2cdcac38"
