@@ -56,8 +56,9 @@ const MOTION: Config = Config {
     ..Config::BASE
 };
 
-/// How the ship's dial answers: a full push turns the ship about once a second.
-const FEEL: Feel = Feel { full: 700, least: 60, tap: 260, mouse: 220 };
+/// How the ship's dial answers. 256 steps turn the ship once: a full push does it in three
+/// quarters of a second, and the mouse in the width of the picture.
+const FEEL: Feel = Feel { full: 1456, least: 64, tap: 256, mouse: 256 };
 
 /// The motion objects' place in the RAM at `$804000`, in words.
 const MOTION_RAM: usize = 0x800;

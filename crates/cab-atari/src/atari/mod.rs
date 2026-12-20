@@ -4,11 +4,15 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::{DriverConstructor, DriverFactory};
 
+pub mod atetris;
+mod atetris_roms;
 pub mod blstroid;
 mod blstroid_roms;
 pub mod common;
 pub mod dial;
 pub mod eeprom;
+pub mod foodf;
+mod foodf_roms;
 pub mod gauntlet;
 mod gauntlet_roms;
 pub mod klax;
@@ -35,7 +39,9 @@ const fn board(
 }
 
 static DRIVERS: &[DriverFactory] = &[
+    board(atetris::DRIVER_ID, atetris::FAMILY_NAME, atetris::create_driver),
     board(blstroid::DRIVER_ID, blstroid::FAMILY_NAME, blstroid::create_driver),
+    board(foodf::DRIVER_ID, foodf::FAMILY_NAME, foodf::create_driver),
     board(gauntlet::DRIVER_ID, gauntlet::FAMILY_NAME, gauntlet::create_driver),
     board(klax::DRIVER_ID, klax::FAMILY_NAME, klax::create_driver),
     board(toobin::DRIVER_ID, toobin::FAMILY_NAME, toobin::create_driver),
@@ -53,7 +59,9 @@ pub fn drivers() -> &'static [DriverFactory] {
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
+        atetris::ROM_SETS,
         blstroid::ROM_SETS,
+        foodf::ROM_SETS,
         gauntlet::ROM_SETS,
         klax::ROM_SETS,
         toobin::ROM_SETS,

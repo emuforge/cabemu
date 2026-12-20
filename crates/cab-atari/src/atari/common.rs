@@ -247,6 +247,18 @@ impl Raster {
         }
     }
 
+    /// Starts a frame, which is drawn or not.
+    pub fn begin(&mut self, render: bool) {
+        self.next = 0;
+        self.render = render;
+    }
+
+    /// The whole picture.
+    #[must_use]
+    pub fn frame(&self) -> VideoFrame<'_> {
+        VideoFrame { width: self.width as u32, height: self.height as u32, rgba: &self.rgba }
+    }
+
     /// The lines from the first undrawn one to `last`, which count as drawn then; `None` when
     /// there are none to draw, as in the vertical blank.
     pub fn take(&mut self, last: i32) -> Option<(i32, i32)> {
@@ -336,6 +348,11 @@ pub trait Machine: Bus + Send {
 
     /// What the EEPROM holds.
     fn eeprom(&self) -> &[u8];
+
+    /// Puts back what the EEPROM held.
+    fn load_eeprom(&mut self, data: &[u8]) {
+        self.common().eeprom.load(data);
+    }
 
     /// The picture.
     fn raster(&self) -> &Raster;
@@ -445,9 +462,7 @@ impl<M: Machine> ArcadeDriver for Cabinet<M> {
         let t = common.timing;
         let (start, end) = frame::bounds(self.cpu.cycles(), t.frame());
         common.frame = start;
-        let raster = self.board.raster_mut();
-        raster.next = 0;
-        raster.render = render_video;
+        self.board.raster_mut().begin(render_video);
         if start >= 0 && self.board.common().starve() {
             self.restart();
         }
@@ -489,8 +504,7 @@ impl<M: Machine> ArcadeDriver for Cabinet<M> {
     }
 
     fn video_frame(&self) -> VideoFrame<'_> {
-        let r = self.board.raster();
-        VideoFrame { width: r.width as u32, height: r.height as u32, rgba: &r.rgba }
+        self.board.raster().frame()
     }
 
     fn audio_samples(&self) -> &[i16] {
@@ -513,7 +527,7 @@ impl<M: Machine> ArcadeDriver for Cabinet<M> {
     }
 
     fn load_nvram(&mut self, data: &[u8]) {
-        self.board.common().eeprom.load(data);
+        self.board.load_eeprom(data);
     }
 
     fn system_ram_words(&self) -> Option<&[u16]> {
