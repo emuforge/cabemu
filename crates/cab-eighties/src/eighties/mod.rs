@@ -14,6 +14,7 @@ mod fortylove;
 mod gladiatr;
 mod gsword;
 mod halleys;
+mod jollyjgr;
 mod kikikai;
 mod lsasquad;
 mod msisaac;
@@ -35,6 +36,7 @@ static DRIVERS: &[DriverFactory] = &[
     gladiatr::DRIVER,
     gsword::DRIVER,
     halleys::DRIVER,
+    jollyjgr::DRIVER,
     kikikai::DRIVER,
     lsasquad::DRIVER,
     msisaac::DRIVER,
@@ -63,6 +65,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         gladiatr::ROM_SETS,
         gsword::ROM_SETS,
         halleys::ROM_SETS,
+        jollyjgr::ROM_SETS,
         kikikai::ROM_SETS,
         lsasquad::ROM_SETS,
         msisaac::ROM_SETS,
