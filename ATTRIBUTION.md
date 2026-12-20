@@ -744,6 +744,21 @@ problems here, and not to them.
   - `src/mame/alliedleisure/killcom.cpp` (`BSD-3-Clause`, Chris Moore)
   - `src/mame/sega/blockade.cpp` (`BSD-3-Clause`, Frank Palazzolo, Dirk Best), with the green of
     `src/mame/layout/blockade.lay` (`CC0-1.0`)
+  - `src/mame/alpha/champbas.cpp` (`BSD-3-Clause`, Ernesto Corvi, Jarek Parchanski, Nicola Salmoria),
+    `equites.cpp`, `splendor.cpp` and `ad_sound.cpp` (`BSD-3-Clause`, Acho A. Tang, Nicola Salmoria),
+    and `alpha8201.cpp` (`BSD-3-Clause`, hap)
+  - `src/devices/cpu/hmcs40/hmcs40.cpp` and `hmcs40op.cpp` (`BSD-3-Clause`, hap): the HD44801 in the
+    Alpha 8201 family
+  - `src/devices/machine/i8155.cpp` (`BSD-3-Clause`, Curt Coder, AJR): its output ports and its timer
+  - `src/mame/orca/espial.cpp` (`BSD-3-Clause`, Brad Oliver), `marineb.cpp`, `zodiack.cpp`,
+    `orca40c.cpp` and `funkybee.cpp` (`BSD-3-Clause`, Zsolt Vasvari), `vastar.cpp` and
+    `vastar_viddev.cpp` (`BSD-3-Clause`, Allard van der Bas)
+  - `src/mame/sunelectronics/markham.cpp` and `ikki.cpp` (`BSD-3-Clause`, Uki)
+  - `src/mame/upl/mouser.cpp` (`BSD-3-Clause`, Frank Palazzolo)
+  - `src/mame/tecfri/ambush.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Dirk Best) and `speedbal.cpp`
+    (`BSD-3-Clause`, Joseba Epalza, Andreas Naive)
+  - `src/mame/videogames/looping.cpp` (`BSD-3-Clause`, Phil Stroffolino), and its COP420 from
+    `src/devices/cpu/cop400/cop400.cpp` and `cop400op.hxx` (`BSD-3-Clause`, Curt Coder)
 - Wave 5 More 1980s boards (`crates/cab-eighties/`):
   - `src/mame/taito/kikikai.cpp` (`BSD-3-Clause`, Ernesto Corvi), `src/mame/taito/flstory.cpp`
     (`BSD-3-Clause`, Nicola Salmoria), `src/mame/taito/chaknpop.cpp` (`BSD-3-Clause`, BUT)

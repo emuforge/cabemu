@@ -17,6 +17,11 @@ pub const fn nodump(name: &'static str, offset: usize, size: usize, crc32: u32) 
     RomEntry { flags: RomFlags::NO_DUMP.with(RomFlags::OPTIONAL), ..rom(name, offset, size, crc32) }
 }
 
+/// A ROM with every second byte of a 16-bit bus.
+pub const fn odd(name: &'static str, offset: usize, size: usize, crc32: u32) -> RomEntry {
+    RomEntry { flags: RomFlags::SKIP_1, ..rom(name, offset, size, crc32) }
+}
+
 /// A region.
 pub const fn region(
     name: &'static str,

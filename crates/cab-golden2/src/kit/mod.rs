@@ -1,11 +1,14 @@
 //! What this crate's boards share: the driver around a board ([`Shell`]), the input ports with
 //! their DIP switches, ROM tables, colour resistors, graphics and sound chips on their clocks.
 
+pub mod alpha8201;
+pub mod canvas;
 pub mod chips;
 pub mod cues;
 pub mod dial;
 pub mod discrete;
 pub mod gfx;
+pub mod hmcs40;
 pub mod inputs;
 pub mod mos6502;
 pub mod paddle;
