@@ -389,7 +389,7 @@ impl ArcadeDriver for BtoadsDriver {
             if render_video && (params.veblnk..params.vsblnk).contains(&line) {
                 let y = usize::from(line - params.veblnk);
                 let rows = self.fb.rgba_mut().as_chunks_mut::<4>().0;
-                if let Some(row) = rows.chunks_exact_mut(SIZE.0).nth(y) {
+                if let Some(row) = rows.as_chunks_mut::<{ SIZE.0 }>().0.get_mut(y) {
                     if params.enabled {
                         self.board.render_line(&params, scroll, row);
                     } else {

@@ -399,7 +399,7 @@ impl Backfire {
 
     fn set_inputs(&mut self, input: &FrameInput) {
         for player in 0..2 {
-            let pad = input.pads[player];
+            let pad = input.lever(player);
             let drive = Drive::read(input, player);
             // The cabinet has an 8-way lever: the car turns to where it points.
             let mut low = inputs::stick(pad, 0, false) | 0xFF00;
@@ -536,4 +536,39 @@ pub fn create_driver(
     config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     Ok(Box::new(Backfire::new(set, config)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cab_board::ArcadePad;
+
+    #[test]
+    fn the_left_stick_by_itself_moves_the_lever_as_the_d_pad_does() {
+        let desc = &super::super::backfire_roms::ROM_SETS[0];
+        let entries = desc.regions.iter().flat_map(|r| r.entries);
+        let files: Vec<(&str, Vec<u8>)> = entries.map(|e| (e.name, vec![0; e.size])).collect();
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (*n, d.as_slice())).collect();
+        let zip = cab_rom::build_stored_zip(&files);
+        let set = cab_rom::load_rom_set(desc, &zip, &cab_rom::EmptyRomSource).expect("a set");
+        let mut board = Backfire::new(&set, &DriverConfig::default()).expect("a board");
+        for (x, y, button) in [
+            (32_767, 0, ArcadePad::RIGHT),
+            (-32_767, 0, ArcadePad::LEFT),
+            (0, 32_767, ArcadePad::UP),
+            (0, -32_767, ArcadePad::DOWN),
+        ] {
+            for player in 0..2 {
+                let (mut stick, mut d_pad) = (FrameInput::default(), FrameInput::default());
+                stick.axes[player] = [x, y, 0, 0];
+                d_pad.pads[player] = ArcadePad(button);
+                board.set_inputs(&d_pad);
+                let ports = board.hw.ports;
+                board.set_inputs(&stick);
+                assert_eq!(board.hw.ports, ports);
+                board.set_inputs(&FrameInput::default());
+                assert_ne!(board.hw.ports, ports);
+            }
+        }
+    }
 }

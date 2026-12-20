@@ -110,6 +110,29 @@ pub struct FrameInput {
     pub service_active: bool,
 }
 
+impl FrameInput {
+    /// Player `player`'s pad with the left stick's way, one of eight, pressed on its D-pad too. The
+    /// app presses it itself except in a set with `uses_analog` or `uses_pointer`, whose board may
+    /// read the stick otherwise; such a board reads a lever through this.
+    #[must_use]
+    pub fn lever(&self, player: usize) -> ArcadePad {
+        const PUSHED: i32 = 32_767 / 4;
+        let [x, y] = [self.axes[player][0], self.axes[player][1]].map(i32::from);
+        let mut pad = self.pads[player];
+        if x * x + y * y < PUSHED * PUSHED {
+            return pad;
+        }
+        // Each way is an eighth of the circle: the tangent of 22.5 degrees is 0.4142.
+        if x.abs() * 10_000 > y.abs() * 4_142 {
+            pad.0 |= if x > 0 { ArcadePad::RIGHT } else { ArcadePad::LEFT };
+        }
+        if y.abs() * 10_000 > x.abs() * 4_142 {
+            pad.0 |= if y > 0 { ArcadePad::UP } else { ArcadePad::DOWN };
+        }
+        pad
+    }
+}
+
 /// Hardware jumper / BIOS region selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Region {
@@ -412,4 +435,24 @@ pub trait ArcadeDriver: Send {
 
     /// Optional BIOS / MCU firmware override for `--features firmware` boundary watching.
     fn set_firmware_override(&mut self, _bytes: Vec<u8>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_left_stick_is_a_lever_with_eight_equal_ways() {
+        let way = |x: i16, y: i16| {
+            let mut input = FrameInput::default();
+            input.axes[0] = [x, y, 0, 0];
+            input.lever(0).0
+        };
+        assert_eq!(way(0, 0), 0);
+        assert_eq!(way(6_000, -5_000), 0);
+        assert_eq!(way(32_767, 10_000), ArcadePad::RIGHT);
+        assert_eq!(way(i16::MIN, 0), ArcadePad::LEFT);
+        assert_eq!(way(-20_000, 20_000), ArcadePad::LEFT | ArcadePad::UP);
+        assert_eq!(way(9_000, -30_000), ArcadePad::DOWN);
+    }
 }
