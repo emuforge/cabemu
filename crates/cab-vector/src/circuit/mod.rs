@@ -316,6 +316,32 @@ impl Circuit {
                         continue;
                     }
                     let steps = island.steps();
+                    let whole = if steps > 1 {
+                        island.whole(&fixed, volts, &self.closed, &self.bias)
+                    } else {
+                        None
+                    };
+                    if whole == Some(false) {
+                        island.undo();
+                    } else if whole == Some(true) {
+                        // Taken whole when no op amp swings and no timer turns in it.
+                        let mut turns = false;
+                        for (n, v) in island.parts().wanted.iter().zip(island.wanted()) {
+                            volts[*n] = *v;
+                        }
+                        for &t in timed {
+                            let timer = &self.timers[t];
+                            turns |= timer.clone().look(volts, logic.level[timer.reset]).is_some();
+                        }
+                        if !turns {
+                            for &t in timed {
+                                let timer = &mut self.timers[t];
+                                timer.look(volts, logic.level[timer.reset]);
+                            }
+                            continue;
+                        }
+                        island.undo();
+                    }
                     for step in 0..steps {
                         island.step(&fixed, volts, &self.closed, &self.bias);
                         for (n, v) in island.parts().wanted.iter().zip(island.wanted()) {

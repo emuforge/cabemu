@@ -176,6 +176,13 @@ pub struct Island {
     /// Samples a second, and steps taken for each.
     steps: u32,
     dt: f64,
+    /// The length of a sample, and whether a step is that long now.
+    sample: f64,
+    coarse: bool,
+    /// Samples to go before it tries a whole one again, after one in which an op amp swung.
+    wait: u8,
+    /// What it was before a long step, to go back to.
+    spare: Box<Spare>,
     solved: Vec<Solved>,
     now: usize,
     at: Vec<At>,
@@ -201,6 +208,20 @@ pub struct Island {
     /// Nothing moves until something outside does.
     still: bool,
     /// The switches' positions in the last step.
+    switched: u64,
+}
+
+/// What a step changes in an island.
+#[derive(Clone, Debug, Default)]
+struct Spare {
+    at: Vec<At>,
+    cap: Vec<(f64, f64)>,
+    drive: Vec<f64>,
+    volts: Vec<f64>,
+    held: Vec<f64>,
+    seen: Vec<Seen>,
+    rows: Vec<[f64; 4]>,
+    still: bool,
     switched: u64,
 }
 
@@ -297,6 +318,10 @@ impl Island {
             outs,
             steps,
             dt: 1.0 / (rate * f64::from(steps)),
+            sample: 1.0 / rate,
+            coarse: false,
+            wait: 0,
+            spare: Box::default(),
             solved: Vec::new(),
             now: 0,
             at: vec![At::Free; parts.amps.len()],
@@ -331,6 +356,52 @@ impl Island {
         self
     }
 
+    /// Takes the whole sample in one step, as one that takes several does while none of its op amps
+    /// comes to or leaves a limit: gives whether none did, and nothing when it waits. When one did,
+    /// [`Self::undo`] goes back.
+    #[inline(never)]
+    pub fn whole(
+        &mut self,
+        fixed: &dyn Fn(usize) -> Option<f64>,
+        volts: &[f64],
+        closed: &[bool],
+        bias: &[f64],
+    ) -> Option<bool> {
+        if self.wait > 0 {
+            self.wait -= 1;
+            return None;
+        }
+        let spare = &mut *self.spare;
+        spare.at.clone_from(&self.at);
+        spare.cap.clone_from(&self.cap);
+        spare.drive.clone_from(&self.drive);
+        spare.volts.clone_from(&self.volts);
+        spare.held.clone_from(&self.held);
+        spare.seen.clone_from(&self.seen);
+        spare.rows.clone_from(&self.rows);
+        (spare.still, spare.switched) = (self.still, self.switched);
+        let fine = self.dt;
+        (self.coarse, self.dt) = (true, self.sample);
+        self.step(fixed, volts, closed, bias);
+        (self.coarse, self.dt) = (false, fine);
+        Some(self.at == self.spare.at)
+    }
+
+    /// Goes back to where it was before [`Self::whole`], which then waits a few samples.
+    #[inline(never)]
+    pub fn undo(&mut self) {
+        self.wait = 4;
+        let spare = &mut *self.spare;
+        std::mem::swap(&mut self.at, &mut spare.at);
+        std::mem::swap(&mut self.cap, &mut spare.cap);
+        std::mem::swap(&mut self.drive, &mut spare.drive);
+        std::mem::swap(&mut self.volts, &mut spare.volts);
+        std::mem::swap(&mut self.held, &mut spare.held);
+        std::mem::swap(&mut self.seen, &mut spare.seen);
+        std::mem::swap(&mut self.rows, &mut spare.rows);
+        (self.still, self.switched) = (spare.still, spare.switched);
+    }
+
     /// The steps it takes for a sample.
     pub fn steps(&self) -> u32 {
         self.steps
@@ -353,6 +424,7 @@ impl Island {
         for a in &self.at {
             mask = mask << 2 | *a as u64;
         }
+        mask = mask << 1 | u64::from(self.coarse);
         if self.solved.get(self.now).is_some_and(|s| s.mask == mask) {
             return;
         }
@@ -1001,6 +1073,7 @@ impl forge_state::Stateful for Island {
         self.rows.state(io);
         self.still.state(io);
         self.switched.state(io);
+        self.wait.state(io);
         if io.loading() {
             for (a, v) in self.at.iter_mut().zip(at) {
                 *a = [At::Low, At::Free, At::High][usize::from(v.min(2))];
