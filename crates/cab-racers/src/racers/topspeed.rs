@@ -94,6 +94,8 @@ struct Sound {
     /// Cycles to the next ends of the two voices' clocks, and those that the sound is made up to.
     due: [u64; 2],
     made: u64,
+    /// The processors' speed in percent: the chips' clocks do not follow it.
+    speed: u64,
     streams: [Stream; 2],
     out: [Vec<i16>; 2],
 }
@@ -116,6 +118,7 @@ impl Sound {
             second: false,
             due: [SPEECH, u64::MAX],
             made: 0,
+            speed: 100,
             streams: [stream.clone(), stream],
             out: [Vec::with_capacity(1200), Vec::with_capacity(1200)],
         }
@@ -127,8 +130,9 @@ impl Sound {
         by * if self.count == 0 { 256 } else { u64::from(self.count) }
     }
 
-    /// Makes the sound up to cycle `until`.
+    /// Makes the sound up to cycle `until` of the Z80.
     fn hear(&mut self, until: u64) {
+        let until = until * 100 / self.speed;
         while self.made + SAMPLE <= until {
             self.made += SAMPLE;
             while self.due[0] <= self.made {
@@ -249,7 +253,7 @@ impl forge_z80::Bus for Sound {
             if self.counts {
                 (self.count, self.counts) = (value, false);
                 if self.due[1] == u64::MAX {
-                    self.due[1] = at + self.period();
+                    self.due[1] = at * 100 / self.speed + self.period();
                 }
             } else if value & 1 != 0 {
                 (self.control, self.counts) = (value, value & 4 != 0);
@@ -273,7 +277,7 @@ impl forge_z80::Bus for Sound {
         }
         match self.music.samples_to_irq() {
             u32::MAX => u64::MAX,
-            n => (self.made + u64::from(n) * SAMPLE).max(at),
+            n => ((self.made + u64::from(n) * SAMPLE) * self.speed).div_ceil(100).max(at),
         }
     }
 
@@ -675,7 +679,8 @@ impl Board for TopSpeed {
         s.sprites.fill(0);
         s.tiles.iter_mut().for_each(Pc080Sn::reset);
         let voices = s.sound.voices.each_mut().map(|v| std::mem::take(&mut v.rom));
-        s.sound = Sound::new(std::mem::take(&mut s.sound.rom), voices);
+        let speed = s.sound.speed;
+        s.sound = Sound { speed, ..Sound::new(std::mem::take(&mut s.sound.rom), voices) };
         (s.port, s.motor, s.irq, s.sound_reset) = (0, 1, [false; 2], false);
         for (n, cpu) in self.cpus.iter_mut().enumerate() {
             *cpu = forge_m68000::Cpu::new();
@@ -689,16 +694,8 @@ impl Board for TopSpeed {
         for cpu in &mut self.cpus {
             cpu.set_cycles(frame.part(CLOCK, 0, 1));
         }
-        let to = frame.part(Z80, 0, 1);
-        let s = &mut self.shared.sound;
-        let was = self.z80.cycles();
-        self.z80.set_cycles(to);
-        for due in &mut s.due {
-            if *due != u64::MAX {
-                *due = to + due.saturating_sub(was);
-            }
-        }
-        s.made = to;
+        self.z80.set_cycles(frame.part(Z80, 0, 1));
+        self.shared.sound.speed = frame.speed;
     }
 
     fn state(&mut self, io: &mut StateIo) {

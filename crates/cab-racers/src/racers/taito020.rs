@@ -497,7 +497,8 @@ impl Taito020 {
                 m.ports[2] = !(high | on(d.brake_on()) << 1 | (high ^ 1) << 4);
                 m.ports[7] = !coins;
                 m.analog[2] = wheel;
-                m.analog[3] = d.gas_in(0, 0xFF);
+                // The pedal rests at the top, whatever MAME says: the car goes at 0.
+                m.analog[3] = d.gas_in(0xFF, 0);
             }
             Game::UnderFire => {
                 let trigger = |p: usize| {
