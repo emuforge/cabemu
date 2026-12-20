@@ -38,15 +38,14 @@ struct Opts {
     cache: cache::Cache,
     /// `--inputs-json`: the buttons `shot` and `watch` feed both emulators.
     inputs: Vec<schedule::Span>,
-    /// `--wav`: both emulators' sound is kept.
-    wav: bool,
+    /// Keep the sounds compared as WAV files.
+    wavs: bool,
 }
 
 const USAGE: &str = "usage:
   cabemu-dev reference sweep --rom-dir DIR --out DIR [--work-dir DIR] [--jobs N]
       [--mame-docker IMAGE | --mame PATH] [--attract N] [--play N] [--games-file FILE] [GAME...]
       each game against MAME 0.289 from power on: RAM frame by frame, pictures and sound;
-      --wav keeps both sounds too (cabemu.wav, mame.wav);
       a folder for each game, reference.json, reference.tsv and families.tsv in DIR
   cabemu-dev reference smoke --rom-dir DIR --out DIR [--jobs N] [--games-file FILE] [GAME...]
       fast standalone cabemu input smoke test (no MAME): boots past POST, checks coin+start,
@@ -68,6 +67,7 @@ const USAGE: &str = "usage:
       [--inputs-json PATH] GAME FRAME...
       both emulators' pictures at each FRAME with nothing pressed (or the script's
       buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
+  sweep --wavs keeps the two sounds it compares as DIR/GAME/cabemu.wav and mame.wav
   --inputs-json PATH: the spans of `cabemu-dev run --inputs-json` (start, end, player,
   buttons), fed to both emulators from the compared run's frame 0; MAME gets each button
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
@@ -200,9 +200,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let mut attract = 1800;
     let mut play = 1800;
     let mut games = Vec::new();
-    let (mut cache_dir, mut refresh) = (None, false);
+    let (mut cache_dir, mut refresh, mut wavs) = (None, false, false);
     let mut inputs = Vec::new();
-    let mut wav = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
@@ -217,7 +216,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--play" => play = val()?.parse().map_err(|_| "invalid --play")?,
             "--mame-cache" => cache_dir = Some(val()?),
             "--refresh-mame-cache" => refresh = true,
-            "--wav" => wav = true,
+            "--wavs" => wavs = true,
             "--inputs-json" => inputs = schedule::read(&val()?)?,
             "--games-file" => {
                 let text = fs::read_to_string(val()?).map_err(|e| e.to_string())?;
@@ -251,7 +250,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         games,
         cache,
         inputs,
-        wav,
+        wavs,
     })
 }
 
@@ -269,7 +268,7 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
             "--games-file" | "--jobs" => {
                 it.next();
             }
-            "--refresh-mame-cache" | "--wav" => args.push(a.clone()),
+            "--refresh-mame-cache" | "--wavs" => args.push(a.clone()),
             x if !x.starts_with("--") => {}
             _ => {
                 args.push(a.clone());
@@ -445,7 +444,7 @@ fn smoke_in_child(o: &Opts, options: &[String], g: &str) -> Value {
             "--games-file" | "--jobs" => {
                 it.next();
             }
-            "--refresh-mame-cache" | "--wav" => {}
+            "--refresh-mame-cache" | "--wavs" => {}
             x if !x.starts_with("--") => {}
             _ => {
                 args.push(a.clone());
@@ -868,13 +867,12 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
     r["pictures"]["offset"] = json!(offset);
     r["pictures"]["input_lead"] = json!(lead);
     if let Some(mw) = &m.wav {
-        let ours = sound::Wav::from_interleaved(run.rate, &run.audio);
-        if o.wav {
-            for (name, w) in [("cabemu.wav", &ours), ("mame.wav", mw)] {
-                crate::write_wav(&out.join(name).display().to_string(), &w.interleaved(), w.rate)?;
-            }
+        let cab = sound::Wav::from_interleaved(run.rate, &run.audio);
+        if o.wavs {
+            cab.write(&out.join("cabemu.wav"))?;
+            mw.write(&out.join("mame.wav"))?;
         }
-        r["sound"] = sound::compare(&ours, mw, o.attract);
+        r["sound"] = sound::compare(&cab, mw, o.attract);
     } else {
         r["sound"] = json!({"symptoms": ["AUDIO_MISSING_WAV"]});
     }

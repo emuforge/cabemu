@@ -47,6 +47,13 @@ impl Wav {
         None
     }
 
+    /// Writes it as a 16-bit stereo WAV file.
+    pub fn write(&self, path: &std::path::Path) -> Result<(), String> {
+        let samples: Vec<i16> =
+            self.left.iter().zip(&self.right).flat_map(|(&l, &r)| [l as i16, r as i16]).collect();
+        crate::write_wav(&path.to_string_lossy(), &samples, self.rate)
+    }
+
     /// Interleaved stereo samples.
     pub fn from_interleaved(rate: u32, s: &[i16]) -> Self {
         let n = s.len() / 2;
@@ -55,11 +62,6 @@ impl Wav {
             left: (0..n).map(|i| f64::from(s[2 * i])).collect(),
             right: (0..n).map(|i| f64::from(s[2 * i + 1])).collect(),
         }
-    }
-
-    /// The samples, left then right.
-    pub fn interleaved(&self) -> Vec<i16> {
-        self.left.iter().zip(&self.right).flat_map(|(l, r)| [*l as i16, *r as i16]).collect()
     }
 }
 
