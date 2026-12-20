@@ -12,6 +12,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
 use forge_opl::Opl;
@@ -856,7 +857,11 @@ impl ArcadeDriver for MetlclshDriver {
             self.ym1_clk_rem = y1_num % (denom * y1_cps);
             if render_audio {
                 for _ in 0..y1_samples {
-                    self.ym1_buf.push(self.hw.ym1.step_sample());
+                    self.ym1_buf.push(half(
+                        self.hw
+                            .ym1
+                            .step_sample_mixed(route(0.50, YM2203_FM), route(0.10, YM2203_SSG)),
+                    ));
                 }
             } else if y1_samples > 0 {
                 self.hw.ym1.step_timers_only(y1_samples);
@@ -888,8 +893,8 @@ impl ArcadeDriver for MetlclshDriver {
 
         if render_audio {
             self.mixer.begin_frame(stereo_frames);
-            self.mixer.mix_resampled_mono(&self.ym1_buf, 140);
-            self.mixer.mix_resampled_mono(&self.ym2_buf, 160);
+            self.mixer.mix_resampled_mono(&self.ym1_buf, DOUBLE);
+            self.mixer.mix_resampled_mono(&self.ym2_buf, route(0.50, OPL));
             let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

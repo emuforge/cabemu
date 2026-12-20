@@ -725,7 +725,7 @@ impl ArcadeDriver for DynDukeDriver {
         self.audio_out.clear();
         if render_audio && out_frames > 0 {
             self.mixer.begin_frame(out_frames);
-            self.st.sound.mix_into(&mut self.mixer, 210, 140);
+            self.st.sound.mix_into(&mut self.mixer, 1.0, 0.40);
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         }
     }

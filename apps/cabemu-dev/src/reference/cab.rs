@@ -9,6 +9,25 @@ use cabemu_core::{Console, CoreSettings, RawInput, RotationMode};
 use super::mame::Frame;
 use super::schedule::{self, Span};
 
+/// The core's settings for comparing `zip`: the DIP switches of `dips.tsv` where cabemu starts a game
+/// with others than MAME.
+fn settings_for(zip: &Path) -> CoreSettings {
+    let game = zip.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let switches = |line: &str| {
+        let mut fields = line.split('\t');
+        (fields.next() == Some(game)).then(|| {
+            let mut bank = || u8::from_str_radix(fields.next().unwrap_or("0").trim(), 16);
+            (bank().unwrap_or(0), bank().unwrap_or(0))
+        })
+    };
+    let (dip_a, dip_b) = include_str!("dips.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(switches)
+        .unwrap_or((0, 0));
+    CoreSettings { dip_a, dip_b, ..CoreSettings::default() }
+}
+
 /// What one run of cabemu kept.
 pub struct Run {
     /// The board family.
@@ -40,14 +59,14 @@ pub fn run(
         crosshair: false,
         save_nvram: nvram.is_some(),
         rotation: if vector.is_some() { RotationMode::Auto } else { RotationMode::Rot0 },
-        ..CoreSettings::default()
+        ..settings_for(zip)
     };
     let mut console = Console::load_file(zip, settings)?;
     if let Some(bytes) = &nvram {
         console.load_battery(bytes);
     }
     let driver = console.rom_set().driver_id;
-    let same = super::vector::numbers(zip).is_some();
+    cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
     let size = console.work_ram().map_or(0, |r| r.len());
     let mut ram = Vec::with_capacity(size * total as usize);
     let mut frames = BTreeMap::new();
@@ -56,7 +75,6 @@ pub fn run(
         let input =
             RawInput { buttons: schedule::bits_at(spans, f), axes: schedule::axes_at(spans, f) };
         let picture = pictures.contains(&f);
-        cab_drivers::trace::same_numbers(same.then_some(f as u32));
         console.step_frame_opts(&input, picture, true);
         audio.extend_from_slice(console.audio_samples());
         if let Some(r) = console.work_ram() {
@@ -73,12 +91,12 @@ pub fn run(
                 .insert(f, vector.as_ref().map_or_else(|| frame.clone(), |v| v.fit(frame.clone())));
         }
     }
-    cab_drivers::trace::same_numbers(None);
+    cab_drivers::trace::same_numbers(false);
     let rate = console.audio_sample_rate();
     Ok(Run { driver, size, ram, frames, audio, rate })
 }
 
-/// Runs `zip` with `spans` to frame `to`, the CPU MAME tags `cpu` traced into `path` in frames
+/// Runs `zip` with the buttons of `spans` to frame `to`, the CPU MAME tags `cpu` traced into `path` in frames
 /// `from..=to` (`cab_drivers::trace`).
 pub fn trace(
     zip: &Path,
@@ -88,25 +106,28 @@ pub fn trace(
     to: i64,
     spans: &[Span],
 ) -> Result<(), String> {
+    let nvram = if spans.is_empty() { None } else { warm_nvram(zip) };
     let settings = CoreSettings {
-        save_nvram: false,
+        save_nvram: nvram.is_some(),
         rotation: RotationMode::Rot0,
         crosshair: false,
-        ..CoreSettings::default()
+        ..settings_for(zip)
     };
     let mut console = Console::load_file(zip, settings)?;
+    if let Some(bytes) = &nvram {
+        console.load_battery(bytes);
+    }
     cab_drivers::trace::select(cpu);
     cab_drivers::trace::start(&path.display().to_string(), from as u64, to as u64)
         .map_err(|e| e.to_string())?;
-    let same = super::vector::numbers(zip).is_some();
+    cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
     for f in 0..=to {
-        cab_drivers::trace::same_numbers(same.then_some(f as u32));
+        cab_drivers::trace::set_frame(f as u64);
         let input =
             RawInput { buttons: schedule::bits_at(spans, f), axes: schedule::axes_at(spans, f) };
-        cab_drivers::trace::set_frame(f as u64);
         console.step_frame_opts(&input, false, false);
     }
-    cab_drivers::trace::same_numbers(None);
+    cab_drivers::trace::same_numbers(false);
     cab_drivers::trace::finish();
     cab_drivers::trace::select(cab_drivers::trace::MAIN);
     Ok(())
@@ -122,11 +143,10 @@ pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     {
         return nvram.clone();
     }
-    let settings = CoreSettings { save_nvram: true, crosshair: false, ..CoreSettings::default() };
+    let settings = CoreSettings { save_nvram: true, crosshair: false, ..settings_for(zip) };
     let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
-        let same = super::vector::numbers(zip).is_some();
-        for f in 0..super::WARM {
-            cab_drivers::trace::same_numbers(same.then_some(f as u32));
+        cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
+        for _ in 0..super::WARM {
             console.step_frame_opts(&RawInput::default(), false, false);
         }
         console.battery().map(<[u8]>::to_vec)

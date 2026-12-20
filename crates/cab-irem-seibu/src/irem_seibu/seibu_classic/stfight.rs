@@ -22,6 +22,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, MSM5205, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m6805::{Bus as M6805Bus, Cpu as M6805Cpu, Model as M6805Model, port as m6805_port};
 use forge_msm5205::{BitWidth, Msm5205};
@@ -2194,10 +2195,11 @@ impl ArcadeDriver for StfightBoard {
             if ym_steps > 0 {
                 if render_audio {
                     for _ in 0..ym_steps {
-                        let s0 = i32::from(self.shared.ym0.step_sample());
-                        let s1 = i32::from(self.shared.ym1.step_sample());
-                        let mixed = ((s0 + s1) >> 1).clamp(-32768, 32767) as i16;
-                        self.ym_buf.push(mixed);
+                        let (fm, ssg) = (route(0.10, YM2203_FM), route(0.15, YM2203_SSG));
+                        self.ym_buf.push(half(
+                            self.shared.ym0.step_sample_mixed(fm, ssg)
+                                + self.shared.ym1.step_sample_mixed(fm, ssg),
+                        ));
                     }
                 } else {
                     self.shared.ym0.step_timers_only(ym_steps);
@@ -2216,10 +2218,10 @@ impl ArcadeDriver for StfightBoard {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if !self.ym_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym_buf, 200);
+                self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
             }
             if !self.msm_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.msm_buf, 160);
+                self.mixer.mix_resampled_mono(&self.msm_buf, route(0.50, MSM5205));
             }
         }
         let samples = self.mixer.finish_frame(false);

@@ -442,8 +442,8 @@ impl RaidenDriver {
             invert_coins: false,
             coin_impulse_frames: 4,
             godzilla_oki_bank_io: false,
-            fm_gain_q8: 220,
-            oki_gain_q8: 160,
+            fm_route: 1.0,
+            oki_route: 0.75,
         };
 
         let mut main_cpu = V30::with_model(V30Model::V30);

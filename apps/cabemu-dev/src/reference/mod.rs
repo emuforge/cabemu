@@ -11,6 +11,7 @@ mod smoke;
 mod sound;
 mod sync;
 mod vector;
+mod whole;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -29,6 +30,8 @@ const EVERY: i64 = 30;
 
 struct Opts {
     roms: PathBuf,
+    /// Where cabemu's archives are, when they are not in `roms`.
+    cab_roms: Option<PathBuf>,
     out: PathBuf,
     work: PathBuf,
     mame: Mame,
@@ -41,6 +44,13 @@ struct Opts {
     inputs: Vec<schedule::Span>,
     /// Keep the sounds compared as WAV files.
     wavs: bool,
+}
+
+impl Opts {
+    /// The archive that cabemu opens for `g`.
+    fn zip(&self, g: &str) -> PathBuf {
+        self.cab_roms.as_ref().unwrap_or(&self.roms).join(format!("{g}.zip"))
+    }
 }
 
 const USAGE: &str = "usage:
@@ -69,8 +79,10 @@ const USAGE: &str = "usage:
       both emulators' pictures at each FRAME with nothing pressed (or the script's
       buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
   sweep --wavs keeps the two sounds it compares as DIR/GAME/cabemu.wav and mame.wav
+  --cab-roms DIR: cabemu opens DIR/GAME.zip, and only MAME looks in --rom-dir: for a clone that
+      only its parent's merged archive holds, DIR/GAME.zip can be a link to that archive
   cabemu-dev reference play --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
-      --counter ADDR --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--colour-bits N] [--inputs-json PATH]
+      --counter ADDR|host --ram ADDR [--set COUNT:ADDR=VALUE]... [--limit N] [--colour-bits N] [--inputs-json PATH]
       GAME COUNT...
       as shot, from a first power-on, but the script's spans, the pictures and each longword
       to --set (a random seed, so that both play the same game) go by the game's own count of
@@ -83,7 +95,8 @@ const USAGE: &str = "usage:
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
   cabemu-dev reference trace --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
       [--cpu TAG] [--inputs-json PATH] GAME FROM TO
-      both emulators from power on with nothing pressed (or the script's buttons), one CPU (MAME's tag, maincpu by
+      both emulators from power on with nothing pressed (or, from the NVRAM that a first boot
+      leaves, with the script's buttons), one CPU (MAME's tag, maincpu by
       default) traced instruction by instruction in frames FROM..=TO (a board that runs it
       through cab_drivers::trace):
       the first instruction where the address, the registers or the cycles taken differ,
@@ -204,6 +217,7 @@ pub fn cmd(args: &[String]) -> Result<(), String> {
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut roms = None;
+    let mut cab_roms = None;
     let mut out = None;
     let mut work = None;
     let mut mame = None;
@@ -218,6 +232,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
             "--rom-dir" => roms = Some(PathBuf::from(val()?)),
+            "--cab-roms" => cab_roms = Some(PathBuf::from(val()?)),
             "--out" => out = Some(PathBuf::from(val()?)),
             "--work-dir" => work = Some(PathBuf::from(val()?)),
             "--mame-docker" => mame = Some(Mame::Docker(val()?)),
@@ -255,6 +270,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let cache = cache::Cache::new(cache_dir, refresh);
     Ok(Opts {
         roms: roms.ok_or(USAGE)?,
+        cab_roms,
         out,
         work,
         mame,
@@ -315,7 +331,7 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_dir_all(o.work.join(g));
-                let r = json!({"game": g, "driver": driver_of(&o.roms.join(format!("{g}.zip"))),
+                let r = json!({"game": g, "driver": driver_of(&o.zip(g)),
                     "sync": {"verdict": "TIMEOUT"}, "pictures": {"verdict": "TIMEOUT"},
                     "error": format!("stopped after {} s", LIMIT.as_secs())});
                 let _ = fs::create_dir_all(o.out.join(g));
@@ -382,8 +398,7 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
         return Err(format!("MAME {version}: the reference is {}", mame::VERSION));
     }
     fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
-    let games: Vec<String> =
-        o.games.iter().filter(|g| o.roms.join(format!("{g}.zip")).exists()).cloned().collect();
+    let games: Vec<String> = o.games.iter().filter(|g| o.zip(g).exists()).cloned().collect();
     println!("reference: {} games, MAME {version}, {} at a time", games.len(), o.jobs);
     let queue = Arc::new(Mutex::new(games.iter().cloned().collect::<VecDeque<_>>()));
     let (tx, rx) = mpsc::channel();
@@ -413,11 +428,7 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
             r["sync"]["verdict"].as_str().unwrap_or("-"),
             r["pictures"]["verdict"].as_str().unwrap_or("-"),
             r["mame_cache"].as_str().unwrap_or("-"),
-            r["sound"]["symptoms"].as_array().map_or("-".into(), |s| if s.is_empty() {
-                "ok".into()
-            } else {
-                s.len().to_string() + " symptoms"
-            })
+            heard(&r["sound"])
         );
         results.push(r);
     }
@@ -448,7 +459,7 @@ fn sweep(o: Opts, options: Vec<String>) -> Result<(), String> {
 const SMOKE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn smoke_game(o: &Opts, g: &str) -> Value {
-    let zip = o.roms.join(format!("{g}.zip"));
+    let zip = o.zip(g);
     match smoke::run(&zip) {
         Ok(mut v) => {
             v["game"] = json!(g);
@@ -502,7 +513,7 @@ fn smoke_in_child(o: &Opts, options: &[String], g: &str) -> Value {
                 let _ = child.wait();
                 let r = json!({
                     "game": g,
-                    "driver": driver_of(&o.roms.join(format!("{g}.zip"))),
+                    "driver": driver_of(&o.zip(g)),
                     "verdict": "TIMEOUT",
                     "summary": "TIMEOUT",
                     "error": format!("stopped after {} s", SMOKE_LIMIT.as_secs()),
@@ -528,12 +539,7 @@ fn smoke_in_child(o: &Opts, options: &[String], g: &str) -> Value {
 
 fn discover_smoke_games(o: &Opts) -> Result<Vec<String>, String> {
     if !o.games.is_empty() {
-        return Ok(o
-            .games
-            .iter()
-            .filter(|g| o.roms.join(format!("{g}.zip")).exists())
-            .cloned()
-            .collect());
+        return Ok(o.games.iter().filter(|g| o.zip(g).exists()).cloned().collect());
     }
     let mut found = Vec::new();
     for entry in fs::read_dir(&o.roms).map_err(|e| e.to_string())?.flatten() {
@@ -654,7 +660,7 @@ fn next(queue: &Mutex<VecDeque<String>>) -> Option<String> {
 /// Prints MAME's and cabemu's value of each of `addrs` from frame `from` to `to`, on the frames
 /// where one of them changes.
 fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> Result<(), String> {
-    let zip = o.roms.join(format!("{g}.zip"));
+    let zip = o.zip(g);
     let work = o.work.join(g);
     let _ = fs::remove_dir_all(&work);
     let start = start_of(&zip);
@@ -783,7 +789,7 @@ fn side_by_side(c: &mame::Frame, mf: &mame::Frame, path: &Path) -> Result<(), St
 
 /// Writes both pictures at each of `frames` side by side as `GAME-FRAME.png` in `o.out`.
 fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
-    let zip = o.roms.join(format!("{g}.zip"));
+    let zip = o.zip(g);
     let work = o.work.join(g);
     let total = frames.iter().max().copied().unwrap_or(0) + 2;
     let _ = fs::remove_dir_all(&work);
@@ -838,7 +844,7 @@ fn game(o: &Opts, g: &str) -> Value {
 }
 
 fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Result<(), String> {
-    let zip = o.roms.join(format!("{g}.zip"));
+    let zip = o.zip(g);
     match smoke::run(&zip) {
         Ok(sm) => {
             if let Some(d) = sm["driver"].as_str() {
@@ -921,7 +927,8 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
             cab.write(&out.join("cabemu.wav"))?;
             mw.write(&out.join("mame.wav"))?;
         }
-        r["sound"] = sound::compare(&cab, mw, o.attract);
+        let span = sound::Span { attract: o.attract, play: o.play, offset };
+        r["sound"] = sound::compare(&cab, mw, &span);
     } else {
         r["sound"] = json!({"symptoms": ["AUDIO_MISSING_WAV"]});
     }
@@ -1197,19 +1204,27 @@ fn visible(r: &Value) -> Vec<&'static str> {
         .unwrap_or_default();
     if symptoms.iter().any(|s| s.starts_with("AUDIO_SILENT")) {
         v.push("silent");
-    } else if symptoms
-        .iter()
-        .any(|s| !s.starts_with("AUDIO_MISSING_WAV") && !s.starts_with("AUDIO_BRIGHT"))
-    {
+    } else if symptoms.iter().any(|s| !s.starts_with("AUDIO_MISSING_WAV")) {
         v.push("sound");
-    } else if symptoms.iter().any(|s| s.starts_with("AUDIO_BRIGHT")) {
-        v.push("bright");
     }
     if v.is_empty() {
         let compared = matches!(pictures, "EXACT" | "SAME" | "CLOSE" | "PARTLY");
         v.push(if compared { "ok" } else { "unknown" });
     }
     v
+}
+
+/// A game's sound in a few words: its level and how far its third octaves are from MAME's.
+fn heard(sound: &Value) -> String {
+    let play = &sound["whole"]["play"];
+    let mut text = match (play["level_ratio"].as_f64(), play["off_db"].as_f64()) {
+        (Some(level), Some(off)) => format!("{level:.2}x {off:.1} dB"),
+        _ => "-".to_string(),
+    };
+    if let Some(first) = sound["symptoms"].as_array().and_then(|s| s.first()?.as_str()) {
+        text = format!("{text} {}", first.split(':').next().unwrap_or(first));
+    }
+    text
 }
 
 /// What fixing each kind of damage a player sees is worth in families.tsv's ranking.
@@ -1325,7 +1340,6 @@ fn report(out: &Path) -> Result<(), String> {
         "colours",
         "silent",
         "sound",
-        "bright",
         "ok",
         "unknown",
     ];
@@ -1365,18 +1379,32 @@ fn step(line: &str) -> Option<Step> {
     Some(Step { regs: vals, cycles, text: toks[end.min(toks.len())..].join(" ") })
 }
 
+/// MAME's trace without the boot ROM inside a TMS320C3x (below `$1000`), which is the chip maker's
+/// program: it is not to be read. Its lines have the 24 registers of that layout, or none.
+fn without_boot_rom(trace: &str) -> String {
+    let inside = |line: &str| {
+        let mut tokens = line.split_whitespace();
+        let Some(at) = tokens.position(|t| t.ends_with(':')) else { return false };
+        let address = line.split_whitespace().nth(at).map_or("", |t| t.trim_end_matches(':'));
+        matches!(at, 0 | 25)
+            && address.len() == 6
+            && u32::from_str_radix(address, 16).is_ok_and(|a| a < 0x1000)
+    };
+    trace.lines().filter(|l| !inside(l)).flat_map(|l| [l, "\n"]).collect()
+}
+
 /// Traces both emulators' main CPU in frames `from..=to` and prints where they first differ.
 fn trace(o: &Opts, g: &str, cpu: &str, from: i64, to: i64) -> Result<(), String> {
     let work = o.work.join(format!("{g}-trace"));
     let _ = fs::remove_dir_all(&work);
     let mame = o.mame.trace(g, &o.roms, &work, cpu, from, to, &o.inputs, &o.cache);
     let _ = fs::remove_dir_all(&work);
-    let mame = mame?;
+    let mame = without_boot_rom(&mame?);
     fs::create_dir_all(&o.out).map_err(|e| e.to_string())?;
     let mpath = o.out.join(format!("{g}.mame.tr"));
     let cpath = o.out.join(format!("{g}.cab.tr"));
     fs::write(&mpath, &mame).map_err(|e| e.to_string())?;
-    cab::trace(&o.roms.join(format!("{g}.zip")), &cpath, cpu, from, to, &o.inputs)?;
+    cab::trace(&o.zip(g), &cpath, cpu, from, to, &o.inputs)?;
     let cab = fs::read_to_string(&cpath).map_err(|e| e.to_string())?;
     let mut m: Vec<Step> = mame.lines().filter_map(step).collect();
     let mut c: Vec<Step> = cab.lines().filter_map(step).collect();
@@ -1424,4 +1452,19 @@ fn trace(o: &Opts, g: &str, cpu: &str, from: i64, to: i64) -> Result<(), String>
     }
     println!("the same for all {} instructions both traced", m.len().min(c.len()));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_boot_rom;
+
+    #[test]
+    fn the_boot_rom_of_a_tms320c3x_is_left_out_of_a_trace() {
+        let registers = "00000000 ".repeat(23);
+        let kept = format!("001000 {registers}12 001000: LDI\n");
+        let text = format!("000045: LDI\n000046 {registers}9 000046: LSH\n{kept}");
+        assert_eq!(without_boot_rom(&text), kept);
+        let other = "000DF4 2004 00000000 1 000DF4: move\n";
+        assert_eq!(without_boot_rom(other), other);
+    }
 }

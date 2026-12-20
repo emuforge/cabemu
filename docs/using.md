@@ -124,9 +124,16 @@ dial, and light-gun boards.
     Stick (`I`/`J`/`K`/`L`) or the 4-way face-button diamond (`Y` Up, `A` Down,
     `X` Left, `B` Right) fires.
   - **Rotary joysticks** (Heavy Barrel, Ikari Warriors, DownTown): Left Stick or D-pad moves, and
-    the Right Stick points the aim, which stays there when it is let go. `L1`/`R1` turn it a step.
+    the Right Stick points the aim, which stays there when it is let go. `L1`/`R1` turn it a step. The
+    versions for a plain joystick (Ikari III's World version 1 is one) aim the way the player walks.
     `R2` fires and `L2` is the second button, as the right thumb is on the stick; so it is in every
     game with an aim of its own (Tron, Assault).
+  - **Out Zone:** the Right Stick shoots the way it points while the Left Stick walks, as in a
+    twin-stick game. The cabinet had one joystick and shot the way the player walked, so this sets the
+    direction in the game's memory while the stick is pushed. At rest nothing is changed, and
+    **Right Stick Shoots** turns it off.
+  - **Gundhara:** the Right Stick shoots the way it points while the Left Stick walks, with the cabinet's own
+    joystick and buttons: there, holding fire keeps the way that the player faces.
   - **Trackballs, spinners, and dials** (Centipede, Arkanoid): Mouse/pointer,
     Left/Right Stick, or D-pad all control motion.
   - **Light guns** (Operation Wolf, Beast Busters, Lethal Enforcers, Space Gun,
@@ -196,6 +203,7 @@ runs:
 | Save High Scores | `Off`, `On` | `Off` | On reset |
 | Fast Boot | `Off`, `On` | `Off` | On reset |
 | Light-Gun Crosshair | `On`, `Off` | `On` | Live |
+| Right Stick Shoots | `On`, `Off` | `On` | Live |
 | Light-Gun Stick Dead Zone | `0%` to `20%` (step `1%`) | `6%` | Live |
 | Light-Gun Stick Edge | `0%` to `15%` (step `1%`) | `4%` | Live |
 | Steering Dead Zone | `0%` to `20%` (step `1%`) | `3%` | Live |

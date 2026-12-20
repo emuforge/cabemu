@@ -165,6 +165,9 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   and press a button at once,** so wherever the right stick does anything but shoot, fire is on `R2` and
   the second button on `L2`, beside the face buttons: `AIMS` does that for its games by the order of
   its buttons, and a board that reads both sticks by itself does it too.
+  A rotary joystick goes through `cab_board::rotary`: in most games a notch turns the player from where he
+  faces, so the notch that the stick points at says nothing, and the game's own direction has to be read. A
+  set of such a game for a plain joystick goes into `PLAIN_JOYSTICKS`.
 - **Twin-stick shooters** (Robotron, Smash TV): Left Stick and D-pad = Move;
   Right Stick and 4-way face-button diamond (`BTN4` North = Up, `BTN1` South =
   Down, `BTN3` West = Left, `BTN2` East = Right) = Aim / Fire.

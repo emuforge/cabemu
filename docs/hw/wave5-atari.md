@@ -14,7 +14,17 @@ pixels run at half of it, the sound computer's 6502 at an eighth.
 | `atari_rampart` | Rampart | 68000 | MSM6295, YM2413 |
 | `atari_foodf` | Food Fight | 68000 at 6.048 MHz | three POKEYs |
 | `atari_tetris` | Atari Tetris | 6502 | two POKEYs |
+| `atari_system1` | Marble Madness, Peter Pack Rat, Indiana Jones and the Temple of Doom, Road Runner, RoadBlasters | 68010, 6502 | YM2151, POKEY, TMS5220C on three cartridges |
 | `atari_system2` | Paperboy, 720 Degrees, Super Sprint, Championship Sprint, APB | T-11 at 10 MHz, 6502 | YM2151, two POKEYs, TMS5220C |
+| `atari_eprom` | Escape from the Planet of the Robot Monsters, Guts n' Glory | two 68000s (one in Guts n' Glory), 6502 (JSA I, JSA II) | YM2151, TMS5220C or MSM6295 |
+| `atari_g1` | Pit-Fighter, Hydra | 68000 at 14.318 MHz, 6502 (JSA II) | YM2151, MSM6295 |
+| `atari_g42` | Guardians of the 'Hood, Road Riot 4WD, Danger Express | 68000 at 14.318 MHz, 6502 (JSA III), ASIC65 (TMS320C15) | YM2151, MSM6295 |
+| `atari_gt` | Primal Rage, T-MEK | 68EC020 at 25 MHz, TMS320C31 at 33.8688 MHz (CAGE) | four converters fed by the TMS320C31's DMA |
+| `atari_vad` | Batman, ThunderJaws, Off the Wall | 68000 at 14.318 MHz in Batman, at 7.159 in the others, two of them in ThunderJaws, 6502 (JSA III, JSA II) | YM2151, MSM6295 |
+| `atari_skullxbo` | Skull & Crossbones | 68000, 6502 (JSA II) | YM2151, MSM6295 |
+| `atari_badlands` | Bad Lands | 68000, 6502 | YM2151 |
+| `atari_cyberbal` | Cyberball, Tournament Cyberball 2072 | two 68000s, 6502 and 68000 (SAC) | YM2151, two 12-bit converters |
+| `atari_cyberbal2p` | Cyberball 2072 for two players | 68000, 6502 (JSA II) | YM2151, MSM6295 |
 
 ## What the 68000 boards have in common (`common.rs`)
 
@@ -31,6 +41,19 @@ pixels run at half of it, the sound computer's 6502 at an eighth.
 Objects are four words each, linked into lists. A "slip" RAM gives the first object of the list for
 every eight lines, so an object is drawn only on the bands whose lists hold it. The fields' places
 in the words differ from board to board (`Config`).
+
+### Run-length coded objects (`rle.rs`)
+
+The G1's objects can have any size. Each line of one is stored as runs, and the board zooms it as it
+draws it into a frame buffer, while the other buffer is shown. A command register starts the
+drawing and the erasing, so a picture may stay for several frames.
+
+### VAD (`vad.rs`)
+
+The video controller of Atari's last tile boards keeps the scroll registers of two playfields and
+the motion objects. The characters' columns beyond the picture's edge set them line by line, and a
+copy in RAM sets them at the start of each picture. It also latches the colours of the tiles that
+are written next, and interrupts at a line.
 
 ### Slapstic (`cab_board::slapstic`)
 
@@ -82,6 +105,32 @@ The X2212 keeps its four-bit words through a copy the program asks for.
 **Atari Tetris.** The controls are on the POKEYs' pot inputs, read all at once through `ALLPOT`. Its
 slapstic (137412-101) is the kind with an 8-bit bus.
 
+**System 1.** A motherboard with the processors and the video, and a cartridge with the game. The first
+32 KiB of the 68010's addresses are the motherboard's own program, and the characters' tiles are the
+motherboard's too; both are in a set of their own, `atarisy1`.
+
+The playfield is 64 by 64 tiles. A tile's upper byte and the playfield's bank go through two PROMs, which give
+the graphics ROMs, the number of planes (4, 5 or 6) and the colour. The motion objects' tiles go through the
+PROMs' other half. An object is one tile wide, and a list has at most 64 of them; the control register chooses
+one of eight lists. An object with priority changes the playfield's colours under it; one without is hidden by those of
+the playfield's first eight colours that a register names. The vertical counter takes a new value at once and goes on
+from it, and the next picture starts from the register.
+
+An object with tile `$FFFF` is not drawn. On the cartridges of Road Runner and RoadBlasters it interrupts the 68010 at the
+line before its top: RoadBlasters draws its road so, with a new scroll for every two lines.
+
+The slapstic hears the word that the 68010 fetches ahead, before what the running instruction reads.
+Indiana Jones chooses its banks with a sequence that counts on that order.
+
+The TMS5220C hangs on a 6522, whose port B has its two strobes and the speed of its clock. The ADC0809 on the
+cartridges of all but Marble Madness interrupts at the end of each conversion; the games start the next one then.
+
+- Marble Madness' trackballs stand at 45 degrees, so each counter adds up both ways. The left stick sets how
+  fast the ball turns, and the mouse or a finger on the picture turns it directly.
+- Road Runner's stick goes to the converter as it is: how far it is pushed sets the speed.
+- RoadBlasters' wheel reads `$01` to `$7F`, `$40` straight ahead.
+- Indiana Jones and Peter Pack Rat have a joystick of switches on the converter's inputs.
+
 **System 2.** The T-11 (a PDP-11 on one chip) has 64 KiB: its RAM, the registers, an 8 KiB window on
 the video memory, two on the banked ROMs, and 32 KiB of program. The slapstic chooses what the first
 window shows: characters and motion objects, or one half of the playfield. Its four interrupt lines
@@ -105,6 +154,55 @@ Each POKEY is one side of the stereo sound. Resistors set the volumes of the thr
   gas. Here the pedal goes from `$3F` to 0. MAME's goes from `$FF` to `$C0`, so that the car there
   drives by itself until the pedal was pressed once.
 
+**Escape from the Planet of the Robot Monsters.** Two 68000s share 64 KiB. The first starts the second,
+and each can interrupt the other. A motion object's priority and its colour decide whether it is
+drawn, or shades the playfield. The stick is two potentiometers on an ADC0809. Guts n' Glory, a
+prototype on the same board, starts with its second button.
+
+**G1.** Hidden columns of the characters set the playfield's scroll and tile bank for the eight lines
+after them. Hydra's yoke and pedal are potentiometers: the left stick steers, R2 is the throttle.
+Pit-Fighter takes a third player, whose coins go into the second slot. Their slapstics are a 137412-114 and, in Hydra, a 137412-116.
+
+**G42.** A G1 with a JSA III. Each line of the playfield has a priority, which an object's has to reach.
+The ASIC65 is a TMS320C15 with Atari's program: Road Riot's runs here. The one of Guardians was
+never read out, so its few commands are answered as in MAME. The last 32 KiB of the program are
+switched by a chip that watches the addresses, in another way for each game.
+
+Road Riot learns in its switch test how far the wheel and the pedal go, and keeps that in the EEPROM.
+The set's EEPROM has zeros there, and with those the game drives straight ahead at half throttle,
+also in MAME. cabemu starts with the four bytes that the test writes (both copies).
+
+**GT.** The 68EC020 mixes each pixel from tables. The playfield, the objects or the characters choose
+a colour of the first table, whose three parts go through a table for each of red, green and blue.
+T-MEK has a second layer of objects with a table of its own, which shines through the first or dims
+it. A timer interrupts 250 times a second.
+
+Its sound board, the CAGE, is a TMS320C31 with 64K words of RAM. The chip's boot loader copies the
+program from a boot table in ROM, as TI's manual describes, and cabemu does the same without the
+chip's own ROM. The DMA sends 256 words at a time from the chip's RAM to the serial port, at 88,200
+words a second: 22,050 for each of four channels.
+
+The protection chips of both games answer only what the games ask for, as in MAME. In T-MEK, two
+instructions would cover the ground and the radar, and their writes are left out.
+
+T-MEK has a stick for each tread. Both pushed sideways slide the tank. The D-pad drives both treads.
+
+**VAD boards.** Batman and ThunderJaws have two playfields; a tile's colour decides which one is in
+front. Off the Wall has one, a paddle for each of its players, and a chip that answers in a part
+of the program's addresses: cabemu answers as MAME does.
+
+**Skull & Crossbones.** Playfield and characters have pixels of double width. Pen 1 of a motion
+object is a shadow.
+
+**Bad Lands.** The playfield does not scroll. 32 motion objects stand in a fixed RAM, two words each
+apart from their tile. The YM2151 is the only sound chip, and the pedals are switches that count.
+
+**Cyberball.** The first board plays on two monitors, two players at each, and cabemu shows them side
+by side. Two 68000s share the RAM; each may write all of it but one part. The SAC is its sound
+board: a 6502 as on the JSA boards, and a 68000 that writes a sample to the converters 10,000 times
+a second. Tournament Cyberball 2072 adds a slapstic (137412-116). The board for two players has one
+68000, one monitor and a JSA II.
+
 ## Against MAME 0.289
 
 With MAME's instruction times put into forge's 68010, Gauntlet's RAM is the same as MAME's in every
@@ -119,10 +217,20 @@ frame with three players in the game. What differs with the real times:
 - **Random numbers.** Vindicators, Klax and Atari Tetris stir theirs while they wait for the
   vertical blank, so a few cycles change what comes next.
 - **Colours.** MAME colours a whole picture with the colours at its end. Here each line has those of
-  its own time.
+  its own time. RoadBlasters writes the road's colours right after the picture, so MAME shows them a
+  picture early.
+- **Timer objects.** MAME looks for the next one in the order of the list, and can miss one that comes
+  before it on the screen. Here each interrupts at its line.
 - **Two processors.** MAME runs the T-11 until a timer ends and then the 6502, so an answer that
   takes 50 microseconds on the board may take 2.5 milliseconds there, and System 2's games start
   some frames later. With `cabemu-dev reference --mame-slice 20` the two keep time.
+- **Random numbers and two 68000s.** Robot Monsters, ThunderJaws and Cyberball stir theirs while one
+  68000 waits for the other, and Batman chooses its demonstration with one.
+- **When a read sees the bus.** MAME's 68000 reads some 12 cycles after its instruction starts, here
+  the read has the time of its instruction's start. A loop that waits for the edge of the vertical
+  blank may turn once more, and Cyberball's field is then one step of the camera apart.
+- **The CAGE's sound.** MAME's converters put a 0 in place of every third sample. Its sounds are
+  a third lower there, with a tone at 16 kHz over them.
 - **System 2's timed interrupt** comes 244.14 times a second, counted from the 6502's start as in
   MAME. The board's counter runs on by itself, and its phase at the start is not known.
 - **720 Degrees** chooses notes with the POKEY's random number, which is another one on every cycle.

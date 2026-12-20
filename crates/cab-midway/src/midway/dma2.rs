@@ -118,6 +118,69 @@ pub fn tms_end_scanline(tms: &mut Tms34010, vcount: u16) {
     }
 }
 
+/// A TMS34010's or TMS34020's time against the screen's lines, in 16ths of its cycles: what an instruction
+/// runs over the end of a line is missing from the next ones.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LineTime {
+    left: i64,
+}
+
+impl LineTime {
+    /// 16ths of a cycle in one of `lines_hz` lines a second on a processor of `hz` cycles.
+    #[must_use]
+    pub const fn per_line(hz: u32, lines_hz: f64) -> u32 {
+        (hz as f64 * 16.0 / lines_hz + 0.5) as u32
+    }
+
+    /// Another line of `sixteenths` begins, with the speed setting in percent.
+    pub fn begin(&mut self, sixteenths: u32, speed: u32) {
+        self.left += i64::from(sixteenths) * i64::from(speed) / 100;
+    }
+
+    /// The cycles to run now, `most` of them at most; 0 when the line is over.
+    #[must_use]
+    pub fn next(&self, most: u32) -> u32 {
+        ((self.left + 15) / 16).clamp(0, i64::from(most)) as u32
+    }
+
+    /// The processor ran `cycles`, or stood still for them.
+    pub fn spend(&mut self, cycles: u32) {
+        self.left -= i64::from(cycles) * 16;
+    }
+}
+
+impl forge_state::Stateful for LineTime {
+    fn state(&mut self, io: &mut forge_state::StateIo) {
+        self.left.state(io);
+    }
+}
+
+/// Runs the TMS34010 or TMS34020 that MAME tags `tag` as [`Tms34010::run`] does, writing a line
+/// before each instruction while the trace is active: `PC ST A0-A14 B0-B14 SP cycles`.
+pub fn tms_run<B: forge_tms34010::Bus>(
+    tag: &str,
+    tms: &mut Tms34010,
+    bus: &mut B,
+    cycles: u32,
+) -> u32 {
+    use std::fmt::Write as _;
+    if !crate::trace::active_for(tag) {
+        return tms.run(bus, cycles);
+    }
+    let mut lines = String::new();
+    let mut done = 0;
+    while done < cycles {
+        let _ = write!(lines, "{:08X} {:08X}", tms.pc, tms.st);
+        for r in tms.a.iter().chain(&tms.b).chain([&tms.sp]) {
+            let _ = write!(lines, " {r:08X}");
+        }
+        let _ = writeln!(lines, " {}", tms.cycles());
+        done += tms.step(bus);
+    }
+    crate::trace::write_lines(&lines);
+    done
+}
+
 /// Number of 16-bit words in local VRAM (`1 MiB = 512 KiW`).
 pub const VRAM_WORDS: usize = 0x8_0000;
 

@@ -82,9 +82,12 @@ first, then $FFFF. So the board shows the chip those cycles too.
 
 ## Against MAME 0.289
 
-With the same random numbers, the memory of the games with one 6502 is the same as MAME's frame by frame,
-in attract mode and in play. Black Widow parts from it after 20 seconds of play, and Star Wars and
-The Empire Strikes Back after 10, when a random number is read in another frame. What differs:
+With the same random numbers, the memory of these games is the same as MAME's frame by frame, in
+attract mode and in play, but for Black Widow and Major Havoc. Star Wars was compared over
+games of 7,020 and 3,500 frames (space, the trench, the exhaust port and the explosion, the second
+wave's surface, the third's towers, and the loss of every shield) and The Empire Strikes Back over
+one of 6,000. Its sound processor's instructions were traced for two seconds and come at the same
+cycles. What differs:
 
 - **Random numbers.** A POKEY's random number depends on the cycle of the read, which MAME's
   scheduler moves by a few. The comparison gives both emulators the same ones
@@ -93,10 +96,24 @@ The Empire Strikes Back after 10, when a random number is read in another frame.
   rounds to 4,882, so the two drift apart by a tick in about a second.
 - **Major Havoc's switches.** The program reads them through the POKEY while it is held in init mode.
   MAME gives 0 there, so its lives and bonus switches do nothing. cabemu gives the pins.
+- **Major Havoc's two processors.** With MAME's 4,882 Hz and its moment for an interrupt (below) put
+  into cabemu for a test, the two processors send each other the same 7,342 messages in 12 seconds.
+- **Black Widow's "done".** MAME runs a processor only for the whole cycles that fit before an
+  event, so a program there can see the vector generator's "done" up to a cycle before it comes. In
+  one read the list ends 83 ns after the 6502 took its data. cabemu gives "not done", and the two
+  part there. With MAME's rounding put in for a test they stay together.
+- **Star Wars' matrix processor.** The same rounding decides what MAME gives when a run ends in the
+  cycle of the read. cabemu gives "still running", as the data has to stand before the cycle's end.
+  The comparison tells MAME to do the same.
+- **A list that is cut short.** MAME works out up to 10,000 clocks of a list ahead, so lines that a
+  reset should have stopped still show for a frame.
 - **A taken branch.** A 6502 takes an interrupt that comes in a branch's last cycle one instruction
   later. MAME takes it at once.
 - **Noise and tones.** MAME rounds the clocks of Asteroids' noise and tones to 12,000 and 3,000 Hz.
 - **Levels.** MAME keeps the resting level of some sound circuits in its output, and Asteroids Deluxe
   clips there. cabemu couples each through a capacitor, as the boards do.
+- **Beating notes.** Two notes of nearly the same pitch beat. Where in the beat they start is not
+  the same in MAME's POKEY, so one can be louder or softer for a moment. Pitch and level agree.
+- **Fades.** The brightness of a dim line follows a tube's curve in cabemu, and is linear in MAME.
 - **Star Wars' voice.** MAME lets the steps of the speech chip's samples through, which adds sound above
   4 kHz. cabemu takes them off.

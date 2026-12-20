@@ -14,6 +14,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
 use forge_state::{StateIo, Stateful};
@@ -547,8 +548,9 @@ impl ChanbaraHw {
         if render_audio {
             while self.ym_clock_acc >= step {
                 self.ym_clock_acc -= step;
-                let s = self.ym.step_sample();
-                self.ym_mono_buf.push(s);
+                self.ym_mono_buf.push(half(
+                    self.ym.step_sample_mixed(route(1.0, YM2203_FM), route(1.0, YM2203_SSG)),
+                ));
             }
         } else {
             let ticks = self.ym_clock_acc / step;
@@ -881,7 +883,7 @@ impl ArcadeDriver for ChanbaraDriver {
 
         if render_audio {
             self.hw.mixer.begin_frame(stereo_frames);
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym_mono_buf, 256);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym_mono_buf, DOUBLE);
             let _ = self.hw.mixer.finish_frame(false);
         } else {
             self.hw.mixer.begin_frame(0);

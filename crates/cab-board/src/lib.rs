@@ -8,6 +8,7 @@
 pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
 
 pub mod beam;
+pub mod bsmt;
 pub mod drive;
 pub mod frame;
 pub mod gun;
@@ -15,6 +16,7 @@ pub mod m68k;
 pub mod ports;
 pub mod registry;
 pub mod resnet;
+pub mod rotary;
 pub mod slapstic;
 pub mod test_board;
 pub mod trace;
@@ -430,6 +432,12 @@ pub trait ArcadeDriver: Send {
     /// job on the board, such as steering).
     fn gun_right_stick_only(&self, _player: usize) -> bool {
         false
+    }
+
+    /// How many monitors the picture shows, side by side and one above another. Each is a 4:3 tube in
+    /// the set's orientation.
+    fn monitors(&self) -> (u32, u32) {
+        (1, 1)
     }
 
     /// Whether the left stick is the cabinet's joystick, like the D-pad. A set with `uses_analog` gets

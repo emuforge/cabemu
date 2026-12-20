@@ -3,6 +3,7 @@
 //! Reference: MAME `shared/seibusound.cpp` and `shared/seibusound.h` (BSD-3-Clause).
 
 use cab_sched::AudioMixer;
+use cab_sched::levels::{MSM6295, OPL, YM2151, route};
 use forge_oki6295::Oki6295;
 use forge_opl::Opl;
 use forge_state::{StateIo, Stateful};
@@ -44,9 +45,9 @@ pub struct SeibuSoundConfig {
     /// Whether Z80 I/O port `0x00` selects the 256 KiB bank on OKI 1 (Godzilla).
     pub godzilla_oki_bank_io: bool,
     /// FM mixer gain in Q8 (`256` = unity).
-    pub fm_gain_q8: i32,
+    pub fm_route: f64,
     /// OKI ADPCM mixer gain in Q8 (`256` = unity).
-    pub oki_gain_q8: i32,
+    pub oki_route: f64,
 }
 
 /// Expands a raw Seibu Z80 sound ROM (typically 64 KiB) into MAME's 128 KiB banked layout:
@@ -496,15 +497,16 @@ impl SeibuSound {
     pub fn mix_into(&self, mixer: &mut AudioMixer) {
         match self.state.cfg.fm_kind {
             SeibuFmKind::Ym3812 => {
-                mixer.mix_resampled_mono(&self.fm_buf, self.state.cfg.fm_gain_q8);
+                mixer.mix_resampled_mono(&self.fm_buf, route(self.state.cfg.fm_route, OPL));
             }
             SeibuFmKind::Ym2151 => {
-                mixer.mix_resampled_stereo(&self.fm_buf, self.state.cfg.fm_gain_q8);
+                mixer.mix_resampled_sum(&self.fm_buf, route(self.state.cfg.fm_route, YM2151));
             }
         }
-        mixer.mix_resampled_mono(&self.oki1_buf, self.state.cfg.oki_gain_q8);
+        let oki = route(self.state.cfg.oki_route, MSM6295);
+        mixer.mix_resampled_mono(&self.oki1_buf, oki);
         if self.state.cfg.has_oki2 {
-            mixer.mix_resampled_mono(&self.oki2_buf, self.state.cfg.oki_gain_q8);
+            mixer.mix_resampled_mono(&self.oki2_buf, oki);
         }
     }
 }

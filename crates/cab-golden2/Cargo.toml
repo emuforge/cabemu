@@ -14,11 +14,28 @@ workspace = true
 
 [dependencies]
 cab-board.workspace = true
+cab-early80s.workspace = true
+cab-golden.workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
+forge-6502.workspace = true
+forge-hc55516.workspace = true
+forge-i8080.workspace = true
+forge-mb88xx.workspace = true
+forge-mcs48.workspace = true
+forge-mos6522.workspace = true
+forge-m6800.workspace = true
+forge-m6809.workspace = true
+forge-pokey.workspace = true
+forge-riot.workspace = true
+forge-s2650.workspace = true
+forge-sn76477.workspace = true
 forge-state.workspace = true
+forge-tms5220.workspace = true
+forge-ym2149.workspace = true
+forge-z80.workspace = true
 
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = ["cab-board/dyn-bus"]
+dyn-bus = ["cab-board/dyn-bus", "cab-early80s/dyn-bus", "cab-golden/dyn-bus", "forge-6502/dyn-bus", "forge-z80/dyn-bus"]

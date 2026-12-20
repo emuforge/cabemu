@@ -1126,7 +1126,7 @@ impl ArcadeDriver for GoodejanBoard {
         self.audio_rem = exact_samples - out_frames as f64;
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.bus.sound.mix_into(&mut self.mixer, 230, 120);
+            self.bus.sound.mix_into(&mut self.mixer, 1.0, 0.40);
         }
         let samples = self.mixer.finish_frame(false);
         self.audio_out.clear();

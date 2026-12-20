@@ -5,6 +5,8 @@
 //! Palazzolo). The sound processor runs on its own, and catches up with the first at the
 //! cycle where one looks at what the other did.
 
+use std::collections::VecDeque;
+
 use cab_board::beam::{BeamScreen, Window};
 use cab_board::gun::AIM_ONE;
 use cab_board::slapstic::Slapstic;
@@ -43,6 +45,8 @@ const WATCHDOG: u64 = 4096 / 8 * 128;
 const CONVERSION: u64 = 2 * 72;
 /// POKEY cycles in one of its samples.
 const POKEY_STEP: u32 = 28;
+/// More cycles than any instruction of the 6809 takes.
+const LONGEST: u64 = 24;
 /// A POKEY's output, a fifth of the sound.
 const LOAD: Load = Load::Linear(744);
 
@@ -54,6 +58,9 @@ struct Audio {
     rom: Vec<u8>,
     riot: Riot,
     riot_at: u64,
+    /// The chip's interrupt line, and the cycle before which it stays so. Derived.
+    line: bool,
+    line_until: u64,
     pokeys: [Pokey; 4],
     pokeys_at: u64,
     speech: Tms5220,
@@ -68,6 +75,13 @@ struct Audio {
     sound_waits: bool,
     to_main: u8,
     main_waits: bool,
+    /// The commands that are still to come, and the cycles that the first processor writes them in.
+    coming: VecDeque<(u64, u8)>,
+    /// The cycle in which the last command was taken.
+    taken_at: u64,
+    /// The cycle of the last answer, and what the first processor sees before it.
+    answered_at: u64,
+    before_answer: (u8, bool),
 }
 
 impl Audio {
@@ -90,12 +104,45 @@ impl Audio {
 
     /// What the RIOT's pins read: the speech chip's READY (low), and the two latches' flags.
     fn set_pins(&mut self) {
+        self.line_until = 0;
         self.riot.set_port_a_in(
             0x3B | bit(0x04, !self.speech.ready())
                 | bit(0x40, self.main_waits)
                 | bit(0x80, self.sound_waits),
         );
         self.riot.set_port_b_in(self.answer);
+    }
+
+    /// Takes the commands that were written by now.
+    #[inline(always)]
+    fn arrive(&mut self) {
+        while let Some(&(at, v)) = self.coming.front() {
+            if at >= self.cycle {
+                break;
+            }
+            self.coming.pop_front();
+            self.tick_riot();
+            (self.to_sound, self.sound_waits) = (v, true);
+            self.set_pins();
+        }
+    }
+
+    fn forget_messages(&mut self) {
+        (self.sound_waits, self.main_waits) = (false, false);
+        (self.taken_at, self.answered_at) = (0, 0);
+        self.coming.clear();
+        self.set_pins();
+    }
+
+    /// Whether the last command still waits for the first processor in its cycle `now`: this
+    /// processor may have run on to the end of an instruction.
+    fn waits(&self, now: u64) -> bool {
+        self.sound_waits || self.taken_at > now
+    }
+
+    /// The last answer and whether it waits, for the first processor in its cycle `now`.
+    fn answer_at(&self, now: u64) -> (u8, bool) {
+        if self.answered_at > now { self.before_answer } else { (self.to_main, self.main_waits) }
     }
 
     fn tick_riot(&mut self) {
@@ -107,6 +154,7 @@ impl Audio {
         if a & 0x80 == 0 {
             return self.riot.read_ram(a);
         }
+        self.arrive();
         self.speak();
         self.set_pins();
         self.tick_riot();
@@ -118,6 +166,7 @@ impl Audio {
             self.riot.write_ram(a, v);
             return;
         }
+        self.line_until = 0;
         self.tick_riot();
         self.riot.write_reg(a & 0x1F, v);
         let strobes = self.riot.port_a_pins() & 3;
@@ -151,7 +200,10 @@ impl Bus for Audio {
             Some(v) => v,
             None => match a {
                 0x0800..0x1000 => {
-                    self.sound_waits = false;
+                    self.arrive();
+                    if self.sound_waits {
+                        (self.sound_waits, self.taken_at) = (false, self.cycle);
+                    }
                     self.set_pins();
                     self.to_sound
                 }
@@ -168,8 +220,8 @@ impl Bus for Audio {
         match a {
             0x2000..0x2800 => self.ram[usize::from(a & 0x7FF)] = v,
             0x0000..0x0800 => {
-                self.to_main = v;
-                self.main_waits = true;
+                self.before_answer = (self.to_main, self.main_waits);
+                (self.to_main, self.main_waits, self.answered_at) = (v, true, self.cycle);
                 self.set_pins();
             }
             0x1000..0x10A0 => self.write_riot(a, v),
@@ -196,12 +248,22 @@ impl Side for Audio {
 
     #[inline(always)]
     fn irq(&mut self) -> bool {
-        self.tick_riot();
-        self.riot.irq()
+        if self.cycle >= self.line_until {
+            self.arrive();
+            self.tick_riot();
+            self.line = self.riot.irq();
+            let command = self.coming.front().map_or(u64::MAX, |c| c.0 + 1);
+            self.line_until = command.min(self.cycle + u64::from(self.riot.clocks_to_underflow()));
+        }
+        self.line
     }
 
     fn quiet_until(&self, _until: u64) -> u64 {
         self.cycle
+    }
+
+    fn pass(&mut self, cycles: u64) {
+        self.cycle += cycles;
     }
 }
 
@@ -255,9 +317,17 @@ impl Main {
         }
     }
 
-    /// Runs the sound processor up to now.
+    /// Runs the sound processor up to now, and to the end of its instruction.
     fn catch_up(&mut self) {
         mc6809::run("audiocpu", &mut self.audio_cpu, &mut self.audio, self.cycle);
+        self.audio.arrive();
+    }
+
+    /// Runs the sound processor to within an instruction of now: never past a command that is
+    /// written now.
+    fn catch_up_nearly(&mut self) {
+        let until = self.cycle.saturating_sub(LONGEST);
+        mc6809::run("audiocpu", &mut self.audio_cpu, &mut self.audio, until);
     }
 
     #[inline(always)]
@@ -280,9 +350,9 @@ impl Main {
     fn guard(&mut self, a: u16) {
         if let Some((_, chip)) = &mut self.guarded {
             self.next = None;
-            let inside = a & 0xE000 == 0x8000;
-            if inside || chip.listens() {
-                chip.access(u32::from(a & 0x1FFF), inside);
+            // At rest, it only wakes on the first address of its ROM.
+            if chip.listens() || a == 0x8000 {
+                chip.access(u32::from(a & 0x1FFF), a & 0xE000 == 0x8000);
             }
         }
     }
@@ -293,7 +363,9 @@ impl Main {
             0x4320..=0x433F => {
                 self.draw();
                 let now = self.cycle * MASTER;
-                self.ports[1] | bit(0x40, self.avg.done(now)) | bit(0x80, now < self.matrix_until)
+                // A run that ends with the read's own cycle is still seen: data has to stand
+                // before the cycle's end (MC6809E data sheet, read data setup time).
+                self.ports[1] | bit(0x40, self.avg.done(now)) | bit(0x80, now <= self.matrix_until)
             }
             0x4340..=0x435F => self.ports[2],
             0x4360..=0x437F => self.ports[3],
@@ -305,18 +377,23 @@ impl Main {
             }
             0x4400 => {
                 self.catch_up();
-                self.audio.main_waits = false;
-                self.audio.set_pins();
-                self.audio.to_main
+                let (answer, _) = self.audio.answer_at(self.cycle);
+                if self.audio.answered_at <= self.cycle {
+                    self.audio.main_waits = false;
+                    self.audio.set_pins();
+                }
+                answer
             }
             0x4401 => {
                 self.catch_up();
-                bit(0x80, self.audio.sound_waits) | bit(0x40, self.audio.main_waits)
+                let (_, answered) = self.audio.answer_at(self.cycle);
+                bit(0x80, self.audio.waits(self.cycle)) | bit(0x40, answered)
             }
             0x4500..=0x45FF => self.nvram[usize::from(a & 0xFF)],
             0x4700 => (self.matrix.quotient() >> 8) as u8,
             0x4701 => self.matrix.quotient() as u8,
-            0x4703 => cab_board::trace::number().unwrap_or_else(|| self.matrix.random(self.cycle)),
+            0x4703 => cab_board::trace::number(self.cycle, FRAME)
+                .unwrap_or_else(|| self.matrix.random(self.cycle)),
             _ => 0,
         }
     }
@@ -324,10 +401,9 @@ impl Main {
     fn write_io(&mut self, a: u16, v: u8) {
         match a {
             0x4400 => {
-                self.catch_up();
-                self.audio.to_sound = v;
-                self.audio.sound_waits = true;
-                self.audio.set_pins();
+                self.catch_up_nearly();
+                self.audio.coming.push_back((self.cycle, v));
+                self.audio.line_until = 0;
             }
             0x4500..=0x45FF => self.nvram[usize::from(a & 0xFF)] = v & 0xF,
             0x4600..=0x461F => {
@@ -356,8 +432,7 @@ impl Main {
             }
             0x46E0 => {
                 self.catch_up();
-                (self.audio.sound_waits, self.audio.main_waits) = (false, false);
-                self.audio.set_pins();
+                self.audio.forget_messages();
                 self.audio_cpu.reset(&mut self.audio);
             }
             0x4700 => {
@@ -449,6 +524,10 @@ impl Side for Main {
     fn quiet_until(&self, until: u64) -> u64 {
         self.tick_at.min(until)
     }
+
+    fn pass(&mut self, cycles: u64) {
+        self.tick(cycles);
+    }
 }
 
 /// The yoke as its operator would move it after power on. The programs learn how far the
@@ -526,6 +605,8 @@ impl StarWarsBoard {
             rom: chips.iter().flat_map(|&c| sound[c..c + 0x2000].iter().copied()).collect(),
             riot: Riot::new(),
             riot_at: 0,
+            line: false,
+            line_until: 0,
             pokeys: std::array::from_fn(|_| {
                 let mut p = Pokey::new();
                 p.set_output(CLOCK, POKEY_STEP, LOAD);
@@ -541,6 +622,10 @@ impl StarWarsBoard {
             sound_waits: false,
             to_main: 0,
             main_waits: false,
+            coming: VecDeque::new(),
+            taken_at: 0,
+            answered_at: 0,
+            before_answer: (0, false),
         };
         let main = Main {
             cycle: 0,
@@ -680,7 +765,8 @@ impl ArcadeDriver for StarWarsBoard {
         a.speech.reset();
         a.spoken.clear();
         (a.strobes, a.answer) = (3, 0xFF);
-        (a.to_sound, a.sound_waits, a.to_main, a.main_waits) = (0, false, 0, false);
+        (a.to_sound, a.to_main) = (0, 0);
+        a.forget_messages();
         for p in &mut a.pokeys {
             p.reset();
             // It starts held in init mode.
@@ -707,8 +793,6 @@ impl ArcadeDriver for StarWarsBoard {
             p.clear_audio();
         }
         m.audio.spoken.clear();
-        // An interrupt comes as a frame starts. In MAME it still sees the frame before's controls.
-        mc6809::run("maincpu", &mut self.cpu, m, self.frames * FRAME + TICK / 2);
         self.set_inputs(input);
         let m = &mut self.main;
         self.frames += 1;
@@ -796,7 +880,7 @@ impl ArcadeDriver for StarWarsBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"ASWB", 1, |io, _| {
+        io.section(*b"ASWB", 2, |io, version| {
             let m = &mut self.main;
             self.cpu.state(io);
             m.cycle.state(io);
@@ -835,6 +919,12 @@ impl ArcadeDriver for StarWarsBoard {
             a.sound_waits.state(io);
             a.to_main.state(io);
             a.main_waits.state(io);
+            if version >= 2 {
+                a.coming.state(io);
+                a.taken_at.state(io);
+                a.answered_at.state(io);
+                a.before_answer.state(io);
+            }
             self.held.state(io);
             self.moved.state(io);
             self.mixer.state(io);
@@ -843,7 +933,51 @@ impl ArcadeDriver for StarWarsBoard {
             self.frames.state(io);
             if io.loading() {
                 m.bank &= 0x1_0000;
+                m.audio.line_until = 0;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::empty_set;
+    use super::*;
+
+    #[test]
+    fn the_first_processor_never_sees_what_the_sound_processor_does_later() {
+        let mut board =
+            StarWarsBoard::new(&empty_set("starwars"), &DriverConfig::default()).expect("a board");
+        // LDA $0800, STA $0000, BRA to itself.
+        let program = [0xB6, 0x08, 0x00, 0xB7, 0x00, 0x00, 0x20, 0xFE];
+        let rom = &mut board.main.audio.rom;
+        rom[0x4000..0x4008].copy_from_slice(&program);
+        rom[0x7FFE..].copy_from_slice(&[0xC0, 0x00]);
+        board.reset();
+        let m = &mut board.main;
+        m.cycle = 6;
+        m.write_io(0x4400, 0x55);
+        // The load reads in its fifth cycle, 8, and the store writes in its own, 13.
+        for (cycle, flags) in [(7, 0x80), (8, 0x00), (12, 0x00), (13, 0x40)] {
+            m.cycle = cycle;
+            assert_eq!(m.read_io(0x4401), flags, "cycle {cycle}");
+        }
+        assert_eq!(m.read_io(0x4400), 0x55);
+        assert_eq!(m.read_io(0x4401), 0x00);
+    }
+
+    #[test]
+    fn a_command_written_after_the_sound_processor_looked_stays() {
+        let mut board =
+            StarWarsBoard::new(&empty_set("starwars"), &DriverConfig::default()).expect("a board");
+        let rom = &mut board.main.audio.rom;
+        rom[0x4000..0x4005].copy_from_slice(&[0xB6, 0x08, 0x00, 0x20, 0xFE]);
+        rom[0x7FFE..].copy_from_slice(&[0xC0, 0x00]);
+        board.reset();
+        let m = &mut board.main;
+        m.cycle = 9;
+        m.write_io(0x4400, 0x55);
+        m.cycle = 60;
+        assert_eq!(m.read_io(0x4401), 0x80);
     }
 }

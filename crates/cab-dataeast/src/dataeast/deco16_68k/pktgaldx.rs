@@ -11,6 +11,7 @@
 //! Derived from audited MAME `mame0289` (`BSD-3-Clause`): `pktgaldx.cpp`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -732,8 +733,8 @@ impl ArcadeDriver for PktgaldxBoard {
 
         let audio_frames = stereo_frames_per_video_frame(DEFAULT_SAMPLE_RATE, REFRESH_HZ);
         self.mixer.begin_frame(audio_frames);
-        self.oki1.step_frame(REFRESH_HZ, render_audio, &mut self.mixer, 210);
-        self.oki2.step_frame(REFRESH_HZ, render_audio, &mut self.mixer, 175);
+        self.oki1.step_frame(REFRESH_HZ, render_audio, &mut self.mixer, route(0.75, MSM6295));
+        self.oki2.step_frame(REFRESH_HZ, render_audio, &mut self.mixer, route(0.60, MSM6295));
         let _ = self.mixer.finish_frame(false);
 
         self.frame_number = self.frame_number.wrapping_add(1);

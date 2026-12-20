@@ -60,7 +60,7 @@ with complete `forge-state` serialization:
 | `deco_crypt.rs` | DECO 56 / 74 / 102 | Block-based 0x800-word GFX ROM decryption (56/141 and 74 tables) and encrypted MC68000 opcode/data ROM decryption (DECO 102) | *Mutant Fighter*, *Rohga*, *Tumble Pop*, *Wizard Fire*, *Funky Jet*, *Boogie Wings*, *Diet Go Go*, *Double Wings*, *Pocket Gal DX* |
 | `deco_irq.rs` | DECO IRQ Controller | Programmable scanline raster IRQ (`IPL 3` / `IPL 4`) and VBlank IRQ (`IPL 5`) controller | *Caveman Ninja*, *Rohga*, *Crude Buster*, *Dark Seal*, and sibling DECO16 boards |
 | `deco_audio.rs` | HuC6280 Sound PCB | Shared Hudson HuC6280 (`forge-huc6280`) + YM2151 + optional YM2203 + 1 or 2 OKI MSM6295 + HuC6280 PSG sound subsystem | DECO16 68000 and DEC0 boards |
-| `gfx.rs` | DECO RM-C3 & Input | RM-C3 resistor-weighted 12-bit color DAC (`220`, `470`, `1k`, `2.2k` ohm weights: `0x0E`, `0x1F`, `0x43`, `0x8F`), planar tile decoder, 12-way `RotaryStick`, and `TrackballState` | All families |
+| `gfx.rs` | DECO RM-C3 & Input | RM-C3 resistor-weighted 12-bit color DAC (`220`, `470`, `1k`, `2.2k` ohm weights: `0x0E`, `0x1F`, `0x43`, `0x8F`), planar tile decoder, and `TrackballState` | All families |
 
 ## Classic 6502, DECO16, and DECO Cassette System
 
@@ -163,10 +163,14 @@ DECO16 standardizes the late-1980s and early-1990s Data East PCB around:
 All Data East drivers map non-standard arcade hardware controls onto standard modern
 gamepads and keyboard/mouse input with zero manual remapping:
 
-- **12-way rotary joysticks** (*Heavy Barrel*, *Midnight Resistance*, *Gondomania*):
-  Left Stick / D-pad moves; Right Analog Stick directly selects any of the 12 aim
-  angles; `L1` (`BTN5`) / `R1` (`BTN6`) and `BTN3` / `BTN4` step rotation
-  counter-clockwise and clockwise.
+- **Rotary joysticks** (*Heavy Barrel*, *Midnight Resistance*, *Gondomania*): Left Stick / D-pad moves. As
+  on SNK's boards, a step to the next of the 12 notches turns the player an eighth of a turn from where he
+  faces, and the notch by itself means nothing. So the Right Stick turns the grip until the byte in
+  which the game keeps the player's direction agrees with it (`cab_board::rotary`): for players 1 and 2
+  at `$66` and `$AA` of *Heavy Barrel*'s work RAM, `$21BC` and `$2238` of *Midnight Resistance*'s (`$21BE` and
+  `$223A` in `midresj`), each 0 to 28 by 4, and `$7D` and `$7F` of *Gondomania*'s, 0 to 7; 0 is up and all
+  count clockwise. `L1` (`BTN5`) or `BTN3` and `R1` (`BTN6`) or `BTN4` turn it by a notch. `midres2`
+  takes no notice of the joystick's grip and turns the player with `BTN3`.
 - **Twin-stick fighting controls** (*Karate Champ*): Left Stick / D-pad controls the
   left stick; Right Analog Stick and the 4-way face-button diamond (`BTN4` North = Up,
   `BTN1` South = Down, `BTN3` West = Left, `BTN2` East = Right) control the right

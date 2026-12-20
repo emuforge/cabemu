@@ -19,7 +19,25 @@ end
 
 local cpu = find_cpu()
 local fmt
-if cpu[2].state["TPRE"] then
+if cpu[2].state["R0F"] then
+  -- TMS320C3x: PC, the mantissas of R0 to R7, AR0 to AR7, DP, IR0, IR1, BK, SP, ST and RC.
+  local regs = {}
+  for i = 0, 7 do regs[#regs + 1] = "r" .. i end
+  for i = 0, 7 do regs[#regs + 1] = "ar" .. i end
+  for _, r in ipairs({ "dp", "ir0", "ir1", "bk", "sp", "st", "rc" }) do regs[#regs + 1] = r end
+  fmt = 'tracelog "%06X ' .. string.rep("%08X ", #regs) .. '%d ",pc,' .. table.concat(regs, ",")
+    .. ",totalcycles"
+elseif cpu[2].state["FCW"] and cpu[2].state["R0"] then
+  -- Z8002: PC, FCW and R0 to R15.
+  local regs = { "pc", "fcw" }
+  for i = 0, 15 do regs[#regs + 1] = "r" .. i end
+  fmt = 'tracelog "' .. string.rep("%04X ", #regs) .. '%d ",' .. table.concat(regs, ",")
+    .. ",totalcycles"
+elseif cpu[2].state["AX"] and cpu[2].state["IP"] then
+  -- 8086 family: the address, the general registers, ES, SS and DS. MAME has no name for FLAGS.
+  fmt = 'tracelog "%05X %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %d ",'
+    .. '(cs * 10 + ip) & fffff,ax,cx,dx,bx,sp,bp,si,di,es,ss,ds,totalcycles'
+elseif cpu[2].state["TPRE"] then
   -- MCS-48 and UPI-41: PC, A, R0 to R7, the ports' latches.
   fmt = 'tracelog "%04X %02X %02X%02X%02X%02X%02X%02X%02X%02X %02X %02X %d ",'
     .. 'pc,a,r0,r1,r2,r3,r4,r5,r6,r7,p1,p2,totalcycles'
@@ -52,6 +70,14 @@ elseif cpu[2].state["DP"] and cpu[2].state["U"] then
   -- 6809 family: PC, A and B, X, Y, U, S, CC, DP.
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %02X %02X %d ",'
     .. 'pc,a,b,x,y,u,s,cc,dp,totalcycles'
+elseif cpu[2].state["B14"] and cpu[2].state["ST"] then
+  -- TMS34010/34020: PC, ST, A0..A14, B0..B14, SP. A long PIXBLT or FILL has a line each time it goes on.
+  local regs = { "pc", "st" }
+  for i = 0, 14 do regs[#regs + 1] = "a" .. i end
+  for i = 0, 14 do regs[#regs + 1] = "b" .. i end
+  regs[#regs + 1] = "sp"
+  fmt = 'tracelog "' .. string.rep("%08X ", #regs) .. '%d ",' .. table.concat(regs, ",")
+    .. ",totalcycles"
 elseif cpu[2].state["D0"] then
   fmt = 'tracelog "%06X %04X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X '
     .. '%08X %08X %08X %d ",pc,sr,d0,d1,d2,d3,d4,d5,d6,d7,a0,a1,a2,a3,a4,a5,a6,'

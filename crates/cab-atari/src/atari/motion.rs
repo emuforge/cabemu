@@ -330,6 +330,20 @@ impl MotionObjects {
     }
 }
 
+/// The upper half of the colours, from a pen with bit 1 to the end of one with bit 2.
+pub fn stain(line: &mut [u16], objects: &[u16]) {
+    const START: u16 = 4 << PRIORITY_SHIFT | 2;
+    const END: u16 = 4 << PRIORITY_SHIFT | 4;
+    let mut ends = false;
+    for (p, &o) in line.iter_mut().zip(objects) {
+        *p |= 0x400;
+        if ends && (o == EMPTY || o & START != START) {
+            break;
+        }
+        ends = o != EMPTY && o & END == END;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

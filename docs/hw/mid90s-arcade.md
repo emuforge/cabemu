@@ -151,10 +151,16 @@ Module: 8 drivers, 92 parents, 64 clones (156 ROM sets).
   - **Sound CPUs**: Dedicated Z80 or MOS 65C02 (`forge-6502`) sound CPUs with
     fine-grained 50-microsecond sound-latch interleaving (*Caliber 50*).
 - **Modern Gamepad Controls**:
-  - **Rotary sticks**: *Caliber 50* (24-step optical loop rotary), *Downtown*
-    (12-way rotary), and *Gundhara* (rotary assist) map Right Stick angle,
-    `L1`/`R1` step rotation, and face-button shortcuts directly to hardware
-    rotary encoders.
+  - **Rotary joysticks**: in *DownTown* each step to the next of 12 notches turns the player an eighth of a
+    turn from where he faces; *Caliber 50*'s encoders count 64 for a turn, and the player faces one of 16
+    ways, four counts apart. The Right Stick turns the grip until the direction in the game's main RAM
+    agrees (`cab_board::rotary`): `$FEF90` and `$FEFD0` (0 to 7) in *DownTown*, `$2503` and `$2527` (0 to 15) in
+    *Caliber 50*, 0 up and clockwise. `L1`/`R1` or `X`/`Y` turn it by a step. `downtownj` is for a plain
+    joystick.
+  - **Gundhara** has a plain joystick, but holding fire locks the way the player faces while he walks. The
+    Right Stick uses it: fire is let go and the joystick pushed that way until the player faces there
+    (main RAM `$1CC70` and `$1CC74`, eighths of a turn times 32), and then fire is held and the Left Stick
+    walks.
   - **Trackballs & light guns**: Dual uPD4701A trackballs (*Krazy Bowl*,
     *U.S. Classic*, *Championship Bowling*) map mouse/pointer, Left/Right
     sticks, and D-pad. The light-gun games take the shared `cab_drivers::gun` aim:

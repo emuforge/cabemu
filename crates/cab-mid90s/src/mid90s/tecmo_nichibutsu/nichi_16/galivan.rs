@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{OPL, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_opl::Opl;
 use forge_state::{StateIo, Stateful};
@@ -30,6 +31,9 @@ use super::common::{
 use super::nb1412m2::Nb1412m2;
 use super::nb1414m4::Nb1414m4;
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
+
+/// One step of each 8-bit DAC, at MAME's routes.
+const DAC_STEPS: [i32; 2] = [route(0.2095, 1.0), route(0.2983, 1.0)];
 
 /// Board driver identifier for Nichibutsu Galivan / Dangar / Ninja Emaki hardware.
 pub const DRIVER_ID: &str = "galivan";
@@ -301,9 +305,9 @@ impl GalivanState {
             return;
         }
         for _ in 0..samples {
-            let ym_s = (i32::from(self.ym3526.step_sample()) * 220) >> 8;
-            let d1 = i32::from(self.dac1_dc.process(i32::from(self.dac1) * 44));
-            let d2 = i32::from(self.dac2_dc.process(i32::from(self.dac2) * 64));
+            let ym_s = (i32::from(self.ym3526.step_sample()) * route(0.4922, OPL)) >> 8;
+            let d1 = i32::from(self.dac1_dc.process(i32::from(self.dac1) * DAC_STEPS[0]));
+            let d2 = i32::from(self.dac2_dc.process(i32::from(self.dac2) * DAC_STEPS[1]));
             self.audio_buf.push((ym_s + d1 + d2).clamp(-32768, 32767) as i16);
         }
     }

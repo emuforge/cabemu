@@ -9,6 +9,7 @@
 //!   127 16x16 4bpp sprites, xRGB_555 palette RAM (`$C000-$C7FF`), banked BG/Sprite RAM (`$D000-$DFFF`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette, rgb555_to_rgba};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
@@ -443,7 +444,7 @@ impl ArcadeDriver for EgghuntDriver {
             }
         }
         if render_audio && !self.oki_buf.is_empty() {
-            self.mixer.mix_resampled_mono(&self.oki_buf, 256);
+            self.mixer.mix_resampled_mono(&self.oki_buf, route(1.0, MSM6295));
         }
         let _ = self.mixer.finish_frame(false);
 

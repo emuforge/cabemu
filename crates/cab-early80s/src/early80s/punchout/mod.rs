@@ -261,6 +261,11 @@ impl PunchOut {
 }
 
 impl ArcadeDriver for PunchOut {
+    /// One monitor above another.
+    fn monitors(&self) -> (u32, u32) {
+        (1, 2)
+    }
+
     fn rom_set(&self) -> &'static RomSetDesc {
         self.desc
     }

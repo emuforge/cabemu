@@ -12,6 +12,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{MSM5205, OPL, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_msm5205::Msm5205;
@@ -167,10 +168,10 @@ impl TokibSound {
 
     fn mix_into(&self, mixer: &mut AudioMixer) {
         if !self.opl_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.opl_buf, 220);
+            mixer.mix_resampled_mono(&self.opl_buf, route(1.0, OPL));
         }
         if !self.msm_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.msm_buf, 150);
+            mixer.mix_resampled_mono(&self.msm_buf, route(0.60, MSM5205));
         }
     }
 }
@@ -1164,7 +1165,7 @@ impl ArcadeDriver for TokiDriver {
         if render_audio && out_frames > 0 {
             self.mixer.begin_frame(out_frames);
             if let Some(ref ss) = self.seibu_sound {
-                ss.mix_into(&mut self.mixer, 210, 210);
+                ss.mix_into(&mut self.mixer, 1.0, 1.0);
             }
             if let Some(ref bs) = self.bootleg_sound {
                 bs.mix_into(&mut self.mixer);

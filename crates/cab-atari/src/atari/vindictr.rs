@@ -9,7 +9,7 @@ use forge_m68000::Cpu;
 use forge_state::{StateIo, Stateful};
 
 use super::common::{Cabinet, Common, Machine, Raster, Timing, bus, merge, press};
-use super::motion::{Config, EMPTY, Field, MotionObjects, PRIORITY_SHIFT};
+use super::motion::{Config, EMPTY, Field, MotionObjects, PRIORITY_SHIFT, stain};
 use super::roms::{self, Title};
 use super::sound::{Kind, Parts, SoundBoard};
 use super::tiles::{Cell, Layout, Tiles, alpha_row, playfield_row};
@@ -345,20 +345,6 @@ fn light_up(line: &mut [u16], objects: &[u16]) {
     }
 }
 
-/// The upper half of the colours, from a pen with bit 1 to the end of one with bit 2.
-fn stain(line: &mut [u16], objects: &[u16]) {
-    const START: u16 = 4 << PRIORITY_SHIFT | 2;
-    const END: u16 = 4 << PRIORITY_SHIFT | 4;
-    let mut ends = false;
-    for (p, &o) in line.iter_mut().zip(objects) {
-        *p |= 0x400;
-        if ends && (o == EMPTY || o & START != START) {
-            break;
-        }
-        ends = o != EMPTY && o & END == END;
-    }
-}
-
 /// Makes the board for a loaded set.
 ///
 /// # Errors
@@ -388,6 +374,7 @@ pub fn create_driver(
         speech: false,
         samples: Vec::new(),
         swapped: false,
+        mono: false,
         level: 256,
     });
     let board = Board {

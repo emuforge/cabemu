@@ -12,6 +12,7 @@
 //! `tigeroad_spr.cpp`, BSD-3-Clause).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs51::{Bus as Mcs51Bus, Cpu as Mcs51Cpu, Model as Mcs51Model};
@@ -900,7 +901,11 @@ impl ArcadeDriver for BioniccBoard {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            super::gfx::mix_resampled_mono_safe(&mut self.mixer, &mut self.state.ym_buf, 220);
+            super::gfx::mix_resampled_mono_safe(
+                &mut self.mixer,
+                &mut self.state.ym_buf,
+                route(0.60 * 2.0, YM2151),
+            );
         }
         self.mixer.finish_frame(false);
         self.frame_count += 1;

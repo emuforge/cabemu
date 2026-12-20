@@ -27,6 +27,7 @@
 //!   + R65C02 @ 1.5 MHz + YM2203 + YM3812 + 2x BAC06 + MXC06 sprites.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM5205, OPL, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Palette};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_deco16::{Bus as Deco16Bus, Config as Deco16Config, Cpu as Deco16Cpu, DecryptorConfig};
@@ -39,11 +40,15 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2203::Ym2203;
 
 use crate::dataeast::shared::{
-    DecoBac06, DecoKarnSprites, DecoMxc06, DecoScreen, DecodedGfx, DrawFlags, RotaryStick,
-    bitswap8, deco_rmc3_rgba, init_rmc3_palette_from_prom,
+    DecoBac06, DecoKarnSprites, DecoMxc06, DecoScreen, DecodedGfx, DrawFlags, bitswap8,
+    deco_rmc3_rgba, init_rmc3_palette_from_prom,
 };
 use crate::registry::DriverFactory;
+use crate::rotary::{Facing, Rotary};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
+
+/// Where Gondomania and its Japanese version keep the way each player's gun points, in the work RAM.
+const GONDO_FACING: Facing = Facing::new([0x7D, 0x7F], 0);
 
 /// Board driver identifier for the Data East DEC8 arcade family.
 pub const DRIVER_ID: &str = "deco_dec8";
@@ -526,7 +531,7 @@ struct Dec8Hw {
     msm_buf: Vec<i16>,
 
     // Input, DIP configuration, and framebuffer
-    rotary: [RotaryStick; 2],
+    rotary: [Rotary; 2],
     frame_number: u64,
     dsw0_base: u8,
     dsw1_base: u8,
@@ -1093,8 +1098,7 @@ impl Dec8Hw {
     }
 
     fn gondo_player_io_r(&self, player: usize, offset: usize) -> u8 {
-        // MAME PORT_REVERSE: clockwise increments in RotaryStick decrement the bit index.
-        let bit = (12 - (self.rotary[player].pos % 12)) % 12;
+        let bit = self.rotary[player].anticlockwise();
         let mask = !(1u16 << bit) & 0x0FFF;
         match offset {
             0 => (mask & 0xFF) as u8,
@@ -1828,12 +1832,14 @@ impl Dec8Hw {
     // ---- Sound chip stepping ----
 
     fn step_sound_chips(&mut self, master_ticks: u32, render_audio: bool) {
+        let routes = if self.variant == Dec8Variant::Csilver { (0.20, 0.10) } else { (0.40, 0.20) };
+        let (fm, ssg) = (route(routes.0, YM2203_FM), route(routes.1, YM2203_SSG));
         self.ym2203_clk_acc += master_ticks / TICKS_PER_1_5MHZ;
         let ym_div = self.ym2203.clocks_per_sample().max(1);
         while self.ym2203_clk_acc >= ym_div {
             self.ym2203_clk_acc -= ym_div;
             if render_audio {
-                self.ym2203_buf.push(self.ym2203.step_sample());
+                self.ym2203_buf.push(half(self.ym2203.step_sample_mixed(fm, ssg)));
             } else {
                 self.ym2203.step_timers_only(1);
             }
@@ -2805,7 +2811,7 @@ impl Dec8Driver {
                 ym2203_buf: Vec::with_capacity(512),
                 opl_buf: Vec::with_capacity(1024),
                 msm_buf: Vec::with_capacity(256),
-                rotary: [RotaryStick::new(), RotaryStick::new()],
+                rotary: [Rotary::default(); 2],
                 frame_number: 0,
                 dsw0_base: 0xFF,
                 dsw1_base: 0xFF,
@@ -2976,8 +2982,11 @@ impl ArcadeDriver for Dec8Driver {
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.hw.input = *input;
         if self.hw.variant == Dec8Variant::Gondo {
-            self.hw.rotary[0].update(input, 0);
-            self.hw.rotary[1].update(input, 1);
+            let turn = [ArcadePad::BTN5 | ArcadePad::BTN3, ArcadePad::BTN6 | ArcadePad::BTN4];
+            for p in 0..2 {
+                let facing = GONDO_FACING.in_bytes(&self.hw.ram, p);
+                self.hw.rotary[p].turn(input, p, turn, 8, facing);
+            }
         }
         self.hw.update_coin_edge_irq();
 
@@ -3009,15 +3018,15 @@ impl ArcadeDriver for Dec8Driver {
 
         self.hw.mixer.begin_frame(out_frames);
         if render_audio {
-            let (ym1_gain, ym2_gain) = match self.hw.variant {
-                Dec8Variant::Csilver => (72, 115),
-                Dec8Variant::Gondo => (100, 128),
-                _ => (100, 160),
+            let opl = match self.hw.variant {
+                Dec8Variant::Csilver => 0.40,
+                Dec8Variant::Gondo => 0.50,
+                _ => 0.80,
             };
-            self.hw.mixer.mix_resampled_mono(&self.hw.ym2203_buf, ym1_gain);
-            self.hw.mixer.mix_resampled_mono(&self.hw.opl_buf, ym2_gain);
+            self.hw.mixer.mix_resampled_mono(&self.hw.ym2203_buf, DOUBLE);
+            self.hw.mixer.mix_resampled_mono(&self.hw.opl_buf, route(opl, OPL));
             if self.hw.variant == Dec8Variant::Csilver {
-                self.hw.mixer.mix_resampled_mono(&self.hw.msm_buf, 190);
+                self.hw.mixer.mix_resampled_mono(&self.hw.msm_buf, route(0.80, MSM5205));
             }
         }
         let _ = self.hw.mixer.finish_frame(false);
@@ -3093,8 +3102,7 @@ impl ArcadeDriver for Dec8Driver {
         self.hw.out_frames_rem = 0;
         self.hw.mixer.reset();
 
-        self.hw.rotary[0].reset();
-        self.hw.rotary[1].reset();
+        self.hw.rotary = [Rotary::default(); 2];
         self.hw.frame_number = 0;
         self.hw.screen.clear([0, 0, 0, 0xFF]);
 
@@ -3127,7 +3135,7 @@ impl ArcadeDriver for Dec8Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"DEC8", 1, |io, _| {
+        io.section(*b"DEC8", 2, |io, v| {
             self.main_cpu.state(io);
             if let Some(ref mut sub) = self.sub_cpu {
                 sub.state(io);
@@ -3215,8 +3223,14 @@ impl ArcadeDriver for Dec8Driver {
             self.hw.out_frames_rem.state(io);
             self.hw.mixer.state(io);
 
-            self.hw.rotary[0].state(io);
-            self.hw.rotary[1].state(io);
+            for r in &mut self.hw.rotary {
+                r.grip_state(io);
+                if v < 2 {
+                    *r = Rotary::at(r.clockwise());
+                } else {
+                    r.answer_state(io);
+                }
+            }
             self.hw.frame_number.state(io);
             self.hw.dsw0_base.state(io);
             self.hw.dsw1_base.state(io);

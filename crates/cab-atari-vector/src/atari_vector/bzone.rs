@@ -220,7 +220,7 @@ pub fn set_inputs(hw: &mut Hw, input: &FrameInput, config: &DriverConfig) {
                     | bit(0x10, hw.latched.1));
             hw.stick[0] = follow(hw.stick[0], x, 0, 0x88, 64);
             hw.stick[1] = follow(hw.stick[1], y.saturating_neg(), 0, 0x86, 64);
-            hw.stick[2] = follow(hw.stick[2], ry.saturating_neg(), 0, 0x80, 112);
+            hw.stick[2] = follow(hw.stick[2], ry, 0, 0x80, 112);
         }
         _ => {
             tank_switches(hw, input, config);
@@ -260,6 +260,7 @@ pub fn hints(game: Game) -> Vec<ControlHint> {
             ("Right stick", "range"),
             ("A or R2", "fire"),
             ("X, Y", "armor piercing, high explosive"),
+            ("D-pad left, right", "the same two, fast"),
             ("B", "machine gun"),
             ("L1", "TOW missile"),
             ("R1", "magnify"),

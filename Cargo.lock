@@ -194,7 +194,17 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "forge-6502",
+ "forge-m68000",
+ "forge-oki6295",
+ "forge-opll-patches",
+ "forge-pokey",
  "forge-state",
+ "forge-t11",
+ "forge-tms32010",
+ "forge-tms5220",
+ "forge-ym2151",
+ "forge-ym2413",
 ]
 
 [[package]]
@@ -204,7 +214,12 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "forge-6502",
+ "forge-m6809",
+ "forge-pokey",
+ "forge-riot",
  "forge-state",
+ "forge-tms5220",
 ]
 
 [[package]]
@@ -311,6 +326,7 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "forge-sh3",
  "forge-state",
 ]
 
@@ -375,8 +391,10 @@ dependencies = [
  "cab-dataeast",
  "cab-deco32",
  "cab-early80s",
+ "cab-eighties",
  "cab-gaelco",
  "cab-golden",
+ "cab-golden2",
  "cab-igs",
  "cab-irem-seibu",
  "cab-konami",
@@ -388,6 +406,8 @@ dependencies = [
  "cab-namco-snk",
  "cab-namco32",
  "cab-neogeo",
+ "cab-nineties",
+ "cab-racers",
  "cab-rom",
  "cab-sega16",
  "cab-sh2",
@@ -395,6 +415,7 @@ dependencies = [
  "cab-spi",
  "cab-taito",
  "cab-v60",
+ "cab-vector",
 ]
 
 [[package]]
@@ -404,7 +425,37 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "forge-6502",
+ "forge-riot",
+ "forge-rp2a03",
+ "forge-s14001a",
  "forge-state",
+ "forge-v30",
+ "forge-vlm5030",
+ "forge-votrax",
+ "forge-ym2149",
+ "forge-z80",
+]
+
+[[package]]
+name = "cab-eighties"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-6502",
+ "forge-m6800",
+ "forge-m68000",
+ "forge-m6805",
+ "forge-m6809",
+ "forge-msm5232",
+ "forge-namco-wsg",
+ "forge-state",
+ "forge-ym2149",
+ "forge-ym2151",
+ "forge-ym2203",
+ "forge-z80",
 ]
 
 [[package]]
@@ -412,9 +463,18 @@ name = "cab-gaelco"
 version = "0.1.0"
 dependencies = [
  "cab-board",
+ "cab-cps1",
  "cab-rom",
  "cab-sched",
+ "forge-eeprom",
+ "forge-m68000",
+ "forge-m6809",
+ "forge-mcs51",
+ "forge-oki6295",
+ "forge-opl",
+ "forge-saa1099",
  "forge-state",
+ "forge-z80",
 ]
 
 [[package]]
@@ -426,6 +486,28 @@ dependencies = [
  "cab-sched",
  "forge-i8080",
  "forge-state",
+ "forge-ym2149",
+ "forge-z80",
+]
+
+[[package]]
+name = "cab-golden2"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-early80s",
+ "cab-golden",
+ "cab-rom",
+ "cab-sched",
+ "forge-6502",
+ "forge-hc55516",
+ "forge-i8080",
+ "forge-mb88xx",
+ "forge-mcs48",
+ "forge-riot",
+ "forge-sn76477",
+ "forge-state",
+ "forge-tms5220",
  "forge-ym2149",
  "forge-z80",
 ]
@@ -528,9 +610,20 @@ name = "cab-metro"
 version = "0.1.0"
 dependencies = [
  "cab-board",
+ "cab-capcom",
+ "cab-konami",
  "cab-rom",
  "cab-sched",
+ "forge-m68000",
+ "forge-msm5205",
+ "forge-oki6295",
  "forge-state",
+ "forge-upd7810",
+ "forge-ym2151",
+ "forge-ym2413",
+ "forge-ym2610",
+ "forge-ymf278b",
+ "forge-z80",
 ]
 
 [[package]]
@@ -540,7 +633,16 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "cab-sega16",
+ "forge-6502",
+ "forge-hd38880",
+ "forge-msm5205",
+ "forge-sn76489",
  "forge-state",
+ "forge-tms5220",
+ "forge-ym2149",
+ "forge-ym2203",
+ "forge-z80",
 ]
 
 [[package]]
@@ -655,6 +757,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "cab-nineties"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-gaelco",
+ "cab-konami",
+ "cab-midway",
+ "cab-rom",
+ "cab-sched",
+ "forge-m68000",
+ "forge-m68020",
+ "forge-opl",
+ "forge-state",
+ "forge-tms34010",
+ "forge-ym2151",
+ "forge-ym2203",
+ "forge-ymf278b",
+ "forge-z80",
+]
+
+[[package]]
+name = "cab-racers"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
+ "forge-v30",
+ "forge-ym2149",
+ "forge-z80",
+ "forge-z8000",
+]
+
+[[package]]
 name = "cab-rom"
 version = "0.1.0"
 dependencies = [
@@ -743,7 +880,12 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "forge-eeprom",
+ "forge-i386",
+ "forge-oki6295",
  "forge-state",
+ "forge-ymf271",
+ "forge-z80",
 ]
 
 [[package]]
@@ -789,6 +931,16 @@ dependencies = [
  "forge-ym2612",
  "forge-ymf271",
  "forge-z80",
+]
+
+[[package]]
+name = "cab-vector"
+version = "0.1.0"
+dependencies = [
+ "cab-board",
+ "cab-rom",
+ "cab-sched",
+ "forge-state",
 ]
 
 [[package]]
@@ -1413,6 +1565,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-hd38880"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-hd6309"
 version = "0.1.0"
 dependencies = [
@@ -1421,6 +1580,13 @@ dependencies = [
 
 [[package]]
 name = "forge-huc6280"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-i386"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -1511,6 +1677,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-mb88xx"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-mcs48"
 version = "0.1.0"
 dependencies = [
@@ -1537,6 +1710,13 @@ dependencies = [
 
 [[package]]
 name = "forge-msm5205"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-msm5232"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -1596,6 +1776,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-opll-patches"
+version = "0.1.0"
+
+[[package]]
 name = "forge-pgm-bios"
 version = "0.1.0"
 dependencies = [
@@ -1639,7 +1823,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-riot"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-rp2a03"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-s14001a"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-s2650"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-saa1099"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -1668,6 +1880,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-sh3"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-sn76477"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-sn76489"
 version = "0.1.0"
 dependencies = [
@@ -1689,6 +1915,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-t11"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-tlcs90"
 version = "0.1.0"
 dependencies = [
@@ -1696,7 +1929,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-tms32010"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-tms34010"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-tms5220"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -1711,6 +1958,13 @@ dependencies = [
 
 [[package]]
 name = "forge-upd7759"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-upd7810"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -1732,6 +1986,13 @@ dependencies = [
 
 [[package]]
 name = "forge-vlm5030"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-votrax"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -1837,6 +2098,13 @@ dependencies = [
 
 [[package]]
 name = "forge-z80"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-z8000"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -4307,14 +4575,6 @@ name = "forge-extra-phosphor"
 version = "0.1.0"
 
 [[patch.unused]]
-name = "forge-h8"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "forge-i386"
-version = "0.1.0"
-
-[[patch.unused]]
 name = "forge-ics2115"
 version = "0.1.0"
 
@@ -4327,27 +4587,11 @@ name = "forge-keypad"
 version = "0.1.0"
 
 [[patch.unused]]
-name = "forge-opll-patches"
-version = "0.1.0"
-
-[[patch.unused]]
 name = "forge-planar"
 version = "0.1.0"
 
 [[patch.unused]]
 name = "forge-r3000"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "forge-riot"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "forge-s14001a"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "forge-sh3"
 version = "0.1.0"
 
 [[patch.unused]]
@@ -4360,10 +4604,6 @@ version = "0.1.0"
 
 [[patch.unused]]
 name = "forge-tia"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "forge-tms5220"
 version = "0.1.0"
 
 [[patch.unused]]

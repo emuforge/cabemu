@@ -15,6 +15,7 @@
 use cab_rom::{
     LoadedRomSet, Orientation, RomEntry, RomFlags, RomRegionDesc, RomSetDesc, ScreenSpec,
 };
+use cab_sched::levels::{DOUBLE, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m6809::{Bus as M6809Bus, Cpu as M6809Cpu};
 use forge_state::{StateIo, Stateful};
@@ -706,7 +707,9 @@ impl ArcadeDriver for CompgolfDriver {
             self.ym_clk_rem = ynum % (denom * y_cps);
             if render_audio {
                 for _ in 0..y_samples {
-                    self.ym_buf.push(self.hw.ym.step_sample());
+                    self.ym_buf.push(half(
+                        self.hw.ym.step_sample_mixed(route(1.0, YM2203_FM), route(1.0, YM2203_SSG)),
+                    ));
                 }
             } else if y_samples > 0 {
                 self.hw.ym.step_timers_only(y_samples);
@@ -725,7 +728,7 @@ impl ArcadeDriver for CompgolfDriver {
 
         if render_audio {
             self.mixer.begin_frame(stereo_frames);
-            self.mixer.mix_resampled_mono(&self.ym_buf, 220);
+            self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
             let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);

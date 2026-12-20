@@ -548,7 +548,7 @@ impl Stateful for Ne555Astable {
 /// ported from audited BSD-3-Clause MAME `mame0289` (`mw8080bw_a.cpp`, `sn76477.cpp`,
 /// `disc_dev.hxx`, `disc_flt.hxx`, `disc_mth.hxx`, `disc_wav.hxx`).
 #[derive(Clone, Debug)]
-struct InvadersAudio {
+pub struct InvadersAudio {
     port1: u8,
     port2: u8,
     amp_enable: bool,
@@ -592,7 +592,10 @@ struct InvadersAudio {
 }
 
 impl InvadersAudio {
-    fn new() -> Self {
+    /// The circuits at rest.
+    #[must_use]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
         let mut s = Self {
             port1: 0,
             port2: 0,
@@ -633,17 +636,21 @@ impl InvadersAudio {
         s
     }
 
-    fn reset(&mut self) {
+    /// Back to rest.
+    pub fn reset(&mut self) {
         *self = Self::new();
     }
 
-    fn write_port1(&mut self, data: u8) {
+    /// Port 3: the saucer, the shot, the base hit, the invader hit, the bonus base and the
+    /// amplifier.
+    pub fn write_port1(&mut self, data: u8) {
         self.port1 = data;
         self.saucer_sn.set_inhibit((data & 0x01) == 0);
         self.amp_enable = (data & 0x20) != 0;
     }
 
-    fn write_port2(&mut self, data: u8) {
+    /// Port 5: the fleet's four steps and the saucer hit.
+    pub fn write_port2(&mut self, data: u8) {
         self.port2 = data;
     }
 
@@ -662,7 +669,7 @@ impl InvadersAudio {
     }
 
     /// Advances all discrete circuits and the SN76477 by one 44.1 kHz sample.
-    fn next_sample(&mut self) -> i16 {
+    pub fn next_sample(&mut self) -> i16 {
         let v_noise = self.noise.step();
         let sn_out = self.saucer_sn.step();
 

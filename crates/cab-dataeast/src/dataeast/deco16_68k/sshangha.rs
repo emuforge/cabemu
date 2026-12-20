@@ -11,6 +11,7 @@
 //! Derived from audited MAME `mame0289` (`BSD-3-Clause`): `sshangha.cpp`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, MSM6295, YM2203_FM, YM2203_SSG, half, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -183,10 +184,10 @@ impl SshanghaAudio {
         self.mixer.begin_frame(frames);
         if self.render_audio {
             if !self.ym_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.ym_buf, 180);
+                self.mixer.mix_resampled_mono(&self.ym_buf, DOUBLE);
             }
             if !self.oki_buf.is_empty() {
-                self.mixer.mix_resampled_mono(&self.oki_buf, 160);
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(0.27, MSM6295));
             }
         }
         let _ = self.mixer.finish_frame(false);
@@ -226,7 +227,11 @@ impl SshanghaZ80Bus<'_> {
         while self.audio.ym_accum >= ym_step {
             self.audio.ym_accum -= ym_step;
             if self.audio.render_audio {
-                let s = self.audio.ym.step_sample();
+                let s = half(
+                    self.audio
+                        .ym
+                        .step_sample_mixed(route(0.33, YM2203_FM), route(0.33, YM2203_SSG)),
+                );
                 self.audio.ym_buf.push(s);
             } else {
                 self.audio.ym.step_timers_only(1);

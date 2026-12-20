@@ -251,7 +251,7 @@ pub static ROM_SETS: &[&RomSetDesc] =
 
 /// Texas Instruments TLC34076 6-bit 256-color palette RAMDAC (`video/tlc34076.cpp`).
 #[derive(Clone, Debug)]
-struct Tlc34076 {
+pub struct Tlc34076 {
     local_paletteram: [[u8; 3]; 256],
     rgba: [[u8; 4]; 256],
     regs: [u8; 16],
@@ -278,7 +278,8 @@ impl Default for Tlc34076 {
 }
 
 impl Tlc34076 {
-    fn reset(&mut self) {
+    /// Power on.
+    pub fn reset(&mut self) {
         self.local_paletteram = [[0; 3]; 256];
         self.rgba = [[0, 0, 0, 0xFF]; 256];
         self.regs = [0; 16];
@@ -320,7 +321,8 @@ impl Tlc34076 {
         }
     }
 
-    fn read(&mut self, offset: usize) -> u8 {
+    /// Reads register `offset`.
+    pub fn read(&mut self, offset: usize) -> u8 {
         let reg = offset & 0x0F;
         match reg {
             0x01 => {
@@ -341,7 +343,8 @@ impl Tlc34076 {
         }
     }
 
-    fn write(&mut self, offset: usize, data: u8) {
+    /// Writes register `offset`.
+    pub fn write(&mut self, offset: usize, data: u8) {
         let reg = offset & 0x0F;
         let old = self.regs[reg];
         self.regs[reg] = data;
@@ -392,6 +395,13 @@ impl Tlc34076 {
             }
             _ => {}
         }
+    }
+
+    /// The 256 colours as the read mask and the DAC's width give them.
+    #[inline]
+    #[must_use]
+    pub fn colours(&self) -> &[[u8; 4]; 256] {
+        &self.rgba
     }
 }
 

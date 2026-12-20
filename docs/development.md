@@ -196,15 +196,24 @@ as it goes:
   a palette difference (one consistent colour mapping explains 90% of what
   differs) or different. Games get `EXACT`, `SAME`, `CLOSE`, `PARTLY`,
   `DIFFERENT` or `BLANK`, and up to six differing pairs as JPEG.
-- **Sound:** level, DC offset, clipping, balance, onset after the coin and the
-  octave-band spectrum before and after the first input, with symptoms such as
-  `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`. With `--wavs`, the sweep keeps both
+- **Sound:** `whole` takes the same windows of both recordings over all of attract mode and all of
+  play, below 8 kHz (from there on MAME's resampler takes treble away that its chips make): a level
+  for each, their ratio, each octave's difference in dB, and the mean difference of the third octaves, each counted
+  by its amplitude in MAME, with (`off_db`) and without (`tone_db`) the level. The sweep prints the ratio and `off_db` of play. Where the RAM is
+  in step, 0.1 dB means something; where the games part, they play other sounds. DC offset, clipping, balance and onset
+  after the coin are there too, with symptoms such as `AUDIO_SILENT`, `AUDIO_TONE` or `AUDIO_LEVEL_LOW`.
+  The spectrum in `cabemu`, `mame` and `diff` is an older one, from 24 short windows that each emulator picks for
+  itself: it is kept for old reports, and moves by a tenth when nothing has changed. With `--wavs`, the sweep keeps both
   sounds, as `cabemu.wav` and `mame.wav` in the game's folder, for comparing single effects.
 
 MAME runs one processor until its next timer ends, and then the others: where two talk to each
 other, one may wait milliseconds for an answer that the hardware gives in microseconds, and the
 game starts later. With `--mame-slice 20` they take turns at least every 20 microseconds (MAME is
 slower then). Use it when a game with more than one processor drifts from MAME in time.
+
+A clone that only its parent's merged archive holds is compared with `--cab-roms DIR`, where
+`DIR/GAME.zip` is a link to that archive: cabemu chooses the set by the file's name, and MAME finds
+it in `--rom-dir` by itself.
 
 Each game runs in a child process; one whose cabemu part takes longer than 3
 minutes is stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given
@@ -259,6 +268,8 @@ from a later frame than power on: the first frame after the main CPU's PC is bel
 an address, or after at most so many frames. The DECO Cassette's BIOS loads the tape
 for up to two and a half minutes before it starts the game, where cabemu's loader
 starts it at once; MAME's sound before that frame is left out too.
+`apps/cabemu-dev/src/reference/dips.tsv` lists games that cabemu starts with other DIP switches than MAME (for
+more players, say), with MAME's, which the comparison sets.
 `apps/cabemu-dev/src/reference/warm.tsv` lists boards whose first boot in MAME is a long one, with the
 frames that the warm-up boot runs for them: a Seibu SPI board programs its sound flash then.
 
@@ -302,6 +313,8 @@ cabemu-dev reference play --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR --ou
   --inputs-json play.json --colour-bits 5 dfkbl 2500 3300 4100
 ```
 
+`--counter host` counts host frames instead, for a game that drops none or keeps no such count.
+
 `--colour-bits N` compares the upper N bits of each colour, for a board whose colours have fewer
 than eight and whose picture fills the others in its own way.
 
@@ -331,8 +344,10 @@ part of MAME's screen, that part.
 
 **Random numbers from a chip.** What a POKEY's `RANDOM` gives depends on the cycle of the read, which
 MAME's scheduler moves about. `apps/cabemu-dev/src/reference/numbers.tsv` lists the games that use one,
-with the CPU and the addresses. MAME reads a fixed sequence there (`numbers.lua`), which starts again
-every frame, and cabemu's board takes the same one from `cab_board::trace::number`. A board that helps the
+with the CPU and the addresses. MAME reads a fixed sequence there (`numbers.lua`), which starts again with
+every frame by the time of the read, and cabemu's board takes the same one from
+`cab_board::trace::number`. `matrix.lua` does the like for Star Wars, where MAME's rounding decides
+whether a flag read in the cycle in which it changes is still set. A board that helps the
 player where MAME does not leaves its help out while `cab_board::trace::comparing` is true.
 
 **Buttons that differ.** A script's span may name cabemu's buttons and MAME's apart, when a board puts an
@@ -361,6 +376,9 @@ cycles it took differ, with those before it:
 cabemu-dev reference trace --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR \
   --out DIR --work-dir DIR GAME 0 60
 ```
+
+With `--inputs-json PATH` both start from the NVRAM that a first boot leaves and get the script's
+buttons, so that a difference in play can be traced too.
 
 `--cpu TAG` traces another CPU by its MAME tag (`audiocpu`, `slave`, `sub`, ...) when the
 board runs it through `cab_drivers::trace::run_z80_as` or `run_m68k_as` with that tag, or asks

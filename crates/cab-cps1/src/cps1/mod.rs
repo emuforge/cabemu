@@ -15,6 +15,7 @@ pub mod rom_layout;
 pub mod video;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_oki6295::Oki6295;
@@ -1601,9 +1602,9 @@ impl ArcadeDriver for Cps1Board {
             if self.state.is_qsound {
                 self.mixer.mix_resampled_stereo(&self.state.qsound_buf, 256);
             } else {
-                // Match MAME CPS-1 mono mixing balance (YM2151 ~0.70 + OKI6295 ~0.60).
-                self.mixer.mix_resampled_mono(&self.state.ym_buf, 180);
-                self.mixer.mix_resampled_mono(&self.state.oki_buf, 160);
+                // MAME's routes: 0.35 for each side of the YM2151 (here their mean) and 0.30.
+                self.mixer.mix_resampled_mono(&self.state.ym_buf, route(0.35 * 2.0, YM2151));
+                self.mixer.mix_resampled_mono(&self.state.oki_buf, route(0.30, MSM6295));
             }
             let _ = self.mixer.finish_frame(false);
         }
