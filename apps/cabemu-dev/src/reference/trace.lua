@@ -45,6 +45,12 @@ elseif cpu[2].state["EA"] and cpu[2].state["TMM"] then
   -- uPD7810 family: PC, V and A, BC, DE, HL, EA, SP, PSW.
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %02X %d ",'
     .. 'pc,v,a,bc,de,hl,ea,sp,psw,totalcycles'
+elseif cpu[2].state["CC"] and cpu[2].state["B"] then
+  -- 6800 family: PC, A, B, X, S, CC.
+  fmt = 'tracelog "%04X %02X %02X %04X %04X %02X %d ",pc,a,b,x,s,cc,totalcycles'
+elseif cpu[2].state["CC"] then
+  -- 6805 family: PC, A, X, S, CC.
+  fmt = 'tracelog "%04X %02X %02X %02X %02X %d ",pc,a,x,s,cc,totalcycles'
 else
   fmt = 'tracelog "%04X %02X%02X %04X %04X %04X %04X %04X %04X %d ",'
     .. 'pc,a,f,bc,de,hl,ix,iy,sp,totalcycles'
