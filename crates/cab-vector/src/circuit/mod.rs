@@ -193,11 +193,10 @@ impl Circuit {
         free.1 += 2.0;
     }
 
-    /// As [`Self::set`], when the input is not at that level or going to it.
-    pub fn set_if_new(&mut self, input: usize, level: bool) {
-        if self.logic.going(input) != level {
-            self.set(input, level);
-        }
+    /// Sets a logic input at a part (0 to 1) of the next sample, however short its level lasts: for
+    /// inputs that only logic listens to.
+    pub fn set_at(&mut self, at: f64, input: usize, level: bool) {
+        self.logic.change(at, input, level);
     }
 
     /// Sets an input voltage from the next sample on.

@@ -93,11 +93,10 @@ impl Bus for Hw {
             _ => {}
         }
         if self.game.sound.2 & bit != 0 {
-            self.sound.run_to(at);
-            // The first change sets all of the board's inputs.
+            // Any change sets all of the board's inputs.
             for (i, input) in self.heard.iter().enumerate() {
                 if let Some(input) = input {
-                    self.sound.circuit.set_if_new(*input, self.latch >> i & 1 != 0);
+                    self.sound.set(*input, self.latch >> i & 1 != 0, at);
                 }
             }
         }

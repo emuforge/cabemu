@@ -76,6 +76,14 @@ impl Player {
         }
     }
 
+    /// Sets a logic input at the processor's cycle `cycle`.
+    pub fn set(&mut self, input: usize, level: bool, cycle: u64) {
+        self.run_to(cycle);
+        let (clock, seconds) = (u128::from(self.clock.0), u128::from(self.clock.1));
+        let part = (u128::from(cycle) * seconds * u128::from(RATE)) % clock;
+        self.circuit.set_at(part as f64 / clock as f64, input, level);
+    }
+
     /// The frame's samples so far.
     pub fn samples(&self) -> &[i16] {
         &self.out

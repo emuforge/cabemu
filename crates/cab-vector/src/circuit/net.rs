@@ -453,6 +453,21 @@ impl Netlist {
                 out: p[6],
                 ground: p[4],
             }),
+            "LM3900" => {
+                // Norton amplifiers: each input is a junction to ground, the current into one is
+                // taken out of the other, and what is left there moves the output.
+                let middle = self.fresh();
+                self.volts.push((middle, 0.5));
+                for [plus, minus, out] in [[1, 6, 5], [2, 3, 4], [13, 8, 9], [12, 11, 10]] {
+                    let (plus, minus) = (p[plus], p[minus]);
+                    let law = Law::Junction { is: 6e-15, vt: VT };
+                    let into = vec![(plus, -1.0), (minus, -1.0)];
+                    self.bends.push(Bend { law, on: (plus, p[7]), into });
+                    self.bends.push(Bend { law, on: (minus, p[7]), into: vec![(minus, -1.0)] });
+                    let (supply, ground) = (p[14], p[7]);
+                    self.amps.push(AmpPins { plus: middle, minus, out: p[out], supply, ground });
+                }
+            }
             "DARLINGTON" => {
                 let [b, c, e] = ["B", "C", "E"].map(|x| self.pin(&format!("{name}.{x}")));
                 let mid = self.fresh();
@@ -638,12 +653,23 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
     for t in &n.timers {
         outputs.push((t.out, Family::Timer, (t.supply, t.ground), false));
     }
-    let mut signals = Vec::new();
-    for &(out, family, supply, on) in &outputs {
-        let signal = level.len();
-        level.push(on);
-        signals.push(signal);
+    let signals: Vec<usize> = (0..outputs.len()).map(|i| level.len() + i).collect();
+    level.extend(outputs.iter().map(|o| o.3));
+    // Outputs that are tied together are low when any is.
+    let mut tied: Vec<(Vec<usize>, usize)> = Vec::new();
+    for (i, &(out, family, supply, _)) in outputs.iter().enumerate() {
         let x = net(out);
+        let others: Vec<usize> =
+            (0..outputs.len()).filter(|o| net(outputs[*o].0) == x).map(|o| signals[o]).collect();
+        let mut signal = signals[i];
+        if others.len() > 1 {
+            if others[0] != signal {
+                continue;
+            }
+            signal = level.len();
+            level.push(false);
+            tied.push((others, signal));
+        }
         let (low, high) = power(&fixed, supply);
         // One that only resistors pull up is as good as any other output.
         let pulled = family == Family::Open
@@ -673,7 +699,16 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         if !analog(x, &resistors) && !n.formulas.iter().any(|f| f.1.iter().any(|a| net(*a) == x)) {
             continue;
         }
+        // A high TTL output only gives current: a resistor to a higher supply pulls it up there.
+        let pulls = |at: usize| {
+            let on = resistors.iter().filter(|r| r.0 == at || r.1 == at);
+            on.filter_map(|r| fixed[if r.0 == at { r.1 } else { r.0 }].map(|v| (r.2, v)))
+                .fold((0.0, 0.0), |sum, (g, v)| (sum.0 + g, sum.1 + g * v))
+        };
+        let (into, times) = pulls(x);
+        let pulled_up = if into > 0.0 { times / into } else { 0.0 };
         let (low, high, ohms) = match family {
+            Family::Ttl if pulled_up > high - 1.0 => (low + 0.1, pulled_up, 0.0),
             Family::Ttl | Family::Open => (low + 0.1, high - 1.0, 0.0),
             Family::Schmitt => (low + 0.1, 3.5, 0.0),
             Family::Cmos => (low + 0.05, high - 0.05, 384.0),
@@ -747,6 +782,9 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
             ref k => k.clone(),
         };
         gates.push(Gate { kind, ins, outs });
+    }
+    for (ins, out) in tied {
+        gates.push(Gate { kind: Kind::And(false), ins, outs: vec![out] });
     }
     let clocks = n
         .clocks

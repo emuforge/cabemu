@@ -171,12 +171,6 @@ impl Logic {
         self.due.push((at, signal, level));
     }
 
-    /// The level that `signal` will be at once the changes from outside have come.
-    pub fn going(&self, signal: usize) -> bool {
-        let last = self.due.iter().filter(|d| d.1 == signal).max_by(|a, b| a.0.total_cmp(&b.0));
-        last.map_or(self.level[signal], |d| d.2)
-    }
-
     /// Holds clock `i` where it is for the next sample.
     #[inline(always)]
     pub fn pause(&mut self, i: usize) {
