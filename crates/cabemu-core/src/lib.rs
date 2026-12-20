@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod settings;
+mod twin_aim;
 
 pub use cab_drivers::CpuMode;
 pub use cab_drivers::drive::DriveTuning;
@@ -150,6 +151,10 @@ pub struct Console {
     own_sights: bool,
     /// Players whose gun aims with the right stick only.
     right_stick_only: [bool; 4],
+    /// Whether the left stick presses the D-pad's directions here.
+    left_is_pad: bool,
+    /// The buttons that R2 and L2 press here.
+    trigger_buttons: [u32; 2],
     /// The picture with the sights drawn on it.
     sight_buf: Vec<u8>,
     /// The set or revision that was loaded.
@@ -164,8 +169,71 @@ pub struct Console {
 
 /// The games with two joysticks and no buttons, by their parent sets. Their boards read the second
 /// one from the right stick and from the four face buttons.
-const TWIN_STICKS: [&str; 7] =
-    ["robotron", "smashtv", "totcarn", "kchamp", "kchampvs", "cclimber", "roishtar"];
+const TWIN_STICKS: [&str; 15] = [
+    "robotron", "smashtv", "totcarn", "kchamp", "kchampvs", "cclimber", "roishtar", "bwidow",
+    "krull", "liblrabl", "screwloo", "splat", "stargrds", "vanguard", "wacko",
+];
+
+/// The other games whose boards read the right stick for something of its own (an aim, a dial, a
+/// second joystick), by their parent sets, with what forge's touch controls show beside it: the
+/// buttons that the game has, and `fires` where pushing the stick all the way is the first one too.
+/// The thumb that aims cannot press them, so the first is on R2 as well, and the second on L2.
+const AIMS: [(&str, &str); 28] = [
+    ("assault", "b1=fire"),
+    ("bermudat", "fires;b1=fire;b2"),
+    ("calibr50", "fires;b1=fire;b2"),
+    ("chanbara", ""),
+    ("dotron", "b1=fire;b2"),
+    ("downtown", "fires;b1=fire;b2"),
+    ("firetrap", "b1=fire"),
+    ("gondo", "fires;b1=fire;b2"),
+    ("gundhara", "fires;b1=fire;b2"),
+    ("gwar", "fires;b1=fire;b2"),
+    ("hbarrel", "fires;b1=fire;b2"),
+    ("idsoccer", "b1;b2"),
+    ("ikari", "fires;b1=fire;b2"),
+    ("ikari3", "fires;b1=fire;b2"),
+    ("kroozr", "b1;b2"),
+    ("metlhawk", "b1;b2"),
+    ("midres", "fires;b1=fire;b2"),
+    ("mplanets", "b1;b2"),
+    ("outzone", "b1=fire;b2=bomb"),
+    ("searchar", "fires;b1=fire;b2"),
+    ("timesold", "fires;b1=fire;b2"),
+    ("tnk3", "fires;b1=fire;b2"),
+    ("tron", "b1=fire"),
+    ("tutankhm", "b3=flash"),
+    ("victroad", "fires;b1=fire;b2"),
+    ("wizwarz", "r1=electrify"),
+    ("worldwar", "b1;b2"),
+    ("zwackery", "b1;b2;b3;b4"),
+];
+
+/// What touch controls show beside the right stick of this game, if its board reads one ([`AIMS`]).
+fn aims_with(parent: &str) -> Option<&'static str> {
+    AIMS.iter().find(|(name, _)| *name == parent).map(|(_, with)| *with)
+}
+
+/// The buttons that R2 and L2 press in this game, and what each does: the first two of [`AIMS`].
+fn triggers_of(parent: &str) -> [Option<(u32, &'static str)>; 2] {
+    let parts = aims_with(parent).unwrap_or("").split(';');
+    let mut buttons = parts.filter_map(|part| {
+        let (id, does) = part.split_once('=').unwrap_or((part, ""));
+        let (bit, name) = match id {
+            "b1" => (4, "button 1"),
+            "b2" => (5, "button 2"),
+            "b3" => (6, "button 3"),
+            "b4" => (7, "button 4"),
+            "r1" => (9, "button 6"),
+            _ => return None,
+        };
+        Some((1 << bit, if does.is_empty() { name } else { does }))
+    });
+    [buttons.next(), buttons.next()]
+}
+
+/// How far a trigger is pulled (of 255) when it is the button that [`triggers_of`] says.
+const PULLED: u8 = 64;
 
 /// What a driving board's hints say that the game has, in the words of forge's touch controls.
 fn drive_parts(hints: &[ControlHint]) -> String {
@@ -251,6 +319,8 @@ impl Console {
             mouse_aims: false,
             own_sights: false,
             right_stick_only: [false; 4],
+            left_is_pad: false,
+            trigger_buttons: [0; 2],
             sight_buf: Vec::new(),
             identity,
             load_warnings,
@@ -260,6 +330,11 @@ impl Console {
         console.guns = console.driver.light_guns().min(4);
         console.own_sights = console.driver.game_draws_sights();
         console.right_stick_only = std::array::from_fn(|p| console.driver.gun_right_stick_only(p));
+        console.trigger_buttons =
+            triggers_of(console.rom_set().canonical_parent()).map(|b| b.map_or(0, |(bit, _)| bit));
+        // Where the app gives the sticks only for the right one, the left one is the joystick.
+        console.left_is_pad = console.driver.left_stick_is_pad()
+            || !console.rom_set().uses_analog && console.guns == 0 && console.reads_right_stick();
         if console.settings.fast_boot {
             console.run_fast_boot();
         }
@@ -435,6 +510,11 @@ impl Console {
                     0
                 };
                 triggers[p] = [l2, r2];
+                for (pulled, button) in [r2, l2].into_iter().zip(self.trigger_buttons) {
+                    if pulled >= PULLED {
+                        bits |= button;
+                    }
+                }
             }
             if !self.settings.autofire_rate.is_off() {
                 bits =
@@ -479,9 +559,17 @@ impl Console {
             dip_b: self.settings.dip_b,
             service_active,
         };
-        if self.driver.left_stick_is_pad() {
+        if self.left_is_pad {
             for p in 0..4 {
                 frame_input.pads[p].0 |= frame_input.left_stick_as_pad(p).0;
+            }
+        }
+        if self.settings.right_stick_shoots {
+            let set = self.driver.rom_set();
+            if twin_aim::has(set)
+                && let Some(ram) = self.driver.system_ram()
+            {
+                twin_aim::apply(set, ram, &mut frame_input);
             }
         }
         self.driver.step_frame(&frame_input, render_video, render_audio);
@@ -607,13 +695,29 @@ impl Console {
             } else {
                 standard_hints(buttons)
             };
+            if self.guns == 0 && self.reads_right_stick() {
+                let twin = TWIN_STICKS.contains(&self.rom_set().canonical_parent());
+                let does = if twin {
+                    "second joystick"
+                } else if twin_aim::has(self.rom_set()) {
+                    "shoot that way"
+                } else {
+                    "aim"
+                };
+                let pulls = triggers_of(self.rom_set().canonical_parent());
+                let pulls = ["R2", "L2"].into_iter().zip(pulls);
+                let pulls = pulls.filter_map(|(name, does)| Some((name, does?.1)));
+                let more = std::iter::once(("Right stick", does)).chain(pulls);
+                let at = 1.min(hints.len());
+                hints.splice(at..at, more);
+            }
         }
         hints.extend(COIN_START_HINTS);
         hints
     }
 
     /// **What the loaded game is played with**, for controls on a touch screen, as forge's
-    /// `Console::controller` has it: `gun`, `drive`, `drive-gun` or `twin`, with the controls that it
+    /// `Console::controller` has it: `gun`, `drive`, `drive-gun`, `twin` or `aim`, with the controls that it
     /// has of those, or else how many buttons, and whether it reads a stick's way.
     #[must_use]
     pub fn controller(&self) -> String {
@@ -628,8 +732,23 @@ impl Console {
         if TWIN_STICKS.contains(&set.canonical_parent()) {
             return "twin".into();
         }
+        if let Some(with) = aims_with(set.canonical_parent()) {
+            return format!("aim;{with}");
+        }
         let analog = set.uses_pointer || set.uses_analog;
         format!("{}{}", set.buttons.min(6), if analog { "-analog" } else { "" })
+    }
+
+    /// Whether the loaded game reads a gamepad's sticks and triggers: an analog board, light guns, or
+    /// a right stick of its own. The app gives them to no other, and the left one is the D-pad there.
+    #[must_use]
+    pub fn uses_sticks(&self) -> bool {
+        self.rom_set().uses_analog || self.guns > 0 || self.reads_right_stick()
+    }
+
+    fn reads_right_stick(&self) -> bool {
+        let parent = self.rom_set().canonical_parent();
+        TWIN_STICKS.contains(&parent) || aims_with(parent).is_some()
     }
 
     /// Whether the loaded game plays on the driving layout (its hints start with steering).
@@ -651,11 +770,15 @@ impl Console {
         self.aims[player & 3]
     }
 
-    /// Returns the display aspect ratio (`4:3` landscape or `3:4` vertical upright).
-    #[inline]
+    /// Returns the display aspect ratio: `4:3` landscape or `3:4` vertical upright for one monitor,
+    /// and wider or taller for a cabinet with several ([`ArcadeDriver::monitors`]).
     #[must_use]
     pub fn display_aspect(&self) -> f64 {
-        Rotator::aspect_ratio(self.driver.rom_set().screen.orientation, self.settings.rotation)
+        let one =
+            Rotator::aspect_ratio(self.driver.rom_set().screen.orientation, self.settings.rotation);
+        let (across, down) = self.driver.monitors();
+        let shape = f64::from(across) / f64::from(down);
+        if one >= 1.0 { one * shape } else { one / shape }
     }
 
     /// Returns the native vertical refresh rate in Hz.
@@ -915,7 +1038,10 @@ mod tests {
             parts(Shifter::UpDown, false, &["guns", "missiles", "oil", "smoke"]),
             "gear_up=up;gear_down=down;x1=guns;x2=missiles;x3=oil;x4=smoke"
         );
-        for set in TWIN_STICKS {
+        assert_eq!(triggers_of("hbarrel"), [Some((1 << 4, "fire")), Some((1 << 5, "button 2"))]);
+        assert_eq!(triggers_of("tutankhm"), [Some((1 << 6, "flash")), None]);
+        assert_eq!(triggers_of("pacman"), [None, None]);
+        for set in TWIN_STICKS.into_iter().chain(AIMS.map(|(set, _)| set)) {
             assert!(cab_drivers::registry::find_rom_set(set).is_some(), "{set}");
         }
     }

@@ -211,6 +211,10 @@ other, one may wait milliseconds for an answer that the hardware gives in micros
 game starts later. With `--mame-slice 20` they take turns at least every 20 microseconds (MAME is
 slower then). Use it when a game with more than one processor drifts from MAME in time.
 
+A clone that only its parent's merged archive holds is compared with `--cab-roms DIR`, where
+`DIR/GAME.zip` is a link to that archive: cabemu chooses the set by the file's name, and MAME finds
+it in `--rom-dir` by itself.
+
 Each game runs in a child process; one whose cabemu part takes longer than 3
 minutes is stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given
 only the buttons MAME finds on the game.
@@ -264,6 +268,8 @@ from a later frame than power on: the first frame after the main CPU's PC is bel
 an address, or after at most so many frames. The DECO Cassette's BIOS loads the tape
 for up to two and a half minutes before it starts the game, where cabemu's loader
 starts it at once; MAME's sound before that frame is left out too.
+`apps/cabemu-dev/src/reference/dips.tsv` lists games that cabemu starts with other DIP switches than MAME (for
+more players, say), with MAME's, which the comparison sets.
 `apps/cabemu-dev/src/reference/warm.tsv` lists boards whose first boot in MAME is a long one, with the
 frames that the warm-up boot runs for them: a Seibu SPI board programs its sound flash then.
 
@@ -306,6 +312,8 @@ cabemu-dev reference play --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR --ou
   --work-dir DIR --counter 0x0C1D1494 --ram 0x0C000000 --set 10:0C3EF59C=12345678 \
   --inputs-json play.json --colour-bits 5 dfkbl 2500 3300 4100
 ```
+
+`--counter host` counts host frames instead, for a game that drops none or keeps no such count.
 
 `--colour-bits N` compares the upper N bits of each colour, for a board whose colours have fewer
 than eight and whose picture fills the others in its own way.
