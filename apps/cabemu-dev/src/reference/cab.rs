@@ -66,6 +66,7 @@ pub fn run(
         console.load_battery(bytes);
     }
     let driver = console.rom_set().driver_id;
+    cab_drivers::trace::compare(true);
     cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
     let size = console.work_ram().map_or(0, |r| r.len());
     let mut ram = Vec::with_capacity(size * total as usize);
@@ -120,6 +121,7 @@ pub fn trace(
     cab_drivers::trace::select(cpu);
     cab_drivers::trace::start(&path.display().to_string(), from as u64, to as u64)
         .map_err(|e| e.to_string())?;
+    cab_drivers::trace::compare(true);
     cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
     for f in 0..=to {
         cab_drivers::trace::set_frame(f as u64);
@@ -145,6 +147,7 @@ pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     }
     let settings = CoreSettings { save_nvram: true, crosshair: false, ..settings_for(zip) };
     let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
+        cab_drivers::trace::compare(true);
         cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
         for _ in 0..super::WARM {
             console.step_frame_opts(&RawInput::default(), false, false);

@@ -14,7 +14,6 @@ mod knocker;
 mod roms;
 mod sound1;
 mod sound2;
-mod sp0250;
 mod video;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};

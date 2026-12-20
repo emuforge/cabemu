@@ -1,0 +1,279 @@
+# The sound board of Warrior, from MAME 0.289's
+# src/mame/cinematronics/nl_warrior.cpp (CC0-1.0, Aaron Giles), a part or a connection a line.
+logic I_OUT_0 0
+logic I_OUT_1 0
+logic I_OUT_2 0
+logic I_OUT_3 0
+logic I_OUT_4 0
+net GND I_OUT_0.GND I_OUT_1.GND I_OUT_2.GND I_OUT_3.GND I_OUT_4.GND
+net I_V5 I_OUT_0.VCC I_OUT_1.VCC I_OUT_2.VCC I_OUT_3.VCC I_OUT_4.VCC
+volts I_V5 5
+volts I_V15 15
+volts I_VM15 -15
+res R1 10000
+res R2 47000
+res R3 330000
+res R4 10000
+res R5 2700
+res R6 2700
+res R7 4700
+res R8 8200
+res R9 2700
+res R10 2700
+res R11 470
+res R12 470000
+res R13 330
+res R14 30000
+res R15 100
+res R16 1e+06
+res R17 1e+06
+res R18 470000
+res R19 470
+res R20 470000
+res R21 10000
+res R22 10000
+res R23 47000
+res R24 1000
+res R25 510000
+res R26 330
+res R27 330
+res R28 120000
+res R29 82000
+res R30 330
+res R31 4700
+res R32 910000
+res R33 4700
+res R34 2000
+res R35 390000
+res R36 4700
+res R37 180000
+res R38 20000
+res R39 1000
+res R40 10000
+res R41 2700
+res R42 2700
+res R43 20000
+res R44 150
+res R45 30000
+res R46 360000
+res R47 12000
+res R48 1e+06
+res R49 30000
+res R50 10000
+res R51 1000
+res R52 4700
+res R53 680000
+res R54 30000
+res R55 2700
+res R56 2700
+res R57 820000
+res R58 470
+cap C1 1e-07
+cap C2 1e-07
+cap C3 1e-08
+cap C4 1e-07
+cap C5 5e-09
+cap C6 1e-07
+cap C7 1e-06
+cap C8 1.5e-05
+cap C9 0.0001
+cap C10 1e-07
+cap C11 1e-08
+cap C12 1e-07
+cap C13 0.0001
+cap C14 3.3e-07
+cap C15 6.8e-07
+cap C16 1e-08
+cap C17 1.5e-05
+cap C18 4.7e-06
+cap C19 2.2e-07
+cap C20 1e-07
+cap C21 1e-07
+cap C27 4.7e-08
+cap C28 1e-08
+cap C29 4.7e-07
+cap C30 4.7e-07
+cap C31 1e-06
+cap C32 1e-07
+cap C33 4.7e-07
+cap C34 5e-08
+cap C35 5e-08
+cap C36 1e-08
+cap C37 1e-07
+zener D1 1N5240
+diode D2 1N914
+diode D3 1N914
+diode D4 1N914
+diode D5 1N914
+bjt Q1 2N3906
+bjt Q2 2N3906
+bjt Q3 2N3906
+bjt Q4 2N3906
+chip IC1 TL081
+net IC1.7 I_V15
+net IC1.4 I_VM15
+chip IC2 CA3080
+net IC2.4 I_VM15
+net IC2.7 I_V15
+chip IC3 CA3080
+net IC3.4 I_VM15
+net IC3.7 I_V15
+chip IC4 NE555
+chip IC5 TL081
+net IC5.4 I_VM15
+chip IC6 TL081
+net IC6.4 I_VM15
+net IC6.7 I_V15
+chip IC7 TL081
+net IC7.4 I_VM15
+net IC7.7 I_V15
+chip IC8 74125
+net IC8.7 GND
+net IC8.14 I_V5
+chip IC9 NE555
+chip IC12 NE555
+chip IC13 CA3080
+net IC13.4 I_VM15
+net IC13.7 I_V15
+chip IC14 74121
+net IC14.7 GND
+net IC14.14 I_V5
+chip IC15 7406
+net IC15.7 GND
+net IC15.14 I_V5
+chip IC16 TL081
+net IC16.4 I_VM15
+net IC16.7 I_V15
+chip IC17 NE555
+chip IC18 CA3080
+net IC18.4 I_VM15
+net IC18.7 I_V15
+clock NOISE_CLOCK 10000
+net NOISE_CLOCK.GND GND
+net NOISE_CLOCK.VCC I_V5
+noise NOISE MT_U 3
+net NOISE.I NOISE_CLOCK.Q
+net NOISE.1 GND
+net NOISE.2 R1.2 R7.1 R35.1
+net GND C9.1 C9.2 C10.1 C10.2 C11.1 C11.2 C12.1 C12.2 C13.1 C13.2
+net GND D1.A D1.K D2.A D2.K D3.A D3.K
+net GND R15.1 R15.2 R16.1 R16.2 R17.1 R17.2 R18.1 R18.2 R19.1 R19.2 R20.1 R20.2 R21.1 R21.2 R22.1 R22.2 R23.1 R23.2
+net GND IC5.2 IC5.3 IC5.7 IC6.2 IC6.3 IC7.2 IC7.3
+net I_OUT_2 R11.1 IC4.2
+net R11.2 R12.2 IC4.8 IC4.4 I_V5
+net R12.1 IC4.6 IC4.7 C7.1
+net C7.2 GND
+net IC4.1 GND
+net IC4.3 Q1.E
+net Q1.B R13.2
+net R13.1 GND
+net Q1.C C8.1 R14.1
+net C8.2 I_VM15
+net R14.2 IC2.5
+net C1.1 GND
+net C1.2 R2.1 R1.1
+net R2.2 C2.1
+net C2.2 IC1.2 R3.1 C3.1
+net IC1.3 GND
+net C3.2 R3.2 IC1.6 R4.1
+net R4.2 C4.1
+net C4.2 R5.2 IC2.2
+net R5.1 GND
+net IC2.3 R6.2
+net R6.1 GND
+net IC2.6 R58.1
+net I_OUT_4 IC8.13
+net IC8.12 R24.1
+net R24.2 I_V5
+net IC8.11 Q2.E
+net Q2.B R26.2
+net R26.1 GND
+net Q2.C C14.1 R25.1
+net C14.2 I_VM15
+net R25.2 IC3.5
+net R7.2 C5.1
+net C5.2 R8.2 C6.1
+net R8.1 GND
+net C6.2 R9.2 IC3.2
+net R9.1 GND
+net IC3.3 R10.2
+net R10.1 GND
+net IC3.6 R58.1
+net I_OUT_1 IC8.4
+net IC8.5 R24.1
+net IC8.6 Q3.E
+net Q3.B R27.2
+net R27.1 GND
+net Q3.C R28.1 R29.1
+net R28.2 IC13.5
+net R29.2 Q4.C
+net Q4.B R30.2
+net R30.1 GND
+net Q4.E IC8.3
+net IC8.2 R24.1
+net I_OUT_0 IC8.1
+net R36.2 IC12.4 IC12.8 I_V15
+net R36.1 IC12.7 R37.2
+net R37.1 IC12.6 IC12.2 C27.2
+net C27.1 GND IC12.1 C28.1
+net C28.2 IC12.5
+net IC12.3 R38.1
+net R38.2 C29.1 R39.1
+net C29.2 GND
+net R39.2 C30.1 R40.1
+net C30.2 GND
+net R31.2 IC9.4 IC9.8 I_V15
+net R31.1 IC9.7 R32.2
+net R32.1 IC9.6 IC9.2 C15.1
+net C15.2 IC9.1 GND C16.1
+net C16.2 IC9.5
+net IC9.3 R33.1
+net R33.2 C17.1 R34.1
+net C17.2 GND
+net R34.2 C18.1 C19.1
+net C18.2 GND
+net C19.2 C20.2 C21.2 R41.2 IC13.2
+net R41.1 GND
+net R35.2 C20.1
+net C21.1 R40.2
+net IC13.3 R42.2
+net R42.1 GND
+net IC13.6 R58.1
+net R58.2 GND
+alias OUTPUT R58.1
+net I_OUT_3 IC8.10 IC14.4
+net R43.2 I_V5
+net R43.1 IC14.11 C31.1
+net C31.2 IC14.10
+net IC14.5 IC14.3 I_V5
+net IC14.6 IC15.1
+net IC15.2 R44.1
+net R44.2 D4.K C33.1
+net C33.2 GND
+net D4.A R46.1
+net R52.2 IC17.4 IC17.8 I_V15
+net R52.1 IC17.7 R53.2
+net R53.1 IC17.6 IC17.2 C35.2
+net C35.1 IC17.1 C36.1 GND
+net C36.2 IC17.5
+net IC17.3 C32.2
+net C32.1 R45.2
+func PITFALLMOD A0+(A1-7.5)/150
+net R46.2 PITFALLMOD.A0
+net R45.1 PITFALLMOD.A1
+varclock PITFALLCLK max(0.000001,min(0.1,(0.00262450*A0*A0*A0)-(0.00252128*A0*A0)+(0.00431521*A0)-0.000207837))
+net PITFALLCLK.GND GND
+net PITFALLCLK.VCC I_V5
+net PITFALLCLK.Q IC8.9
+net PITFALLCLK.A0 PITFALLMOD.Q
+net GND R47.1 R47.2 R48.1 R48.2 R49.1 R49.2 R50.1 R50.2 R51.1 R51.2 C34.1 C34.2 D5.A D5.K IC16.2 IC16.3
+net IC8.8 C37.1
+net C37.2 R54.1
+net R54.2 R55.2 IC18.2
+net R55.1 GND
+net IC18.3 R56.2
+net R56.1 GND
+net R57.2 IC18.5
+net R57.1 GND
+net IC18.6 R58.1
+net GND IC15.3 IC15.5 IC15.9 IC15.11 IC15.13
