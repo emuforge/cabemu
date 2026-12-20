@@ -318,7 +318,7 @@ fn set_color(palette: &mut [[u8; 4]], a: usize, value: u8) {
 }
 
 /// BBGGRRII: two bits of each colour over two they share.
-fn color(v: u8) -> [u8; 4] {
+pub fn color(v: u8) -> [u8; 4] {
     let of = |shift: u8| ((v >> shift & 3) << 2 | v & 3) * 17;
     [of(2), of(4), of(6), 0xFF]
 }

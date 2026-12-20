@@ -28,6 +28,8 @@ mod shared;
 pub mod snk6502;
 mod snk6502_roms;
 mod snk6502_sound;
+pub mod xxmissio;
+mod xxmissio_roms;
 
 static DRIVERS: &[DriverFactory] = &[
     mrdo::DRIVER,
@@ -41,6 +43,7 @@ static DRIVERS: &[DriverFactory] = &[
     jack::DRIVER,
     bagman::DRIVER,
     nova2001::DRIVER,
+    xxmissio::DRIVER,
 ];
 
 /// This family's board drivers.
@@ -64,6 +67,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         jack::SETS,
         bagman::SETS,
         nova2001::SETS,
+        xxmissio::SETS,
     ]
     .concat()
 }
