@@ -20,7 +20,7 @@ use forge_arm26::{Arm26, Bus};
 use forge_eeprom::microwire16::Eeprom93c46;
 use forge_state::{StateIo, Stateful};
 
-use super::arm::{self, Ram, merge, merge16, set_word, word};
+use super::arm::{self, Divider, Ram, merge, merge16, set_word, word};
 use super::beam::{Beam, Blank};
 use super::fghthist::decrypt_156;
 use super::inputs;
@@ -100,6 +100,7 @@ struct Hw {
     palette: Box<[u32; 0x400]>,
     tiles: Deco16Ic,
     scroll: [Box<[u16; 0x800]>; 2],
+    divider: Divider,
     eeprom: Eeprom93c46,
     vblank_irq: bool,
     effects: Adpcm,
@@ -354,6 +355,10 @@ pub const fn to_555(colour: u32) -> u16 {
 }
 
 impl Bus for Hw {
+    fn coprocessor(&mut self, op: u32, val: u32) -> Option<(u32, u8)> {
+        self.divider.run(op, val)
+    }
+
     #[inline(always)]
     fn read32(&mut self, addr: u32, now: u64) -> u32 {
         if addr < 0x10_0000 {
@@ -495,6 +500,7 @@ impl Deco156 {
                 palette: Box::new([0; 0x400]),
                 tiles: Deco16Ic::new(Deco16Size::Size64x32, Deco16Size::Size64x32, 0x00, 0x10),
                 scroll: [Box::new([0; 0x800]), Box::new([0; 0x800])],
+                divider: Divider::default(),
                 eeprom,
                 vblank_irq: false,
                 effects: Adpcm::new(set.require_region(names[0])?, 28),
@@ -577,6 +583,7 @@ impl ArcadeDriver for Deco156 {
         hw.tiles.reset();
         hw.scroll.iter_mut().for_each(|s| s.fill(0));
         hw.eeprom.power_on();
+        hw.divider = Divider::default();
         (hw.vblank_irq, hw.volume) = (false, 255);
         hw.effects.reset();
         hw.music.reset();
@@ -610,6 +617,7 @@ impl ArcadeDriver for Deco156 {
             u32::states(&mut hw.palette[..], io);
             hw.tiles.state(io);
             hw.scroll.iter_mut().for_each(|s| u16::states(&mut s[..], io));
+            hw.divider.state(io);
             hw.eeprom.state(io);
             hw.vblank_irq.state(io);
             hw.effects.state(io);

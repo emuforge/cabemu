@@ -5,16 +5,54 @@ use std::fmt::Write as _;
 use cab_board::trace;
 use forge_arm26::{Arm26, Bus, Timing, mode};
 use forge_eeprom::microwire16::Eeprom93c46;
+use forge_state::{StateIo, Stateful};
 
 /// The boards' ARM at power on: a clock for each bus cycle.
 ///
-/// How many clocks Data East's 101 and 156 take to enter an interrupt and to multiply is not known.
-/// Acorn's data sheets give 3 and up to 17; MAME counts 0 and 2. Here they are MAME's: some games
-/// draw random numbers from the instructions they run while they wait, so that with other
-/// counts they play out differently and cannot be compared with it.
+/// How many clocks Data East's 101 and 156 take to enter an interrupt, to multiply and to write the
+/// status bits alone is not known. Acorn's data sheets give 3, 2 to 17 and 1; MAME counts 0, 2 and
+/// 3. Here they are MAME's: some games draw random numbers from the instructions they run while
+/// they wait, so that with other counts they play out differently and cannot be compared with it.
 #[must_use]
 pub fn cpu() -> Arm26 {
-    Arm26::new(Timing { interrupt: 0, multiply: 1, ..Timing::default() })
+    Arm26::new(Timing { interrupt: 0, multiply: 1, status: 3, ..Timing::default() })
+}
+
+/// The 156's coprocessor 0, which divides: registers 0 and 1 take the dividend and the divisor, an
+/// operation leaves the quotient in register 3 and the remainder in 4. It was worked out by
+/// watching Stadium Hero '96 run in MAME 0.289, which counts a clock for each instruction. No
+/// operand there had its top bit set and no divisor was 0: that the division is unsigned, and
+/// that one by 0 leaves the results, is not checked.
+#[derive(Clone, Debug, Default)]
+pub struct Divider {
+    regs: [u32; 16],
+}
+
+impl Divider {
+    /// Runs the coprocessor instruction `op` ([`Bus::coprocessor`]).
+    pub fn run(&mut self, op: u32, val: u32) -> Option<(u32, u8)> {
+        if op >> 8 & 15 != 0 {
+            return None;
+        }
+        let reg = (op >> 16 & 15) as usize;
+        if op & 0x10 == 0 {
+            let [a, b, ..] = self.regs;
+            if b != 0 {
+                (self.regs[3], self.regs[4]) = (a / b, a % b);
+            }
+            return Some((0, 1));
+        }
+        if op & 1 << 20 == 0 {
+            self.regs[reg] = val;
+        }
+        Some((self.regs[reg], 1))
+    }
+}
+
+impl Stateful for Divider {
+    fn state(&mut self, io: &mut StateIo) {
+        self.regs.state(io);
+    }
 }
 
 /// The boards' 93C45 EEPROM, on a `clock` Hz processor: a word takes 1.75 ms to program, as in MAME

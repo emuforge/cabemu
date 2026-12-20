@@ -21,7 +21,7 @@ use forge_eeprom::microwire16::Eeprom93c46;
 use forge_state::{StateIo, Stateful};
 
 use super::ace_mix::{self, Layers};
-use super::arm::{self, Ram, merge, merge16, set_word, word};
+use super::arm::{self, Divider, Ram, merge, merge16, set_word, word};
 use super::beam::{Beam, Blank};
 use super::inputs;
 use super::sound::{CRYSTAL, Sound};
@@ -68,6 +68,7 @@ struct Hw {
     sprite_base: [u16; 2],
     vblank_irq: bool,
     prot: DecoProtChip,
+    divider: Divider,
     eeprom: Eeprom93c46,
     sound: Sound,
     beam: Beam,
@@ -370,6 +371,10 @@ const fn prot_address(at: usize) -> u16 {
 }
 
 impl Bus for Hw {
+    fn coprocessor(&mut self, op: u32, val: u32) -> Option<(u32, u8)> {
+        self.divider.run(op, val)
+    }
+
     #[inline(always)]
     fn read32(&mut self, addr: u32, now: u64) -> u32 {
         match addr >> 17 {
@@ -571,6 +576,7 @@ impl Fghthist {
                 sprite_base: [0; 2],
                 vblank_irq: false,
                 prot,
+                divider: Divider::default(),
                 eeprom: arm::eeprom(CLOCK),
                 sound,
                 beam: Beam::new(CLOCK, (CLOCK, 442 * 274), 274, VBLANK, Blank::Lines(34)),
@@ -660,6 +666,7 @@ impl ArcadeDriver for Fghthist {
         (hw.priority, hw.sprite_base, hw.vblank_irq) = (0, [0; 2], false);
         hw.prot.reset();
         hw.eeprom.power_on();
+        hw.divider = Divider::default();
         hw.sound.reset();
         hw.beam.reset();
         self.cpu = arm::cpu();
@@ -698,6 +705,7 @@ impl ArcadeDriver for Fghthist {
             hw.sprite_base.state(io);
             hw.vblank_irq.state(io);
             hw.prot.state(io);
+            hw.divider.state(io);
             hw.eeprom.state(io);
             hw.sound.state(io);
             hw.beam.state(io);

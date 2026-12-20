@@ -18,7 +18,7 @@ use forge_eeprom::microwire16::Eeprom93c46;
 use forge_sh2::{Bus as Sh2Bus, Plain, Sh2};
 use forge_state::{StateIo, Stateful};
 
-use super::arm::{self, Ram, merge, merge16};
+use super::arm::{self, Divider, Ram, merge, merge16};
 use super::beam::{Beam, Blank};
 use super::deco156::{descramble_sound, from_555, to_555};
 use super::fghthist::decrypt_156;
@@ -78,6 +78,7 @@ struct Hw {
     raster_at: Option<u64>,
     irq: bool,
     prot: Option<DecoProtChip>,
+    divider: Divider,
     eeprom: Eeprom93c46,
     pcm: Pcm,
     volume: u8,
@@ -259,6 +260,10 @@ impl Hw {
 }
 
 impl ArmBus for Hw {
+    fn coprocessor(&mut self, op: u32, val: u32) -> Option<(u32, u8)> {
+        self.divider.run(op, val)
+    }
+
     #[inline(always)]
     fn read32(&mut self, addr: u32, now: u64) -> u32 {
         self.read(addr, now)
@@ -462,6 +467,7 @@ impl Mlc {
                 raster_at: None,
                 irq: false,
                 prot,
+                divider: Divider::default(),
                 eeprom,
                 pcm: Pcm::new(descramble_sound(set.require_region("ymz")?), 3),
                 volume: 255,
@@ -557,6 +563,7 @@ impl ArcadeDriver for Mlc {
             prot.reset();
         }
         hw.eeprom.power_on();
+        hw.divider = Divider::default();
         hw.pcm.reset();
         hw.beam.reset();
         match &mut self.cpu {
@@ -609,6 +616,7 @@ impl ArcadeDriver for Mlc {
             if let Some(prot) = &mut hw.prot {
                 prot.state(io);
             }
+            hw.divider.state(io);
             hw.eeprom.state(io);
             hw.pcm.state(io);
             hw.volume.state(io);
