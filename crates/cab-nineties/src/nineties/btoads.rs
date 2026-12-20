@@ -198,7 +198,8 @@ impl TmsBus for Board {
         match addr >> 26 {
             0x28 => {
                 let page = &self.pages[self.drawn() ^ 1];
-                let at = (addr & 0x3F_FFFF) as usize >> 4 & !0x1FF;
+                // The game reads from any quarter of a row, having cleared that quarter.
+                let at = (addr & 0x3F_FFFF) as usize >> 4;
                 for (word, two) in
                     self.sprites.shift.iter_mut().zip(page[at..].as_chunks::<2>().0).take(0x100)
                 {
@@ -214,7 +215,7 @@ impl TmsBus for Board {
                 self.sprites.shift.copy_from_slice(&self.sprite_ram[at..at + 0x200]);
                 self.sprites.source = ((addr & 0x3FFF) >> 3) as u16;
             }
-            _ => {}
+            _ => return false,
         }
         true
     }
@@ -235,7 +236,9 @@ impl TmsBus for Board {
                 self.sprite_ram[at..at + 0x200].copy_from_slice(&self.sprites.shift[..]);
             }
             0x2B => self.draw_line(),
-            _ => {}
+            // Nothing takes these.
+            0x29 => {}
+            _ => return false,
         }
         true
     }

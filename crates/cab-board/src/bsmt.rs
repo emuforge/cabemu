@@ -10,9 +10,11 @@ use forge_state::{StateIo, Stateful};
 const MAX_VOICES: usize = 12;
 
 /// A BSMT2000 in one of its modes with 8-bit voices, `n` of them (11 or 12). Register `v` is a
-/// voice's position and `n + v` its fraction, `2n + v` the rate (5.11 fixed point, 0 for silence),
+/// voice's position and `n + v` its fraction, `2n + v` the rate (5.11 fixed point),
 /// `3n + v` and `4n + v` the loop's end and start, `5n + v` the 64 KiB bank, and `6n + v` and `7n + v`
-/// the right and left volumes. A voice plays without interpolation.
+/// the right and left volumes; with 12 voices these two are at `7n + v` and `8n + v`, and nothing is
+/// written to `6n + v`. A voice plays without interpolation. One with rate 0 is silent with 11 voices, and
+/// with 12 it holds its sample.
 ///
 /// Not emulated, as the games only clear it: the 11-voice mode's voice for compressed samples
 /// (registers from `0x6D`).
@@ -57,17 +59,18 @@ impl Bsmt {
     pub fn sample(&mut self, rom: &[u8]) -> (i16, i16) {
         let (mut left, mut right) = (0i32, 0i32);
         let n = self.voices;
+        let volumes = if n == 12 { 7 } else { 6 };
         for v in 0..n {
             let reg = |group: usize| u32::from(self.regs[group * n + v]);
             let rate = reg(2);
-            if rate == 0 {
+            if rate == 0 && n != 12 {
                 continue;
             }
             let p = self.position[v];
             let at = (reg(5) << 16 | p >> 16) as usize;
             let s = i32::from(rom.get(at).copied().unwrap_or(0) as i8);
-            right += (s * i32::from(reg(6) as u16 as i16)) >> 8;
-            left += (s * i32::from(reg(7) as u16 as i16)) >> 8;
+            right += (s * i32::from(reg(volumes) as u16 as i16)) >> 8;
+            left += (s * i32::from(reg(volumes + 1) as u16 as i16)) >> 8;
             let mut next = p.wrapping_add(rate << 5);
             let (end, start) = (reg(3), reg(4));
             if next >> 16 >= end {
