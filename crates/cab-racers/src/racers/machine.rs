@@ -88,6 +88,10 @@ pub trait Board: Send {
     fn load_nvram(&mut self, _data: &[u8]) {}
     /// The controls.
     fn hints(&self) -> Vec<ControlHint>;
+    /// How many monitors the picture shows, side by side and one above another.
+    fn monitors(&self) -> (u32, u32) {
+        (1, 1)
+    }
     /// How many light guns the game has.
     fn guns(&self) -> usize {
         0
@@ -213,6 +217,10 @@ impl<B: Board> ArcadeDriver for Machine<B> {
 
     fn load_nvram(&mut self, data: &[u8]) {
         self.board.load_nvram(data);
+    }
+
+    fn monitors(&self) -> (u32, u32) {
+        self.board.monitors()
     }
 
     fn light_guns(&self) -> usize {

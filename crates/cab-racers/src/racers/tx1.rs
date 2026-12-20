@@ -807,6 +807,10 @@ impl Board for Tx1 {
         }
     }
 
+    fn monitors(&self) -> (u32, u32) {
+        if self.sound.kind == sound::Board::Junior { (1, 1) } else { (3, 1) }
+    }
+
     fn hints(&self) -> Vec<ControlHint> {
         let mut hints = drive::hints(Shifter::LowHigh, true, &[]);
         hints.push(("Select", "coin: the game starts by itself"));
