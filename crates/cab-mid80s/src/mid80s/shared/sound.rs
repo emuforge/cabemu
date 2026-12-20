@@ -80,9 +80,8 @@ impl Sn {
         self.run_to(at);
         let _ = self.psg.write(value, at);
         // 2 dB a step from half a channel's swing, and nothing at 15.
-        const HALF: [i32; 16] = [
-            4096, 3254, 2584, 2053, 1631, 1295, 1029, 817, 649, 516, 410, 325, 258, 205, 163, 0,
-        ];
+        const HALF: [i32; 16] =
+            [4096, 3254, 2584, 2053, 1631, 1295, 1029, 817, 649, 516, 410, 325, 258, 205, 163, 0];
         self.rest = self.psg.registers().volume[..3].iter().map(|&v| HALF[usize::from(v)]).sum();
     }
 
