@@ -169,9 +169,9 @@ pub struct Console {
 
 /// The games with two joysticks and no buttons, by their parent sets. Their boards read the second
 /// one from the right stick and from the four face buttons.
-const TWIN_STICKS: [&str; 15] = [
-    "robotron", "smashtv", "totcarn", "kchamp", "kchampvs", "cclimber", "roishtar", "bwidow",
-    "krull", "liblrabl", "screwloo", "splat", "stargrds", "vanguard", "wacko",
+const TWIN_STICKS: [&str; 16] = [
+    "robotron", "smashtv", "totcarn", "kchamp", "kchampvs", "cclimber", "cloak", "roishtar",
+    "bwidow", "krull", "liblrabl", "screwloo", "splat", "stargrds", "vanguard", "wacko",
 ];
 
 /// The other games whose boards read the right stick for something of its own (an aim, a dial, a

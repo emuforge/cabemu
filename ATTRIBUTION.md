@@ -588,7 +588,9 @@ problems here, and not to them.
     `eprom.cpp`, `atarig1.cpp`, `atarig1_v.cpp`, `atarig42.cpp`, `atarig42_v.cpp`, `asic65.cpp`, `atarigt.cpp`, `atarigt_v.cpp`, `batman.cpp`, `thunderj.cpp`, `offtwall.cpp`,
     `skullxbo.cpp`, `badlands.cpp`, `badlands_v.cpp`, `badlands_m.cpp`, `cyberbal.cpp`
     (`BSD-3-Clause`, Aaron Giles),
-    `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles)
+    `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles),
+    `jedi.cpp` (`BSD-3-Clause`, Dan Boris, Aaron Giles),
+    `cloak.cpp` (`BSD-3-Clause`, Dan Boris, Mirko Buffoni)
   - `src/mame/atari/atarimo.cpp`, `atarirle.cpp`, `atarivad.cpp`, `slapstic.cpp`, `atarijsa.cpp`,
     `atarisac.cpp`, `atariscom.cpp` (`BSD-3-Clause`, Aaron Giles): the motion objects, the VAD, the
     slapstic and the sound boards
