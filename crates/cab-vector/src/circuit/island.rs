@@ -10,7 +10,7 @@ use super::math::{exp, quick, solve, tanh};
 
 /// The most fours of rows, and the most bends that depend on each other, in one island.
 const MOST_GROUPS: usize = 7;
-const MOST_BENDS: usize = 8;
+const MOST_BENDS: usize = 16;
 
 /// The voltage kT/q at 27 degrees.
 pub const VT: f64 = 0.02586;
@@ -251,6 +251,7 @@ impl Island {
         }
         let own = |n: usize| parts.nets.binary_search(&n).is_ok();
         let tight = parts.bends.iter().filter(|b| own(b.on.0) || own(b.on.1)).count();
+        assert!(tight <= MOST_BENDS, "{tight} junctions in one island");
         let offs = parts.bends[..tight]
             .iter()
             .map(|b| match b.law {
@@ -285,6 +286,7 @@ impl Island {
         }
         let n = 1 + outs.len() + parts.caps.len() + parts.bends.len();
         let rows = parts.caps.len() + tight + 2 * parts.amps.len() + parts.wanted.len();
+        assert!(groups(rows) <= MOST_GROUPS, "{rows} rows in one island");
         let mut drive = vec![0.0; n];
         drive[0] = 1.0;
         Self {
@@ -784,6 +786,7 @@ fn bends(
                 4 => a.search::<4>(),
                 5 => a.search::<5>(),
                 6 => a.search::<6>(),
+                7 | 8 => a.search::<8>(),
                 _ => a.search::<MOST_BENDS>(),
             }
         }
