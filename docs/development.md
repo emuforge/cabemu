@@ -279,8 +279,16 @@ cabemu gets each player's buttons as they are; MAME gets each as its input token
 (`coin` is `COIN<n>`, `start` `START<n>`, `btn1` `P<n>_BUTTON1`, `left` `P<n>_JOYSTICK_LEFT`,
 `service` `SERVICE1`), set by `mame.lua` every frame. A board's own mapping of the
 gamepad (a driving or gun layout) still applies on cabemu's side, so a script for such a
-game presses the buttons that give the same port bits in both. Axes, pointer, `l2` and
-`r2` are refused: MAME's analog fields are not fed. The script is part of the Lua that MAME
+game presses the buttons that give the same port bits in both. `sweep` takes a script too, in
+place of its own coin, start and play; frame `--attract` should come before its first input.
+
+**Dials, sticks and pedals.** A span may have `"mame": {"P1_DIAL": 3}`, MAME's analog fields by
+input token (`P1_DIAL`, `P1_TRACKBALL_X`, `P1_AD_STICK_X`, `P1_PADDLE`, `P1_PEDAL`, ...). A dial
+or trackball turns by the value each frame; any other field holds the value, which is the port's own
+(`reference ports` shows it at rest), and goes back to rest after the span. cabemu gets the span's `axes`,
+`l2` and `r2`, which MAME does not see: choose them so that cabemu's port moves alike.
+`pointer` is refused. A field that does not start at bit 0 cannot be set from MAME's Lua, and the run
+says so. The script is part of the Lua that MAME
 runs, so it is in the MAME cache's key; a run without one keeps the script it had before.
 `watch` with a script runs MAME for `--attract` frames with it instead of reusing a sweep's
 run, and moves cabemu's spans by `--offset` with its frames.

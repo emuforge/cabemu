@@ -50,7 +50,8 @@ pub fn run(
     let mut frames = BTreeMap::new();
     let mut audio = Vec::with_capacity(total as usize * 1600);
     for f in 0..total {
-        let input = RawInput { buttons: schedule::bits_at(spans, f), axes: [[0; 4]; 4] };
+        let input =
+            RawInput { buttons: schedule::bits_at(spans, f), axes: schedule::axes_at(spans, f) };
         let picture = pictures.contains(&f);
         console.step_frame_opts(&input, picture, true);
         audio.extend_from_slice(console.audio_samples());

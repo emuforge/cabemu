@@ -793,7 +793,8 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
         }
     }
     let total = o.attract + o.play;
-    let spans = schedule::build(total, o.attract);
+    let spans =
+        if o.inputs.is_empty() { schedule::build(total, o.attract) } else { o.inputs.clone() };
     let cps = checkpoints(total);
     let m = o.mame.run(g, &o.roms, work, WARM, total, &spans, &cps, start_of(&zip), &o.cache);
     // The time limit for cabemu starts here.
@@ -829,11 +830,14 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
                 .buttons
                 .iter()
                 .copied()
-                .filter(|b| m.matched.iter().any(|t| *t == schedule::mame_token(b, sp.player)))
+                .filter(|b| {
+                    schedule::cabemu_only(b)
+                        || m.matched.iter().any(|t| *t == schedule::mame_token(b, sp.player))
+                })
                 .collect(),
             ..sp.clone()
         })
-        .filter(|sp| !sp.buttons.is_empty())
+        .filter(|sp| !sp.buttons.is_empty() || sp.axes.is_some())
         .collect();
     let quiet = cab::run(&zip, total, &[], &BTreeSet::new())?;
     r["driver"] = json!(quiet.driver);

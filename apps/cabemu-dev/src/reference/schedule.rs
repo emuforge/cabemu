@@ -1,20 +1,24 @@
 //! The input schedule both emulators get: untouched attract mode, then coin, start and play;
 //! or a script of the spans that `cabemu-dev run --inputs-json` reads.
 
-/// A button held from `start` (inclusive) to `end` (exclusive), in frames, by `player`
-/// (`0..=3`).
-#[derive(Clone, Debug)]
+/// What `player` (`0..=3`) holds from `start` (inclusive) to `end` (exclusive), in frames.
+#[derive(Clone, Debug, Default)]
 pub struct Span {
     pub start: i64,
     pub end: i64,
     pub player: usize,
     pub buttons: Vec<&'static str>,
+    /// cabemu's sticks, as in `RawInput::axes`.
+    pub axes: Option<[i16; 4]>,
+    /// MAME's analog fields by input token: the port's value for a stick, wheel or pedal, the
+    /// change each frame for a dial or trackball.
+    pub mame: Vec<(String, i32)>,
 }
 
 /// The button names a script may use for both emulators.
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 15] = [
     "up", "down", "left", "right", "btn1", "btn2", "btn3", "btn4", "btn5", "btn6", "start", "coin",
-    "service",
+    "service", "l2", "r2",
 ];
 
 /// `attract` frames untouched, then coin twice, start, a button, a second start and confirm
@@ -25,6 +29,7 @@ pub fn build(total: i64, attract: i64) -> Vec<Span> {
         end,
         player: 0,
         buttons: b.to_vec(),
+        ..Span::default()
     };
     let mut spans = vec![
         s(attract, attract + 8, &["coin"]),
@@ -52,9 +57,10 @@ pub fn build(total: i64, attract: i64) -> Vec<Span> {
     spans
 }
 
-/// Reads a script of spans `{"start": F, "end": F, "player": 1..4, "buttons": [...]}` in the
-/// format of `cabemu-dev run --inputs-json`. MAME is fed by button, so a span with `axes`,
-/// `pointer` or a trigger (`l2`, `r2`) is refused.
+/// Reads a script of spans `{"start": F, "end": F, "player": 1..4, "buttons": [...], "axes":
+/// [...], "mame": {...}}` in the format of `cabemu-dev run --inputs-json`. `axes` and the triggers
+/// (`l2`, `r2`) reach cabemu only, and `mame` gives MAME's analog fields, so a span with one of the
+/// first two and no `mame` is refused, as is one with `pointer`.
 pub fn read(path: &str) -> Result<Vec<Span>, String> {
     let bad = |why: String| format!("inputs json {path}: {why}");
     let text = std::fs::read_to_string(path).map_err(|e| bad(e.to_string()))?;
@@ -67,8 +73,8 @@ pub fn read(path: &str) -> Result<Vec<Span>, String> {
                 .and_then(serde_json::Value::as_i64)
                 .ok_or_else(|| bad(format!("missing integer \"{key}\"")))
         };
-        if let Some(key) = ["axes", "pointer", "click"].iter().find(|k| span.get(**k).is_some()) {
-            return Err(bad(format!("\"{key}\" is not fed to MAME; use buttons")));
+        if let Some(key) = ["pointer", "click"].iter().find(|k| span.get(**k).is_some()) {
+            return Err(bad(format!("\"{key}\" is not fed to MAME; use \"axes\" and \"mame\"")));
         }
         let player = span.get("player").and_then(serde_json::Value::as_u64).unwrap_or(1);
         if !(1..=4).contains(&player) {
@@ -93,10 +99,53 @@ pub fn read(path: &str) -> Result<Vec<Span>, String> {
             let known = NAMES.iter().find(|n| **n == canon);
             buttons.push(*known.ok_or_else(|| bad(format!("button {name} is not fed to MAME")))?);
         }
+        let axes = match span.get("axes") {
+            None => None,
+            Some(a) => {
+                let v: Vec<i64> = a
+                    .as_array()
+                    .map(|a| a.iter().filter_map(serde_json::Value::as_i64).collect())
+                    .unwrap_or_default();
+                let v: [i64; 4] =
+                    v.try_into().map_err(|_| bad("\"axes\" needs four integers".into()))?;
+                Some(v.map(|x| x.clamp(-32_767, 32_767) as i16))
+            }
+        };
+        let mut mame = Vec::new();
+        for (token, v) in
+            span.get("mame").and_then(serde_json::Value::as_object).into_iter().flatten()
+        {
+            if !token.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+                return Err(bad(format!("{token} is not a MAME input token")));
+            }
+            let v = v.as_i64().and_then(|v| i32::try_from(v).ok());
+            mame.push((token.clone(), v.ok_or_else(|| bad(format!("{token} needs an integer")))?));
+        }
+        if mame.is_empty() && (axes.is_some() || buttons.iter().any(|b| cabemu_only(b))) {
+            return Err(bad(
+                "\"axes\", l2 and r2 reach cabemu only: give MAME's fields in \"mame\"".into(),
+            ));
+        }
         let (start, end) = (num("start")?, num("end")?);
-        spans.push(Span { start, end, player: player as usize - 1, buttons });
+        spans.push(Span { start, end, player: player as usize - 1, buttons, axes, mame });
     }
     Ok(spans)
+}
+
+/// Whether a button is a trigger, which MAME has no digital input for.
+pub fn cabemu_only(name: &str) -> bool {
+    matches!(name, "l2" | "r2")
+}
+
+/// cabemu's sticks for each player at `frame`.
+pub fn axes_at(spans: &[Span], frame: i64) -> [[i16; 4]; 4] {
+    let mut out = [[0; 4]; 4];
+    for sp in spans.iter().filter(|sp| (sp.start..sp.end).contains(&frame)) {
+        if let Some(axes) = sp.axes {
+            out[sp.player & 3] = axes;
+        }
+    }
+    out
 }
 
 /// The schedule moved by `offset` frames (spans that end before frame 0 are dropped).
@@ -152,6 +201,8 @@ pub fn bits_at(spans: &[Span], frame: i64) -> [u32; 4] {
                     "start" => 1 << 10,
                     "coin" => 1 << 11,
                     "service" => 1 << 12,
+                    "l2" => 1 << 13,
+                    "r2" => 1 << 14,
                     _ => 0,
                 };
             }
@@ -165,7 +216,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_script_feeds_each_player_by_mame_token_and_by_cabemu_bit() {
+    fn a_script_feeds_each_player_by_mame_token_and_by_cabemu_bit_and_stick() {
         let dir = std::env::temp_dir().join(format!("cabemu-schedule-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("in.json");
@@ -179,6 +230,14 @@ mod tests {
         assert_eq!(mame_token(spans[1].buttons[1], 1), "START2");
         std::fs::write(&path, r#"[{"start": 0, "end": 1, "buttons": ["r2"]}]"#).unwrap();
         assert!(read(path.to_str().unwrap()).is_err());
+        let text = r#"[{"start": 0, "end": 2, "player": 2, "buttons": ["r2"],
+                        "axes": [-40000, 0, 0, 5], "mame": {"P2_PEDAL": 200, "P2_DIAL": -3}}]"#;
+        std::fs::write(&path, text).unwrap();
+        let spans = read(path.to_str().unwrap()).unwrap();
+        assert_eq!(axes_at(&spans, 1), [[0; 4], [-32_767, 0, 0, 5], [0; 4], [0; 4]]);
+        assert_eq!(axes_at(&spans, 2), [[0; 4]; 4]);
+        assert_eq!(bits_at(&spans, 1)[1], 1 << 14);
+        assert!(spans[0].mame.contains(&("P2_DIAL".into(), -3)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

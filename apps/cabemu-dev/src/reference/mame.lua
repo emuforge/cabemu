@@ -91,7 +91,7 @@ local function index_inputs()
   print("MAME_MATCHED=" .. table.concat(found, ","))
 end
 
-local function apply_inputs(f)
+@ANALOG_CODE@local function apply_inputs(f)
   local active = {}
   for _, sp in ipairs(spans) do
     if f >= sp.s and f < sp.e then
@@ -104,7 +104,7 @@ local function apply_inputs(f)
       local v = active[tn] and 1 or 0
       for _, field in ipairs(list) do field:set_value(v) end
     end
-  end
+  end@ANALOG_CALL@
 end
 
 -- The main CPU: `:maincpu`, or the shortest tag ending in it (`:mainpcb:maincpu`).

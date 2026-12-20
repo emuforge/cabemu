@@ -375,6 +375,14 @@ fn read_run(total: i64, mut files: Files) -> Result<Run, String> {
         w.left.drain(..n);
         w.right.drain(..n.min(w.right.len()));
     }
+    for (mark, why) in [
+        ("MAME_NO_FIELD=", "the game has no such input in MAME"),
+        ("MAME_SHIFTED_FIELD=", "MAME's Lua cannot set a field that does not start at bit 0"),
+    ] {
+        if let Some(token) = stdout.lines().find_map(|l| l.strip_prefix(mark)) {
+            return Err(format!("{token}: {why}"));
+        }
+    }
     let matched = stdout
         .lines()
         .find_map(|l| l.strip_prefix("MAME_MATCHED="))
@@ -450,6 +458,7 @@ fn lua(
             let b: Vec<String> = s
                 .buttons
                 .iter()
+                .filter(|b| !schedule::cabemu_only(b))
                 .map(|b| {
                     let token = format!("\"{}\"", schedule::mame_token(b, s.player));
                     if !TRACKED.contains(&token.as_str()) && !more.contains(&token) {
@@ -463,7 +472,19 @@ fn lua(
         .collect();
     // Tokens past the script's own list are added to it; without them the script is unchanged.
     let more: String = more.iter().map(|t| format!(", {t}")).collect();
+    let analog: String = spans
+        .iter()
+        .flat_map(|s| s.mame.iter().map(move |(t, v)| (s, t, v)))
+        .map(|(s, t, v)| format!("  {{ {}, {}, \"{t}\", {v} }},\n", s.start, s.end))
+        .collect();
+    let (analog_code, analog_call) = if analog.is_empty() {
+        (String::new(), "")
+    } else {
+        (include_str!("analog.lua").replace("@ANALOG@", &analog), "\n  apply_analog(f)")
+    };
     include_str!("mame.lua")
+        .replace("@ANALOG_CODE@", &analog_code)
+        .replace("@ANALOG_CALL@", analog_call)
         .replace("@TOTAL@", &total.to_string())
         .replace("@CHECKPOINTS@", &cps.join(", "))
         .replace("@SPANS@", &sp.join("\n"))
