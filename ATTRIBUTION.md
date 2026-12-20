@@ -640,6 +640,10 @@ problems here, and not to them.
   - `src/mame/unico/unico.cpp` (`BSD-3-Clause`, Luca Elia), `drgnmst.cpp`, `drgnmst_v.cpp`
     (`BSD-3-Clause`, David Haywood), `silkroad.cpp` (`BSD-3-Clause`, David Haywood, R. Belmont)
   - `src/mame/suna/suna16.cpp`, `suna16_v.cpp` (`BSD-3-Clause`, Luca Elia)
+  - `src/mame/sunelectronics/shangha3.cpp` (`BSD-3-Clause`, Nicola Salmoria)
+  - `src/mame/capcom/cbasebal.cpp` (`BSD-3-Clause`, Nicola Salmoria)
+  - `src/mame/dataeast/battlera.cpp` (`BSD-3-Clause`, Bryan McPhail) and the direct colour table of
+    `src/devices/video/huc6260.cpp` (`BSD-3-Clause`, Wilbert Pol)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,

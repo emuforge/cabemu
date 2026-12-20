@@ -45,7 +45,7 @@ impl Tiles {
 
     /// Line `line` of tile `code`; codes wrap.
     #[inline(always)]
-    fn line(&self, code: usize, line: usize) -> &[u8] {
+    pub fn line(&self, code: usize, line: usize) -> &[u8] {
         &self.pens[(code % self.count * self.height + line) * self.width..][..self.width]
     }
 }

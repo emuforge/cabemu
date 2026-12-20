@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 cab-board.workspace = true
+cab-capcom.workspace = true
 cab-gaelco.workspace = true
 cab-konami.workspace = true
 cab-m68020.workspace = true
@@ -23,16 +24,21 @@ cab-sched.workspace = true
 cab-taito.workspace = true
 forge-6502.workspace = true
 forge-eeprom.workspace = true
+forge-huc6270.workspace = true
+forge-huc6280.workspace = true
 forge-m68000.workspace = true
+forge-msm5205.workspace = true
 forge-m68020.workspace = true
 forge-opl.workspace = true
 forge-pic16c5x.workspace = true
 forge-state.workspace = true
 forge-tms34010.workspace = true
 forge-ym2149.workspace = true
+forge-ym2413.workspace = true
 forge-ym2151.workspace = true
 forge-ym2203.workspace = true
 forge-ym2610.workspace = true
+forge-ym2612.workspace = true
 forge-ymf278b.workspace = true
 forge-z80.workspace = true
 
@@ -41,6 +47,8 @@ forge-z80.workspace = true
 # quicker builds. The same results, slower; never in a published or measured build.
 dyn-bus = [
     "cab-board/dyn-bus",
+    "forge-huc6280/dyn-bus",
+    "cab-capcom/dyn-bus",
     "cab-gaelco/dyn-bus",
     "cab-konami/dyn-bus",
     "cab-m68020/dyn-bus",

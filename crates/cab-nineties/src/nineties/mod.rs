@@ -1,9 +1,13 @@
 //! 1990s 68000 and 68020 boards (Fuuki, Rare, SunA, Unico and others).
 
+pub mod battlera;
+mod battlera_roms;
 pub mod btoads;
 mod btoads_roms;
 mod btoads_sound;
 mod canvas;
+pub mod cbasebal;
+mod cbasebal_roms;
 pub mod drgnmst;
 mod drgnmst_roms;
 pub mod exterm;
@@ -25,6 +29,8 @@ pub mod prmrsocr;
 mod prmrsocr_roms;
 pub mod rungun;
 mod rungun_roms;
+pub mod shangha3;
+mod shangha3_roms;
 pub mod silkroad;
 mod silkroad_roms;
 pub mod slapshot;
@@ -108,6 +114,21 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "SunA 68000",
         create: suna16::create_driver,
     },
+    DriverFactory {
+        driver_id: shangha3::DRIVER_ID,
+        family_name: "Sun Electronics GA9201",
+        create: shangha3::create_driver,
+    },
+    DriverFactory {
+        driver_id: cbasebal::DRIVER_ID,
+        family_name: "Capcom Baseball",
+        create: cbasebal::create_driver,
+    },
+    DriverFactory {
+        driver_id: battlera::DRIVER_ID,
+        family_name: "Data East Battle Rangers",
+        create: battlera::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -133,6 +154,9 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         silkroad_roms::ROM_SETS,
         drgnmst_roms::ROM_SETS,
         suna16_roms::ROM_SETS,
+        shangha3_roms::ROM_SETS,
+        cbasebal_roms::ROM_SETS,
+        battlera_roms::ROM_SETS,
     ]
     .concat()
 }

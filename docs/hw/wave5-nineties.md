@@ -17,6 +17,9 @@ The boards of `crates/cab-nineties/`.
 | `drgnmst` | Unico | Dragon Master, Master's Fury |
 | `silkroad` | Unico | The Legend of Silkroad |
 | `suna16` | SunA | Back Street Soccer, Ultra Balloon, Best of Best |
+| `shangha3` | Sun Electronics | Shanghai III, Hebereke no Popoon, Blocken |
+| `cbasebal` | Capcom | Capcom Baseball |
+| `battlera` | Data East | Battle Rangers |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -177,7 +180,8 @@ each frame. The tiles' ROMs hold every bit the other way round.
 16x16 one with a scroll for each line, and sprites of up to 16x16 tiles, which are in front of the maps and copied
 at vertical blank. A register orders the maps; what its bits mean is not known, only the values that the two
 games write. Dragon Master's sound is a PIC16C55, whose program the set has as Intel HEX text, with two MSM6295;
-Master's Fury has a YM2151 and an MSM6295 on the 68000's bus.
+Master's Fury has a YM2151 and an MSM6295 on the 68000's bus. Interrupt 2 comes once a frame, at vertical blank;
+MAME sometimes takes its held line twice in a frame, which puts its Dragon Master a frame ahead.
 
 **The Legend of Silkroad**: a 68EC020 at 16 MHz, three maps of 16x16 tiles in 64 colours, sprites as wide as 16
 tiles, a YM2151 and two MSM6295.
@@ -188,3 +192,27 @@ A 68000 draws nothing but sprites, which are made of 8x8 tiles from a page in th
 a YM2151 (Best of Best: a YM3526 and an AY-3-8910), and one or two more Z80 without RAM send samples from their ROM
 to DACs of 4 bits. Back Street Soccer and Best of Best raise interrupt 1 at vertical blank and interrupt 2 at the
 top of the screen. Best of Best has two sprite chips, and its picture runs at 59.1734 Hz.
+
+## Sun Electronics
+
+A 68000 at 16 MHz and a GA9201 blitter, which draws a list in RAM into a picture of 512x263 pens that it never
+clears. An entry is a tile, zoomed and repeated across, or a window onto a map of 16x16 or 8x8 tiles in RAM.
+A tile of one entry that is zoomed down to nothing fills its rectangle with one pixel of the tile. In Shanghai
+III pen 14 is a shadow, which moves the pen under it to a darker copy of the palette; there a YM2149 and an
+MSM6295 sit on the 68000's bus, and a protection port counts through 0, 1, 3, 7, f, e, c, 8. Hebereke no Popoon
+and Blocken have a Z80 with a YM3438, whose timers raise its NMI, and an MSM6295 whose bank the 68000 chooses;
+their 68000 can read the blitter's ROM, and an input bit is low in vertical blank.
+
+## Capcom Baseball
+
+A Z80 at 6 MHz whose program is Kabuki-encrypted with Pang's key (`cab_capcom`'s decoder), a map of 64x32
+tiles of 16x16, a text layer of 8x8 tiles, sprites, a YM2413 and an MSM6295. The bank register also chooses what
+c000 shows: the map, the palette or the text. A 93C46 keeps the settings.
+
+## Battle Rangers
+
+The PC Engine's video on an arcade board: a HuC6280 at 7.16 MHz with a HuC6270 of 64K words of VRAM and a
+HuC6260 (`forge-huc6270`), whose colour table the program also writes directly at 1e1000. A second HuC6280
+plays the music on its own PSG, with a YM2203 and an MSM5205 at 8 kHz, which interrupts it every second nibble.
+The inputs are five ports behind the CPU's own, chosen by the bits it writes there. The picture is the 256 dots
+that the VDC shows, without the border that MAME draws on the left.
