@@ -21,7 +21,8 @@ facts come from, and what is simplified or missing.
 - **[Donkey Kong (TKG-04)](donkey-kong.md)**: Z80 main CPU, I8035 sound MCU,
   8257 DMA sprites, resistor-weighted PROMs, and discrete sound effects.
 - **[Centipede](centipede.md)**: 6502 CPU, POKEY audio, ER2055 EAROM NVRAM,
-  motion objects, and dual joystick / optical trackball input.
+  motion objects, and dual joystick / optical trackball input, with the timing that
+  Millipede, Warlords and Maze Invaders share.
 - **[Williams 1st-Gen](williams.md)**: 6809 main CPU, 6821 PIAs, SC1 hardware
   blitter, 4bpp framebuffer, CMOS NVRAM, and M6808/MC1408 DAC sound board.
 - **[Capcom CPS-1 and CPS-1.5 (QSound)](cps1.md)**: 68000 + Z80 + YM2151 +
@@ -157,3 +158,48 @@ facts come from, and what is simplified or missing.
   Jaleco MegaSystem 32 and Battle Stars (NEC V70 + Z80 + YMF271 OPX), and
   Yamaha YM2608 OPNA boards (`pipedrm`, `tail2nos`, `mechatt` with clean-room
   synthesized rhythm drums requiring no `ym2608.zip`).
+
+## Wave 5 board families
+
+- **[Gottlieb, Stern Berzerk and Punch-Out!!](wave5-early80s.md)**: Gottlieb's 8088 boards (Q*bert
+  and its stick turned by 45 degrees, Votrax SC-01, SP0250 and the knocker), Nintendo's Punch-Out!!
+  and Super Punch-Out!! on two monitors one above the other (RP2A03, VLM5030), and Stern Berzerk with
+  its S14001A speech.
+- **[Universal, SNK 6502, UPL, Kyugo, Sun, Nihon System, Noma and Valadon](wave5-mid80s.md)**: Mr. Do!,
+  Lady Bug and the Do! Run Run boards, SNK's 6502 boards with Vanguard and Fantasy's HD38880 speech,
+  UPL's Ninja-Kid II and Nova 2001 families, Kyugo, Route 16, Free Kick (MC-8123), Jack the
+  Giantkiller, and Bagman with its TMS5110A.
+- **[Atari vector games](wave5-atari-vector.md)**: the shared vector monitor (`cab_board::beam`), the
+  Digital and Analog Vector Generators, the mathbox and Star Wars' matrix processor, with POKEY and
+  TMS5220 sound.
+- **[Atari raster games](wave5-atari.md)**: motion objects, run-length coded objects, VAD and the
+  slapstic shared by Atari's 68000 boards, the sound computers (JSA I to III, the CAGE), and each board
+  from Food Fight and Gauntlet to System 2 (T-11), G1, G42 and Primal Rage's GT.
+  - **[Atari System 1's motherboard program (ours)](wave5-atari-system1.md)**: the program and
+    characters that the cartridges call, written by us; what each call does and what it rests on.
+- **[Cave CV1000](wave5-cv1k.md)**: the SH-3 (`forge-sh3`) with its cache and bus timing, NAND flash,
+  the blitter in its FPGA, the YMZ770 and the RTC-9701.
+- **[Seibu SPI](wave5-spi.md)**: the 386 (`forge-i386`) with cartridges and the single boards, the
+  CRTC and sprite chips, the YMF271 with its flash, the SYS386I's two MSM6295, and the DS2404.
+- **[Data East ARM boards](wave5-deco32.md)**: the 26-bit ARM (`forge-arm26`) in the 101 and the
+  decrypting 156, the MLC with an SH-2, Data East's 16-bit video chips, HuC6280, Z80 and BSMT2000
+  sound, and the light guns of Dragon Gun and Locked 'n Loaded.
+- **[Metro and Imagetek](wave5-metro.md)**: the I4100, I4220 and I4300 video chips with their blitter,
+  the uPD78C10 sound controller (`forge-upd7810`), YMF278B, YM2610 and ES8712.
+- **[Gaelco and ESD 16-bit](wave5-gaelco.md)**: Gaelco's TPC1020 and GAE1/CG-1V video, the DS5002FP
+  that holds part of the game, Xor World's SAA1099, ABM's copies, and ESD's boards.
+- **[Sega G80, Cinematronics and other vector boards](wave5-vector.md)**: sound circuits solved from
+  MAME's netlists, Sega's G80 vector and raster boards with speech and the Universal Sound Board, the
+  Cinematronics CCPU, Omega Race, Aztarac and Cosmic Chasm.
+- **[Racing and sports boards](wave5-racers.md)**: Pole Position (Z8002), Buggy Boy and TX-1, the
+  Leland boards, Taito's 68020 scalers, Top Speed, Lock-On, Tatsumi's ABA-011, Namco System FL (i960)
+  with a stand-in for its C75, American Speedway, and Sprint 1, 4 and 8.
+- **[More golden-age boards](wave5-golden2.md)**: Exidy, Universal, the 8080 boards, CVS, Kangaroo,
+  Atari's Missile Command, Crystal Castles and black and white games, Alpha Denshi, and others, with a
+  table of their controls.
+- **[More 1980s boards](wave5-eighties.md)**: Taito's Z80 boards with the 68705, Namco's Libble
+  Rabble, Toypop and Thunder Ceptor, Allumer's UPI-41s, Halley's Comet's blitter, Sanritsu, SunA,
+  Sauro and Flower.
+- **[More 1990s boards](wave5-nineties.md)**: Battletoads (TMS34020), Fuuki, Konami's Run and Gun and
+  Premier Soccer, Taito's Slap Shot and Gunbuster, Unico, SunA, Sun's Shanghai III, Data East's Battle
+  Rangers (HuC6280 and HuC6270), Kaneko's Jackie Chan, Playmark, and Police Trainer (R3000).

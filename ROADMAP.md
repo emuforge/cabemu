@@ -119,20 +119,38 @@ polygon arcade boards are out of scope.
    Multi 32, Seta SSV, Jaleco MegaSystem 32, Battle Stars, Pipe Dream, Tail to
    Nose, and Mechanized Attack.
 
-## Wave 5: Classics, bullet hell and Japanese 2D (planned, not started)
+## Wave 5: Classics, Atari, bullet hell and Japanese 2D (done)
 
-Games people play with a gamepad, one playable set of each game rather than every variant:
+Games people play with a gamepad, one playable set of each game rather than every variant: 168
+drivers with 437 parents, which brings cabemu to 562 driver families, 2,414 parents and 6,811 ROM
+sets, with 525 revisions listed from MAME 0.289.
 
-1. Classic joystick games on existing CPUs: Gottlieb, Mr. Do!, Lady Bug, Do! Run Run,
-   Punch-Out!!, Berzerk, Route 16, Bagman, Ninja-Kid II, Free Kick, Kyugo, SNK 6502.
-2. Atari with a shared vector renderer: Asteroids, Tempest, Battlezone, Major Havoc,
-   Black Widow, Gauntlet, Food Fight, Klax, Toobin', Xybots, Vindicators, Atari Tetris,
-   Blasteroids, Rampart (joystick version).
-3. Cave CV1K (SH-3 + YMZ770), Seibu SPI (i386), Data East ARM2/3 (DECO32/156/MLC).
-4. Metro (H8), Gaelco and ESD 16-bit.
-5. Playable classics from the remaining small drivers.
+1. **Shared chips (`emuforge/forge`):** processors `forge-sh3`, `forge-i386`, `forge-arm26`,
+   `forge-i960`, `forge-z8000`, `forge-t11`, `forge-tms320c3x`, `forge-tms32010`, `forge-r3000`,
+   `forge-tms9900`, `forge-upd7810`, `forge-mb88xx` and a 68010 in `forge-m68000`; `forge-mos6522`,
+   `forge-riot` and `forge-huc6270`; sound and speech `forge-rp2a03`, `forge-hd38880` (Vanguard and
+   Fantasy), `forge-tms5220` with the TMS5110A, `forge-votrax`, `forge-s14001a`, `forge-sn76477`,
+   `forge-saa1099`, `forge-msm5232` and `forge-opll-patches`.
+2. **Classic joystick games (`cab-early80s`, `cab-mid80s`):** Gottlieb (Q*bert and its turned stick),
+   Punch-Out!! on its two monitors, Stern Berzerk, Mr. Do!, Lady Bug, Do! Run Run, SNK 6502, UPL,
+   Kyugo, Route 16, Free Kick, Jack the Giantkiller and Bagman.
+3. **Atari (`cab-atari-vector`, `cab-atari`):** a vector monitor that other boards share, the DVG
+   and AVG (Asteroids, Tempest, Battlezone, Black Widow, Major Havoc, Star Wars), and the raster
+   boards from Food Fight to Primal Rage and T-MEK, with our own System 1 motherboard program.
+4. **Cave CV1000, Seibu SPI and Data East ARM (`cab-cv1k`, `cab-spi`, `cab-deco32`).**
+5. **Metro, Gaelco and ESD (`cab-metro`, `cab-gaelco`).**
+6. **More vector boards (`cab-vector`):** Sega G80, Cinematronics, Omega Race, Aztarac and Cosmic
+   Chasm, with their sound circuits solved from MAME's netlists.
+7. **Racing and sports (`cab-racers`):** Pole Position, TX-1, Leland, Top Speed, Taito's 68020
+   boards, Lock-On, Tatsumi's ABA-011, Namco System FL with a stand-in for its C75, and Sprint.
+8. **The long tail (`cab-golden2`, `cab-eighties`, `cab-nineties`):** golden-age boards with
+   Missile Command and Crystal Castles, 1980s Taito, Namco, Sanritsu and SunA boards, and 1990s
+   boards from Battletoads to Police Trainer.
+9. **Across the families:** every board's mix level measured against MAME 0.289, the Centipede
+   family brought into step with MAME, the right stick for games that aim or turn (fire on `R2`,
+   the second button on `L2`), the touch layout `aim`, and cabinets with several monitors.
 
-Not planned: trackball-only games, rhythm games, CD quiz machines, medal, pachinko and
+Not planned: other trackball-only games, rhythm games, CD quiz machines, medal, pachinko and
 gambling games, mahjong-panel cabinets, 3D boards, the Hyperstone E1 boards and Atari
 CoJag (parked).
 
@@ -142,6 +160,12 @@ CoJag (parked).
   the hub and the release checks read them.
 - **Sound chips and circuits not emulated yet:** TMS5110 and Digitalker speech, the Vic Dual,
   Head On, Nostromo and Radar Scope discrete circuits, and the VLM5030's output level.
+- **A C75 program of our own** for the sound of Namco NB-1, NB-2 and System FL, and the coins of NB-1
+  and NB-2 without `namcoc75.zip`.
+- **Bally/Sente** (CEM3394 voices, 8253, 6850).
+- **More sound not emulated yet:** the SP0256 for Sauro's speech, Pit & Run's analog engines and
+  crashes, and the shots of Sasuke vs. Commander and Satan of Saturn.
+- **The vector boards' sound circuits** on slow devices: measure them on a phone.
 
 It is complete when it keeps all of
 [the commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md).

@@ -16,7 +16,7 @@ emuforge.org, and never here.
 | Galaxian / Galaga (`galaxian`, `galaga`) | done | Single-Z80 Galaxian and triple-Z80 Galaga, LFSR starfields, Namco WSG, built-in Namco 06xx/51xx/54xx HLE ([doc](hw/galaxian-galaga.md)) |
 | Frogger / Scramble (`frogger`, `scramble`) | done | Dual-Z80 Konami hardware, AY-3-8910 PSG sound, 8255 PPIs, Frogger bit/address descrambling ([doc](hw/frogger-scramble.md)) |
 | Donkey Kong (`dkong`) | done | Z80 + I8035 sound MCU, 8257 DMA sprites, color PROMs, DAC + discrete SFX ([doc](hw/donkey-kong.md)) |
-| Centipede (`centiped`) | done | 6502 + POKEY + ER2055 EAROM NVRAM, joystick + optical trackball input ([doc](hw/centipede.md)) |
+| Centipede (`centiped`) | done | 6502 + POKEY + ER2055 EAROM NVRAM, joystick + optical trackball input, run to the cycle of each access; Millipede, Warlords and Maze Invaders share the timing ([doc](hw/centipede.md)) |
 | Williams 1st-Gen (`williams`) | done | 6809 + 6821 PIAs + SC1 blitter + CMOS NVRAM + M6808/MC1408 DAC sound board ([doc](hw/williams.md)) |
 | Capcom CPS-1 / CPS-1.5 (`cps1`) | done | 68000 + Z80 + YM2151 + OKI6295, CPS-A/B layers & priority masks, Kabuki decryption, built-in QSound HLE, 93C46/M48T35 ([doc](hw/cps1.md)) |
 | SNK Neo Geo MVS (`neogeo`) | done | 68000 + Z80 + YM2610 + LSPC2, built-in `forge-ng-bios`, backup SRAM, RTC, and audited `CMC42`/`CMC50`/`SMA`/`PCM2`/`PVC` ciphers ([doc](hw/neogeo-mvs.md)) |
@@ -40,7 +40,20 @@ emuforge.org, and never here.
 | Wave 4 Namco 32-Bit & Reunion (`namcos2`, `namcona1`, `namconb1`, `namco_20pacgal` - 4 drivers) | done | Dual-68000/68EC020/M37710/Z180, C140/C219/C352 PCM, shared C116/C123/C148/C169/C355/C45 ASICs, zero-BIOS C65/C68/C69/C70 HLE, a stand-in for the C75 (no coins or sound without `namcoc75.zip`), driving/light-gun/twin-stick controls ([doc](hw/wave4-namco32.md)) |
 | Wave 4 V60/V70 & OPNA Boards (`sega_s32`, `seta_ssv`, `jaleco_ms32`, `jaleco_bnstars`, `vsystem_pipedrm`, `vsystem_tail2nos`, `snk_mechatt` - 7 drivers) | done | NEC V60/V70 + uPD96050 DSP, MultiPCM, YM3438, ES5506, YMF271 OPX, YM2608 OPNA (clean-room rhythm, no `ym2608.zip`), System 32/SSV/MS32 video, driving/light-gun/trackball controls ([doc](hw/wave4-v60.md)) |
 | Killer Instinct (`kinst` - 1 driver, 11 sets) | done | MIPS R4600 (`forge-mips3`), RAM framebuffer, Midway DCS 2K sound, IDE hard disk CHD (`forge-ata`) ([doc](hw/kinst.md)) |
-| Wave 5 board families (classics, Atari, Cave CV1K SH-3, Seibu SPI, Data East ARM2/3, Metro H8, Gaelco, ESD) | planned | See [Roadmap](../ROADMAP.md) |
+| Gottlieb, Stern Berzerk & Punch-Out!! (`gottlieb`, `punchout`, `berzerk` - 3 drivers) | done | 8088 (`forge-v30`) with a 6502 and RIOT sound board, Votrax SC-01, SP0250, AY-3-8913, Z80 + RP2A03 + VLM5030 with two monitors, S14001A speech, MC6840; Q*bert's turned stick read from a pad ([doc](hw/wave5-early80s.md)) |
+| Universal, SNK 6502, UPL, Kyugo, Sun, Nihon System, Noma & Valadon (`mrdo`, `ladybug`, `docastle`, `snk6502`, `upl_ninjakd2`, `kyugo`, `sun_route16`, `nihon_freekick`, `noma_jack`, `valadon_bagman`, `upl_nova2001`, `upl_xxmissio` - 12 drivers) | done | Z80 (some in an MC-8123) and 6502 boards, SN76489, AY-3-8910, YM2203, SN76477, TMS5110A, and HD38880 speech for Vanguard and Fantasy (`forge-hd38880`) ([doc](hw/wave5-mid80s.md)) |
+| Atari vector (`atari_dvg`, `atari_tempest`, `atari_bzone`, `atari_bwidow`, `atari_mhavoc`, `atari_starwars` - 6 drivers) | done | 6502 and 6809, mathbox, Star Wars' matrix processor, Digital and Analog Vector Generators drawn by the shared `cab_board::beam` monitor, POKEY, TMS5220, discrete sound ([doc](hw/wave5-atari-vector.md)) |
+| Atari raster (`atari_gauntlet`, `atari_system1`, `atari_system2`, `atari_gt`, `atari_g1`, `atari_g42`, `atari_eprom`, `atari_vad`, `atari_cyberbal` and 13 more - 22 drivers) | done | 68000, 68010, 68EC020, T-11 (`forge-t11`), 6502, TMS320C31 CAGE sound (`forge-tms320c3x`), ASIC65, slapstic, motion objects and VAD, YM2151, POKEY, TMS5220C, MSM6295, YM2413; our own System 1 motherboard program, so no `atarisy1.zip` ([doc](hw/wave5-atari.md), [System 1's program](hw/wave5-atari-system1.md)) |
+| Cave CV1000 (`cv1k` - 1 driver) | done | Hitachi SH-3 (`forge-sh3`) with its cache and bus timing, NAND flash, the CV1000 blitter, YMZ770, RTC-9701 with EEPROM ([doc](hw/wave5-cv1k.md)) |
+| Seibu SPI (`seibu_spi`, `seibu_spi_single` - 2 drivers) | done | Intel 386 (`forge-i386`), Z80, YMF271, two MSM6295 on SYS386I, SEI252/RISE10/RISE11 sprites, DS2404 or 93C46 ([doc](hw/wave5-spi.md)) |
+| Data East ARM (`deco32_captaven`, `deco32_fghthist`, `deco32_nslasher`, `deco32_tattass`, `deco32_simpl156`, `deco32_hvysmsh`, `deco32_backfire`, `deco32_dragngun`, `deco32_lockload`, `deco32_mlc`, `deco32_mlc_sh2` - 11 drivers) | done | 26-bit ARM (`forge-arm26`) in the DE 101 or the decrypting 156, SH-2 on MLC, HuC6280 or Z80 sound, YM2151, MSM6295, YMZ280B, BSMT2000, light guns ([doc](hw/wave5-deco32.md)) |
+| Metro & Imagetek (`metro`, `metro_hyprduel` - 2 drivers) | done | 68000, Imagetek I4100/I4220/I4300 with a blitter, Konami 053936 on Human's boards, uPD78C10 (`forge-upd7810`), YM2413, YM2151, YM2610, YMF278B, ES8712, MSM6295 ([doc](hw/wave5-metro.md)) |
+| Gaelco & ESD 16-bit (`gaelco_type1`, `gaelco2`, `gaelco_xorworld`, `gaelco_abm`, `esd16` - 5 drivers) | done | 68000, DS5002FP (`forge-mcs51`), TPC1020 and GAE1/CG-1V video, SAA1099 (`forge-saa1099`), MSM6295, YM3812, light guns ([doc](hw/wave5-gaelco.md)) |
+| Sega G80, Cinematronics & other vector (`sega_g80v`, `sega_g80r`, `cinemat`, `omegrace`, `aztarac`, `cchasm` - 6 drivers) | done | Z80 behind Sega's security chip, the Cinematronics CCPU, 68000, sound circuits solved from MAME's netlists, AY-3-8910/8912, SP0250, Universal Sound Board, spinners ([doc](hw/wave5-vector.md)) |
+| Racing & sports (`namco_polepos`, `tatsumi_tx1`, `leland`, `taito_68020`, `taito_topspeed`, `lockon`, `tatsumi_aba011`, `namcofl`, `amspdwy`, `sprint1`, `sprint4`, `sprint8` - 12 drivers) | done | Z8002 (`forge-z8000`), 8086, 80186, i960 (`forge-i960`) with a stand-in for the C75, V30, 68EC020, 68000, ES5505, YM2151, MSM5205, Namco 51XX/52XX/54XX from their pins, discrete motors ([doc](hw/wave5-racers.md)) |
+| More golden-age boards (`missile`, `ccastles`, `exidy`, `cvs`, `taito8080`, `n8080`, `kangaroo`, `champbas`, `equites` and 28 more - 37 drivers) | done | Z80, 8080, 8085A, 6502, 6800, 6809, S2650, TMS9995 (`forge-tms9900`), 68000, MB8841, HD44801, POKEY, AY-3-8910, SN76477, MSM5232, 6522 (`forge-mos6522`), 6840, TMS5220, analog effects ([doc](hw/wave5-golden2.md)) |
+| More 1980s boards (`kikikai`, `flstory`, `toypop`, `tceptor`, `halleys`, `suna8`, `sauro`, `flower` and 17 more - 25 drivers) | done | Z80, MC6809E, 68000, HD63701, MC68705P5, MC6801U4, UPI-41 (`forge-mcs48`), YM2203, YM2151, YM3812, AY-3-8910, MSM5232 (`forge-msm5232`), SN76489, MSM5205, CUS30, 15XX ([doc](hw/wave5-eighties.md)) |
+| More 1990s boards (`btoads`, `fuukifg2`, `fuukifg3`, `rungun`, `slapshot`, `unico`, `jchan`, `policetr` and 16 more - 24 drivers) | done | 68000, 68EC020, TMS34020, R3000 (`forge-r3000`), HuC6280 with HuC6270 (`forge-huc6270`), Z80, K054539, YMF278B, YMZ280B, YM2610, YM2151, YM3812, BSMT2000, ES8712, MSM6295 ([doc](hw/wave5-nineties.md)) |
 
 ## The app
 
@@ -50,7 +63,7 @@ emuforge.org, and never here.
 | Dual-export core (`apps/cabemu-libretro`) | done | Exports both `retro_*` and `emuforge_*` (`forge-c` v0.2) with embedded controller SVG, layout TOML, PNG icon, and `identify` |
 | WebAssembly (`apps/cabemu-wasm`) | done | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
 | Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `catalog`, `identify`, `run`, `verify`, `core`, `reload`, `disk`, `cps3` (`words`, `disasm`, `watch`), and `--features firmware` (`firmware-id` / `--firmware`) |
-| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with 1,905 of the 1,977 parent sets in `games.tsv`; the 72 that are or could be pornographic are in `not-listed.tsv`, run by the emulator but never swept or listed |
+| Compatibility lab (`apps/cabemu-lab`) | done | `forge-sweep` runner with 2,339 of the 2,414 parent sets in `games.tsv`; the 75 that are or could be pornographic are in `not-listed.tsv`, run by the emulator but never swept or listed |
 | Logo and controller artwork | done | `assets/logo/cabemu-{text,icon,mark}.svg`, `packaging/linux/cabemu.{png,desktop}`, and `assets/controller/cabemu-{controller.svg,layout.toml}` |
 
 ## Commandments not kept yet
@@ -60,7 +73,6 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1 | Wave 5 2D arcade board families are not implemented yet |
 | 8 | Initial published compatibility sweep batch in `cabemu-compatibility` and registration in `emuforge/frontend` |
 
 ## Known gaps and guesses
@@ -94,3 +106,21 @@ and what is missing here. Take a row out when a test shows that it is kept.
   cart bytes games read (region, NO CD flag, JoJo's font and colours) hold our
   own values; the CD-ROM drive on the WD33C93A holds the set's CD, and ours
   installs a CD set's game from it when the zip has no SIMM dumps. See [cps3-bios.md](hw/cps3-bios.md).
+- Atari System 1 runs on our own motherboard program and characters, so no `atarisy1.zip` is
+  needed; the original is used when the set is there. Some of its routines rest on guesses that
+  the five games bear out. See [wave5-atari-system1.md](hw/wave5-atari-system1.md).
+- The Namco C75 (an M37702) has a program that is in no game's set. NB-1 and NB-2 take no coins and
+  play no sound without `namcoc75.zip`. System FL takes coins and plays on our stand-in, which
+  writes what the i960 reads of the C75 and nothing more, so its C352 is silent. See
+  [wave4-namco32.md](hw/wave4-namco32.md) and [wave5-racers.md](hw/wave5-racers.md#namco-system-fl-namcoflrs).
+- Not emulated: Sauro's SP0256 speech, Dragon Gun's i750 films (nor in MAME), Fantasy Story's sound
+  (its PIC16F84A is not dumped), Pit & Run's analog engines, skids and crashes, the shots of Sasuke vs.
+  Commander and Satan of Saturn (no source says what makes them), and the cocktail flip of the ESD
+  boards. Bally/Sente boards are not emulated.
+- The HD38880's coefficient values are in the chip and in no document used here; Vanguard's and
+  Fantasy's speech uses tables estimated from the games' phrases. Where the board speaks, its other
+  sounds are at half of MAME's level so that the speech is heard. See
+  [wave5-mid80s.md](hw/wave5-mid80s.md#the-speech-of-vanguard-and-fantasy).
+- The vector boards whose sound is a circuit work it out 48,000 times a second and take more of the
+  processor than other boards of their age; on slow devices they may not keep full speed. See
+  [performance.md](performance.md#sound-circuits-of-the-vector-boards-cab-vector-not-bit-exact).

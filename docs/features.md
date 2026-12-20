@@ -38,6 +38,10 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Save NVRAM / EEPROM (`On`, `Off`) and Save High Scores (`Off`, `On`) | done |
 | Analog, trackball, spinner, and light-gun sensitivity via `Console::set_pointer` and `Console::axes` | done |
 | The right stick shoots in Out Zone, whose cabinet shot the way the player walked: the stick's direction is set in the game's memory while it is pushed, and nothing is touched at rest (Right Stick Shoots, `On` by default) | done |
+| Where the right stick aims, turns or is a second joystick, fire is on `R2` and the second button on `L2`, and touch screens show the `aim` layout (a joystick, an aiming stick and the game's buttons) | done |
+| T-MEK as a cockpit game on a gamepad: the left stick drives and slides, the right stick turns | done |
+| Missile Command's sight goes where either stick, the mouse or a finger points, and the board turns the trackball until it is there; Crystal Castles' ball is rolled by the stick, the D-pad, the mouse or a finger | done |
+| Cabinets with several monitors drawn whole, side by side or one above the other, at their shape (`ArcadeDriver::monitors`) | done |
 | Light guns aimed by stick position (circle-to-square, whole screen) or mouse, shared by every gun board (`cab-board` `gun`), with a per-player sight drawn over the output picture (Light-Gun Crosshair, `On` by default) | done |
 | One gamepad layout for every driving game: wheel on Left Stick X, gas and brake on `R2`/`L2` (analog) and `A`/`B`, gears on `R1`/`L1`, a Low/High lever kept in savestates, extras on `X` then `Y` (`cab-board` `drive`) | done |
 | Steering Dead Zone, Steering Range and Pedal Dead Zone settings for the driving layout, shown only for driving games and kept in savestates | done |
@@ -58,7 +62,14 @@ Golden Age through late-1990s 2D boards. **State** is *done*, *planned*, or
 | Data East DECO16, DEC0, DEC8, Karnov, mid-80s boards, and clean-room zero-BIOS DECO Cassette System (40 drivers) | done |
 | NMK16 (real TLCS-90 `NMK004`), Jaleco MegaSystem 1 / Tetris Plus 2 / Cisco Heat / classic, Seta 1/2/Kiwame/ST0016, Technos Japan, Tecmo, and Nichibutsu (71 drivers) | done |
 | Rare / Midway Killer Instinct and Killer Instinct 2 (`forge-mips3` R4600, DCS 2K sound, IDE hard disk CHD through `forge-ata`) | done |
-| Wave 5 2D families (Cave CV1000, Seibu SPI, Data East ARM, Atari classics, Gaelco, Metro and the long tail) | planned |
+| Gottlieb (Q*bert), Stern Berzerk and Nintendo Punch-Out!! / Super Punch-Out!! on two monitors (3 drivers) | done |
+| Universal (Mr. Do!, Lady Bug, Do! Run Run), SNK 6502 (Vanguard and Fantasy speaking through `forge-hd38880`), UPL, Kyugo, Sun, Nihon System, Noma and Valadon (12 drivers) | done |
+| Atari vector games: Asteroids, Lunar Lander, Tempest, Battlezone, Black Widow, Gravitar, Major Havoc, Star Wars and The Empire Strikes Back, on one vector monitor shared with other boards (6 drivers) | done |
+| Atari raster games: Gauntlet, Marble Madness and System 1 on our own motherboard program, Paperboy and System 2, Food Fight, Klax, Toobin', Rampart, Pit-Fighter, Batman, Cyberball, Return of the Jedi, Primal Rage and T-MEK on the CAGE (22 drivers) | done |
+| Cave CV1000 (SH-3 + YMZ770), Seibu SPI (386 + YMF271), Data East ARM (DECO32, 156, MLC), Metro / Imagetek and Gaelco / ESD 16-bit (21 drivers) | done |
+| Sega G80 vector and raster, Cinematronics, Omega Race, Aztarac and Cosmic Chasm, with sound circuits solved from netlists (6 drivers) | done |
+| Racing and sports: Pole Position, TX-1 and Buggy Boy, Super Off Road and the Leland boards, Top Speed, Taito's 68020 scalers, Lock-On, Cycle Warriors, Namco System FL, Sprint 1, 4 and 8 (12 drivers) | done |
+| More golden-age boards (Missile Command, Crystal Castles, Exidy, Universal, 8080 boards, CVS, Kangaroo, Night Driver and others), more 1980s Taito, Namco, Sanritsu, Allumer and SunA boards, and more 1990s boards (Battletoads, Fuuki, Run and Gun, Unico, Jackie Chan and others) (86 drivers) | done |
 
 ## Extras
 

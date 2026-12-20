@@ -6,6 +6,48 @@ on `main` with a `## <version>` section before cutting a version tag with
 [compatibility database](https://emuforge.org/emulators/cabemu/compatibility/),
 never here.
 
+## Next
+
+437 more games on 14 more groups of boards, so cabemu now has 2,414 parent games in 6,811 ROM sets.
+What each game does is in the [compatibility database](https://emuforge.org/emulators/cabemu/compatibility/).
+
+### New games and boards
+
+- **Classics:** Q*bert and the other Gottlieb games, Punch-Out!! and Super Punch-Out!!, Berzerk, Mr. Do!,
+  Lady Bug, Do! Run Run, Vanguard, Bagman, Route 16, Missile Command, Crystal Castles, Venture, Kangaroo,
+  Pole Position, TX-1 and Buggy Boy, and the Sega G80 and Cinematronics vector games.
+- **Atari:** Asteroids, Tempest, Battlezone, Major Havoc, Star Wars and The Empire Strikes Back; Gauntlet,
+  Marble Madness, Paperboy, 720 Degrees, Food Fight, Klax, Toobin', Rampart, Pit-Fighter, Batman, Cyberball,
+  Return of the Jedi, Primal Rage and T-MEK. The System 1 games run on a motherboard program of our own,
+  without `atarisy1.zip`.
+- **1990s:** Cave's CV1000 shooters, Seibu SPI (Raiden Fighters), Data East's ARM boards, Metro, Gaelco, ESD,
+  Top Speed, Super Off Road and the Leland games, Battletoads, Run and Gun and many more
+  ([status](status.md)).
+
+### Sound
+
+- Every board's mix was measured against MAME 0.289 and brought to its levels: the median distance over 554
+  games went from 4.9 dB to 0.5 dB, so many games are louder than before. Missing samples are back (Darius,
+  Rastan).
+- Vanguard and Fantasy speak.
+
+### Playing
+
+- Where the right stick aims or turns, fire is on `R2` and the second button on `L2`. The touch screen has an
+  `aim` layout with a second stick.
+- Missile Command's sight goes where a stick, the mouse or a finger points. T-MEK plays from the cockpit: the
+  left stick drives and slides, the right stick turns.
+- Cabinets with several monitors show all of them, side by side or one above the other.
+- Centipede's and Millipede's stick is the right way up.
+
+### Known limits
+
+- Namco NB-1 and NB-2 take no coins and play no sound without `namcoc75.zip`. Namco System FL plays without
+  it, but silently.
+- Not emulated yet: Bally/Sente boards, Sauro's speech, Dragon Gun's films, and Fantasy Story's sound.
+- The vector games whose sound is a circuit need a fast processor.
+- Savestates from 0.1.0 of the games on `frogger`, `scramble` and `galaxian_ext` do not load.
+
 ## 0.1.0 - Alpha baseline
 
 First stable release of cabemu, an emulator of 2D arcade machines in Rust: 401 families of boards, from the

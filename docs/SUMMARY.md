@@ -55,7 +55,7 @@
 - [Universal, Valadon, UPL, Kyugo, Sun and SNK 6502](hw/wave5-mid80s.md)
 - [Atari vector games](hw/wave5-atari-vector.md)
 - [Atari raster games](hw/wave5-atari.md)
-- [Atari System 1's motherboard program](hw/wave5-atari-system1.md)
+  - [Atari System 1's motherboard program (ours)](hw/wave5-atari-system1.md)
 - [Cave CV1000](hw/wave5-cv1k.md)
 - [Seibu SPI](hw/wave5-spi.md)
 - [Data East ARM boards](hw/wave5-deco32.md)

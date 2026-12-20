@@ -2,8 +2,8 @@
 
 cabemu plays 2D arcade games from `.zip` ROM sets (split, merged, and
 non-merged sets, including clones resolved alongside their parent archive).
-Waves 1 to 4 cover 401 arcade board families spanning 1,977 parent games
-and 6,311 ROM sets: Golden Age classics and extended 1980s boards (Space
+Waves 1 to 5 cover 562 arcade driver families spanning 2,414 parent games
+and 6,811 ROM sets: Golden Age classics and extended 1980s boards (Space
 Invaders, Pac-Man, Ms. Pac-Man, Pengo, Galaxian, Galaga, Dig Dug, Xevious,
 Frogger, Scramble, Donkey Kong / DK Jr. / DK3 / Mario Bros. / Popeye,
 Centipede / Millipede / Warlords, Williams 1st-Gen / Sinistar, Bally Midway
@@ -22,7 +22,14 @@ from NMK, Jaleco, Seta, Technos Japan, Tecmo, and Nichibutsu. Wave 4 adds the
 late-1990s 32-bit boards: Capcom CPS-3, Kaneko Super Nova, Psikyo SH-2 and
 68020, Taito F3, Incredible Technologies 32-bit, Midway Y-, T-, Wolf- and
 X-Unit, Exidy 440, Art & Magic, Namco System 2, NA-1 and NB-1, Sega System 32,
-Seta SSV and Jaleco MegaSystem 32.
+Seta SSV and Jaleco MegaSystem 32. Wave 5 adds Gottlieb (Q*bert), Punch-Out!!,
+Berzerk, Mr. Do!, Lady Bug, Vanguard and the other SNK 6502 boards, Atari's
+vector games (Asteroids, Tempest, Battlezone, Major Havoc, Star Wars) and raster
+games (Gauntlet, Marble Madness, Paperboy, Food Fight, Klax, Pit-Fighter,
+Primal Rage, T-MEK), Missile Command and Crystal Castles, Sega G80 and
+Cinematronics vector games, Pole Position, TX-1, Super Off Road and Top Speed,
+Cave CV1000, Seibu SPI, Data East's ARM boards, Metro, Gaelco and ESD, and a long
+tail of 1980s and 1990s boards.
 [Status](status.md) says which hardware families and features are ready today.
 
 ## Where it comes from
@@ -48,6 +55,17 @@ its contributors for decades of arcade hardware preservation and documentation.
   separate `neogeo.zip`, `pgm.zip`, `bubsys.zip`, `decocass.zip`, `qsound.zip`,
   `cchip.zip`, `midssio.zip`, `votrax.zip`, or `namco50`-`namco54.zip` archives
   ([The hardware](hw/README.md)).
+- **Atari System 1's motherboard program, written by us:** Marble Madness, Indiana
+  Jones and the Temple of Doom, Road Runner, RoadBlasters and Peter Pack Rat run
+  without `atarisy1.zip` ([the program](hw/wave5-atari-system1.md)).
+- **Sound at the arcade's level:** every board's mix was measured against MAME
+  0.289 and brought to it, and Vanguard and Fantasy speak from their own ROMs
+  through a synthesizer for the HD38880, whose tables were estimated from the
+  games' phrases ([the speech](hw/wave5-mid80s.md#the-speech-of-vanguard-and-fantasy)).
+- **Made for a gamepad:** games that aim or turn take the right stick, with fire
+  on `R2`; Q*bert's turned stick, T-MEK's two treads and Missile Command's
+  trackball are read from a pad, a mouse or a finger, and cabinets with several
+  monitors show all of them ([Using cabemu](using.md)).
 - **Pure-Rust stepped arcade framework:** Deterministic multi-CPU scheduling,
   native 0/90/180/270-degree rotation and TATE mode, split/merged/non-merged
   CRC-first `.zip` loading over `forge-zip` and `CompanionFiles`, and

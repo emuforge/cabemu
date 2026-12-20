@@ -9,9 +9,11 @@ See [Attribution](../ATTRIBUTION.md) for license and provenance details.
 |---|---|
 | `GPL-3.0-or-later` license for `cabemu` and `MPL-2.0` clean-room policy for shared chips in `emuforge/forge` | Built and lifted clean-room `MPL-2.0` CPUs, MCUs, and sound chips in `emuforge/forge` across Waves 0-3 (`forge-i8080`, `forge-z80` Z180 mode, `forge-s2650`, `forge-m6800`, `forge-m6805`, `forge-m6809`, `forge-hd6309` with Konami 052001 mode, `forge-huc6280`, `forge-v30`, `forge-tlcs90`, `forge-deco16`, `forge-m68000`, `forge-arm7tdmi`, `forge-mcs51`, `forge-ym2151`, `forge-ym2203`, `forge-ym2610`, `forge-ym2612`, `forge-opl`, `forge-oki6295`, `forge-msm5205`, `forge-upd7759`, `forge-segapcm`, `forge-rf5c68`, `forge-ymz280b`, `forge-namco-wsg`, `forge-hc55516`, `forge-vlm5030`, `forge-ics2115`, `forge-irem-ga20`, `forge-konami-snd`, `forge-x1-010`, `forge-qsound`, `forge-eeprom`, `forge-ng-video`, `forge-ng-bios`, `forge-pgm-bios`) |
 | Audited post-March-2016 MAME reference policy (zero FBNeo, MAME 2003/2010, or Raine) | Audited MAME `mame0289` SPDX headers (`BSD-3-Clause`, `CC0-1.0`, `LGPL-2.1-or-later`, `GPL-2.0-or-later`) and ported Wave 1, Wave 2, and Wave 3 board drivers and ROM manifests |
-| Strict 2D arcade scope (1978 Golden Age through late-1990s 2D boards, zero 3D) | Implemented 401 arcade board families (1,977 parents, 6,311 ROM sets) across 20 family modules (`golden`, `classic`, `cps1`, `neogeo`, `capcom`, `sega16`, `taito`, `shmup16`, `namco_snk`, `classic_ext`, `igs`, `konami`, `irem_seibu`, `dataeast`, `mid90s`, `sh2_arcade`, `m68020_arcade`, `midway`, `namco32`, `v60_arcade`) with dedicated `docs/hw/*.md` pages |
+| Strict 2D arcade scope (1978 Golden Age through late-1990s 2D boards, zero 3D) | Implemented 562 arcade driver families (2,414 parents, 6,811 ROM sets) across 34 family modules (`golden`, `classic`, `cps1`, `neogeo`, `capcom`, `sega16`, `taito`, `shmup16`, `namco_snk`, `classic_ext`, `igs`, `konami`, `irem_seibu`, `dataeast`, `mid90s`, `sh2_arcade`, `m68020_arcade`, `midway`, `namco32`, `v60_arcade`, `early80s`, `mid80s`, `atari_vector`, `atari`, `cv1k`, `spi`, `deco32`, `metro`, `gaelco`, `vector`, `racers`, `golden2`, `eighties`, `nineties`) with dedicated `docs/hw/*.md` pages |
 | Flat core settings list (rotation/TATE, service input, region, DIPs, NVRAM, analog sensitivity, low-pass, high scores, fast boot) plus `forge-extra-speed` and `forge-extra-autofire` | Built `cab-rom`, `cab-sched`, `cab-drivers`, `cabemu-core`, and all 5 apps (`cabemu`, `cabemu-libretro`, `cabemu-wasm`, `cabemu-dev`, `cabemu-lab`) |
-| Compatibility DB tracks parent sets while runtime loads all splits, clones, and revisions | Generated `apps/cabemu-lab/games.tsv` and `cabemu-compatibility/titles.json` across the registered Wave 1 to Wave 4 parent sets, leaving out those in `apps/cabemu-lab/not-listed.tsv` |
+| Wave 5's scope: games people play with a gamepad, one playable set of each game, with the iconic ones first; a family is done when its games are close to MAME 0.289 in play | Wrote Wave 5 in parallel lanes, one agent for each hardware family, each comparing its games with MAME 0.289 and handing its branch back to be checked and merged |
+| How an arcade control is played on a gamepad: where the right stick aims, fire is on `R2` and the second button on `L2` | Fitted each cabinet's controls to a gamepad and a touch screen (T-MEK's treads, Q*bert's turned stick, Missile Command's trackball), and checked the stick's directions against the D-pad's in every analog game |
+| Compatibility DB tracks parent sets while runtime loads all splits, clones, and revisions | Generated `apps/cabemu-lab/games.tsv` and `cabemu-compatibility/titles.json` across the registered Wave 1 to Wave 5 parent sets, leaving out those in `apps/cabemu-lab/not-listed.tsv` |
 | Logo artwork (`cabemu-text.svg`, `cabemu-icon.svg`, `cabemu-mark.svg`) | Rendered 256x256 PNG icon, authored brand-free 6-button fightstick SVG and layout TOML, and wired packaging |
 
 ## How it was built, in order
@@ -55,6 +57,42 @@ See [Attribution](../ATTRIBUTION.md) for license and provenance details.
    East DECO16, DEC0/DEC8, Karnov, mid-80s, and zero-BIOS DECO Cassette), and
    Track 3E (NMK, Jaleco, Seta, Technos Japan, Tecmo, and Nichibutsu) with five
    new `docs/hw/*.md` pages.
+5. **Wave 4 (late-1990s 32-bit and specialty CPUs):** Added 14 clean-room
+   `MPL-2.0` chip crates in `emuforge/forge` (SH-2, MC68020, TMS34010, ADSP-21xx,
+   V60, uPD7725, M37710, ES5505, MultiPCM, C140, C352, YMF278B, YMF271 and
+   YM2608); implemented `cab-sh2`, `cab-m68020`, `cab-midway`, `cab-namco32` and
+   `cab-v60`, with our own CPS-3 boot program.
+6. **Wave 5 (classics, Atari, bullet hell and Japanese 2D):** Nine lanes at a
+   time, one for each hardware family, each in its own branch and crate
+   (`cab-early80s`, `cab-mid80s`, `cab-atari-vector`, `cab-atari`, `cab-cv1k`,
+   `cab-spi`, `cab-deco32`, `cab-metro`, `cab-gaelco`, then `cab-vector`,
+   `cab-racers`, `cab-golden2`, `cab-eighties` and `cab-nineties`). A lane wrote
+   the processors and chips its boards needed in `emuforge/forge` (SH-3, 386,
+   26-bit ARM, i960, Z8002, T-11, TMS320C31, R3000, TMS9900, uPD7810, the 68010,
+   the HD38880 and others), then its boards, and compared each game with MAME
+   0.289 from power on with `cabemu-dev reference`: work RAM frame by frame, the
+   pictures, and the sound by its level in bands. Where the two parted, the lane
+   found why, and where cabemu follows a data sheet and MAME does not, the page
+   of the board says so ([Atari's](hw/wave5-atari.md#against-mame-0289) is an
+   example). Each branch was checked again before it was merged: pictures in play,
+   the tests of the crates it touched, and older games of the chips it changed,
+   which had to stay the same frame by frame or come nearer to MAME.
+   - **A board's own program** was written from the games' side only. Atari
+     System 1's motherboard program rests on the five cartridges' code, which
+     shows each call and what is done with its answer, and on guesses that the
+     games confirm ([the program](hw/wave5-atari-system1.md)). The stand-in for
+     Namco System FL's C75 was written by an agent that had seen nothing of the
+     C75 or of earlier attempts, from the i960 programs alone
+     ([System FL](hw/wave5-racers.md#namco-system-fl-namcoflrs)).
+   - **Sound** was measured board by board against MAME 0.289, with the chips
+     tested alone first (`tools/chipbox.py` in forge), and every family's mix
+     levels were brought to MAME's: the median distance over 554 games went from
+     4.9 dB to 0.5 dB. The HD38880's tables are in the chip and in no document, so
+     they were estimated from phrases whose sounds the games show, and a person
+     who knows the games judged the speech.
+   - **Controls** were tried with the stick alone as well as the D-pad, and a
+     check of every analog game compared which way the stick and the D-pad move
+     it.
 
 ## Verification methods
 
@@ -65,6 +103,9 @@ See [Attribution](../ATTRIBUTION.md) for license and provenance details.
   `cargo test`, `cargo deny check`, `forge-docs check .`).
 - `forge-libretro-check` (`retro_*` + `emuforge_*` v0.2 symbol and reload
   verification) and zero-import `wasm32-unknown-unknown` `+simd128` build check.
+- `cabemu-dev reference` against MAME 0.289 run as a closed box in Docker: work
+  RAM frame by frame, pictures, sound levels in bands, and instruction traces
+  ([Development](development.md#comparing-with-mame-cabemu-dev-reference)).
 - `cabemu-dev` determinism (`verify`), savestate roundtrip (`reload`), and
   visual/audio inspection on the owner's read-only arcade ROM library, plus
   `cabemu-lab` sweeps.

@@ -134,8 +134,18 @@ dial, and light-gun boards.
     **Right Stick Shoots** turns it off.
   - **Gundhara:** the Right Stick shoots the way it points while the Left Stick walks, with the cabinet's own
     joystick and buttons: there, holding fire keeps the way that the player faces.
+  - **T-MEK:** played as a game seen from the cockpit. The Left Stick drives forward, back and
+    sideways, the Right Stick turns, and the D-pad drives and turns.
+  - **Q*bert** (and Tylz): the cabinet's stick is turned by 45 degrees. A diagonal of the stick or
+    the D-pad hops that way at once; a straight direction held for three frames is the stick turned
+    back (up is up-right); `L1`, `R1`, `L2`, `R2` and the face buttons are the four hops by their place.
   - **Trackballs, spinners, and dials** (Centipede, Arkanoid): Mouse/pointer,
     Left/Right Stick, or D-pad all control motion.
+  - **Missile Command:** the sight goes where either stick, the mouse or a finger points, and the
+    D-pad moves it. `X` or `L2`, `A` or `R1`, and `B` or `R2` fire from the left, middle and right
+    base; a click or a tap aims and fires from the nearest base.
+  - **Cabinets with several monitors** (Darius, Punch-Out!!, Cyberball): the picture has
+    every monitor, side by side or one above the other.
   - **Light guns** (Operation Wolf, Beast Busters, Lethal Enforcers, Space Gun,
     Terminator 2, Lord of Gun): the stick's position is the aim. Centred, you aim
     at the middle of the screen; pushed fully into a corner, at that corner; let
