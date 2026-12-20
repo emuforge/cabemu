@@ -607,8 +607,11 @@ impl StarWarsBoard {
             | bit(0x80, !left);
         m.ports[1] = 0x04 | bit(0x10, !other) | bit(0x20, !right);
         let empire = m.guarded.is_some();
-        let over = |chosen: u8, set: u8| if chosen != 0 { chosen } else { set };
-        m.ports[2] = over(input.dip_a, if empire { 0xF3 } else { 0x98 });
+        m.ports[2] = match input.dip_a {
+            0 if empire => 0xF3,
+            0 => 0x98,
+            v => v,
+        };
         m.ports[3] = match input.dip_b {
             0 if self.config.free_play => 0x00,
             0 => 0x02,

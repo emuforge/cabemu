@@ -615,7 +615,7 @@ mod tests {
     #[test]
     fn the_engine_revs_up_and_stops() {
         let mut s = TankSound::new();
-        let mut energy = |controls: u8, s: &mut TankSound| {
+        let energy = |controls: u8, s: &mut TankSound| {
             s.controls = controls;
             let mut turns = 0;
             let mut last = 0.0;

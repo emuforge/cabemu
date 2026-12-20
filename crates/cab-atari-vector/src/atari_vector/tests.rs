@@ -9,9 +9,9 @@ use super::{DRIVERS, roms};
 
 /// One set of each board, with the fingerprint of what its savestate holds.
 const BOARDS: [(&str, u64); 12] = [
-    ("asteroid", 0xE3EB_C0F3_AD41_71B9),
-    ("astdelux", 0x48D9_9FC7_3F2F_396B),
-    ("llander", 0x4CDC_D1FB_325F_D715),
+    ("asteroid", 0xBB8C_6C45_213A_3444),
+    ("astdelux", 0x1BA4_0C85_72A8_6916),
+    ("llander", 0xE44A_A4D1_501A_7A98),
     ("tempest", 0x2E1A_402C_E0C3_74C4),
     ("bzone", 0xC967_52DB_CC3C_3672),
     ("redbaron", 0x9A62_8AA5_CD86_38E3),

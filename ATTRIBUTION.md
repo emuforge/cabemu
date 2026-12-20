@@ -538,6 +538,15 @@ problems here, and not to them.
   - `src/mame/vsystem/pipedrm.cpp`, `tail2nos.cpp`, `src/mame/snk/mechatt.cpp`
     (`BSD-3-Clause`)
 - Wave 5 Gottlieb, Stern Berzerk and Punch-Out!! (`crates/cab-early80s/`):
+  - `src/mame/gottlieb/gottlieb.cpp` (`BSD-3-Clause`, Fabrice Frances, Nicola Salmoria
+    and Aaron Giles), `src/mame/shared/gottlieb_a.cpp` (`BSD-3-Clause`, Aaron Giles)
+  - `src/devices/sound/sp0250.cpp` (`BSD-3-Clause`, Olivier Galibert): the SP0250 speech chip
+  - `src/mame/nintendo/punchout.cpp` (`BSD-3-Clause`, Nicola Salmoria),
+    `src/devices/machine/rp5c01.cpp` (`BSD-3-Clause`, Curt Coder), `rp5h01.cpp`
+    (`BSD-3-Clause`, Nicola Salmoria): Super Punch-Out!!'s security board
+  - `src/mame/stern/berzerk.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles, R. Belmont
+    and Jonathan Gevaryahu), `src/mame/shared/exidysound.cpp` (`BSD-3-Clause`, Aaron
+    Giles): the 6840 effects
 - Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
   - `src/devices/video/avgdvg.cpp` (`BSD-3-Clause`, Mathis Rosenhauer): the two generators
@@ -560,7 +569,15 @@ problems here, and not to them.
   - `src/devices/machine/eeprompar.cpp` (`BSD-3-Clause`, Aaron Giles) and `x2212.cpp`
     (`BSD-3-Clause`, smf, Barry Rodewald): the
     parallel EEPROMs and the X2212
-- Wave 5 Cave CV1000 (`crates/cab-cv1k/`):
+- Wave 5 Cave CV1000 (`crates/cab-cv1k/`): the board (`src/mame/cave/cv1k.cpp`) and its
+  blitter (`src/mame/cave/cv1k_v.cpp`, `cv1k_v.h`, `cv1k_v_in.ipp`, `cv1k_v_pixel.ipp`), BSD-3-Clause,
+  David Haywood, Luca Elia and MetalliC; the YMZ770 (`src/devices/sound/ymz770.cpp`, `ymz770.h`),
+  BSD-3-Clause, Olivier Galibert, R. Belmont and MetalliC; its AMM decoder
+  (`src/devices/sound/mpeg_audio.cpp`, `mpeg_audio.h`), BSD-3-Clause, Olivier Galibert; the NAND
+  flash (`src/devices/machine/nandflash.cpp`, `nandflash.h`), BSD-3-Clause, Raphael Nabet; the
+  RTC-9701 (`src/devices/machine/rtc9701.cpp`, `rtc9701.h`), BSD-3-Clause, Angelo Salese and David
+  Haywood. The blitter's timing in those files rests on buffi's measurements of the board
+  (<https://buffis.com/docs/CV1000_Blitter_Research_by_buffi.pdf>).
 - Wave 5 Seibu SPI (`crates/cab-spi/`):
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
 - Wave 5 Metro and Imagetek (`crates/cab-metro/`):

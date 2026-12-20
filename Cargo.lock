@@ -324,6 +324,7 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "forge-sh3",
  "forge-state",
 ]
 
@@ -406,7 +407,16 @@ dependencies = [
  "cab-board",
  "cab-rom",
  "cab-sched",
+ "forge-6502",
+ "forge-riot",
+ "forge-rp2a03",
+ "forge-s14001a",
  "forge-state",
+ "forge-v30",
+ "forge-vlm5030",
+ "forge-votrax",
+ "forge-ym2149",
+ "forge-z80",
 ]
 
 [[package]]
@@ -1645,6 +1655,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-rp2a03"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-s14001a"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
 name = "forge-s2650"
 version = "0.1.0"
 dependencies = [
@@ -1668,6 +1692,13 @@ dependencies = [
 
 [[package]]
 name = "forge-sh2"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-sh3"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -1745,6 +1776,13 @@ dependencies = [
 
 [[package]]
 name = "forge-vlm5030"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+]
+
+[[package]]
+name = "forge-votrax"
 version = "0.1.0"
 dependencies = [
  "forge-state",
@@ -4349,14 +4387,6 @@ version = "0.1.0"
 
 [[patch.unused]]
 name = "forge-r3000"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "forge-s14001a"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "forge-sh3"
 version = "0.1.0"
 
 [[patch.unused]]

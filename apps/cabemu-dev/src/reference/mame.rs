@@ -230,6 +230,31 @@ impl Mame {
         calls
     }
 
+    /// Runs `game` once from a first power-on with `script` (its `@ROOT@` the work folder), for
+    /// at most `total` frames; returns the files it left, from `cache` when it has the same run.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scripted(
+        &self,
+        game: &str,
+        roms: &Path,
+        work: &Path,
+        total: i64,
+        kind: &str,
+        script: &str,
+        cache: &Cache,
+    ) -> Result<Files, String> {
+        let (root, _) = self.roots(roms, work);
+        let mut call = self.call(game, roms, work, total, &[], &[], false, None);
+        call.script = script.replace("@ROOT@", &root);
+        let calls = [call];
+        let job = Job { mame: self, game, roms, work, kind, calls: &calls };
+        cache.get_or_run(&job, || {
+            fs::create_dir_all(work.join("nvram")).map_err(|e| e.to_string())?;
+            fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
+            self.execute(roms, work, &calls, "driver.lua")
+        })
+    }
+
     /// Where MAME sees the work and ROM folders.
     fn roots(&self, roms: &Path, work: &Path) -> (String, String) {
         match self {
@@ -292,7 +317,7 @@ impl Mame {
         if let Some(numbers) = vector::numbers(&zip) {
             script = numbers + &script;
         }
-        Call { args, script }
+        Call { args, script: with_screens(script, game) }
     }
 
     /// Runs `calls` one after another, each with its script as `work/script`; returns what
@@ -330,6 +355,26 @@ impl Mame {
         }
         Ok((files, keep))
     }
+}
+
+/// The script for a game with several monitors, which stacks their pictures (`screens.tsv`); any
+/// other game's is unchanged, and so are the cache's keys for it.
+fn with_screens(script: String, game: &str) -> String {
+    let Some(tags) = include_str!("screens.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| l.split_once('\t').filter(|(g, _)| *g == game).map(|(_, tags)| tags))
+    else {
+        return script;
+    };
+    let pixels: Vec<String> =
+        tags.split(',').map(|t| format!("manager.machine.screens[\":{t}\"]:pixels()")).collect();
+    let stacked = format!(
+        "local px, w, h = \"\", 0, 0\n  for _, s in ipairs({{ {{ {} }} }}) do \
+         px, w, h = px .. s[1], s[2], h + s[3] end\n",
+        pixels.join(" }, { ")
+    );
+    script.replace("local px, w, h = screen:pixels()\n", &stacked)
 }
 
 /// Every file under `dir`, by its path from `root` with `/` between parts.
@@ -518,7 +563,7 @@ fn lua(
 
 /// The raw frames file: a little-endian u32 frame, u16 width and u16 height, then width *
 /// height 32-bit pixels (B, G, R, A in memory).
-fn read_frames(data: &[u8]) -> BTreeMap<i64, Frame> {
+pub fn read_frames(data: &[u8]) -> BTreeMap<i64, Frame> {
     let mut out = BTreeMap::new();
     let mut pos = 0;
     while pos + 8 <= data.len() {

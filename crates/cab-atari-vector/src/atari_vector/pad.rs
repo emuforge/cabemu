@@ -74,7 +74,7 @@ impl Dial {
         if x.abs() > DEAD {
             // The square of the push: fine near the middle, fast at the edge.
             let push = (((x.abs() - DEAD) * 1024) / (32_767 - DEAD)).min(1024);
-            speed = (feel.least + (((feel.full - feel.least) * (push * push >> 10)) >> 10))
+            speed = (feel.least + (((feel.full - feel.least) * ((push * push) >> 10)) >> 10))
                 * x.signum();
             self.held = 0;
         } else {

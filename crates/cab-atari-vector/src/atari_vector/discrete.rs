@@ -295,7 +295,7 @@ mod tests {
         };
         assert!((level(Filter::band2(89.5, 1.0 / 7.6), 89.5) - 1.0).abs() < 0.01);
         assert!(level(Filter::band2(89.5, 1.0 / 7.6), 400.0) < 0.05);
-        assert!((level(Filter::low1(160.0), 160.0) - 0.7071).abs() < 0.01);
+        assert!((level(Filter::low1(160.0), 160.0) - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.01);
     }
 
     #[test]

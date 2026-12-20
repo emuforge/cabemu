@@ -302,7 +302,6 @@ impl M6809Bus for AudioBus<'_> {
                 self.st.ym.chip.write_port(port, val);
                 if port == 1 && self.st.ym.chip.addr == 0x0E {
                     self.st.vlm_bank = (val >> 3) & 1;
-                    self.st.vlm.chip.set_vcu((val & 0x10) != 0);
                     self.st.vlm.chip.set_rst((val & 0x40) != 0);
                     let start = usize::from(self.st.vlm_bank) * 0x10000;
                     let rom_slice = if start < self.st.vlm_rom.len() {
@@ -310,7 +309,9 @@ impl M6809Bus for AudioBus<'_> {
                     } else {
                         &[]
                     };
+                    // The program drops ST and VCU together: ST's fall still finds VCU high.
                     self.st.vlm.chip.set_st((val & 0x20) != 0, rom_slice);
+                    self.st.vlm.chip.set_vcu((val & 0x10) != 0);
                 }
             }
             0x3000 => self.st.vlm.chip.write_data(val),
