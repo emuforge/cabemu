@@ -9,6 +9,8 @@ pub mod mos6502;
 pub mod pia;
 pub mod pit;
 pub mod rom;
+#[cfg(test)]
+mod tests;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
