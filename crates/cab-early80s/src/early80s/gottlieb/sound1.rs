@@ -44,6 +44,8 @@ struct Speech {
     left: u64,
     /// The 6502's clock at which the chip next asks for a phoneme.
     due: u64,
+    /// It was given a phoneme since power on.
+    spoken: bool,
     out: Bins,
 }
 
@@ -59,6 +61,7 @@ impl Speech {
             level: 0,
             left: SAMPLE,
             due: u64::MAX,
+            spoken: false,
             out: Bins::default(),
         };
         s.plan();
@@ -143,8 +146,9 @@ impl Bus for Chips {
         match (address >> 12) & 7 {
             0 if address & 0x200 == 0 => self.riot.read_ram(address),
             0 => {
-                let busy = self.speech.as_ref().is_some_and(|s| !s.chip.request());
-                self.riot.set_port_b_in(if busy { 0x7F } else { 0xFF });
+                // PB7 is A/R inverted: low when the chip asks for a phoneme.
+                let asks = self.speech.as_ref().is_some_and(|s| s.chip.request());
+                self.riot.set_port_b_in(if asks { 0x7F } else { 0xFF });
                 self.riot.read_reg(address)
             }
             6 | 7 => self.rom[usize::from(address & 0x1FFF)],
@@ -163,6 +167,7 @@ impl Bus for Chips {
                     s.run_to(self.now);
                     s.chip.set_inflection(value >> 6);
                     s.chip.write(!value & 0x3F);
+                    s.spoken = true;
                     s.plan();
                 }
             }
@@ -178,7 +183,8 @@ impl Bus for Chips {
     }
 
     fn nmi(&mut self) -> bool {
-        self.speech.as_ref().is_some_and(|s| s.chip.request())
+        // A/R is already high at power on: that is no edge.
+        self.speech.as_ref().is_some_and(|s| s.spoken && s.chip.request())
     }
 
     fn irq(&mut self) -> bool {
@@ -304,6 +310,7 @@ impl Stateful for Sound1 {
                 s.at.state(io);
                 s.level.state(io);
                 s.left.state(io);
+                s.spoken.state(io);
                 s.out.state(io);
                 if io.loading() {
                     s.clock = s.clock.max(1);
