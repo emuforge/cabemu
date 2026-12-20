@@ -4,6 +4,7 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+mod buggychl;
 mod chaknpop;
 #[expect(dead_code, reason = "some parts are for boards that are not here yet")]
 mod common;
@@ -23,6 +24,7 @@ mod toypop;
 mod tests;
 
 static DRIVERS: &[DriverFactory] = &[
+    buggychl::DRIVER,
     chaknpop::DRIVER,
     exzisus::DRIVER,
     flstory::DRIVER,
@@ -47,6 +49,7 @@ pub fn drivers() -> &'static [DriverFactory] {
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
+        buggychl::ROM_SETS,
         chaknpop::ROM_SETS,
         exzisus::ROM_SETS,
         flstory::ROM_SETS,
