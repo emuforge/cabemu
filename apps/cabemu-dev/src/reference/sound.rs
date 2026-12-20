@@ -12,8 +12,9 @@ pub struct Wav {
 }
 
 impl Wav {
-    /// A 16-bit PCM WAV file. Of a board with more than two speakers, the left side is the mean of
-    /// the first, third and so on, and the right one of the others.
+    /// A 16-bit PCM WAV file. Of a board with more than three speakers, the left side is the mean of
+    /// the first, third and so on, and the right one of the others. With three, both sides have the
+    /// third.
     pub fn parse(b: &[u8]) -> Option<Self> {
         if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
             return None;
@@ -37,6 +38,11 @@ impl Wav {
                 return Some(if channels == 1 {
                     Wav { rate, left: s.clone(), right: s }
                 } else {
+                    // Two speakers and a subwoofer, which both sides hear.
+                    if channels == 3 {
+                        let side = |i: usize| s.chunks_exact(3).map(|f| f[i] + f[2]).collect();
+                        return Some(Wav { rate, left: side(0), right: side(1) });
+                    }
                     let side = |first: usize| {
                         let count = (usize::from(channels) - first).div_ceil(2) as f64;
                         s.chunks_exact(usize::from(channels))

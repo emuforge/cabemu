@@ -54,8 +54,14 @@ pub const SSG: f64 = 16_320.0;
 pub const SSG_8000: f64 = ssg(8_000.0);
 /// An 8-bit R-2R DAC, whose board makes 256 of each of its steps.
 pub const DAC: f64 = 1.0;
+/// `forge-namco-wsg` as three voices, and as the 15XX or each side of the CUS30 with eight.
+pub const NAMCO_WSG: f64 = 4.0 / 3.0;
+/// See [`NAMCO_WSG`].
+pub const NAMCO_15XX: f64 = 8.0 / 7.0;
 /// `forge-vlm5030`.
 pub const VLM5030: f64 = 1.0;
+/// `forge-ym2413`.
+pub const YM2413: f64 = 4.88;
 /// `forge-upd7759`.
 pub const UPD7759: f64 = 1.0;
 /// Each of the two outputs of `forge-konami-snd`'s K007232.
@@ -71,7 +77,7 @@ pub const YMZ280B: f64 = 1.0;
 /// Each of the two outputs of `forge-ym2612`'s YM3438.
 pub const YM3438: f64 = 1.33;
 /// `forge-hc55516`.
-pub const HC55516: f64 = 1.0;
+pub const HC55516: f64 = 0.85;
 /// The SSG of `forge-ym2610`.
 pub const YM2610_SSG: f64 = 3.12;
 /// The ADPCM-A channels of `forge-ym2610`; its FM and ADPCM-B come out as MAME's.
