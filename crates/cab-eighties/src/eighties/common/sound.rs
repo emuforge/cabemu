@@ -376,6 +376,52 @@ impl Stateful for Opm {
     }
 }
 
+/// A YM3812.
+pub struct Opl {
+    /// The chip.
+    pub chip: forge_opl::Opl,
+    done: u64,
+    out: Stream,
+}
+
+/// The clocks of one of its samples.
+const OPL_SAMPLE: u64 = 72;
+
+impl Opl {
+    /// A YM3812 at `clock` Hz.
+    #[must_use]
+    pub fn ym3812(clock: u64) -> Self {
+        Self { chip: forge_opl::Opl::ym3812(), done: 0, out: stream(clock, OPL_SAMPLE) }
+    }
+
+    /// Runs it to clock `at`.
+    pub fn run_to(&mut self, at: u64) {
+        while self.done + OPL_SAMPLE <= at {
+            self.out.push([self.chip.step_sample()]);
+            self.done += OPL_SAMPLE;
+        }
+    }
+
+    /// Writes its port 0 (address) or 1 (data) at clock `at`.
+    pub fn write(&mut self, port: u8, value: u8, at: u64) {
+        self.run_to(at);
+        self.chip.write_port(port, value);
+    }
+
+    /// Adds the samples.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        mix(mixer, &mut self.out, gain);
+    }
+}
+
+impl Stateful for Opl {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.done.state(io);
+        self.out.state(io);
+    }
+}
+
 /// An MSM5232 with a volume on each output.
 #[derive(Clone, Debug)]
 pub struct Tones {

@@ -26,6 +26,7 @@ forge-mcs48.workspace = true
 forge-msm5205.workspace = true
 forge-msm5232.workspace = true
 forge-namco-wsg.workspace = true
+forge-opl.workspace = true
 forge-sn76489.workspace = true
 forge-state.workspace = true
 forge-ym2149.workspace = true

@@ -24,6 +24,7 @@ mod msisaac;
 mod nycaptor;
 mod pitnrun;
 mod retofinv;
+mod sauro;
 mod shangkid;
 mod suprloco;
 mod tceptor;
@@ -51,6 +52,7 @@ static DRIVERS: &[DriverFactory] = &[
     nycaptor::DRIVER,
     pitnrun::DRIVER,
     retofinv::DRIVER,
+    sauro::DRIVER,
     shangkid::DRIVER,
     suprloco::DRIVER,
     tceptor::DRIVER,
@@ -85,6 +87,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         nycaptor::ROM_SETS,
         pitnrun::ROM_SETS,
         retofinv::ROM_SETS,
+        sauro::ROM_SETS,
         shangkid::ROM_SETS,
         suprloco::ROM_SETS,
         tceptor::ROM_SETS,
