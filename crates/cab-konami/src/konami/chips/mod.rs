@@ -109,7 +109,7 @@ pub struct KonamiPalette {
     pub rgba: Vec<[u8; 4]>,
     /// Color format used to decode `ram` into `rgba`.
     pub format: KonamiPalFormat,
-    /// Up to 3 shadow/highlight RGB delta presets (from `K054338`, or default ~62% darken).
+    /// Up to 3 shadow/highlight RGB delta presets (from `K054338`, or default three fifths).
     pub shadow_rgb: [[i16; 3]; 3],
     /// When `true`, preset 0 uses multiplicative darkening (~62.5%) instead of additive deltas.
     pub multiplicative_shadow: bool,
@@ -285,11 +285,9 @@ impl KonamiPalette {
     #[must_use]
     pub fn apply_shadow(&self, px: [u8; 4], preset: usize) -> [u8; 4] {
         if self.multiplicative_shadow {
-            // Standard Konami ~62.5% shadow attenuation.
-            let r = ((u16::from(px[0]) * 5) >> 3) as u8;
-            let g = ((u16::from(px[1]) * 5) >> 3) as u8;
-            let b = ((u16::from(px[2]) * 5) >> 3) as u8;
-            [r, g, b, 0xFF]
+            // Three fifths, MAME's factor for a shadow.
+            let dim = |v: u8| (u16::from(v) * 3 / 5) as u8;
+            [dim(px[0]), dim(px[1]), dim(px[2]), 0xFF]
         } else {
             let d = self.shadow_rgb[preset.min(2)];
             let r = (i16::from(px[0]) + d[0]).clamp(0, 255) as u8;
@@ -313,6 +311,18 @@ impl Stateful for KonamiPalette {
             self.rebuild();
         }
     }
+}
+
+/// The column or row (0 to 15) of a tile shown at pixel `d` of `size`, mirrored if `flip`: the chips
+/// step through the tile by 16/`size` with 16 fraction bits.
+#[inline(always)]
+#[must_use]
+pub const fn zoomed(d: i32, size: i32, flip: bool) -> usize {
+    let d = if flip { size - 1 - d } else { d };
+    if size == 16 {
+        return (d & 15) as usize;
+    }
+    ((d * ((16 << 16) / size)) >> 16 & 15) as usize
 }
 
 /// Blends `src` over `dst` with 8-bit `alpha` (`0` = dst, `255` = src).
