@@ -34,6 +34,8 @@ pub mod mcatadv;
 mod mcatadv_roms;
 pub mod playmark;
 mod playmark_roms;
+pub mod policetr;
+mod policetr_roms;
 pub mod prmrsocr;
 mod prmrsocr_roms;
 pub mod rungun;
@@ -179,6 +181,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Electronic Devices",
         create: stlforce::create_driver,
     },
+    DriverFactory {
+        driver_id: policetr::DRIVER_ID,
+        family_name: "P&P Marketing",
+        create: policetr::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -214,6 +221,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         sslam_roms::ROM_SETS,
         silvmil_roms::ROM_SETS,
         stlforce_roms::ROM_SETS,
+        policetr_roms::ROM_SETS,
     ]
     .concat()
 }

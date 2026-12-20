@@ -32,6 +32,7 @@ forge-msm5205.workspace = true
 forge-m68020.workspace = true
 forge-opl.workspace = true
 forge-pic16c5x.workspace = true
+forge-r3000.workspace = true
 forge-state.workspace = true
 forge-tms34010.workspace = true
 forge-ym2149.workspace = true

@@ -141,6 +141,8 @@ const LAYOUTS: &[(&str, u32)] = &[
     ("aquarium", 0x9DF9_214F),
     ("hrdtimes", 0x2497_890E),
     ("wbeachvl", 0x2497_890E),
+    ("policetr", 0x1431_CEBA),
+    ("sshooter", 0x1431_CEBA),
     ("stlforce", 0x16FE_5A44),
     ("twinbrat", 0x16FE_5A44),
     ("silvmil", 0x31D9_B49B),

@@ -27,6 +27,7 @@ The boards of `crates/cab-nineties/`.
 | `sslam` | Playmark | Super Slam |
 | `silvmil` | Para | Silver Millennium |
 | `stlforce` | Electronic Devices | Steel Force, Twin Brats |
+| `policetr` | P&P Marketing | Police Trainer, Sharpshooter |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -285,3 +286,15 @@ and sprites in columns of up to 16 tiles behind the maps above their priority. E
 register is a command: 0 clears the sprites on the screen, 0xD keeps them, and the rest copy them from their RAM.
 A 93C46 keeps the settings and comes with the set's contents; Twin Brats banks the upper half of its MSM6295's
 samples.
+
+## P&P Marketing
+
+**Police Trainer and Sharpshooter**: an R3041 at 24 MHz, wired big-endian (`forge-r3000` turns the byte lanes of
+its unaligned loads and stores for it), with 128 KiB of RAM. IRQ4 comes as vertical blank begins and IRQ5 as it
+ends; the program clears each through the video registers. The blitter copies rectangles of a ROM picture 4,096
+pixels wide, stepped in 16.16, into a picture of 512x256, or fills them with one pixel, following a chain of
+entries in RAM that a write starts; the program can also read a pixel of the ROM and write one of the picture.
+A Bt481 holds 256 colours, written as three bytes in turn, and a mask on the pixels. Each gun's reading is its
+column plus 0x50 and its line plus 0x17. A 93C66 of 256 words keeps the settings. The BSMT2000 runs in its mode
+of 11 voices; the program also reads its samples, from a bank and an offset of its own. Sharpshooter and the
+last Police Trainer sets have the same parts at other addresses.

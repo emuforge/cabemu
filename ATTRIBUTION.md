@@ -654,6 +654,8 @@ problems here, and not to them.
     `src/mame/shared/decospr.cpp` (`BSD-3-Clause`, Bryan McPhail, David Haywood)
   - `src/mame/edevices/stlforce.cpp` (`BSD-3-Clause`, David Haywood) and `edevices.cpp`
     (`BSD-3-Clause`, Pierpaolo Prazzoli, David Haywood)
+  - `src/mame/misc/policetr.cpp`, `policetr_v.cpp` (`BSD-3-Clause`, Aaron Giles) and the Bt481 of
+    `src/devices/video/bt48x.cpp` (`BSD-3-Clause`, Dirk Best)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,
