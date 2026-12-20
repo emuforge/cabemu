@@ -6,7 +6,10 @@ use forge_opl::Opl;
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
+use forge_ym2610::Ym2610;
 use forge_ymf278b::Ymf278b;
+
+use crate::ArcadePad;
 
 /// A sound chip that makes a sample every so many of its clocks.
 pub trait Chip: Stateful {
@@ -180,6 +183,63 @@ impl Chip for Opl4 {
     }
 }
 
+/// A YM2610 with its sample ROM, which its ADPCM-A and ADPCM-B parts share.
+pub struct Opnb {
+    chip: Ym2610,
+    rom: Vec<u8>,
+}
+
+impl Opnb {
+    /// A chip with `rom`.
+    #[must_use]
+    pub fn new(rom: &[u8]) -> Self {
+        let mut chip = Ym2610::new();
+        // ADPCM-A against the rest as MAME 0.289 has it.
+        chip.set_adpcm_a_level(489);
+        Self { chip, rom: rom.to_vec() }
+    }
+}
+
+impl Stateful for Opnb {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+    }
+}
+
+impl Chip for Opnb {
+    const STEREO: bool = true;
+
+    fn sample(&mut self, out: &mut Vec<i16>) {
+        let (l, r) = self.chip.step_sample(&self.rom, &self.rom);
+        out.extend([l, r]);
+    }
+
+    fn write(&mut self, port: u8, val: u8) {
+        self.chip.write_port(port, val);
+    }
+
+    fn read(&mut self, port: u8) -> u8 {
+        self.chip.read_port(port)
+    }
+
+    fn irq(&self) -> bool {
+        self.chip.irq()
+    }
+
+    fn samples_to_irq(&self) -> Option<u64> {
+        let c = self.chip.timer_ctrl;
+        let b = u64::from(self.chip.timer_b_counter.max(1)) * 16;
+        first([
+            (c & 5 == 5, u64::from(self.chip.timer_a_counter)),
+            (c & 0xA == 0xA, b.saturating_sub(u64::from(self.chip.timer_b_sub))),
+        ])
+    }
+
+    fn reset(&mut self) {
+        self.chip.reset();
+    }
+}
+
 /// A chip on the clock of the processor that drives it. It runs when that looks, writes, or could
 /// be interrupted, and at the end of a frame.
 pub struct Clocked<C> {
@@ -193,6 +253,8 @@ pub struct Clocked<C> {
     due: u64,
     out: Vec<i16>,
     gain: i32,
+    /// Both sides go to one speaker.
+    mono: bool,
 }
 
 impl<C: Chip> Clocked<C> {
@@ -201,7 +263,14 @@ impl<C: Chip> Clocked<C> {
     #[must_use]
     pub fn new(chip: C, hz: u64, clocks: u64, cpu_hz: u64, gain: i32) -> Self {
         let out = Vec::with_capacity(4096);
-        Self { chip, hz, per: clocks * cpu_hz, made: 0, due: u64::MAX, out, gain }
+        Self { chip, hz, per: clocks * cpu_hz, made: 0, due: u64::MAX, out, gain, mono: false }
+    }
+
+    /// The same chip with both its sides on one speaker, each with the gain.
+    #[must_use]
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
+        self
     }
 
     /// Makes the samples due at cycle `at`.
@@ -261,7 +330,9 @@ impl<C: Chip> Clocked<C> {
     /// Adds the sound up to cycle `at` since the last call to `mixer`.
     pub fn mix(&mut self, mixer: &mut AudioMixer, at: u64) {
         self.run_to(at);
-        if C::STEREO {
+        if C::STEREO && self.mono {
+            mixer.mix_resampled_sum(&self.out, self.gain);
+        } else if C::STEREO {
             mixer.mix_resampled_stereo(&self.out, self.gain);
         } else {
             mixer.mix_resampled_mono(&self.out, self.gain);
@@ -301,6 +372,12 @@ pub fn rams(io: &mut StateIo, rams: &mut [&mut Vec<u16>]) -> bool {
         }
     }
     true
+}
+
+/// A port whose bits are low while a control is held: `keys` are the controls and their bits.
+#[must_use]
+pub fn low_bits(pad: ArcadePad, keys: &[(u16, u16)]) -> u16 {
+    keys.iter().fold(0xFFFF, |held, &(key, bit)| if pad.has(key) { held & !bit } else { held })
 }
 
 /// The bytes of 16-bit words that a ROM has the other way round, changed back.

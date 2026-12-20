@@ -9,6 +9,8 @@ The boards of `crates/cab-nineties/`.
 | `fuukifg3` | Fuuki FG-3J | Asura Blade, Asura Buster |
 | `rungun` | Konami GX247 | Run and Gun, on one monitor and on two |
 | `prmrsocr` | Konami GX101 | Premier Soccer |
+| `mcatadv` | Wintechno | Magical Cat Adventure, Nostradamus |
+| `exterm` | Premier Technology | Exterminator |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -94,3 +96,42 @@ with one K054539.
   (bit 4), and chooses between the field's tiles and its map for the self test (bit 7). The high byte is the
   EEPROM's.
 - The field is in front of each layer whose priority in the K053251 is 30 or more.
+
+## Magical Cat Adventure and Nostradamus
+
+A 68000 at 16 MHz, two 038 tilemap chips with 16x16 tiles, sprites of up to 240x240 pixels, and a Z80 at 4 MHz
+with a YM2610 on one speaker.
+
+- Each tile and each sprite has a priority of 0 to 3. Of two tiles with the same one the second chip's is in
+  front, and a sprite is in front of tiles with a lower one.
+- The last sprite in the list is in front, and hides the sprites behind it even where a tile hides it.
+- The sprites and the register that chooses their page are copied at vertical blank.
+- A line's RAM holds its scroll in the first word and the row it shows in the second.
+- Magical Cat Adventure writes a text into RAM when it does not find it there and waits for the watchdog to reset
+  the board.
+
+## Exterminator
+
+Two TMS34010 at 40 MHz. The first one runs the game and draws the background, 256 words of 15-bit colour a line.
+The second one has no ROM: the first loads its program and its graphics through the host port and starts it with an
+NMI. It draws what moves, a byte a pixel, which is in front where it is not 0.
+
+| Address (bits) of the first | What |
+|---|---|
+| 0000000 | Video RAM, 64K words |
+| 0800000 | RAM, 256K words |
+| 1000000 | The second one's host port, a register every 100000 |
+| 1400000, 1440000 | A player's controls, with how far the joystick was twisted in bits 8 to 13 |
+| 1480000 | Switches |
+| 1500000 | Bits 0 and 1 clear the twist, bit 13 resets the second processor |
+| 1580000 | Sound command |
+| 1800000 | Palette, 2K words |
+| 2800000 | NVRAM |
+| 3000000 | ROM |
+
+The graphics go through the host port with a `PIXBLT` of 8-bit pixels, so the port has to see each word once.
+
+The sound board has a 6502 at 2 MHz for a DAC whose volume is a second DAC, and one for a YM2151 and two
+AY-3-8913. All of it is on one speaker.
+
+The joystick twists to aim, which the right stick does here; buttons 3 and 4 do it too.

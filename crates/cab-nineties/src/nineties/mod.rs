@@ -3,6 +3,9 @@
 pub mod btoads;
 mod btoads_roms;
 mod btoads_sound;
+pub mod exterm;
+mod exterm_roms;
+mod exterm_sound;
 mod fuuki_sound;
 mod fuuki_video;
 pub mod fuukifg2;
@@ -11,6 +14,8 @@ pub mod fuukifg3;
 mod fuukifg3_roms;
 mod kit;
 mod konami_pcm;
+pub mod mcatadv;
+mod mcatadv_roms;
 pub mod prmrsocr;
 mod prmrsocr_roms;
 pub mod rungun;
@@ -48,6 +53,16 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Konami Premier Soccer",
         create: prmrsocr::create_driver,
     },
+    DriverFactory {
+        driver_id: mcatadv::DRIVER_ID,
+        family_name: "Wintechno Magical Cat Adventure",
+        create: mcatadv::create_driver,
+    },
+    DriverFactory {
+        driver_id: exterm::DRIVER_ID,
+        family_name: "Premier Exterminator",
+        create: exterm::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -65,6 +80,8 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         fuukifg2_roms::ROM_SETS,
         rungun_roms::ROM_SETS,
         prmrsocr_roms::ROM_SETS,
+        mcatadv_roms::ROM_SETS,
+        exterm_roms::ROM_SETS,
     ]
     .concat()
 }

@@ -19,13 +19,16 @@ cab-konami.workspace = true
 cab-midway.workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
+forge-6502.workspace = true
 forge-m68000.workspace = true
 forge-m68020.workspace = true
 forge-opl.workspace = true
 forge-state.workspace = true
 forge-tms34010.workspace = true
+forge-ym2149.workspace = true
 forge-ym2151.workspace = true
 forge-ym2203.workspace = true
+forge-ym2610.workspace = true
 forge-ymf278b.workspace = true
 forge-z80.workspace = true
 
@@ -37,6 +40,7 @@ dyn-bus = [
     "cab-gaelco/dyn-bus",
     "cab-konami/dyn-bus",
     "cab-midway/dyn-bus",
+    "forge-6502/dyn-bus",
     "forge-m68000/dyn-bus",
     "forge-m68020/dyn-bus",
     "forge-tms34010/dyn-bus",
