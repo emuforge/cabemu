@@ -232,6 +232,10 @@ struct Hw {
     palette: [u8; 0x80],
     chip: Chip,
     quick: bool,
+    /// Compared with MAME, on a game whose background board shares the picture's RAM.
+    bare: bool,
+    /// Cycles that the processor is stopped for.
+    held: u64,
     store: Option<u16>,
     ports: [u8; 4],
     port_fc: u8,
@@ -540,7 +544,12 @@ impl Bus for Hw {
         };
         match address {
             0xC800..=0xCFFF => self.ram[usize::from(address & 0x7FF)] = value,
-            0xE000.. => self.write_video(address, value),
+            0xE000.. => {
+                // MAME puts no waits on these where a background board shares them, by how it adds
+                // them all; the board does.
+                self.quick = self.bare;
+                self.write_video(address, value);
+            }
             0xD000..=0xDFFF => {
                 if let Sound::Universal(u) = &mut self.sound {
                     self.quick = true;
@@ -559,10 +568,14 @@ impl Bus for Hw {
                     | bit(2, self.flip)
                     | self.control & 4
             }
-            (0x3F, Game::PigNewton) => match &mut self.sound {
-                Sound::Universal(u) => u.status(Self::on(at, usb::CLOCK)),
-                _ => 0,
-            },
+            (0x3F, Game::PigNewton) => {
+                // MAME stops the processor here, as on the vector boards.
+                self.held = if trace::comparing() { 200 } else { 0 };
+                match &mut self.sound {
+                    Sound::Universal(u) => u.status(Self::on(at, usb::CLOCK)),
+                    _ => 0,
+                }
+            }
             (0x08..=0x0F, Game::SpaceOdyssey) => {
                 self.draw_to(at);
                 0xFE | u8::from(self.back.hit)
@@ -619,6 +632,10 @@ impl Bus for Hw {
 
     fn next_nmi(&mut self, at: u64) -> u64 {
         if self.nmi { at } else { u64::MAX }
+    }
+
+    fn bus_request(&mut self, _at: u64) -> u64 {
+        std::mem::take(&mut self.held)
     }
 
     #[inline(always)]
@@ -793,6 +810,8 @@ impl G80Raster {
                     Game::Sindbad => Chip::Open,
                 },
                 quick: false,
+                bare: false,
+                held: 0,
                 store: None,
                 ports: [0xFF; 4],
                 port_fc: 0,
@@ -949,6 +968,8 @@ impl ArcadeDriver for G80Raster {
             Sound::Universal(u) => u.begin_frame(),
             Sound::Second(_, s) => s.chips.iter_mut().for_each(Sn::clear),
         }
+        hw.bare = trace::comparing()
+            && matches!(hw.game, Game::MonsterBash | Game::PigNewton | Game::Sindbad);
         trace::run_z80(&mut self.cpu, hw, end);
         // The lines of Space Odyssey's background find hits, seen or not.
         if render_video || hw.game == Game::SpaceOdyssey {
