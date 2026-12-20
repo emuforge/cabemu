@@ -1049,7 +1049,7 @@ pub(super) const OPM: f64 = 7.5;
 /// See [`OPLL`].
 pub(super) const OKI: f64 = 4.0;
 /// See [`OPLL`].
-const OPL4: f64 = 1.92;
+const OPL4: f64 = 2.03;
 /// See [`OPLL`].
 const MSM: f64 = 0.5;
 
