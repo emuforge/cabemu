@@ -156,6 +156,11 @@ pub struct Circuit {
     randoms: Vec<Random>,
     /// Each net's voltage, and those that never change.
     volts: Vec<f64>,
+    /// The islands that each net drives, and those that each switch is in; whether an island has
+    /// anything new since its last step.
+    listen: Vec<Vec<u32>>,
+    switched: Vec<Vec<u32>>,
+    awake: Vec<bool>,
     fixed: Vec<Option<f64>>,
     inputs: Vec<(String, usize)>,
     /// When each logic input can change again, in samples from now.
@@ -213,12 +218,29 @@ impl Circuit {
     /// Sets an input voltage from the next sample on.
     #[inline(always)]
     pub fn set_volts(&mut self, input: usize, volts: f64) {
-        self.volts[input] = volts;
+        if self.volts[input] != volts {
+            self.volts[input] = volts;
+            for &i in &self.listen[input] {
+                self.awake[i as usize] = true;
+            }
+        }
     }
 
     /// The next sample: the output's voltage.
     pub fn step(&mut self) -> f64 {
-        let Self { logic, volts, drivers, driven, mixed, timers, .. } = self;
+        let Self { logic, volts, drivers, driven, mixed, timers, listen, awake, .. } = self;
+        // A net that changes wakes the islands that it drives.
+        macro_rules! put {
+            ($n:expr, $v:expr) => {{
+                let (n, v): (usize, f64) = ($n, $v);
+                if volts[n] != v {
+                    volts[n] = v;
+                    for &i in &listen[n] {
+                        awake[i as usize] = true;
+                    }
+                }
+            }};
+        }
         for r in &mut self.rests {
             let quiet = |i: &(usize, bool)| logic.level[i.0] == i.1 && !logic.changed(i.0);
             r.left = if r.inputs.iter().all(quiet) { r.left.saturating_sub(1) } else { r.hold };
@@ -236,31 +258,38 @@ impl Circuit {
         for s in mixed.drain(..) {
             for &d in &driven[s] {
                 let d = &drivers[d];
-                volts[d.net] = if logic.level[s] { d.high } else { d.low };
+                put!(d.net, if logic.level[s] { d.high } else { d.low });
             }
         }
         logic.means(|s, high| {
             for &d in &driven[s] {
                 let d = &drivers[d];
                 let was = volts[d.net];
-                volts[d.net] = d.low + (d.high - d.low) * high;
+                let mut v = d.low + (d.high - d.low) * high;
                 // A timer hears a low pulse on its trigger, however short it is.
                 if was == d.high && high > 0.0 && timers.iter().any(|t| t.trigger == d.net) {
-                    volts[d.net] = d.low;
+                    v = d.low;
                 }
+                put!(d.net, v);
             }
             mixed.push(s);
         });
         for r in &mut self.randoms {
             if logic.changed(r.signal) {
-                volts[r.net] = r.next();
+                put!(r.net, r.next());
             }
         }
-        for (c, s) in self.closed.iter_mut().zip(&self.switches) {
-            match *s {
-                Closer::Signal(s, level) => *c = logic.level[s] == level,
-                Closer::Above(net, v) => *c = volts[net] > v,
-                Closer::Timer(_) => {}
+        for (k, (c, s)) in self.closed.iter_mut().zip(&self.switches).enumerate() {
+            let now = match *s {
+                Closer::Signal(s, level) => logic.level[s] == level,
+                Closer::Above(net, v) => volts[net] > v,
+                Closer::Timer(_) => *c,
+            };
+            if *c != now {
+                *c = now;
+                for &i in &self.switched[k] {
+                    awake[i as usize] = true;
+                }
             }
         }
         let fixed = &self.fixed;
@@ -274,7 +303,7 @@ impl Circuit {
                     }
                     let island = &mut self.islands[*i];
                     let timed = &self.timed[*i];
-                    if timed.is_empty() && island.idle(volts, &self.closed) {
+                    if !std::mem::take(&mut awake[*i]) && timed.is_empty() && island.sleeps() {
                         continue;
                     }
                     if !timed.is_empty() && island.charges() {
@@ -303,16 +332,21 @@ impl Circuit {
                             let timer = &mut self.timers[t];
                             timer.set = !timer.set;
                             logic.change(at, timer.out, timer.set);
-                            for (c, s) in self.closed.iter_mut().zip(&self.switches) {
-                                if matches!(s, Closer::Timer(n) if *n == t) {
+                            for (k, (c, s)) in
+                                self.closed.iter_mut().zip(&self.switches).enumerate()
+                            {
+                                if matches!(s, Closer::Timer(n) if *n == t) && *c != !timer.set {
                                     *c = !timer.set;
+                                    for &i in &self.switched[k] {
+                                        awake[i as usize] = true;
+                                    }
                                 }
                             }
                             island.charge(&fixed, volts, &self.closed, charge);
                         }
                         *island.charged() = v;
                         for (i, n) in island.parts().wanted.iter().enumerate() {
-                            volts[*n] = charge.net(v, i);
+                            put!(*n, charge.net(v, i));
                         }
                         continue;
                     }
@@ -328,7 +362,7 @@ impl Circuit {
                         // Taken whole when no op amp swings and no timer turns in it.
                         let mut turns = false;
                         for (n, v) in island.parts().wanted.iter().zip(island.wanted()) {
-                            volts[*n] = *v;
+                            put!(*n, *v);
                         }
                         for &t in timed {
                             let timer = &self.timers[t];
@@ -346,16 +380,21 @@ impl Circuit {
                     for step in 0..steps {
                         island.step(&fixed, volts, &self.closed, &self.bias);
                         for (n, v) in island.parts().wanted.iter().zip(island.wanted()) {
-                            volts[*n] = *v;
+                            put!(*n, *v);
                         }
                         for &t in timed {
                             let at = f64::from(step) / f64::from(steps);
                             let timer = &mut self.timers[t];
                             if let Some(high) = timer.look(volts, logic.level[timer.reset]) {
                                 logic.change(at, timer.out, high);
-                                for (c, s) in self.closed.iter_mut().zip(&self.switches) {
-                                    if matches!(s, Closer::Timer(n) if *n == t) {
+                                for (k, (c, s)) in
+                                    self.closed.iter_mut().zip(&self.switches).enumerate()
+                                {
+                                    if matches!(s, Closer::Timer(n) if *n == t) && *c != !high {
                                         *c = !high;
+                                        for &i in &self.switched[k] {
+                                            awake[i as usize] = true;
+                                        }
                                     }
                                 }
                             }
@@ -372,11 +411,11 @@ impl Circuit {
                         *a = volts[*n];
                     }
                     if a.map(f64::to_bits) == f.last.0.map(f64::to_bits) {
-                        volts[f.out] = f.last.1;
+                        put!(f.out, f.last.1);
                         continue;
                     }
                     let args = a;
-                    volts[f.out] = match f.swings {
+                    let v = match f.swings {
                         Some((i, low, high)) if a[i] != low && a[i] != high => {
                             let share = (a[i] - low) / (high - low);
                             a[i] = low;
@@ -386,7 +425,8 @@ impl Circuit {
                         }
                         _ => f.curve.eval(&a),
                     };
-                    f.last = (args, volts[f.out]);
+                    put!(f.out, v);
+                    f.last = (args, v);
                 }
                 Stage::Bias(b) => {
                     let from = &self.biases[*b];
@@ -515,6 +555,7 @@ impl Stateful for Circuit {
             r.seed.state(io);
         }
         if io.loading() {
+            self.awake.fill(true);
             self.volts.resize(nets, 0.0);
             self.closed.resize(switches, false);
             self.bias.resize(biases, 0.0);

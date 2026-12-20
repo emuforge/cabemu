@@ -995,6 +995,25 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
     Ok(Circuit {
         logic,
         rests,
+        listen: {
+            let mut l = vec![Vec::new(); volts.len()];
+            for (i, island) in islands.iter().enumerate() {
+                for n in island.inputs() {
+                    l[n].push(i as u32);
+                }
+            }
+            l
+        },
+        switched: {
+            let mut l = vec![Vec::new(); switches.len()];
+            for (i, island) in islands.iter().enumerate() {
+                for s in &island.parts().switches {
+                    l[s.3].push(i as u32);
+                }
+            }
+            l
+        },
+        awake: vec![true; islands.len()],
         islands,
         stages,
         formulas,

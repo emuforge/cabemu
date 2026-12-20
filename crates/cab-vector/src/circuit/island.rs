@@ -798,18 +798,16 @@ impl Island {
         self.still = !moved && most < 1e-9 || most == 0.0 && !ota;
     }
 
-    /// Whether a step would change nothing: it is still, and nothing outside it changed.
+    /// Whether a step changes nothing while nothing outside it does: it is still, and no bias or
+    /// voltage of a bend outside it moves it.
     #[inline]
-    pub fn idle(&self, volts: &[f64], closed: &[bool]) -> bool {
-        if !self.still || self.ota || self.tight < self.parts.bends.len() {
-            return false;
-        }
-        let mut switches = 0;
-        for (i, s) in self.parts.switches.iter().enumerate() {
-            switches |= u64::from(closed[s.3]) << i;
-        }
-        switches == self.switched
-            && self.outs.iter().zip(&self.drive[1..]).all(|(&n, d)| n >= LAST || volts[n] == *d)
+    pub fn sleeps(&self) -> bool {
+        self.still && !self.ota && self.tight == self.parts.bends.len()
+    }
+
+    /// The nets outside that drive it.
+    pub fn inputs(&self) -> impl Iterator<Item = usize> + '_ {
+        self.outs.iter().copied().filter(|n| *n < LAST)
     }
 
     /// Whether the last steps moved nothing.
