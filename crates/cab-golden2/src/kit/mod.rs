@@ -3,6 +3,7 @@
 
 pub mod chips;
 pub mod cues;
+pub mod dial;
 pub mod discrete;
 pub mod gfx;
 pub mod inputs;

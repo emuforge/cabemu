@@ -1,5 +1,6 @@
 //! Exidy's sound board: a 6502 with a RIOT, a PIA to the game board, an 8253 that plays music, a
-//! 6840 with noise for the effects and, on Mouse Trap's, a Z80 that clocks speech into an MC3417.
+//! 6840 with noise for the effects, on Mouse Trap's a Z80 that clocks speech into an MC3417 and on
+//! Victory's a TMS5220.
 //!
 //! Port of MAME 0.289's `src/mame/shared/exidysound.cpp` by Aaron Giles (BSD-3-Clause). The 6840's
 //! half is the same as on Stern's boards, whose [`Effects`] it uses.
@@ -11,6 +12,7 @@ use forge_6502::{Bus, Cpu, Variant};
 use forge_hc55516::{CvsdParams, CvsdVariant, Hc55516};
 use forge_riot::Riot;
 use forge_state::{StateIo, Stateful};
+use forge_tms5220::{NoVsm, Tms5220, Variant as Variant5220};
 
 use crate::kit::mos6502::{self, Side};
 use crate::kit::pia::{Half, Pia};
@@ -176,6 +178,58 @@ impl SpeechSide {
     }
 }
 
+/// Victory's speech chip and its latches to the game board.
+struct Victory {
+    chip: Tms5220,
+    /// The chip's clocks so far, at 640 kHz.
+    clocks: u64,
+    data: u8,
+    /// `/RS` and `/WS`.
+    strobes: u8,
+    out: Vec<i16>,
+    /// The RAM beside the RIOT's.
+    ram: [u8; 128],
+    /// No command waits, and no answer does.
+    taken: bool,
+    read: bool,
+    /// CB2 as it was.
+    ack: bool,
+}
+
+impl Victory {
+    fn run_to(&mut self, now: u64) {
+        let until = (u128::from(now) * 640_000 / u128::from(CLOCK)) as u64;
+        let out = &mut self.out;
+        self.chip.run((until - self.clocks) as u32, &mut NoVsm, |s| out.push(s));
+        self.clocks = until;
+    }
+
+    fn strobe(&mut self, pins: u8, data: u8) {
+        let fell = self.strobes & !pins;
+        if fell & 1 != 0 {
+            self.data = self.chip.read();
+        }
+        if fell & 2 != 0 {
+            self.chip.write(data);
+        }
+        self.strobes = pins & 3;
+    }
+}
+
+/// What answers at an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Ram,
+    MoreRam,
+    Riot,
+    Pia,
+    Pit,
+    Timer,
+    Latch,
+    Rom,
+    Nothing,
+}
+
 /// Carries C2 of one port to C1 of the other.
 fn cross(from: &mut Half, to: &mut Half) {
     if from.take_strobe() {
@@ -187,7 +241,7 @@ fn cross(from: &mut Half, to: &mut Half) {
 
 /// What is on the 6502's bus.
 pub struct Chips {
-    rom: Box<[u8; 0x8000]>,
+    rom: Box<[u8; 0x10000]>,
     riot: Riot,
     riot_at: u64,
     /// The cycle at which the RIOT's timer next asks for an interrupt.
@@ -203,6 +257,7 @@ pub struct Chips {
     effects: Effects,
     now: u64,
     speech: Option<Speech>,
+    victory: Option<Box<Victory>>,
 }
 
 impl Chips {
@@ -230,8 +285,50 @@ impl Chips {
         }
     }
 
+    #[inline(always)]
+    fn place(&self, address: u16) -> Place {
+        if self.victory.is_some() {
+            return match address >> 12 {
+                0 if address & 0x80 == 0 => Place::Ram,
+                0 => Place::MoreRam,
+                1 => Place::Riot,
+                2 => Place::Pia,
+                3 => Place::Pit,
+                5 => Place::Timer,
+                6 => Place::Latch,
+                0xB.. => Place::Rom,
+                _ => Place::Nothing,
+            };
+        }
+        match (address & 0x7FFF) >> 11 {
+            0 => Place::Ram,
+            1 => Place::Riot,
+            2 => Place::Pia,
+            3 => Place::Pit,
+            5 => Place::Timer,
+            6 => Place::Latch,
+            0xB.. => Place::Rom,
+            _ => Place::Nothing,
+        }
+    }
+
+    /// The ROM's address for `address`.
+    fn rom_at(&self, address: u16) -> usize {
+        usize::from(if self.victory.is_some() { address } else { address & 0x7FFF })
+    }
+
     /// Carries the levels between the two PIAs until nothing changes.
     fn join(&mut self) {
+        if let Some(v) = &mut self.victory {
+            // CA2 says that the command was taken, and CB2 falls when an answer waits.
+            v.taken |= self.pia.a.take_strobe() || !self.pia.a.c2();
+            let ack = self.pia.b.c2();
+            v.read &= !(self.pia.b.take_strobe() || v.ack && !ack);
+            v.ack = ack;
+            self.pia.a.set_c1(v.taken);
+            self.pia.b.set_c1(!v.read);
+            return;
+        }
         for _ in 0..4 {
             let before = (self.pia, self.game);
             let (own, game) = (&mut self.pia, &mut self.game);
@@ -249,18 +346,17 @@ impl Chips {
         }
     }
 
-    fn ram_or_register(&mut self, address: u16, value: Option<u8>) -> u8 {
-        let register = address & 0x0800 != 0;
-        if !register {
-            if let Some(v) = value {
-                self.riot.write_ram(address & 0x7F, v);
-            }
-            return self.riot.read_ram(address & 0x7F);
-        }
+    fn register(&mut self, address: u16, value: Option<u8>) -> u8 {
         self.riot_sync();
         if let Some(s) = &mut self.speech {
             s.run_to(2 * self.now);
             self.riot.set_port_b_in(0xFE | u8::from(s.side.busy));
+        }
+        if let Some(v) = &mut self.victory {
+            v.run_to(self.now);
+            self.riot.set_port_a_in(v.data);
+            let (wait, quiet) = (!v.chip.ready(), !v.chip.irq());
+            self.riot.set_port_b_in(0xF3 | u8::from(wait) << 2 | u8::from(quiet) << 3);
         }
         let out = match value {
             Some(v) => {
@@ -272,6 +368,9 @@ impl Chips {
         if let Some(s) = &mut self.speech {
             s.command(self.riot.port_a_pins());
         }
+        if let Some(v) = &mut self.victory {
+            v.strobe(self.riot.port_b_pins(), self.riot.port_a_pins());
+        }
         self.riot_plan();
         out
     }
@@ -280,46 +379,54 @@ impl Chips {
 impl Bus for Chips {
     fn read(&mut self, address: u16) -> u8 {
         self.now += 1;
-        let a = address & 0x7FFF;
-        match a >> 11 {
-            0 | 1 => self.ram_or_register(a, None),
-            2 => {
-                let v = self.pia.read(a & 3);
+        match self.place(address) {
+            Place::Ram => self.riot.read_ram(address & 0x7F),
+            Place::MoreRam => {
+                self.victory.as_ref().map_or(0xFF, |v| v.ram[usize::from(address & 0x7F)])
+            }
+            Place::Riot => self.register(address, None),
+            Place::Pia => {
+                let v = self.pia.read(address & 3);
                 self.join();
                 v
             }
-            5 => {
+            Place::Timer => {
                 self.effects.run_to(self.now);
-                self.effects.read((a & 7) as u8)
+                self.effects.read((address & 7) as u8)
             }
-            0xB.. => self.rom[usize::from(a)],
+            Place::Rom => self.rom[self.rom_at(address)],
             _ => 0xFF,
         }
     }
 
     fn write(&mut self, address: u16, value: u8) {
         self.now += 1;
-        let a = address & 0x7FFF;
-        match a >> 11 {
-            0 | 1 => {
-                self.ram_or_register(a, Some(value));
+        match self.place(address) {
+            Place::Ram => self.riot.write_ram(address & 0x7F, value),
+            Place::MoreRam => {
+                if let Some(v) = &mut self.victory {
+                    v.ram[usize::from(address & 0x7F)] = value;
+                }
             }
-            2 => {
-                self.pia.write(a & 3, value);
+            Place::Riot => {
+                self.register(address, Some(value));
+            }
+            Place::Pia => {
+                self.pia.write(address & 3, value);
                 self.join();
             }
-            3 => {
+            Place::Pit => {
                 self.music_sync();
-                self.pit.write(a & 3, value);
+                self.pit.write(address & 3, value);
             }
-            5 => {
+            Place::Timer => {
                 self.effects.run_to(self.now);
-                self.effects.write((a & 7) as u8, value);
+                self.effects.write((address & 7) as u8, value);
             }
-            6 => {
+            Place::Latch => {
                 self.effects.run_to(self.now);
-                // The latch takes the address where Stern's board has the two high data bits.
-                self.effects.write_latch((a as u8 & 3) << 6 | value & 0x3F);
+                // The address is where Stern's board has the two high data bits.
+                self.effects.write_latch((address as u8 & 3) << 6 | value & 0x3F);
             }
             _ => {}
         }
@@ -330,7 +437,7 @@ impl Bus for Chips {
             self.riot_sync();
             self.riot_plan();
         }
-        self.riot.irq() || self.pia.a.irq() || self.pia.b.irq()
+        self.riot.irq() || self.pia.a.irq()
     }
 }
 
@@ -344,10 +451,9 @@ impl Side for Chips {
     }
 
     fn peek(&self, address: u16) -> Option<u8> {
-        let a = address & 0x7FFF;
-        match a >> 11 {
-            0 => Some(self.riot.read_ram(a & 0x7F)),
-            0xB.. => Some(self.rom[usize::from(a)]),
+        match self.place(address) {
+            Place::Ram => Some(self.riot.read_ram(address & 0x7F)),
+            Place::Rom => Some(self.rom[self.rom_at(address)]),
             _ => None,
         }
     }
@@ -388,6 +494,19 @@ impl SoundBoard {
             }),
             None => None,
         };
+        let victory = (set.desc.canonical_parent() == "victory").then(|| {
+            Box::new(Victory {
+                chip: Tms5220::new(Variant5220::Tms5220),
+                clocks: 0,
+                data: 0xFF,
+                strobes: 3,
+                out: Vec::new(),
+                ram: [0; 128],
+                taken: true,
+                read: false,
+                ack: false,
+            })
+        });
         let mut chips = Chips {
             rom: region_in(set, "soundbd:audiocpu")?,
             riot: Riot::new(),
@@ -402,9 +521,14 @@ impl SoundBoard {
             effects: Effects::default(),
             now: mos6502::START,
             speech,
+            victory,
         };
         chips.riot.set_port_a_in(0xFF);
         chips.riot_plan();
+        if chips.victory.is_some() {
+            chips.pia.a.set_c1(true);
+            chips.pia.b.set_c1(true);
+        }
         Ok(Self { cpu: Cpu::new(Variant::Nmos), chips })
     }
 
@@ -426,6 +550,29 @@ impl SoundBoard {
         self.chips.join();
     }
 
+    /// Victory's game board sends a command.
+    pub fn command(&mut self, value: u8) {
+        if let Some(v) = &mut self.chips.victory {
+            v.taken = false;
+        }
+        self.chips.pia.a.set_pins(value);
+        self.chips.pia.a.set_c1(false);
+    }
+
+    /// Victory's game board reads the answer.
+    pub fn answer(&mut self) -> u8 {
+        if let Some(v) = &mut self.chips.victory {
+            v.read = true;
+        }
+        self.chips.pia.b.set_c1(false);
+        self.chips.pia.b.out()
+    }
+
+    /// Victory's two latches: a command waits while bit 7 is low, an answer while bit 6 is high.
+    pub fn status(&self) -> u8 {
+        self.chips.victory.as_ref().map_or(0, |v| u8::from(v.taken) << 7 | u8::from(!v.read) << 6)
+    }
+
     /// Ends a frame at the cycle `until`.
     pub fn end_frame(&mut self, until: u64) {
         self.run_to(until);
@@ -434,6 +581,9 @@ impl SoundBoard {
         c.effects.run_to(c.now);
         if let Some(s) = &mut c.speech {
             s.run_to(2 * c.now);
+        }
+        if let Some(v) = &mut c.victory {
+            v.run_to(c.now);
         }
     }
 
@@ -447,6 +597,10 @@ impl SoundBoard {
         if let Some(s) = &mut c.speech {
             mixer.mix_resampled_mono(&s.out, 256);
             s.out.clear();
+        }
+        if let Some(v) = &mut c.victory {
+            mixer.mix_resampled_mono(&v.out, 256);
+            v.out.clear();
         }
     }
 
@@ -475,6 +629,9 @@ impl Stateful for SoundBoard {
             for f in &mut s.filters {
                 state_all!(io, f.x, f.y);
             }
+        }
+        if let Some(v) = &mut c.victory {
+            state_all!(io, v.chip, v.clocks, v.data, v.strobes, v.ram, v.taken, v.read, v.ack);
         }
         if io.loading() {
             c.part[1] %= BIN as u32;
