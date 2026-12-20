@@ -23,12 +23,11 @@ pub struct Treads {
 /// Reads player `p`'s sticks.
 #[must_use]
 pub fn read(input: &FrameInput, p: usize) -> Treads {
-    let pad = input.pads[p];
-    let has = |b| pad.has(b);
-    let [_, left, _, right] = input.axes[p];
-    let mut t = Treads {
-        up: [left > PUSHED, right > PUSHED],
-        down: [left < -PUSHED, right < -PUSHED],
+    let has = |b| input.pads[p].has(b);
+    let (up, down) = sticks(input, p);
+    Treads {
+        up,
+        down,
         fire: [
             has(ArcadePad::BTN4) || input.triggers[p][0] >= PEDAL_DOWN,
             has(ArcadePad::BTN1) || input.triggers[p][1] >= PEDAL_DOWN,
@@ -37,26 +36,35 @@ pub fn read(input: &FrameInput, p: usize) -> Treads {
             has(ArcadePad::BTN3) || has(ArcadePad::BTN5),
             has(ArcadePad::BTN2) || has(ArcadePad::BTN6),
         ],
-    };
-    // One stick for both treads: ahead, back, a turn on the spot, or a curve on one tread.
-    let (up, down) = (has(ArcadePad::UP), has(ArcadePad::DOWN));
-    let (to_left, to_right) = (has(ArcadePad::LEFT), has(ArcadePad::RIGHT));
-    let (left, right) = match (up, down, to_left, to_right) {
-        (true, _, true, _) => (0, 1),
-        (true, _, _, true) => (1, 0),
-        (true, ..) => (1, 1),
-        (_, true, true, _) => (0, -1),
-        (_, true, _, true) => (-1, 0),
-        (_, true, ..) => (-1, -1),
-        (_, _, true, _) => (-1, 1),
-        (_, _, _, true) => (1, -1),
-        _ => (0, 0),
-    };
-    for (i, tread) in [left, right].into_iter().enumerate() {
-        t.up[i] |= tread > 0;
-        t.down[i] |= tread < 0;
     }
-    t
+}
+
+/// Which of player `p`'s two sticks are pushed forward, and which are pulled back, the left one
+/// first. The D-pad is one stick for both: ahead, back, a turn on the spot, or a curve on one.
+#[must_use]
+pub fn sticks(input: &FrameInput, p: usize) -> ([bool; 2], [bool; 2]) {
+    let has = |b| input.pads[p].has(b);
+    let [_, left, _, right] = input.axes[p];
+    let mut up = [left > PUSHED, right > PUSHED];
+    let mut down = [left < -PUSHED, right < -PUSHED];
+    let ways =
+        (has(ArcadePad::UP), has(ArcadePad::DOWN), has(ArcadePad::LEFT), has(ArcadePad::RIGHT));
+    let both = match ways {
+        (true, _, true, _) => [0, 1],
+        (true, _, _, true) => [1, 0],
+        (true, ..) => [1, 1],
+        (_, true, true, _) => [0, -1],
+        (_, true, _, true) => [-1, 0],
+        (_, true, ..) => [-1, -1],
+        (_, _, true, _) => [-1, 1],
+        (_, _, _, true) => [1, -1],
+        _ => [0, 0],
+    };
+    for (i, way) in both.into_iter().enumerate() {
+        up[i] |= way > 0;
+        down[i] |= way < 0;
+    }
+    (up, down)
 }
 
 impl Treads {

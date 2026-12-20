@@ -80,6 +80,8 @@ pub struct Common {
     pub irqs: Irqs,
     /// The sound computer, where the board has one.
     pub sound: Option<SoundBoard>,
+    /// The interrupts are lines of the 68000's level rather than levels: 1 and 2 at once are 3.
+    pub encoded: bool,
     /// The level at which the sound computer's answer interrupts.
     pub sound_level: u8,
     /// The settings and high scores.
@@ -107,6 +109,7 @@ impl Common {
             timing,
             irqs: Irqs::default(),
             sound,
+            encoded: false,
             sound_level,
             eeprom: Eeprom::new(eeprom),
             watchdog: 0,
@@ -114,6 +117,17 @@ impl Common {
             frame: -1,
             service: false,
         }
+    }
+
+    /// The level the 68000 latches at cycle `sample`.
+    #[inline(always)]
+    #[must_use]
+    pub fn ipl(&self, sample: u64) -> u8 {
+        let level = self.irqs.ipl(sample);
+        if self.encoded && level == 2 && self.irqs.held & 2 != 0 && sample > self.irqs.at[1] {
+            return 3;
+        }
+        level
     }
 
     /// The line the beam is on at cycle `at`; the vertical blank's come after the picture's.
@@ -515,8 +529,10 @@ impl<M: Machine> ArcadeDriver for Cabinet<M> {
 /// interrupt lines of [`Common`]. The board gives `read(address, at)` and `write(address, value,
 /// mask, at)` for words, `pure(address)` for plain memory, and `quiet(address)` for writes that
 /// cannot change an interrupt line.
+/// With `stall`, the board's method of that name says how many cycles the 68000 stands still
+/// before an access.
 macro_rules! bus {
-    ($board:ty) => {
+    ($board:ty $(, $stall:ident)?) => {
         impl forge_m68000::Bus for $board {
             #[inline(always)]
             fn read_byte(&mut self, a: u32, at: u64) -> u8 {
@@ -542,18 +558,25 @@ macro_rules! bus {
 
             #[inline(always)]
             fn ipl(&mut self, at: u64) -> u8 {
-                self.common.irqs.ipl(at)
+                self.common.ipl(at)
             }
 
             #[inline(always)]
             fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
-                self.common.irqs.ipl(sample)
+                self.common.ipl(sample)
             }
 
             #[inline(always)]
             fn next_interrupt(&mut self, at: u64) -> u64 {
                 self.common.irqs.next(at)
             }
+
+            $(
+                #[inline(always)]
+                fn wait_cycles(&mut self, _a: u32, at: u64) -> u64 {
+                    self.$stall(at)
+                }
+            )?
 
             #[inline(always)]
             fn write_may_affect_ipl(&self, a: u32) -> bool {

@@ -4,7 +4,10 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::{DriverConstructor, DriverFactory};
 
+pub mod blstroid;
+mod blstroid_roms;
 pub mod common;
+pub mod dial;
 pub mod eeprom;
 pub mod gauntlet;
 mod gauntlet_roms;
@@ -15,6 +18,8 @@ mod roms;
 pub mod slapstic;
 pub mod sound;
 pub mod tiles;
+pub mod toobin;
+mod toobin_roms;
 pub mod treads;
 pub mod vindictr;
 mod vindictr_roms;
@@ -30,8 +35,10 @@ const fn board(
 }
 
 static DRIVERS: &[DriverFactory] = &[
+    board(blstroid::DRIVER_ID, blstroid::FAMILY_NAME, blstroid::create_driver),
     board(gauntlet::DRIVER_ID, gauntlet::FAMILY_NAME, gauntlet::create_driver),
     board(klax::DRIVER_ID, klax::FAMILY_NAME, klax::create_driver),
+    board(toobin::DRIVER_ID, toobin::FAMILY_NAME, toobin::create_driver),
     board(vindictr::DRIVER_ID, vindictr::FAMILY_NAME, vindictr::create_driver),
     board(xybots::DRIVER_ID, xybots::FAMILY_NAME, xybots::create_driver),
 ];
@@ -45,8 +52,15 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [gauntlet::ROM_SETS, klax::ROM_SETS, vindictr::ROM_SETS, xybots::ROM_SETS]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        blstroid::ROM_SETS,
+        gauntlet::ROM_SETS,
+        klax::ROM_SETS,
+        toobin::ROM_SETS,
+        vindictr::ROM_SETS,
+        xybots::ROM_SETS,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }

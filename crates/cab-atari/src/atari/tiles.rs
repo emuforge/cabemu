@@ -199,6 +199,16 @@ pub fn irgb1555(v: u16) -> [u8; 4] {
     [c(10), c(5), c(0), 0xFF]
 }
 
+/// A colour word with five bits each of red, green and blue.
+#[must_use]
+pub fn rgb555(v: u16) -> [u8; 4] {
+    let c = |s: u32| {
+        let five = (v >> s & 31) as u8;
+        five << 3 | five >> 2
+    };
+    [c(10), c(5), c(0), 0xFF]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

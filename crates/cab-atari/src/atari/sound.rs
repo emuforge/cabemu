@@ -9,7 +9,7 @@
 use cab_sched::AudioMixer;
 use forge_6502::{Bus, Cpu, Variant};
 use forge_oki6295::Oki6295;
-use forge_pokey::{AUDIO_DIVIDER, Pokey};
+use forge_pokey::{Load, Pokey};
 use forge_state::{StateIo, Stateful};
 use forge_tms5220::{NoVsm, Tms5220, Variant as Speech};
 use forge_ym2151::Ym2151;
@@ -83,6 +83,7 @@ struct Chips {
     volume_voice: i32,
     volume_all: i32,
     filter: LowPass,
+    /// The frame's samples: the YM2151 with speech, and the POKEY, as many of both.
     stereo: Vec<i16>,
     mono: Vec<i16>,
 }
@@ -161,12 +162,6 @@ impl Chips {
 
     fn run(&mut self, now: u64) {
         self.run_voices(now);
-        // In pieces that the POKEY's own buffer holds.
-        while now.saturating_sub(self.pokey_at) > u64::from(AUDIO_DIVIDER) * 512
-            && self.pokey.is_some()
-        {
-            self.run_pokey(self.pokey_at + u64::from(AUDIO_DIVIDER) * 512);
-        }
         self.run_pokey(now);
     }
 
@@ -200,6 +195,14 @@ impl Chips {
             o.reset();
         }
     }
+}
+
+/// A POKEY that gives a sample with each of the YM2151's.
+fn pokey() -> Pokey {
+    let mut p = Pokey::new();
+    // MAME's level for a step of a channel's volume, at which the boards' mixers were set.
+    p.set_output(1_789_773, YM_CYCLES as u32, Load::Linear(745));
+    p
 }
 
 /// Everything on the board but its processor.
@@ -511,7 +514,7 @@ impl SoundBoard {
             swapped: parts.swapped,
             level: parts.level,
             ym: Ym2151::new(),
-            pokey: parts.pokey.then(Pokey::new),
+            pokey: parts.pokey.then(pokey),
             tms: parts.speech.then(|| Tms5220::new(Speech::Tms5220C)),
             oki: (!parts.samples.is_empty()).then(|| Oki6295::new(true)),
             window,
@@ -687,10 +690,10 @@ impl SoundBoard {
         let chips = &mut self.board.chips;
         chips.run(now);
         if render {
-            mixer.mix_resampled_stereo(&chips.stereo, 256);
-            if chips.pokey.is_some() {
-                mixer.mix_resampled_mono(&chips.mono, 256);
+            for (pair, &m) in chips.stereo.as_chunks_mut::<2>().0.iter_mut().zip(&chips.mono) {
+                *pair = pair.map(|v| v.saturating_add(m));
             }
+            mixer.mix_resampled_stereo(&chips.stereo, 256);
         }
         chips.stereo.clear();
         chips.mono.clear();
