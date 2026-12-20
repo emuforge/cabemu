@@ -8,6 +8,7 @@ mod circus;
 mod exidy;
 mod starfire;
 mod sun;
+mod taito8080;
 mod victory;
 
 static DRIVERS: &[DriverFactory] = &[
@@ -16,6 +17,7 @@ static DRIVERS: &[DriverFactory] = &[
     starfire::DRIVER,
     sun::arabian::DRIVER,
     sun::kangaroo::DRIVER,
+    taito8080::DRIVER,
     victory::DRIVER,
 ];
 
@@ -28,6 +30,13 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [circus::ROM_SETS, exidy::ROM_SETS, starfire::ROM_SETS, sun::ROM_SETS, victory::ROM_SETS]
-        .concat()
+    [
+        circus::ROM_SETS,
+        exidy::ROM_SETS,
+        starfire::ROM_SETS,
+        sun::ROM_SETS,
+        taito8080::ROM_SETS,
+        victory::ROM_SETS,
+    ]
+    .concat()
 }

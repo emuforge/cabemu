@@ -58,6 +58,8 @@ impl Cue {
 struct Channel {
     /// The cue's number plus one, 0 for silence.
     cue: u8,
+    /// The last one, the same way.
+    last: u8,
     again: bool,
     at: u32,
     phase: f32,
@@ -158,7 +160,8 @@ impl Cues {
     /// Starts sound `cue` on `channel`, over and over when `again`.
     pub fn start(&mut self, channel: usize, cue: usize, again: bool) {
         let c = &mut self.channels[channel];
-        *c = Channel { cue: cue as u8 + 1, again, low: c.low, bits: c.bits, ..Channel::default() };
+        let cue = cue as u8 + 1;
+        *c = Channel { cue, last: cue, again, low: c.low, bits: c.bits, ..Channel::default() };
     }
 
     /// Stops `channel`.
@@ -169,6 +172,11 @@ impl Cues {
     /// Turns the amplifier off; the sounds go on unheard.
     pub fn mute(&mut self, muted: bool) {
         self.muted = muted;
+    }
+
+    /// The sound that `channel` played last.
+    pub fn last(&self, channel: usize) -> Option<usize> {
+        usize::from(self.channels[channel].last).checked_sub(1)
     }
 
     /// Whether `channel` plays.
@@ -208,7 +216,9 @@ impl Cues {
 
 impl Stateful for Channel {
     fn state(&mut self, io: &mut StateIo) {
-        crate::state_all!(io, self.cue, self.again, self.at, self.phase, self.hiss, self.bits);
+        crate::state_all!(
+            io, self.cue, self.last, self.again, self.at, self.phase, self.hiss, self.bits
+        );
         self.low.state(io);
         if io.loading() && !(self.phase.is_finite() && self.hiss.is_finite()) {
             (self.phase, self.hiss) = (0.0, 0.0);

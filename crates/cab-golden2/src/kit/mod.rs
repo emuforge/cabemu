@@ -20,7 +20,7 @@ use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_state::{StateIo, Stateful};
 use inputs::Inputs;
 
-use crate::{ArcadeDriver, ControlHint, DriverConfig, FrameInput, VideoFrame};
+use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 
 /// A pixel: red, green, blue and full opacity.
 pub type Rgba = [u8; 4];
@@ -73,6 +73,14 @@ pub trait Board: Send {
     /// The controls that are not the standard ones.
     fn hints(&self) -> Vec<ControlHint> {
         Vec::new()
+    }
+    /// The players take turns at one panel, so either pad works it.
+    fn one_panel(&self) -> bool {
+        true
+    }
+    /// Frames of self-test and waiting that Fast Boot skips.
+    fn boot_frames(&self) -> usize {
+        0
     }
     /// How many players aim: the core then gives their [`crate::gun::GunInput`]s.
     fn aims(&self) -> usize {
@@ -135,18 +143,26 @@ impl<B: Board> ArcadeDriver for Shell<B> {
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
-        let ports = self.inputs.read(input);
+        let mut input = *input;
+        if self.board.one_panel() {
+            const PANEL: u16 = !(ArcadePad::START | ArcadePad::COIN | ArcadePad::SERVICE);
+            input.pads[0].0 |= input.pads[1].0 & PANEL;
+            if input.axes[0] == [0; 4] {
+                input.axes[0] = input.axes[1];
+            }
+        }
+        let ports = self.inputs.read(&input);
         let screen = render_video
             .then_some(Screen { pixels: &mut self.pixels, width: self.desc.screen.width as usize });
-        self.board.frame(self.frames, input, &ports, screen);
+        self.board.frame(self.frames, &input, &ports, screen);
         self.frames += 1;
         // The output rate over the frame rate, kept exact.
         let (num, den) = self.board.rate();
         let due = u64::from(DEFAULT_SAMPLE_RATE) * den + self.sample_rem;
         self.sample_rem = due % num;
+        self.mixer.begin_frame((due / num) as usize);
+        self.board.sound(&mut self.mixer);
         if render_audio {
-            self.mixer.begin_frame((due / num) as usize);
-            self.board.sound(&mut self.mixer);
             let mixed = self.mixer.finish_frame(false);
             self.out.clear();
             // 5 Hz, as the capacitor before an amplifier.
@@ -181,6 +197,10 @@ impl<B: Board> ArcadeDriver for Shell<B> {
     fn apply_config(&mut self, config: &DriverConfig) {
         self.inputs.configure(config);
         self.board.set_speed(u64::from(config.cpu_speed_percent.clamp(25, 400)));
+    }
+
+    fn fast_boot_frames(&self) -> usize {
+        self.board.boot_frames()
     }
 
     fn state(&mut self, io: &mut StateIo) {
@@ -255,5 +275,5 @@ pub fn run_z80(
 /// Fills a savestate's RAM or registers in order.
 #[macro_export]
 macro_rules! state_all {
-    ($io:expr, $($field:expr),+ $(,)?) => { $( $field.state($io); )+ };
+    ($io:expr, $($field:expr),+ $(,)?) => {{ $( $field.state($io); )+ }};
 }
