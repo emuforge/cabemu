@@ -73,6 +73,8 @@ const fn type1(front: u16, karnak: bool) -> VideoSpec {
         mixing: Mixing::Priorities { front, karnak },
         columns: 32,
         left: 0,
+        top: 16,
+        offsets: [(4, 0), (0, 0)],
         size: (320, 240),
     }
 }
@@ -146,6 +148,7 @@ fn spec_for(name: &str) -> Option<Spec> {
                 columns: 64,
                 left: 8,
                 size: (368, 232),
+                ..type1(0, false)
             },
             crypt: Some((0x1F, 0x522A)),
             dips: Dips { idle: [0xDF, 0xFF], free: [0, 0x80], difficulty: (0, 0x03, NORMAL_HIGH) },
@@ -184,6 +187,7 @@ fn spec_for(name: &str) -> Option<Spec> {
                 columns: 64,
                 left: 24,
                 size: (336, 232),
+                ..type1(0, false)
             },
             dips: Dips {
                 idle: [0xFF, 0xFF],
@@ -612,16 +616,17 @@ impl ArcadeDriver for Type1Driver {
         self.read_controls(input);
         // A frame starts at vertical blank, with its interrupt (`cab_board::frame`).
         let (start, end) = self.clock.bounds(self.now());
-        if start >= 0 {
+        if let Some(start) = start {
             let level = if self.board.spec.kind == Kind::Targeth { 2 } else { 6 };
             self.board.irqs.raise_on(&mut self.cpu, level, FrameClock::irq_at(start));
         }
         if self.board.spec.kind == Kind::Targeth {
             // The guns' interrupts at lines 128 and 160 of 256; the frame starts at line 248.
+            let begin = start.unwrap_or(0);
             for (line, level) in [(136, 4), (168, 6)] {
-                let at = (start + (end as i64 - start) * line / 256) as u64;
+                let at = begin + (end - begin) * line / 256;
                 run_together(&mut self.cpu, &mut self.board, &mut self.mcu, at);
-                self.board.irqs.raise_on(&mut self.cpu, level, at - 1);
+                self.board.irqs.raise_on(&mut self.cpu, level, FrameClock::irq_at(at));
             }
         }
         run_together(&mut self.cpu, &mut self.board, &mut self.mcu, end);

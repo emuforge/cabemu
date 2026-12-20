@@ -549,7 +549,7 @@ impl ArcadeDriver for Gaelco2Driver {
         // A frame starts at vertical blank (`cab_board::frame`): the sprites are latched and
         // most boards interrupt.
         let (start, end) = self.clock.bounds(self.cpu.cycles());
-        if start >= 0 {
+        if let Some(start) = start {
             self.board.shown.copy_from_slice(&self.board.vram);
             let level = if self.board.spec.kind == Kind::Bang { 2 } else { 6 };
             self.board.irqs.raise_on(&mut self.cpu, level, FrameClock::irq_at(start));
@@ -558,11 +558,12 @@ impl ArcadeDriver for Gaelco2Driver {
             // Every 64 of the 512 lines, the guns' interrupt until the next vertical blank, once
             // the game has asked for it.
             self.board.gun_irq = false;
+            let begin = start.unwrap_or(0);
             for part in 1..8 {
-                let at = (start + (end as i64 - start) * part / 8) as u64;
+                let at = begin + (end - begin) * part / 8;
                 run_together(&mut self.cpu, &mut self.board, &mut self.mcu, at);
                 if self.board.gun_irq {
-                    self.board.irqs.raise_on(&mut self.cpu, 4, at - 1);
+                    self.board.irqs.raise_on(&mut self.cpu, 4, FrameClock::irq_at(at));
                 }
             }
         }

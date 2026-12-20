@@ -2,7 +2,7 @@
 //! clock and an MSM6295 with a banked window.
 
 use cab_board::drive::Drive;
-use cab_board::{Difficulty, DriverConfig, frame};
+use cab_board::{Difficulty, DriverConfig};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
@@ -235,19 +235,33 @@ impl FrameClock {
         self.now
     }
 
-    /// The frame a processor at `cycles` runs next, as [`frame::bounds_rate`].
+    /// The frame a processor at `cycles` runs next: the cycles it starts and ends at, `None`
+    /// for the start of the first, which no vertical blank begins.
+    ///
+    /// Frame `k` starts at the cycle that `k` refresh periods fall in. The periods and cycles
+    /// are whole attoseconds as in MAME, whose 68000 then takes the vertical blank's interrupt
+    /// at the same instruction (its traces of Thunder Hoop, Squash and Water Balls).
     #[must_use]
-    pub fn bounds(&self, cycles: u64) -> (i64, u64) {
-        frame::bounds_rate(cycles, self.now, self.refresh_x100, 100)
+    pub fn bounds(&self, cycles: u64) -> (Option<u64>, u64) {
+        const SECOND: u128 = 1_000_000_000_000_000_000;
+        let period = SECOND * 100 / u128::from(self.refresh_x100);
+        let cycle = SECOND / u128::from(self.now);
+        let edge = |k: u64| (u128::from(k) * period / cycle) as u64;
+        let mut k = (u128::from(cycles) * cycle / period) as u64;
+        while edge(k + 1) <= cycles {
+            k += 1;
+        }
+        while k > 0 && edge(k) > cycles {
+            k -= 1;
+        }
+        ((k > 0).then(|| edge(k)), edge(k + 1))
     }
 
-    /// When a frame's interrupt at `start` (from [`Self::bounds`]) is raised, for
-    /// [`cab_board::m68k::Irqs`], which shows a level from the cycle after it was raised. A
-    /// frame rarely starts on a whole cycle here, and MAME's 68000 latches the level of one
-    /// that starts within a cycle in that cycle (its traces of Thunder Hoop).
+    /// When a level that the 68000 sees from cycle `at` on is raised, for
+    /// [`cab_board::m68k::Irqs`], which shows it from the cycle after.
     #[must_use]
-    pub const fn irq_at(start: i64) -> u64 {
-        if start > 0 { start as u64 - 1 } else { 0 }
+    pub const fn irq_at(at: u64) -> u64 {
+        at.saturating_sub(1)
     }
 
     /// How many 44.1 kHz sample pairs this frame gets.
@@ -406,6 +420,16 @@ mod tests {
         assert_eq!(dips.apply(&config), [0x7F, 0xC8]);
         config.dip_b = 0x12;
         assert_eq!(dips.apply(&config), [0x7F, 0x12]);
+    }
+
+    #[test]
+    fn frames_follow_each_other_at_the_refresh_rate() {
+        let clock = FrameClock::new(12_000_000, 5_742);
+        assert_eq!(clock.bounds(0), (None, 208_986));
+        assert_eq!(clock.bounds(208_990), (Some(208_986), 417_972));
+        assert_eq!(clock.bounds(106_374_090), (Some(106_374_085), 106_583_072));
+        let whole = FrameClock::new(12_000_000, 6_000);
+        assert_eq!(whole.bounds(211_799_987), (Some(211_600_000), 211_800_000));
     }
 
     #[test]

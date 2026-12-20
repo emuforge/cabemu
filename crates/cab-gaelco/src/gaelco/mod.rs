@@ -1,5 +1,7 @@
 //! Gaelco and ESD 16-bit boards.
 
+pub mod abm;
+mod abm_roms;
 mod common;
 mod crypt;
 mod gae1;
@@ -28,6 +30,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Gaelco 68000 (GAE1 and CG-1V)",
         create: gaelco2::create_driver,
     },
+    DriverFactory {
+        driver_id: abm::DRIVER_ID,
+        family_name: "ABM 68000",
+        create: abm::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -39,5 +46,6 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [type1_roms::ROM_SETS, type1_mcu_roms::ROM_SETS, gaelco2_roms::ROM_SETS].concat()
+    [type1_roms::ROM_SETS, type1_mcu_roms::ROM_SETS, gaelco2_roms::ROM_SETS, abm_roms::ROM_SETS]
+        .concat()
 }

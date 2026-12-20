@@ -2,7 +2,7 @@
 //! tiles and 16x16 or 8x8 sprites.
 //!
 //! A port of the pictures of MAME 0.289's `src/mame/gaelco/gaelco_v.cpp`, `thoop2.cpp`,
-//! `glass.cpp`, `targeth.cpp`, `wrally.cpp` and `gaelco_wrally_sprites.cpp` (BSD-3-Clause,
+//! `glass.cpp`, `targeth.cpp`, `wrally.cpp`, `blmbycar.cpp` and `gaelco_wrally_sprites.cpp` (BSD-3-Clause,
 //! Manuel Abadia, Mike Coates, Nicola Salmoria, Miguel Angel Horna, Luca Elia, David Haywood).
 //!
 //! A layer's pixel carries its place in the drawing order above its colour, so that two layers
@@ -10,9 +10,6 @@
 //! and, on the boards that split tiles, for pens 8 to 15 and 1 to 7.
 
 use super::common::{Tiles, is_empty, xbgr555};
-
-/// Lines and columns above the first visible one in the layers' coordinates.
-const TOP: usize = 16;
 
 /// How a layer's two words make a tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +103,9 @@ const ORDER_WRALLY: &[Step] = &[
     (0, 1, Some(1), 1),
 ];
 
+/// ABM's copies of World Rally's board.
+const ORDER_ABM: &[Step] = &[(1, 0, None, 0), (0, 0, None, 0), (1, 1, None, 1), (0, 1, None, 1)];
+
 /// The marks that hide a sprite, for each sprite priority (4: in front of everything).
 const HIDDEN_BY: [u32; 8] = [8, 12, 14, 15, 0, 0, 0, 0];
 
@@ -127,6 +127,8 @@ pub enum Mixing {
     Targeth,
     /// Shadows and two sprite priorities.
     Wrally,
+    /// The same on ABM's boards, whose sprite words are in another order.
+    Abm,
 }
 
 /// What sets a board's pictures apart.
@@ -140,6 +142,10 @@ pub struct VideoSpec {
     pub columns: usize,
     /// First visible column.
     pub left: usize,
+    /// First visible line.
+    pub top: usize,
+    /// What the board adds to each layer's scroll registers, x and y.
+    pub offsets: [(usize, usize); 2],
     /// Size of the picture.
     pub size: (usize, usize),
 }
@@ -163,7 +169,7 @@ pub struct Type1Video {
     spec: VideoSpec,
     tiles: Tiles,
     orders: [[[Order; 2]; 4]; 2],
-    /// Drawing order place from which a low priority sprite of World Rally is hidden.
+    /// Drawing order place from which World Rally's low priority sprites are hidden.
     sprite_place: u32,
     /// The sprites' pixels of the frame being drawn.
     overlay: Vec<u16>,
@@ -182,6 +188,7 @@ impl Type1Video {
             Mixing::Maniacsq => ORDER_MANIACSQ,
             Mixing::Glass | Mixing::Targeth => ORDER_PLAIN,
             Mixing::Wrally => ORDER_WRALLY,
+            Mixing::Abm => ORDER_ABM,
         };
         let mut orders = [[[Order::default(); 2]; 4]; 2];
         for (place, &(layer, priority, pens, mark)) in (1u32..).zip(steps) {
@@ -192,21 +199,29 @@ impl Type1Video {
             }
         }
         let overlay = vec![0; spec.size.0 * spec.size.1];
-        Self { spec, tiles, orders, sprite_place: (steps.len() as u32) << 20, overlay }
+        let over = steps.iter().position(|s| s.3 != 0).map_or(0, |n| n as u32 + 1);
+        Self { spec, tiles, orders, sprite_place: over << 20, overlay }
     }
 
     /// One layer's pixels of screen line `y`: order, marks and colour (0: nothing there).
     fn layer_line(&self, mem: &VideoMemory, layer: usize, y: usize, out: &mut [u32; LINE]) {
-        let scroll_y = usize::from(mem.vregs[layer * 2]);
-        let scroll_x = usize::from(mem.vregs[layer * 2 + 1]) + if layer == 0 { 4 } else { 0 };
-        let y = (y + TOP + scroll_y) & 0x1FF;
+        let (add_x, add_y) = self.spec.offsets[layer];
+        let scroll_y = usize::from(mem.vregs[layer * 2]) + add_y;
+        let scroll_x = usize::from(mem.vregs[layer * 2 + 1]) + add_x;
+        let y = (y + self.spec.top + scroll_y) & 0x1FF;
         let mut x = (scroll_x + self.spec.left) & (self.spec.columns * 16 - 1);
         let row_words = self.spec.columns * 2;
         let first = layer * row_words * 32 + (y >> 4) * row_words;
         let row = &mem.vram[first..first + row_words];
         let fine = x & 15;
         x >>= 4;
-        let solid = layer == 1 && matches!(self.spec.mixing, Mixing::Targeth | Mixing::Wrally);
+        // The back layer's pen 0 is a colour: on World Rally only in tiles of low priority.
+        let solid = match self.spec.mixing {
+            _ if layer == 0 => [false; 2],
+            Mixing::Targeth | Mixing::Wrally => [true, false],
+            Mixing::Abm => [true; 2],
+            _ => [false; 2],
+        };
 
         let spans = (self.spec.size.0 + fine).div_ceil(16);
         for span in out.as_chunks_mut::<16>().0.iter_mut().take(spans) {
@@ -233,7 +248,7 @@ impl Type1Video {
             let pens = self.tiles.row(code, if flip & 2 != 0 { 15 - (y & 15) } else { y & 15 });
             let order = &self.orders[layer][usize::from(priority)];
             let colour = u32::from(colour) << 4;
-            let back = if solid && priority == 0 { order[0].tag | colour } else { 0 };
+            let back = if solid[usize::from(priority) & 1] { order[0].tag | colour } else { 0 };
             if is_empty(pens) {
                 span.fill(back);
                 continue;
@@ -271,7 +286,7 @@ impl Type1Video {
     ) {
         let (w, h) = self.spec.size;
         let x = x - self.spec.left as i32;
-        let y = y - TOP as i32;
+        let y = y - self.spec.top as i32;
         if x <= -(size as i32) || x >= w as i32 || y <= -(size as i32) || y >= h as i32 {
             return;
         }
@@ -328,7 +343,7 @@ impl Type1Video {
                     let code = usize::from(number.rotate_right(2));
                     self.square(code, (0, 0), 16, (x9, y), flip, value);
                 }
-                Mixing::Targeth | Mixing::Wrally => {
+                Mixing::Targeth | Mixing::Wrally | Mixing::Abm => {
                     let value = 0x8000 | ((0x20 + ((pos >> 10) & 0x1F)) << 4);
                     let x = i32::from(pos & 0x3FF) - 0x0F;
                     self.square(usize::from(number & 0x3FFF), (0, 0), 16, (x, y), flip, value);
@@ -342,28 +357,38 @@ impl Type1Video {
     fn wrally_sprites(&mut self, list: &[u16]) {
         let (w, h) = self.spec.size;
         for s in (3..0x800 - 4).step_by(4).filter_map(|i| list[i..].first_chunk::<4>()) {
-            let &[attr, _, pos, number] = s;
-            let number = number & 0x3FFF;
-            // The board's rule for the priority is not known; this one is MAME's.
-            let high = u16::from(number >= 0x3700) << 8;
-            let colour = ((pos >> 10) & 0x0F) << 4;
+            let abm = self.spec.mixing == Mixing::Abm;
+            let (number, colour, pos, flip, y) = if abm {
+                let &[y, number, attr, pos] = s;
+                if y & 0x8000 != 0 {
+                    break;
+                }
+                let y = 0xF0 - (i32::from(y & 0xFF) - i32::from(y & 0x100));
+                (number & 0x3FFF, attr & 0x0F, pos, attr >> 14, y)
+            } else {
+                let &[attr, _, pos, number] = s;
+                let y = i32::from((240 - (attr & 0xFF)) & 0xFF);
+                (number & 0x3FFF, (pos >> 10) & 0x0F, pos, attr >> 14, y)
+            };
+            // World Rally's rule for the priority is not known; this one is MAME's.
+            let high = u16::from(if abm { colour < 8 } else { number >= 0x3700 }) << 8;
+            let colour = colour << 4;
             let effect = pos & 0x4000 != 0;
-            let y = i32::from((240 - (attr & 0xFF)) & 0xFF) - TOP as i32;
+            let y = y - self.spec.top as i32;
             let left = (i32::from(pos & 0x3FF) - 0x0F - self.spec.left as i32) & 0x3FF;
             let left = if left > 0x3F0 { left - 0x400 } else { left };
             if left >= w as i32 || y >= h as i32 {
                 continue;
             }
             for py in (-y).max(0) as usize..16.min((h as i32 - y) as usize) {
-                let pens = self
-                    .tiles
-                    .row(usize::from(number), if attr & 0x8000 != 0 { 15 - py } else { py });
+                let pens =
+                    self.tiles.row(usize::from(number), if flip & 2 != 0 { 15 - py } else { py });
                 if is_empty(pens) {
                     continue;
                 }
                 let line = &mut self.overlay[(y + py as i32) as usize * w..][..w];
                 for px in (-left).max(0) as usize..16.min((w as i32 - left) as usize) {
-                    let pen = u16::from(pens[if attr & 0x4000 != 0 { 15 - px } else { px }]);
+                    let pen = u16::from(pens[if flip & 1 != 0 { 15 - px } else { px }]);
                     let to = &mut line[(left + px as i32) as usize];
                     if !effect {
                         if pen != 0 {
@@ -382,7 +407,7 @@ impl Type1Video {
     pub fn render(&mut self, mem: &VideoMemory, rgba: &mut [u8]) {
         let (w, _) = self.spec.size;
         self.overlay.fill(0);
-        if self.spec.mixing == Mixing::Wrally {
+        if matches!(self.spec.mixing, Mixing::Wrally | Mixing::Abm) {
             self.wrally_sprites(mem.sprites);
         } else {
             self.sprites(mem.sprites);
@@ -399,7 +424,7 @@ impl Type1Video {
                 front.iter().zip(back.iter()).map(|(&a, &b)| a.max(b) | ((a | b) & 0xF_0000));
             let pixels = out.iter_mut().zip(sprites).zip(under);
             match self.spec.mixing {
-                Mixing::Wrally => {
+                Mixing::Wrally | Mixing::Abm => {
                     for ((to, &s), under) in pixels {
                         let mut pen = under as usize & 0x3FF;
                         if s != 0 && (s & 0x100 != 0 || under < self.sprite_place) {
@@ -414,7 +439,7 @@ impl Type1Video {
                 }
                 Mixing::Glass => {
                     let picture = y
-                        .checked_sub(0x24 - TOP)
+                        .checked_sub(0x24 - self.spec.top)
                         .and_then(|y| mem.blitter.get(y * 320..(y + 1) * 320))
                         .unwrap_or(&[]);
                     for (x, ((to, &s), under)) in pixels.enumerate() {
