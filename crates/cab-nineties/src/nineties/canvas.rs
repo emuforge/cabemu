@@ -43,6 +43,15 @@ impl Tiles {
         Self { width, height, count: count.max(1), pens }
     }
 
+    /// Adds the pens of `high`, tiles of the same size and number, as the bits above these.
+    #[must_use]
+    pub fn with_high(mut self, high: &Self, shift: u32) -> Self {
+        for (pen, top) in self.pens.iter_mut().zip(&high.pens) {
+            *pen |= top << shift;
+        }
+        self
+    }
+
     /// Line `line` of tile `code`; codes wrap.
     #[inline(always)]
     pub fn line(&self, code: usize, line: usize) -> &[u8] {
@@ -106,6 +115,17 @@ impl Canvas {
         scroll: impl Fn(i32) -> (i32, i32),
         cell: impl Fn(usize, usize) -> Cell,
     ) {
+        self.map_some(map, scroll, |column, row| Some(cell(column, row)));
+    }
+
+    /// [`Canvas::map`] where `cell` gives no tile for the places that this pass leaves alone.
+    #[inline(always)]
+    pub fn map_some(
+        &mut self,
+        map: &Map,
+        scroll: impl Fn(i32) -> (i32, i32),
+        cell: impl Fn(usize, usize) -> Option<Cell>,
+    ) {
         let (width, height) = (map.tiles.width, map.tiles.height);
         let across = map.size.0 * width - 1;
         let down = map.size.1 * height - 1;
@@ -117,12 +137,16 @@ impl Canvas {
             let mut column = (left + self.origin.0) as usize & across;
             let mut x = 0;
             while x < pens.len() {
-                let tile = cell(column / width, line / height);
+                let first = column % width;
+                let run = (width - first).min(pens.len() - x);
+                let Some(tile) = cell(column / width, line / height) else {
+                    x += run;
+                    column = (column + run) & across;
+                    continue;
+                };
                 let fine = line % height;
                 let row =
                     map.tiles.line(tile.code, if tile.flip.1 { height - 1 - fine } else { fine });
-                let first = column % width;
-                let run = (width - first).min(pens.len() - x);
                 let to = pens[x..x + run].iter_mut().zip(&mut marks[x..x + run]);
                 for (k, (pen, mark)) in to.enumerate() {
                     let from = first + k;

@@ -1,5 +1,7 @@
 //! 1990s 68000 and 68020 boards (Fuuki, Rare, SunA, Unico and others).
 
+pub mod aquarium;
+mod aquarium_roms;
 pub mod battlera;
 mod battlera_roms;
 pub mod btoads;
@@ -10,6 +12,7 @@ pub mod cbasebal;
 mod cbasebal_roms;
 pub mod drgnmst;
 mod drgnmst_roms;
+mod excellent_spr;
 pub mod exterm;
 mod exterm_roms;
 mod exterm_sound;
@@ -19,6 +22,8 @@ pub mod fuukifg2;
 mod fuukifg2_roms;
 pub mod fuukifg3;
 mod fuukifg3_roms;
+pub mod gcpinbal;
+mod gcpinbal_roms;
 pub mod gunbustr;
 mod gunbustr_roms;
 mod kit;
@@ -129,6 +134,16 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Data East Battle Rangers",
         create: battlera::create_driver,
     },
+    DriverFactory {
+        driver_id: gcpinbal::DRIVER_ID,
+        family_name: "Excellent System ES-9209B",
+        create: gcpinbal::create_driver,
+    },
+    DriverFactory {
+        driver_id: aquarium::DRIVER_ID,
+        family_name: "Excellent System ES-9206",
+        create: aquarium::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -157,6 +172,8 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         shangha3_roms::ROM_SETS,
         cbasebal_roms::ROM_SETS,
         battlera_roms::ROM_SETS,
+        gcpinbal_roms::ROM_SETS,
+        aquarium_roms::ROM_SETS,
     ]
     .concat()
 }

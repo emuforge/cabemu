@@ -20,6 +20,8 @@ The boards of `crates/cab-nineties/`.
 | `shangha3` | Sun Electronics | Shanghai III, Hebereke no Popoon, Blocken |
 | `cbasebal` | Capcom | Capcom Baseball |
 | `battlera` | Data East | Battle Rangers |
+| `gcpinbal` | Excellent System ES-9209B | Grand Cross, Power Flipper |
+| `aquarium` | Excellent System ES-9206 | Aquarium |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -216,3 +218,21 @@ HuC6260 (`forge-huc6270`), whose colour table the program also writes directly a
 plays the music on its own PSG, with a YM2203 and an MSM5205 at 8 kHz, which interrupts it every second nibble.
 The inputs are five ports behind the CPU's own, chosen by the bits it writes there. The picture is the 256 dots
 that the VDC shows, without the border that MAME draws on the left.
+
+## Excellent System
+
+Both boards have a 68000 at 16 MHz, palettes of 2,048 colours of 5 bits, and the same sprite chip: 512 chains of
+up to eight 16x16 tiles in a byte-wide RAM, copied at vertical blank and drawn from the last, behind a map's
+pixels by a mask of their marks as MAME's priority bitmap has them.
+
+**ES-9209B** (Grand Cross, Power Flipper): two maps of 32x32 tiles of 16x16, the first opaque, and one of 64x64
+tiles of 8x8. Interrupt 1 comes at vertical blank and interrupt 4 at each line from 16 to 239, where the games
+change the scroll, so each line is drawn with the scroll it ends with. An ES8712 counts through its ROM and gives
+an MSM6585 a nibble at 16 kHz; it raises interrupt 3 when a sample ends, until the 68000 resets it. A latch
+chooses the banks of the ES8712's and the MSM6295's ROMs and of the maps' tiles. The flippers on each side are
+one button: buttons 1 and 2 are the left and right flippers, 3 and 4 the items, 5 and 6 the tilts.
+
+**ES-9206** (Aquarium): two maps of 16x16 tiles in 32 colours, whose fifth bit is in ROMs of its own, and a text
+map of 8x8. Each map's tiles are in front of the sprites or behind them, by a bit of each tile. A Z80 at 5.33 MHz
+has a YM2151 and an MSM6295 whose data lines are reversed; a command from the 68000 raises its NMI and stays
+until the Z80 acknowledges it, which the 68000 can read.

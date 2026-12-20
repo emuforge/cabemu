@@ -644,6 +644,9 @@ problems here, and not to them.
   - `src/mame/capcom/cbasebal.cpp` (`BSD-3-Clause`, Nicola Salmoria)
   - `src/mame/dataeast/battlera.cpp` (`BSD-3-Clause`, Bryan McPhail) and the direct colour table of
     `src/devices/video/huc6260.cpp` (`BSD-3-Clause`, Wilbert Pol)
+  - `src/mame/excellent/gcpinbal.cpp` (`BSD-3-Clause`, David Graves, R. Belmont, David Haywood),
+    `aquarium.cpp` and `excellent_spr.cpp` (`BSD-3-Clause`, David Haywood), and
+    `src/devices/sound/es8712.cpp` (`BSD-3-Clause`, Quench, David Graves, R. Belmont)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,

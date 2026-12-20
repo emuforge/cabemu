@@ -355,9 +355,6 @@ impl ArcadeDriver for BattleDriver {
         // Switches: three lives, normal difficulty, continues, demo sounds.
         m.ports[3] = 0xFF;
         m.ports[4] = 0xFF;
-        if config.free_play {
-            m.ports[4] &= !0x0F;
-        }
     }
 
     fn state(&mut self, io: &mut StateIo) {
