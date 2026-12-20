@@ -161,7 +161,10 @@ Mandatory adaptation rules for non-standard arcade cabinets:
 - **A right stick of its own** (a rotary joystick, a dial beside a joystick, a second joystick): the
   game goes into `cabemu-core`'s `TWIN_STICKS` (two joysticks and no buttons) or `AIMS` (with the
   buttons that a touch screen shows beside the stick). Without that the app does not send the right stick
-  in a set without `uses_analog`, and a touch screen has nothing to aim with.
+  in a set without `uses_analog`, and a touch screen has nothing to aim with. **The right thumb cannot aim
+  and press a button at once,** so wherever the right stick does anything but shoot, fire is on `R2` and
+  the second button on `L2`, beside the face buttons: `AIMS` does that for its games by the order of
+  its buttons, and a board that reads both sticks by itself does it too.
 - **Twin-stick shooters** (Robotron, Smash TV): Left Stick and D-pad = Move;
   Right Stick and 4-way face-button diamond (`BTN4` North = Up, `BTN1` South =
   Down, `BTN3` West = Left, `BTN2` East = Right) = Aim / Fire.

@@ -125,6 +125,8 @@ dial, and light-gun boards.
     `X` Left, `B` Right) fires.
   - **Rotary joysticks** (Heavy Barrel, Ikari Warriors, DownTown): Left Stick or D-pad moves, and
     the Right Stick points the aim, which stays there when it is let go. `L1`/`R1` turn it a step.
+    `R2` fires and `L2` is the second button, as the right thumb is on the stick; so it is in every
+    game with an aim of its own (Tron, Assault).
   - **Trackballs, spinners, and dials** (Centipede, Arkanoid): Mouse/pointer,
     Left/Right Stick, or D-pad all control motion.
   - **Light guns** (Operation Wolf, Beast Busters, Lethal Enforcers, Space Gun,
