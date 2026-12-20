@@ -201,7 +201,7 @@ pub static GAMES: &[Game] = &[
             pad(4, 0x40, 1, START),
             any(4, 0x80, B2),
         ],
-        special: Special::Knob(7),
+        special: Special::Knob(12),
         hints: &[
             ("Left stick, D-pad", "fly"),
             ("Right stick left and right, L1, R1", "turn the ship (the knob)"),
@@ -256,14 +256,21 @@ pub static GAMES: &[Game] = &[
             pad(1, 0x08, 1, COIN),
             pad(4, 0x02, 0, B1),
             pad(4, 0x40, 0, B2),
+            // Alone, the player also pitches; a second player has the pitching side.
+            pad(4, 0x04, 0, ArcadePad::BTN3),
+            pad(4, 0x04, 0, ArcadePad::BTN5),
+            pad(4, 0x10, 0, ArcadePad::BTN4),
+            pad(4, 0x10, 0, ArcadePad::BTN6),
             pad(4, 0x04, 1, B1),
             pad(4, 0x10, 1, B2),
         ],
         special: Special::None,
         hints: &[
-            ("A", "swing, and start at bat"),
+            ("A", "swing"),
             ("B", "bunt"),
-            ("Player 2: A, B", "pitch left, pitch right"),
+            ("X or L1", "pitch left"),
+            ("Y or R1", "pitch right"),
+            ("Player 2's A, B", "pitch left, pitch right"),
         ],
         ..QBERT
     },
@@ -397,7 +404,6 @@ pub static GAMES: &[Game] = &[
         ],
         special: Special::Stooges,
         hints: &[("Left stick, D-pad", "move"), ("A", "throw, slap, pick up; start")],
-        ..QBERT
     },
     Game {
         name: "vidvince",
@@ -425,7 +431,6 @@ pub static GAMES: &[Game] = &[
         ],
         special: Special::None,
         hints: &[("Left stick, D-pad", "move"), ("A, B", "buttons 1 and 2")],
-        ..QBERT
     },
     Game {
         name: "wizwarz",
@@ -447,7 +452,7 @@ pub static GAMES: &[Game] = &[
             pad(4, 0x40, 0, START),
             pad(4, 0x80, 1, START),
         ],
-        special: Special::Knob(7),
+        special: Special::Knob(12),
         hints: &[
             ("Left stick, D-pad", "move"),
             ("Right stick left and right, L1, R1", "turn (the knob)"),
@@ -462,4 +467,21 @@ pub static GAMES: &[Game] = &[
 pub fn find(name: &str, parent: Option<&str>) -> Option<&'static Game> {
     let by = |n: &str| GAMES.iter().find(|g| g.name == n);
     by(name).or_else(|| parent.and_then(by))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_set_has_its_game_and_every_game_its_controls() {
+        for set in super::super::ROM_SETS {
+            let g = find(set.shortname, set.parent).expect(set.shortname);
+            assert!(!g.hints.is_empty() && g.hints.iter().all(|h| !h.0.is_empty()));
+            let has = |b: u16| g.inputs.iter().any(|i| i.3 == By::Pad(0, b) || i.3 == By::Any(b));
+            assert!(has(COIN), "{}", g.name);
+            assert!(has(START) || has(B1), "{}", g.name);
+            assert!(g.inputs.iter().all(|i| matches!(i.0, 1 | 4) && i.1.is_power_of_two()));
+        }
+    }
 }

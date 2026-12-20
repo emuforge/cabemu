@@ -522,3 +522,88 @@ impl ArcadeDriver for Gottlieb {
         self.game.hints.to_vec()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Q*bert's board with a program of ours: after its stack is set it counts NMIs at 0x80.
+    fn board() -> Gottlieb {
+        let mut board = Board {
+            low: Low::RamRam,
+            ram: Box::new([0; 0x3000]),
+            rom: Box::new([0xFF; 0x10000]),
+            video: Video::new(&[0; 0x2000], &[0; 0x8000], video::TileSource::Rom),
+            ports: [0; 5],
+            knobs: [Knob::default(); 2],
+            ask: None,
+            watchdog: 0,
+        };
+        // FFFF0: JMP 0000:A000. A000: MOV SP,1000h; MOV WORD [8],B000h; JMP $.
+        board.rom[0xFFF0..0xFFF5].copy_from_slice(&[0xEA, 0x00, 0xA0, 0x00, 0x00]);
+        let code = [0xBC, 0x00, 0x10, 0xC7, 0x06, 0x08, 0x00, 0x00, 0xB0, 0xEB, 0xFE];
+        board.rom[0xA000..0xA000 + code.len()].copy_from_slice(&code);
+        // B000: INC BYTE [80h]; MOV [5800h],AL; IRET.
+        let nmi = [0xFE, 0x06, 0x80, 0x00, 0xA2, 0x00, 0x58, 0xCF];
+        board.rom[0xB000..0xB000 + nmi.len()].copy_from_slice(&nmi);
+        Gottlieb {
+            desc: ROM_SETS[0],
+            game: games::find("qbert", None).unwrap(),
+            config: DriverConfig::default(),
+            cpu: I8088::new(),
+            board,
+            sound: Sound::One(Box::new(Sound1::new(&[0xEA; 0x2000], true))),
+            knocker: Knocker::default(),
+            latch: 0,
+            hop: HopStick::default(),
+            frames: 0,
+            start: -1,
+            mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
+            sample_rem: 0,
+        }
+    }
+
+    #[test]
+    fn each_frame_after_the_first_starts_with_one_nmi() {
+        let mut g = board();
+        for _ in 0..40 {
+            g.step_frame(&FrameInput::default(), true, true);
+        }
+        assert_eq!(g.board.ram[0x80], 39);
+        assert_eq!(g.cpu.cycles().div_ceil(FRAME), 40);
+    }
+
+    #[test]
+    fn a_program_that_stops_feeding_the_watchdog_is_reset() {
+        let mut g = board();
+        g.board.rom[0xB004..0xB007].fill(0x90);
+        for _ in 0..40 {
+            g.step_frame(&FrameInput::default(), false, false);
+        }
+        // Reset by the 17th unanswered frame, twice; the count stays in RAM.
+        assert!(g.board.ram[0x80] >= 36 && g.board.ram[0x80] < 39);
+    }
+
+    #[test]
+    fn a_saved_board_goes_on_the_same() {
+        let mut a = board();
+        let mut held = FrameInput::default();
+        held.pads[0] = ArcadePad(ArcadePad::UP);
+        for _ in 0..7 {
+            a.step_frame(&held, true, true);
+        }
+        let mut io = StateIo::save();
+        a.state(&mut io);
+        let bytes = io.into_bytes();
+        let mut b = board();
+        let mut io = StateIo::load(bytes);
+        b.state(&mut io);
+        assert_eq!(io.failed(), None);
+        for _ in 0..5 {
+            a.step_frame(&held, true, true);
+            b.step_frame(&held, true, true);
+            assert_eq!(a.board.ram, b.board.ram);
+            assert_eq!(a.audio_samples(), b.audio_samples());
+        }
+    }
+}
