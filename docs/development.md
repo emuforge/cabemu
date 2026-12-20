@@ -286,7 +286,7 @@ place of its own coin, start and play; frame `--attract` should come before its 
 emulator, `cabemu-dev reference play` lines them up by the game's count of its own frames, a
 longword in RAM. The script's spans and the pictures go by that count, and `--set` writes a
 longword in both at a count: with the game's random numbers alike, both play the same game.
-It prints how many pixels differ at each count, and how many game frames each dropped:
+It prints the number of pixels that differ at each count, and how many game frames each dropped:
 
 ```text
 cabemu-dev reference play --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR --out DIR \

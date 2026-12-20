@@ -135,11 +135,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let (a, b) = (a.rgb.as_chunks::<3>().0, b.rgb.as_chunks::<3>().0);
         let differ = a.iter().zip(b).filter(|(x, y)| x != y).count();
         same += usize::from(differ == 0);
-        println!(
-            "{game} {n}: {:.2}% of pixels differ  {}",
-            differ as f64 * 100.0 / a.len() as f64,
-            path.display()
-        );
+        println!("{game} {n}: {differ} of {} pixels differ  {}", a.len(), path.display());
     }
     println!(
         "{game}: {same} of {} pictures identical; game frames dropped from {first} to {last}: cabemu {}, MAME {}",
