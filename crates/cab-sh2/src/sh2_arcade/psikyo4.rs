@@ -1018,7 +1018,7 @@ impl ArcadeDriver for Psikyo4Driver {
             frame_audio_samples(u64::from(DEFAULT_SAMPLE_RATE), 1, 60, 1, &mut self.out_frac);
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_mono(&self.ymf_buf, 256);
+            self.mixer.mix_resampled_mono(&self.ymf_buf, 128);
         }
         self.mixer.finish_frame(false);
 
