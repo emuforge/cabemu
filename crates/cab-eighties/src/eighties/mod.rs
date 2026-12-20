@@ -4,11 +4,14 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+mod appoooh;
+mod bankp;
 mod buggychl;
 mod chaknpop;
-#[expect(dead_code, reason = "some parts are for boards that are not here yet")]
 mod common;
+mod dynamski;
 mod exzisus;
+mod flower;
 mod flstory;
 mod fortylove;
 mod gladiatr;
@@ -21,6 +24,10 @@ mod msisaac;
 mod nycaptor;
 mod pitnrun;
 mod retofinv;
+mod sauro;
+mod shangkid;
+mod suna8;
+mod suprloco;
 mod tceptor;
 mod toypop;
 
@@ -28,9 +35,13 @@ mod toypop;
 mod tests;
 
 static DRIVERS: &[DriverFactory] = &[
+    appoooh::DRIVER,
+    bankp::DRIVER,
     buggychl::DRIVER,
     chaknpop::DRIVER,
+    dynamski::DRIVER,
     exzisus::DRIVER,
+    flower::DRIVER,
     flstory::DRIVER,
     fortylove::DRIVER,
     gladiatr::DRIVER,
@@ -43,6 +54,10 @@ static DRIVERS: &[DriverFactory] = &[
     nycaptor::DRIVER,
     pitnrun::DRIVER,
     retofinv::DRIVER,
+    sauro::DRIVER,
+    shangkid::DRIVER,
+    suna8::DRIVER,
+    suprloco::DRIVER,
     tceptor::DRIVER,
     toypop::DRIVER,
 ];
@@ -57,9 +72,13 @@ pub fn drivers() -> &'static [DriverFactory] {
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
+        appoooh::ROM_SETS,
+        bankp::ROM_SETS,
         buggychl::ROM_SETS,
         chaknpop::ROM_SETS,
+        dynamski::ROM_SETS,
         exzisus::ROM_SETS,
+        flower::ROM_SETS,
         flstory::ROM_SETS,
         fortylove::ROM_SETS,
         gladiatr::ROM_SETS,
@@ -72,6 +91,10 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         nycaptor::ROM_SETS,
         pitnrun::ROM_SETS,
         retofinv::ROM_SETS,
+        sauro::ROM_SETS,
+        shangkid::ROM_SETS,
+        suna8::ROM_SETS,
+        suprloco::ROM_SETS,
         tceptor::ROM_SETS,
         toypop::ROM_SETS,
     ]

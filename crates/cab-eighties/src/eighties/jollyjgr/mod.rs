@@ -12,7 +12,7 @@ use forge_state::{StateIo, Stateful};
 use forge_z80::Cpu;
 pub use roms::ROM_SETS;
 
-use super::common::gfx::{Clip, Layout, Picture, Sheet, Tile, rgb, rgb332, steps};
+use super::common::gfx::{Clip, Layout, Picture, Sheet, Tile, rgb, rgb332_wide, steps};
 use super::common::roms::fixed;
 use super::common::sound::Psg;
 use super::common::{Board, Frame, Grid, Lines, Map, On, convert, create, region};
@@ -133,13 +133,7 @@ impl Board for Jogger {
             Ok::<_, String>(Sheet::decode(rom, half as usize / (n * n), &layout))
         };
         let proms = region(set, "proms")?;
-        let mut colours: Vec<_> = proms[..32]
-            .iter()
-            .map(|&v| {
-                let [r, g, _, _] = rgb332(v);
-                rgb(r, g, (v >> 6 & 1) * 0x52 + (v >> 7) * 0xAD)
-            })
-            .collect();
+        let mut colours: Vec<_> = proms[..32].iter().map(|&v| rgb332_wide(v)).collect();
         colours.extend((0..32).map(|i| {
             let part = |bit: u8| if i >> bit & 1 != 0 { 0xFF } else { 0 };
             rgb(part(0), part(1), part(2))

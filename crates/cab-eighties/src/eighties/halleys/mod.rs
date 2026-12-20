@@ -14,7 +14,7 @@ use forge_state::{StateIo, Stateful};
 pub use roms::ROM_SETS;
 
 use super::common::gfx::{rgb, rgb444};
-use super::common::roms::fixed;
+use super::common::roms::{fixed, wired};
 use super::common::sound::Psg;
 use super::common::{
     Board, Bus6809, Frame, Grid, Lines, Map, On, Side, Side6809, convert, create, region,
@@ -230,11 +230,10 @@ pub struct Halley {
 /// The program ROM with its address and data lines as the processor sees them.
 fn decrypt(rom: &[u8]) -> Box<[u8; 0x1_0000]> {
     let rom: Box<[u8; 0x1_0000]> = fixed(rom);
-    let pick = |v: usize, order: &[u32]| order.iter().fold(0, |o, b| o << 1 | v >> b & 1);
     let mut out = Box::new([0; 0x1_0000]);
     for (i, d) in out.iter_mut().enumerate() {
-        let at = pick(i, &[15, 14, 13, 12, 11, 10, 1, 0, 4, 5, 6, 3, 7, 8, 9, 2]);
-        *d = pick(usize::from(rom[at]), &[0, 7, 6, 5, 1, 4, 2, 3]) as u8;
+        let at = wired(i, &[15, 14, 13, 12, 11, 10, 1, 0, 4, 5, 6, 3, 7, 8, 9, 2]);
+        *d = wired(usize::from(rom[at]), &[0, 7, 6, 5, 1, 4, 2, 3]) as u8;
     }
     out
 }

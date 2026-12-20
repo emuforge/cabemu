@@ -10,12 +10,12 @@ use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 
 /// A stream of a chip on a `clock` Hz clock with a sample every `clocks`.
-fn stream(clock: u64, clocks: u64) -> Stream {
+pub fn stream(clock: u64, clocks: u64) -> Stream {
     Stream::new(clock / clocks, DEFAULT_SAMPLE_RATE)
 }
 
 /// Adds a stream's part of the frame at `gain` (1.0 = unity).
-fn mix(mixer: &mut AudioMixer, out: &mut Stream, gain: f32) {
+pub fn mix(mixer: &mut AudioMixer, out: &mut Stream, gain: f32) {
     mixer.mix_stream(out, (gain * 65_536.0) as i32);
 }
 
@@ -46,6 +46,9 @@ pub struct Psg {
     ay: bool,
     /// The latched register.
     address: u8,
+    /// Register 7, whose highest bits make ports A and B outputs, and what those registers hold.
+    enable: u8,
+    ports: [u8; 2],
     done: u64,
     out: Stream,
 }
@@ -64,7 +67,17 @@ impl Psg {
     }
 
     fn with(chip: Ym2149, half: u32, clock: u64, ay: bool) -> Self {
-        Self { chip, gain: 1.0, half, ay, address: 0, done: 0, out: stream(clock, PSG_SAMPLE) }
+        Self {
+            chip,
+            gain: 1.0,
+            half,
+            ay,
+            address: 0,
+            enable: 0,
+            ports: [0; 2],
+            done: 0,
+            out: stream(clock, PSG_SAMPLE),
+        }
     }
 
     /// Runs it to clock `at`.
@@ -92,6 +105,7 @@ impl Psg {
             self.address(register);
             self.write(0, at);
         }
+        (self.enable, self.ports) = (0, [0; 2]);
     }
 
     /// Latches a register's number.
@@ -113,6 +127,28 @@ impl Psg {
         }
     }
 
+    /// As [`Psg::write`], and returns what ports A and B give anew: `$FF` when one turns to an input.
+    pub fn write_ports(&mut self, value: u8, at: u64) -> [Option<u8>; 2] {
+        self.write(value, at);
+        let mut changed = 0;
+        match self.address {
+            7 => {
+                changed = self.enable ^ value;
+                self.enable = value;
+            }
+            r @ (14 | 15) => {
+                self.ports[usize::from(r - 14)] = value;
+                changed = self.enable & 0x40 << (r - 14);
+            }
+            _ => {}
+        }
+        std::array::from_fn(|n| {
+            let bit = 0x40 << n;
+            let now = if self.enable & bit != 0 { self.ports[n] } else { 0xFF };
+            (changed & bit != 0).then_some(now)
+        })
+    }
+
     /// Reads the latched register.
     #[must_use]
     pub fn read(&self) -> u8 {
@@ -130,6 +166,8 @@ impl Stateful for Psg {
         self.chip.state(io);
         self.gain.state(io);
         self.address.state(io);
+        self.enable.state(io);
+        self.ports.state(io);
         self.done.state(io);
         self.out.state(io);
     }
@@ -353,11 +391,6 @@ impl Opm {
         self.done + OPM_SAMPLE
     }
 
-    /// Adds the samples, each side to its own.
-    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
-        mixer.mix_stereo_streams(&mut self.sides, (gain * OPM_LEVEL * 65_536.0) as i32);
-    }
-
     /// Adds both sides to both, as a board with one loudspeaker does.
     pub fn mix_mono(&mut self, mixer: &mut AudioMixer, gain: f32) {
         for s in &mut self.sides {
@@ -373,6 +406,70 @@ impl Stateful for Opm {
         for s in &mut self.sides {
             s.state(io);
         }
+    }
+}
+
+/// A YM3812.
+pub struct Opl {
+    /// The chip.
+    pub chip: forge_opl::Opl,
+    done: u64,
+    out: Stream,
+}
+
+/// The clocks of one of its samples.
+const OPL_SAMPLE: u64 = 72;
+
+impl Opl {
+    /// A YM3812 at `clock` Hz.
+    #[must_use]
+    pub fn ym3812(clock: u64) -> Self {
+        Self { chip: forge_opl::Opl::ym3812(), done: 0, out: stream(clock, OPL_SAMPLE) }
+    }
+
+    /// Runs it to clock `at`.
+    pub fn run_to(&mut self, at: u64) {
+        while self.done + OPL_SAMPLE <= at {
+            self.out.push([self.chip.step_sample()]);
+            self.done += OPL_SAMPLE;
+        }
+    }
+
+    /// Writes its port 0 (address) or 1 (data) at clock `at`.
+    pub fn write(&mut self, port: u8, value: u8, at: u64) {
+        self.run_to(at);
+        self.chip.write_port(port, value);
+    }
+
+    /// Reads its status at clock `at`.
+    pub fn status(&mut self, at: u64) -> u8 {
+        self.run_to(at);
+        self.chip.read_status()
+    }
+
+    /// Its interrupt line at clock `at`.
+    pub fn irq(&mut self, at: u64) -> bool {
+        self.run_to(at);
+        self.chip.irq()
+    }
+
+    /// The clock at which the line may next change by itself.
+    #[must_use]
+    pub const fn next(&self) -> u64 {
+        self.done + OPL_SAMPLE
+    }
+
+    /// Adds the samples.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        mix(mixer, &mut self.out, gain);
+    }
+}
+
+impl Stateful for Opl {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.done.state(io);
+        self.out.state(io);
     }
 }
 
@@ -549,6 +646,19 @@ mod tests {
         let out = mixer.finish_frame(false);
         assert_eq!(out[0], 0);
         assert!(out[1500].abs_diff(500) <= 1);
+    }
+
+    #[test]
+    fn a_psgs_ports_tell_what_they_give_anew() {
+        let mut p = Psg::ay(1_500_000);
+        let mut write = |register, value| {
+            p.address(register);
+            p.write_ports(value, 0)
+        };
+        assert_eq!(write(14, 5), [None, None]);
+        assert_eq!(write(7, 0x7F), [Some(5), None]);
+        assert_eq!(write(14, 6), [Some(6), None]);
+        assert_eq!(write(7, 0x80), [Some(0xFF), Some(0)]);
     }
 
     #[test]

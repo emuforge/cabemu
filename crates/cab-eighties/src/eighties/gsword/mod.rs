@@ -66,9 +66,6 @@ struct Sound {
     rom: Box<[u8; 0x4000]>,
     ram: Box<[u8; 0x400]>,
     psgs: [Psg; 2],
-    /// Bit 6 of the second PSG's register 7: whether its port A is an output.
-    port_out: bool,
-    port: u8,
     nmi_on: bool,
     /// A protection check is under way, and a counter in RAM reads otherwise.
     checked: bool,
@@ -83,8 +80,7 @@ struct Sound {
 
 impl Sound {
     /// The second PSG's port A.
-    fn set_port(&mut self) {
-        let v = if self.port_out { self.port } else { 0xFF };
+    fn set_port(&mut self, v: u8) {
         self.checked = v & 0x80 == 0;
         match v {
             0xFF | 2 => self.nmi_on = false,
@@ -146,19 +142,8 @@ impl Bus for Sound {
             0x61 => self.psgs[0].write(value, at / 2),
             0x80 => self.psgs[1].address(value),
             0x81 => {
-                self.psgs[1].write(value, at / 2);
-                match self.psgs[1].latched() {
-                    7 if self.port_out != (value & 0x40 != 0) => {
-                        self.port_out = !self.port_out;
-                        self.set_port();
-                    }
-                    14 => {
-                        self.port = value;
-                        if self.port_out {
-                            self.set_port();
-                        }
-                    }
-                    _ => {}
+                if let [Some(v), _] = self.psgs[1].write_ports(value, at / 2) {
+                    self.set_port(v);
                 }
             }
             _ => {}
@@ -324,8 +309,6 @@ impl Board for Swordsman {
                     rom: fixed(region(set, "sub")?),
                     ram: Box::new([0; 0x400]),
                     psgs: std::array::from_fn(|_| Psg::ay(CLOCK / 2)),
-                    port_out: false,
-                    port: 0,
                     nmi_on: false,
                     checked: false,
                     beat: BEAT,
@@ -459,8 +442,6 @@ impl Board for Swordsman {
             for p in &mut s.psgs {
                 p.state(io);
             }
-            s.port_out.state(io);
-            s.port.state(io);
             s.nmi_on.state(io);
             s.checked.state(io);
             s.beat.state(io);
