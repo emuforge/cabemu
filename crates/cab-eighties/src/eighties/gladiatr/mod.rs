@@ -10,15 +10,15 @@ mod roms;
 
 use cab_rom::LoadedRomSet;
 use cab_sched::AudioMixer;
-use forge_msm5205::Msm5205;
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus, Cpu};
-use link::{CYCLES, Four, Told};
+use link::{Four, Told};
 pub use roms::ROM_SETS;
 
 use super::common::gfx::{Clip, Layout, Picture, Sheet, Tile, steps};
 use super::common::roms::fixed;
-use super::common::sound::{Level, Opn};
+use super::common::sound::{self, Opn};
+use super::common::upi::CYCLES;
 use super::common::{
     Board, Bus6809, Frame, Grid, Lines, Map, On, Side, Side6809, convert, create, region,
 };
@@ -42,9 +42,7 @@ struct Speech {
     bank: usize,
     latch: u8,
     taken: bool,
-    msm: Msm5205,
-    level: Level,
-    strobe: bool,
+    chip: sound::Speech,
     at: u64,
 }
 
@@ -62,18 +60,10 @@ impl forge_m6809::Bus for Speech {
     }
 
     fn write(&mut self, address: u16, value: u8) {
-        if address >> 12 != 1 {
-            return;
+        if address >> 12 == 1 {
+            self.bank = usize::from(value >> 6 & 1);
+            self.chip.write(value, self.at);
         }
-        self.bank = usize::from(value >> 6 & 1);
-        self.msm.write_data(value & 15);
-        self.msm.set_reset(value & 0x20 != 0);
-        let strobe = value & 0x10 != 0;
-        if self.strobe && !strobe {
-            self.msm.step_vck();
-        }
-        self.strobe = strobe;
-        self.level.set(i32::from(self.msm.output()), self.at);
     }
 }
 
@@ -438,9 +428,7 @@ impl Board for Gladiator {
                         bank: 0,
                         latch: 0,
                         taken: false,
-                        msm: Msm5205::new(),
-                        level: Level::new(SPEECH_CLOCK, 16),
-                        strobe: false,
+                        chip: sound::Speech::new(SPEECH_CLOCK),
                         at: 0,
                     },
                 },
@@ -599,8 +587,8 @@ impl Board for Gladiator {
         let s = &mut self.shared.sound;
         s.ym.run_to(self.now / 4);
         s.ym.mix(mixer, 0.5, 0.6);
-        s.speech.level.run_to(self.now / 8);
-        s.speech.level.mix(mixer, 0.3);
+        s.speech.chip.level.run_to(self.now / 8);
+        s.speech.chip.mix(mixer, 0.6);
     }
 
     fn ram(&mut self) -> &mut [u8] {
@@ -652,9 +640,7 @@ impl Board for Gladiator {
             s.bank = usize::from(bank & 1);
             s.latch.state(io);
             s.taken.state(io);
-            s.msm.state(io);
-            s.level.state(io);
-            s.strobe.state(io);
+            s.chip.state(io);
         });
     }
 }

@@ -2,6 +2,7 @@
 //! read, and gives the samples it made to the mixer at the end of the frame.
 
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Stream};
+use forge_msm5205::Msm5205;
 use forge_msm5232::{CLOCKS_PER_SAMPLE, Msm5232};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
@@ -67,6 +68,14 @@ impl Psg {
             let level = (a + self.chip.output()) * (0.5 * PSG_LEVEL) * self.gain;
             self.out.push([level as i16]);
             self.done += PSG_SAMPLE;
+        }
+    }
+
+    /// The reset line at clock `at`: every register 0.
+    pub fn reset(&mut self, at: u64) {
+        for register in 0..14 {
+            self.address(register);
+            self.write(0, at);
         }
     }
 
@@ -464,6 +473,49 @@ impl Stateful for Level {
         self.done.state(io);
         self.sum.state(io);
         self.out.state(io);
+    }
+}
+
+/// An MSM5205 whose samples a processor hands it one by one: bits 0 to 3 of what it writes are the
+/// sample, bit 4 the strobe, at whose fall the chip takes it, and bit 5 the reset.
+#[derive(Clone, Debug)]
+pub struct Speech {
+    msm: Msm5205,
+    strobe: bool,
+    /// Its level on the processor's clock.
+    pub level: Level,
+}
+
+impl Speech {
+    /// A chip written to by a processor at `clock` Hz.
+    #[must_use]
+    pub fn new(clock: u64) -> Self {
+        Self { msm: Msm5205::new(), strobe: false, level: Level::new(clock, clock / 47_000) }
+    }
+
+    /// The processor's write at its cycle `at`.
+    pub fn write(&mut self, value: u8, at: u64) {
+        self.msm.write_data(value & 15);
+        self.msm.set_reset(value & 0x20 != 0);
+        let strobe = value & 0x10 != 0;
+        if self.strobe && !strobe {
+            self.msm.step_vck();
+        }
+        self.strobe = strobe;
+        self.level.set(i32::from(self.msm.output()), at);
+    }
+
+    /// Adds the samples; `gain` is MAME's for its route.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        self.level.mix(mixer, gain * 0.5);
+    }
+}
+
+impl Stateful for Speech {
+    fn state(&mut self, io: &mut StateIo) {
+        self.msm.state(io);
+        self.strobe.state(io);
+        self.level.state(io);
     }
 }
 

@@ -1,140 +1,20 @@
-//! What is between the two Z80s: in Gladiator four UPI-41s, two of which talk to each other over
-//! wires, and in Ping-Pong King the same chips, whose programs nobody has read out of them.
+//! What is between the two Z80s: in Gladiator four UPI-41s, two of which are wired to each other,
+//! and in Ping-Pong King the same chips, whose programs nobody has read out of them.
 
-use forge_mcs48::{Bus, Cpu, Model};
+use forge_mcs48::Model;
 use forge_state::{StateIo, Stateful};
 
-use crate::eighties::common::step_mcs48;
-
-/// The UPI-41s' cycles a second: their 6 MHz over 15.
-pub const CYCLES: u64 = 400_000;
-
-/// The two for the controls, for traces.
-const CONTROLS: [&str; 2] = ["cctl", "ccpu"];
-
-/// One UPI-41 with its reset line.
-#[derive(Clone, Debug)]
-pub struct Upi {
-    cpu: Cpu,
-    rom: Vec<u8>,
-    held: bool,
-    /// The cycles that passed in reset.
-    lost: u64,
-}
-
-impl Upi {
-    fn new(model: Model, rom: &[u8]) -> Self {
-        let mut rom = rom.to_vec();
-        rom.resize(rom.len().next_power_of_two(), 0);
-        Self { cpu: Cpu::new(model), rom, held: false, lost: 0 }
-    }
-
-    fn now(&self) -> u64 {
-        self.cpu.cycles() + self.lost
-    }
-
-    fn hold(&mut self, on: bool) {
-        if on {
-            self.cpu.reset();
-        }
-        self.held = on;
-    }
-
-    /// Runs it to `until` with the pins `pins`: ports 1 and 2, `T0` and `T1`.
-    fn run(&mut self, tag: &str, pins: (u8, u8, bool, bool), until: u64) {
-        if self.held {
-            self.lost += until.saturating_sub(self.now());
-            return;
-        }
-        let mut bus = Still { rom: &self.rom, pins };
-        while self.cpu.cycles() + self.lost < until {
-            step_mcs48(tag, &mut self.cpu, &mut bus);
-        }
-    }
-}
-
-impl Stateful for Upi {
-    fn state(&mut self, io: &mut StateIo) {
-        self.cpu.state(io);
-        self.held.state(io);
-        self.lost.state(io);
-    }
-}
-
-/// The bus of a UPI-41 whose pins stay as they are.
-struct Still<'a> {
-    rom: &'a [u8],
-    pins: (u8, u8, bool, bool),
-}
-
-impl Bus for Still<'_> {
-    fn program(&mut self, address: u16, _at: u64) -> u8 {
-        self.rom[usize::from(address) & (self.rom.len() - 1)]
-    }
-
-    fn input(&mut self, port: u8, latch: u8, _at: u64) -> u8 {
-        latch & if port == 1 { self.pins.0 } else { self.pins.1 }
-    }
-
-    fn t0(&mut self, _at: u64) -> bool {
-        self.pins.2
-    }
-
-    fn t1(&mut self, _at: u64) -> bool {
-        self.pins.3
-    }
-}
-
-/// The bus of one of the two UPI-41s that are wired to each other: port 1 of one is port 1 and `T1`
-/// of the other.
-struct Wired<'a> {
-    rom: &'a [u8],
-    mine: &'a mut u8,
-    other: &'a mut u8,
-    switches: u8,
-}
-
-impl Bus for Wired<'_> {
-    fn program(&mut self, address: u16, _at: u64) -> u8 {
-        self.rom[usize::from(address) & (self.rom.len() - 1)]
-    }
-
-    fn input(&mut self, port: u8, latch: u8, _at: u64) -> u8 {
-        if port == 2 {
-            return latch & self.switches;
-        }
-        *self.other |= 0xFE;
-        latch & *self.other
-    }
-
-    fn output(&mut self, port: u8, value: u8, _at: u64) {
-        if port == 1 {
-            *self.mine = value;
-        }
-    }
-
-    /// The bits' clock: 12 MHz over 2,048.
-    fn t0(&mut self, at: u64) -> bool {
-        (at + 1) * 30 / 1024 & 1 != 0
-    }
-
-    fn t1(&mut self, _at: u64) -> bool {
-        *self.other & 2 != 0
-    }
-}
+use crate::eighties::common::upi::{Pair, Pins, Upi};
 
 /// Gladiator's four.
 #[derive(Clone, Debug)]
 pub struct Four {
     /// The main Z80's, and the sound Z80's that it talks to.
-    pair: [Upi; 2],
-    wires: [u8; 2],
+    pair: Pair,
     /// The sound Z80's two for the controls.
     controls: [Upi; 2],
-    /// The controls' ports: what is on each of their pins.
-    pins: [(u8, u8, bool, bool); 2],
-    /// The DIP switches as they are on the pair's port 2.
-    switches: [u8; 2],
+    /// What is on each of their pins.
+    pins: [Pins; 2],
     /// The order in which each player's two buttons were pressed.
     order: [u8; 2],
     buttons: [u8; 2],
@@ -145,17 +25,18 @@ impl Four {
     /// controls.
     pub fn new([main, sound, coins, sticks]: [&[u8]; 4]) -> Self {
         // The programs of the last two were read badly: their first byte has to be `IN A,DBB`.
-        let mend = |rom: &[u8]| {
+        let mend = |rom: &[u8], tag| {
             let mut rom = rom.to_vec();
             rom[0] = 0x22;
-            Upi::new(Model::I8741, &rom)
+            Upi::new(Model::I8741, &rom, tag)
         };
         Self {
-            pair: [Upi::new(Model::I8741, main), Upi::new(Model::I8742, sound)],
-            wires: [0xFF; 2],
-            controls: [mend(coins), mend(sticks)],
+            pair: Pair::new([
+                Upi::new(Model::I8741, main, "ucpu"),
+                Upi::new(Model::I8742, sound, "csnd"),
+            ]),
+            controls: [mend(coins, "cctl"), mend(sticks, "ccpu")],
             pins: [(0xFF, 0xFF, true, true); 2],
-            switches: [0xFF; 2],
             order: [0xFF; 2],
             buttons: [0x30; 2],
         }
@@ -178,79 +59,52 @@ impl Four {
         self.pins =
             [(self.order[0] & in2, self.order[1], coin(3), coin(2)), (in0, in1, coin(1), coin(0))];
         let swap = [2, 3, 4, 5, 6, 7, 1, 0].iter().fold(0, |v, b| v << 1 | dsw2 >> b & 1);
-        self.switches = [dsw1.reverse_bits(), swap];
-    }
-
-    /// Runs the wired pair to `until`, one instruction at a time.
-    fn run_pair(&mut self, until: u64) {
-        let [a, b] = &mut self.pair;
-        let [wa, wb] = &mut self.wires;
-        loop {
-            let (ta, tb) = (a.cpu.cycles(), b.cpu.cycles());
-            if ta.min(tb) >= until {
-                break;
-            }
-            if ta <= tb {
-                let switches = self.switches[0];
-                let mut bus = Wired { rom: &a.rom, mine: wa, other: wb, switches };
-                step_mcs48("ucpu", &mut a.cpu, &mut bus);
-            } else {
-                let switches = self.switches[1];
-                let mut bus = Wired { rom: &b.rom, mine: wb, other: wa, switches };
-                step_mcs48("csnd", &mut b.cpu, &mut bus);
-            }
-        }
+        self.pair.ports = [[0xFF, dsw1.reverse_bits()], [0xFF, swap]];
     }
 
     /// Runs all to `until`.
     pub fn run(&mut self, until: u64) {
-        self.run_pair(until);
-        for ((c, pins), tag) in self.controls.iter_mut().zip(self.pins).zip(CONTROLS) {
-            c.run(tag, pins, until);
+        self.pair.run(until);
+        for (c, pins) in self.controls.iter_mut().zip(self.pins) {
+            c.run(pins, until);
         }
     }
 
-    /// The main Z80's side of chip 0, and the sound Z80's of chips 1 to 3, after the instruction that
-    /// is under way at `at`.
+    /// The main Z80's side of chip 0, after the instruction that is under way at `at`, and the sound
+    /// Z80's of chips 1 to 3.
     fn chip(&mut self, n: usize, at: u64) -> &mut Upi {
-        let at = at + u64::from(n == 0);
         if n < 2 {
-            self.run_pair(at);
-            &mut self.pair[n]
-        } else {
-            let c = &mut self.controls[n - 2];
-            c.run(CONTROLS[n - 2], self.pins[n - 2], at);
-            c
+            return self.pair.at(n, at + u64::from(n == 0));
         }
+        let c = &mut self.controls[n - 2];
+        c.run(self.pins[n - 2], at);
+        c
     }
 
     /// A Z80 reads chip `n`'s data, or its status.
     pub fn read(&mut self, n: usize, status: bool, at: u64) -> u8 {
-        self.chip(n, at).cpu.master_read(status)
+        self.chip(n, at).read(status)
     }
 
     /// A Z80 writes data or a command to chip `n`.
     pub fn write(&mut self, n: usize, command: bool, value: u8, at: u64) {
-        self.chip(n, at).cpu.master_write(command, value);
+        self.chip(n, at).write(command, value);
     }
 
     /// The reset line of the two for the controls.
     pub fn hold_controls(&mut self, on: bool, at: u64) {
         for n in 2..4 {
-            let c = self.chip(n, at);
-            if c.held != on {
-                c.hold(on);
-            }
+            self.chip(n, at).hold(on);
         }
     }
 }
 
 impl Stateful for Four {
     fn state(&mut self, io: &mut StateIo) {
-        for c in self.pair.iter_mut().chain(&mut self.controls) {
+        self.pair.state(io);
+        for c in &mut self.controls {
             c.state(io);
         }
-        self.wires.state(io);
         self.order.state(io);
         self.buttons.state(io);
     }
