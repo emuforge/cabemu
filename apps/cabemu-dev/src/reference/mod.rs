@@ -38,6 +38,8 @@ struct Opts {
     cache: cache::Cache,
     /// `--inputs-json`: the buttons `shot` and `watch` feed both emulators.
     inputs: Vec<schedule::Span>,
+    /// Keep the sounds compared as WAV files.
+    wavs: bool,
 }
 
 const USAGE: &str = "usage:
@@ -65,6 +67,7 @@ const USAGE: &str = "usage:
       [--inputs-json PATH] GAME FRAME...
       both emulators' pictures at each FRAME with nothing pressed (or the script's
       buttons), lossless at their own size: DIR/GAME-FRAME.png, cabemu left and MAME right
+  sweep --wavs keeps the two sounds it compares as DIR/GAME/cabemu.wav and mame.wav
   --inputs-json PATH: the spans of `cabemu-dev run --inputs-json` (start, end, player,
   buttons), fed to both emulators from the compared run's frame 0; MAME gets each button
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
@@ -197,7 +200,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let mut attract = 1800;
     let mut play = 1800;
     let mut games = Vec::new();
-    let (mut cache_dir, mut refresh) = (None, false);
+    let (mut cache_dir, mut refresh, mut wavs) = (None, false, false);
     let mut inputs = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -213,6 +216,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--play" => play = val()?.parse().map_err(|_| "invalid --play")?,
             "--mame-cache" => cache_dir = Some(val()?),
             "--refresh-mame-cache" => refresh = true,
+            "--wavs" => wavs = true,
             "--inputs-json" => inputs = schedule::read(&val()?)?,
             "--games-file" => {
                 let text = fs::read_to_string(val()?).map_err(|e| e.to_string())?;
@@ -246,6 +250,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         games,
         cache,
         inputs,
+        wavs,
     })
 }
 
@@ -263,7 +268,7 @@ fn game_in_child(o: &Opts, options: &[String], g: &str) -> Value {
             "--games-file" | "--jobs" => {
                 it.next();
             }
-            "--refresh-mame-cache" => args.push(a.clone()),
+            "--refresh-mame-cache" | "--wavs" => args.push(a.clone()),
             x if !x.starts_with("--") => {}
             _ => {
                 args.push(a.clone());
@@ -439,7 +444,7 @@ fn smoke_in_child(o: &Opts, options: &[String], g: &str) -> Value {
             "--games-file" | "--jobs" => {
                 it.next();
             }
-            "--refresh-mame-cache" => {}
+            "--refresh-mame-cache" | "--wavs" => {}
             x if !x.starts_with("--") => {}
             _ => {
                 args.push(a.clone());
@@ -866,8 +871,12 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
     r["pictures"]["offset"] = json!(offset);
     r["pictures"]["input_lead"] = json!(lead);
     if let Some(mw) = &m.wav {
-        r["sound"] =
-            sound::compare(&sound::Wav::from_interleaved(run.rate, &run.audio), mw, o.attract);
+        let cab = sound::Wav::from_interleaved(run.rate, &run.audio);
+        if o.wavs {
+            cab.write(&out.join("cabemu.wav"))?;
+            mw.write(&out.join("mame.wav"))?;
+        }
+        r["sound"] = sound::compare(&cab, mw, o.attract);
     } else {
         r["sound"] = json!({"symptoms": ["AUDIO_MISSING_WAV"]});
     }

@@ -541,6 +541,14 @@ problems here, and not to them.
 - Wave 5 Universal, Valadon, UPL, Kyugo, Sun and SNK 6502 (`crates/cab-mid80s/`):
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
 - Wave 5 Atari raster games (`crates/cab-atari/`):
+  - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
+    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp` (`BSD-3-Clause`, Aaron Giles),
+    `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles)
+  - `src/mame/atari/atarimo.cpp`, `slapstic.cpp`, `atarijsa.cpp`, `atariscom.cpp`
+    (`BSD-3-Clause`, Aaron Giles): the motion objects, the slapstic and the sound boards
+  - `src/devices/machine/eeprompar.cpp` (`BSD-3-Clause`, Aaron Giles) and `x2212.cpp`
+    (`BSD-3-Clause`, smf, Barry Rodewald): the
+    parallel EEPROMs and the X2212
 - Wave 5 Cave CV1000 (`crates/cab-cv1k/`):
 - Wave 5 Seibu SPI (`crates/cab-spi/`):
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):

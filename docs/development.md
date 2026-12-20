@@ -198,7 +198,8 @@ as it goes:
   `DIFFERENT` or `BLANK`, and up to six differing pairs as JPEG.
 - **Sound:** level, DC offset, clipping, balance, onset after the coin and the
   octave-band spectrum before and after the first input, with symptoms such as
-  `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`.
+  `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`. With `--wavs`, the sweep keeps both
+  sounds, as `cabemu.wav` and `mame.wav` in the game's folder, for comparing single effects.
 
 Each game runs in a child process; one whose cabemu part takes longer than 3
 minutes is stopped and reported as `TIMEOUT` (a hang in cabemu). cabemu is given
