@@ -13,6 +13,7 @@
 //!   and per-line Y-offset tables) + 16x16 multi-height sprites + 512-color xBGR555 palette.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_state::{StateIo, Stateful};
 use forge_v30::{Bus as V30Bus, Model as V30Model, V30};
@@ -20,8 +21,8 @@ use forge_ym2151::Ym2151;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
 use crate::irem_seibu::irem_v30::common::{
-    M72Audio, RstNegBuffer, SoundLatch8, decode_8x8_planar4, decode_16x16_planar4_split, run_v30,
-    xbgr555_to_rgba,
+    DAC, M72Audio, RstNegBuffer, SoundLatch8, decode_8x8_planar4, decode_16x16_planar4_split,
+    run_v30, xbgr555_to_rgba,
 };
 use crate::irem_seibu::irem_v30::irem_cpu::{
     BOMBERMAN_DECRYPT, DYNABLASTER_DECRYPT, GUNFORCE_DECRYPT, GUSSUN_DECRYPT, LETHALTH_DECRYPT,
@@ -1426,8 +1427,8 @@ impl ArcadeDriver for M90Driver {
 
         self.mixer.begin_frame(out_frames);
         if render_audio {
-            self.mixer.mix_resampled_stereo(&self.ym_buf, 190);
-            self.mixer.mix_resampled_mono(&self.dac_buf, 140);
+            self.mixer.mix_resampled_sum(&self.ym_buf, route(0.15, YM2151));
+            self.mixer.mix_resampled_mono(&self.dac_buf, route(0.10, DAC));
         }
         let _ = self.mixer.finish_frame(false);
     }
