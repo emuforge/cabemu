@@ -8,6 +8,8 @@ pub mod docastle;
 mod docastle_roms;
 pub mod freekick;
 mod freekick_roms;
+pub mod jack;
+mod jack_roms;
 pub mod kyugo;
 mod kyugo_roms;
 pub mod ladybug;
@@ -32,6 +34,7 @@ static DRIVERS: &[DriverFactory] = &[
     kyugo::DRIVER,
     route16::DRIVER,
     freekick::DRIVER,
+    jack::DRIVER,
 ];
 
 /// This family's board drivers.
@@ -52,6 +55,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         kyugo::SETS,
         route16::SETS,
         freekick::SETS,
+        jack::SETS,
     ]
     .concat()
 }
