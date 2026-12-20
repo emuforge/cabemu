@@ -7,6 +7,7 @@
 //! `pacman.cpp`, `pengo.cpp`, `jrpacman.cpp`, `BSD-3-Clause`).
 
 use cab_rom::LoadedRomSet;
+use cab_sched::levels::{NAMCO_WSG, route};
 use cab_sched::{AudioMixer, Framebuffer};
 use forge_namco_wsg::NamcoWsg;
 use forge_sn76489::{Kind as SnKind, Psg as Sn76489};
@@ -763,7 +764,7 @@ impl WsgRunner {
     pub fn finish_frame(&mut self, end_cycle: u64, mixer: &mut AudioMixer, render_audio: bool) {
         self.catch_up(end_cycle);
         if render_audio && !self.frame_buf.is_empty() {
-            mixer.mix_resampled_mono(&self.frame_buf, 256);
+            mixer.mix_resampled_mono(&self.frame_buf, route(1.0, NAMCO_WSG));
         }
     }
 }

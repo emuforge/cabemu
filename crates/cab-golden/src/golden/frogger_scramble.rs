@@ -17,6 +17,7 @@
 //!     half-screen background split.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, half};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
@@ -26,6 +27,7 @@ use super::galaxian::{
     BulletMode, GALAXIAN_SAMPLES_PER_FRAME, GalaxianStarTable, STAR_RNG_PERIOD,
     decode_galaxian_gfx, decode_galaxian_palette, render_galaxian_frame,
 };
+use crate::golden::konami_amp::KonamiAmp;
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for Frogger hardware.
@@ -545,6 +547,7 @@ struct SoundBus<'a> {
     rom: &'a [u8],
     ram: &'a mut [u8; 0x0400],
     shared: &'a mut KonamiShared,
+    amp: &'a mut KonamiAmp,
     ay0: &'a mut Ym2149,
     ay1: &'a mut Ym2149,
     ay0_addr: &'a mut u8,
@@ -574,9 +577,13 @@ impl Bus for SoundBus<'_> {
             let addr = address & 0x7FFF;
             if (0x4000..=0x5FFF).contains(&addr) {
                 self.ram[usize::from(addr & 0x03FF)] = value;
+            } else if addr >= 0x6000 {
+                self.amp.write(addr);
             }
         } else if (address & 0x9000) == 0x8000 {
             self.ram[usize::from(address & 0x03FF)] = value;
+        } else if address & 0x9000 == 0x9000 {
+            self.amp.write(address);
         }
     }
 
@@ -663,6 +670,7 @@ pub struct FroggerScrambleDriver {
     flip_x: bool,
     flip_y: bool,
     ay_clock_accum: u64,
+    amp: KonamiAmp,
     dc_prev_in: f32,
     dc_prev_out: f32,
     fb: Framebuffer,
@@ -728,6 +736,7 @@ impl FroggerScrambleDriver {
             flip_x: false,
             flip_y: false,
             ay_clock_accum: 0,
+            amp: KonamiAmp::new(f64::from(DEFAULT_SAMPLE_RATE)),
             dc_prev_in: 0.0,
             dc_prev_out: 0.0,
             fb: Framebuffer::new(256, 224),
@@ -822,20 +831,20 @@ impl FroggerScrambleDriver {
                 self.ay1.clock_many(clocks);
             }
 
-            let raw = if self.shared.sound_muted {
-                0.0
-            } else if two_chips {
-                (self.ay0.output() + self.ay1.output()) * 0.5
-            } else {
-                self.ay0.output()
-            };
+            let chips = if two_chips { 2 } else { 1 };
+            let levels = [&self.ay0, &self.ay1]
+                .into_iter()
+                .take(chips)
+                .flat_map(|ay| (0..3).map(|ch| ay.channel_output(ch)));
+            let x = self.amp.mix(levels);
+            let raw = if self.shared.sound_muted { 0.0 } else { x };
 
-            // First-order DC blocker (removes positive unipolar AY DAC offset cleanly)
-            let filtered = raw - self.dc_prev_in + 0.994 * self.dc_prev_out;
+            // The coupling capacitor: 0.15 microfarads into 100 kilohms.
+            let filtered = raw - self.dc_prev_in + 0.998_49 * self.dc_prev_out;
             self.dc_prev_in = raw;
             self.dc_prev_out = filtered;
 
-            let sample = (filtered * 28_000.0).clamp(-32_768.0, 32_767.0) as i16;
+            let sample = half(filtered as i32);
             self.scratch_mono.push(sample);
         }
     }
@@ -922,6 +931,7 @@ impl ArcadeDriver for FroggerScrambleDriver {
                     rom: &self.rom_sound,
                     ram: &mut self.sound_ram,
                     shared: &mut self.shared,
+                    amp: &mut self.amp,
                     ay0: &mut self.ay0,
                     ay1: &mut self.ay1,
                     ay0_addr: &mut self.ay0_addr,
@@ -989,7 +999,7 @@ impl ArcadeDriver for FroggerScrambleDriver {
 
         if render_audio {
             self.mixer.begin_frame(self.scratch_mono.len());
-            self.mixer.mix_mono(&self.scratch_mono, 256);
+            self.mixer.mix_mono(&self.scratch_mono, DOUBLE);
             let _ = self.mixer.finish_frame(false);
         } else {
             self.mixer.begin_frame(0);
@@ -1018,6 +1028,7 @@ impl ArcadeDriver for FroggerScrambleDriver {
         self.flip_x = false;
         self.flip_y = false;
         self.ay_clock_accum = 0;
+        self.amp.reset();
         self.dc_prev_in = 0.0;
         self.dc_prev_out = 0.0;
         self.mixer.reset();
@@ -1062,6 +1073,7 @@ impl ArcadeDriver for FroggerScrambleDriver {
         self.ay_clock_accum.state(io);
         self.dc_prev_in.state(io);
         self.dc_prev_out.state(io);
+        self.amp.state(io);
         self.mixer.state(io);
     }
 

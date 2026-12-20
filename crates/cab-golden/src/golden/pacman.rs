@@ -15,6 +15,7 @@
 //!   (`mspacman`, `mspacmnf`, `mspacmat`), and 32 KB linear ROM (`woodpek` clones).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{NAMCO_WSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_state::{StateIo, Stateful};
 use forge_z80::{Bus, Cpu};
@@ -692,7 +693,7 @@ impl ArcadeDriver for PacmanDriver {
         if render_audio {
             self.wsg.render_mono(DEFAULT_SAMPLE_RATE, &mut self.scratch_mono);
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
-            self.mixer.mix_mono(&self.scratch_mono, 256);
+            self.mixer.mix_mono(&self.scratch_mono, route(1.0, NAMCO_WSG));
             let _ = self.mixer.finish_frame(false);
         } else {
             self.wsg.render_mono(DEFAULT_SAMPLE_RATE, &mut self.scratch_mono);

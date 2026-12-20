@@ -10,6 +10,7 @@
 //!   - IRQA | IRQB -> Sound CPU IRQ line.
 //! - ROM: Mapped at `$B000..=$FFFF` (typically 2 KiB at `$F800` or 4 KiB at `$F000`).
 
+use cab_sched::levels::{DAC, route};
 use forge_state::{StateIo, Stateful};
 
 /// Sound CPU effective clock frequency in Hz (`3_579_545 / 4`).
@@ -1554,8 +1555,8 @@ impl WilliamsSoundBoard {
     /// Captures one DC-blocked mono sample from the 8-bit MC1408 DAC.
     #[inline]
     fn push_dac_sample(&mut self) {
-        // Center 8-bit unsigned DAC around 0 with comfortable headroom.
-        let x = (i32::from(self.dac_level) - 128) * 160;
+        // The MC1408 at 0.25 (MAME's `williams.cpp`).
+        let x = (i32::from(self.dac_level) - 128) * route(0.25, DAC);
         // Single-pole high-pass DC blocker: y[n] = x[n] - x[n-1] + 0.996 * y[n-1].
         let y = x - self.dc_prev_in + ((self.dc_prev_out * 255) >> 8);
         self.dc_prev_in = x;

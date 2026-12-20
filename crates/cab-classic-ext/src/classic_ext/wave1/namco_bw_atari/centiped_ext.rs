@@ -20,6 +20,7 @@
 //!   for `bullsdrt`), ER2055 EAROM, 32x30 playfield + 16 8x16 sprites.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{POKEY, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_6502::{Bus as Bus6502, Cpu as Cpu6502, Variant as Cpu6502Variant};
 use forge_pokey::Pokey;
@@ -1845,8 +1846,8 @@ impl ArcadeDriver for CentipedExtDriver {
             self.mixer.begin_frame(SAMPLES_PER_FRAME);
             match self.variant {
                 BoardVariant::Millipede | BoardVariant::MazeInvaders | BoardVariant::Multipede => {
-                    self.mixer.mix_resampled_mono(self.pokey1.audio(), 192);
-                    self.mixer.mix_resampled_mono(self.pokey2.audio(), 192);
+                    self.mixer.mix_resampled_mono(self.pokey1.audio(), route(0.50, POKEY));
+                    self.mixer.mix_resampled_mono(self.pokey2.audio(), route(0.50, POKEY));
                 }
                 BoardVariant::CentipedeDb | BoardVariant::Caterplr | BoardVariant::Magworm => {
                     self.mixer.mix_resampled_mono(&self.ay_buf, 256);
@@ -1855,7 +1856,9 @@ impl ArcadeDriver for CentipedExtDriver {
                     self.mixer.mix_resampled_mono(self.sn.samples(), 256);
                 }
                 BoardVariant::Warlords | BoardVariant::CentipedeStd => {
-                    self.mixer.mix_resampled_mono(self.pokey1.audio(), 256);
+                    let warlords = self.variant == BoardVariant::Warlords;
+                    let gain = route(if warlords { 1.0 } else { 0.50 }, POKEY);
+                    self.mixer.mix_resampled_mono(self.pokey1.audio(), gain);
                 }
             }
             let _ = self.mixer.finish_frame(false);

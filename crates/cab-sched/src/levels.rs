@@ -58,6 +58,20 @@ pub const DAC: f64 = 1.0;
 pub const NAMCO_WSG: f64 = 4.0 / 3.0;
 /// See [`NAMCO_WSG`].
 pub const NAMCO_15XX: f64 = 8.0 / 7.0;
+/// `forge-pokey` at its own load.
+pub const POKEY: f64 = 7.84;
+/// Each of the two outputs of `forge-c140`'s C140 and `forge-c352`'s C352.
+pub const C140: f64 = 2.68;
+/// See [`C140`].
+pub const C352: f64 = 0.59;
+/// `cab-igs`'s ICS2115.
+pub const ICS2115: f64 = 7.9;
+/// Each side of `forge-segapcm`.
+pub const SEGA_PCM: f64 = 8.0;
+/// Each of the two outputs of `forge-ymf278b`.
+pub const YMF278B: f64 = 2.03;
+/// Each of the two outputs of `forge-rf5c68`.
+pub const RF5C68: f64 = 3.2;
 /// `forge-vlm5030`.
 pub const VLM5030: f64 = 1.0;
 /// `forge-ym2413`.

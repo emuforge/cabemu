@@ -5,6 +5,7 @@
 //! `galaxian/scramble_m.cpp`, and `galaxian/scobra.cpp`.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{DOUBLE, SSG, half};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_s2650::{Bus as S2650Bus, Cpu as S2650Cpu};
 use forge_state::{StateIo, Stateful};
@@ -2220,7 +2221,16 @@ impl GalaxianExtDriver {
         let sound_board = match profile.sound_mode {
             SoundMode::Konami(kind) => {
                 let mut board = KonamiSoundBoard::new(kind, sound_rom);
-                if rom_set.desc.driver_id == SCRAMBLE_EXT_DRIVER_ID {
+                if rom_set.desc.driver_id == SCOBRA_EXT_DRIVER_ID {
+                    let single = kind == KonamiSoundKind::FroggerSingleAy
+                        || kind == KonamiSoundKind::HustlerBootlegSingleAy;
+                    board.set_ay_route(if single { 0.33 } else { 0.16 });
+                } else if matches!(
+                    kind,
+                    KonamiSoundKind::CheckmanSingleAy | KonamiSoundKind::CheckmajSingleAy
+                ) {
+                    board.set_ay_route(0.50);
+                } else if rom_set.desc.driver_id == SCRAMBLE_EXT_DRIVER_ID {
                     // `scramble.cpp`: each AY at 0.16, Hot Shock's at 0.33, A. D. 2083's at 1.0.
                     board.set_ay_route(match kind {
                         KonamiSoundKind::HotshockDualAy => 0.33,
@@ -2889,15 +2899,15 @@ impl ArcadeDriver for GalaxianExtDriver {
                                 self.main.main_ay[1].clock_many(8);
                                 (f64::from(self.main.main_ay[0].output())
                                     + f64::from(self.main.main_ay[1].output()))
-                                    * 14_000.0
+                                    * 0.25
+                                    * SSG
                             } else {
-                                f64::from(self.main.main_ay[0].output()) * 28_000.0
+                                f64::from(self.main.main_ay[0].output()) * 0.50 * SSG
                             };
                             let y = x - self.main_ay_dc_in + 0.9992 * self.main_ay_dc_out;
                             self.main_ay_dc_in = x;
                             self.main_ay_dc_out = y;
-                            self.native_audio
-                                .push(y.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16);
+                            self.native_audio.push(half(y as i32));
                         }
                     }
                     SoundMode::GalaxianDiscrete => {}
@@ -2944,7 +2954,7 @@ impl ArcadeDriver for GalaxianExtDriver {
                     self.mixer.mix_mono(&self.native_audio, 256);
                 }
                 SoundMode::Konami(_) | SoundMode::MainAy => {
-                    self.mixer.mix_resampled_mono(&self.native_audio, 220);
+                    self.mixer.mix_resampled_mono(&self.native_audio, DOUBLE);
                 }
             }
             let _ = self.mixer.finish_frame(false);
