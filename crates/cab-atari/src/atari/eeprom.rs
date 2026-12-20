@@ -9,13 +9,15 @@ use forge_state::{StateIo, Stateful};
 pub struct Eeprom {
     data: Vec<u8>,
     open: bool,
+    /// What a read finds while a write may come: nothing drives the bus then.
+    idle: u8,
 }
 
 impl Eeprom {
-    /// An erased EEPROM of `size` bytes.
+    /// An erased EEPROM of `size` bytes, on a bus that reads `idle` when nothing drives it.
     #[must_use]
-    pub fn new(size: usize) -> Self {
-        Self { data: vec![0xFF; size], open: false }
+    pub fn new(size: usize, idle: u8) -> Self {
+        Self { data: vec![0xFF; size], open: false, idle }
     }
 
     /// Locks it, as a reset does.
@@ -23,11 +25,11 @@ impl Eeprom {
         self.open = false;
     }
 
-    /// The byte at `at`. While a write may come, nothing drives the bus.
+    /// The byte at `at`.
     #[inline]
     #[must_use]
     pub fn read(&self, at: usize) -> u8 {
-        if self.open { 0xFF } else { self.data.get(at).copied().unwrap_or(0xFF) }
+        if self.open { self.idle } else { self.data.get(at).copied().unwrap_or(0xFF) }
     }
 
     /// Lets the next write through.
@@ -70,10 +72,11 @@ mod tests {
 
     #[test]
     fn one_write_goes_through_after_each_unlock() {
-        let mut e = Eeprom::new(4);
+        let mut e = Eeprom::new(4, 0);
         e.write(1, 5);
         assert_eq!(e.read(1), 0xFF);
         e.unlock();
+        assert_eq!(e.read(1), 0);
         e.write(1, 5);
         e.write(2, 6);
         assert_eq!(e.data(), [0xFF, 5, 0xFF, 0xFF]);

@@ -111,12 +111,19 @@ impl Common {
             sound,
             encoded: false,
             sound_level,
-            eeprom: Eeprom::new(eeprom),
+            eeprom: Eeprom::new(eeprom, 0xFF),
             watchdog: 0,
             watchdog_frames,
             frame: -1,
             service: false,
         }
+    }
+
+    /// The same on a board whose bus reads 0 when nothing drives it.
+    #[must_use]
+    pub fn idle_low(mut self) -> Self {
+        self.eeprom = Eeprom::new(self.eeprom.data().len(), 0);
+        self
     }
 
     /// The level the 68000 latches at cycle `sample`.

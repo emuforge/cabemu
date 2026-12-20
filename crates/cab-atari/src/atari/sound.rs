@@ -202,6 +202,10 @@ fn pokey() -> Pokey {
     let mut p = Pokey::new();
     // MAME's level for a step of a channel's volume, at which the boards' mixers were set.
     p.set_output(1_789_773, YM_CYCLES as u32, Load::Linear(745));
+    for i in 0..8 {
+        // Nothing is on its pot inputs.
+        p.set_pot(i, 228);
+    }
     p
 }
 

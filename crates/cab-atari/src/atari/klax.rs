@@ -261,7 +261,7 @@ pub fn create_driver(
     _config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     let board = Board {
-        common: Common::new(TIMING, None, 0, 0x800, 180),
+        common: Common::new(TIMING, None, 0, 0x800, 180).idle_low(),
         rom: roms::program(roms, &[])?,
         ram: Box::new([0; 0x2000]),
         colors: Colors::new(0x200, irgb1555),

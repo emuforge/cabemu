@@ -3,7 +3,9 @@
 //!
 //! Ported from MAME 0.289's `atari/atetris.cpp` (BSD-3-Clause, Zsolt Vasvari and Aaron Giles).
 
-use cab_board::frame;
+use std::ops::Range;
+
+use cab_board::{frame, trace};
 use cab_rom::{LoadedRomSet, Orientation, RomSetDesc};
 use cab_sched::AudioMixer;
 use forge_6502::{Bus, Cpu, Variant};
@@ -28,6 +30,9 @@ const TIMING: Timing =
     Timing { clock8: 14_318_181, line: 114, lines: 262, width: 336, height: 240 };
 /// 6502 cycles in one of the POKEYs' samples.
 const SAMPLE: u32 = 32;
+/// The lines, from the vertical blank's first, that change the interrupt line: it goes up at
+/// lines 240, 48, 112 and 176 of the picture, and down 32 lines after each.
+const EDGES: [u64; 8] = [0, 38, 70, 102, 134, 166, 198, 230];
 /// Frames that the watchdog waits for.
 const WATCHDOG: u8 = 180;
 
@@ -53,10 +58,13 @@ struct Board {
     /// The cycle that each POKEY has reached.
     heard: [u64; 2],
     irq: bool,
+    /// The next change of the interrupt line: its cycle, and which of [`EDGES`] it is.
+    edge_at: u64,
+    edge: u8,
     watchdog: u8,
     ports: [u8; 2],
-    /// The cycle the picture ends at, when the vertical blank starts, and the one it begins at.
-    picture: (u64, u64),
+    /// The cycles of this frame's vertical blank.
+    blank: Range<i64>,
     now: u64,
 }
 
@@ -77,7 +85,7 @@ impl Board {
                 let i = usize::from(a >> 4 & 1);
                 if a & 15 == 8 {
                     // The controls are on the POKEYs' pot inputs.
-                    let blank = !(self.picture.0..self.picture.1).contains(&self.now);
+                    let blank = self.blank.contains(&(self.now as i64));
                     return self.ports[i] | if i == 0 && !blank { 0x40 } else { 0 };
                 }
                 self.run_pokey(i);
@@ -103,6 +111,16 @@ impl Board {
             0xE => self.irq = false,
             _ => {}
         }
+    }
+
+    #[cold]
+    fn pass_edge(&mut self) {
+        self.irq = self.edge & 1 == 0;
+        let line = EDGES[usize::from(self.edge)];
+        self.edge = (self.edge + 1) & 7;
+        let next = EDGES[usize::from(self.edge)];
+        let lines = if next > line { next - line } else { next + TIMING.lines - line };
+        self.edge_at += lines * TIMING.line;
     }
 
     /// The slapstic sees every address.
@@ -145,6 +163,9 @@ impl Bus for Board {
 
     #[inline(always)]
     fn irq(&mut self) -> bool {
+        if self.now >= self.edge_at {
+            self.pass_edge();
+        }
         self.irq
     }
 }
@@ -195,12 +216,24 @@ impl Tetris {
 
     fn run(&mut self, until: u64) {
         let b = &mut self.board;
+        if trace::active() {
+            while b.now < until {
+                let c = &self.cpu;
+                trace::write_lines(&format!(
+                    "{:04X} {:02X} {:02X} {:02X} {:02X} {:02X} {}\n",
+                    c.pc, c.a, c.x, c.y, c.p, c.s, b.now
+                ));
+                self.cpu.step(b);
+            }
+            return;
+        }
         while b.now < until {
             let from = self.cpu.pc;
             self.cpu.step(b);
             if self.cpu.branched_back(from) && b.now < until && !b.slapstic.listens() {
                 let board = &*b;
-                let skipped = self.cpu.pass_wait(until - board.now, |a| {
+                let left = until.min(board.edge_at).saturating_sub(board.now);
+                let skipped = self.cpu.pass_wait(left, |a| {
                     if a >= 0x8000 {
                         Some(board.rom[usize::from(a)])
                     } else if a < 0x2000 {
@@ -279,16 +312,9 @@ impl ArcadeDriver for Tetris {
         if self.board.watchdog >= WATCHDOG {
             self.restart();
         }
-        let blank = TIMING.lines - TIMING.height as u64;
-        self.board.picture = (frame::at(start, blank * TIMING.line), end);
-        for n in 0..TIMING.lines {
-            let y = (n + TIMING.height as u64) % TIMING.lines;
-            // Line 48 of every 64 raises the interrupt, and line 16 takes it back.
-            if y & 31 == 16 && (n > 0 || start >= 0) {
-                self.board.irq = y & 32 != 0;
-            }
-            self.run(frame::at(start, (n + 1) * TIMING.line).min(end));
-        }
+        let blank = (TIMING.lines - TIMING.height as u64) * TIMING.line;
+        self.board.blank = start..start + blank as i64;
+        self.run(end);
         self.draw();
         self.mix(render_audio);
     }
@@ -318,12 +344,15 @@ impl ArcadeDriver for Tetris {
             b.pokeys.state(io);
             b.heard.state(io);
             b.irq.state(io);
+            b.edge_at.state(io);
+            b.edge.state(io);
             b.watchdog.state(io);
             b.now.state(io);
             self.mixer.state(io);
             self.rest.state(io);
             if io.loading() {
                 b.heard = b.heard.map(|h| h.min(b.now));
+                b.edge &= 7;
             }
         });
     }
@@ -361,21 +390,29 @@ pub fn create_driver(
     let pokey = || {
         let mut p = Pokey::new();
         p.set_output(1_789_773, SAMPLE, Load::Linear(745));
+        for i in 0..8 {
+            // Its pot inputs are switches: none ever charges.
+            p.set_pot(i, 228);
+        }
         p
     };
     let board = Board {
         rom: roms.require_region("maincpu")?.to_vec(),
         ram: Box::new([0; 0x2000]),
         colors: Box::new([0; 0x100]),
-        eeprom: Eeprom::new(0x200),
+        eeprom: Eeprom::new(0x200, 0),
         slapstic: Slapstic::new(101),
         pokeys: [pokey(), pokey()],
         heard: [0; 2],
         irq: false,
+        // There is no vertical blank at power on.
+        edge_at: EDGES[1] * TIMING.line,
+        edge: 1,
         watchdog: 0,
         ports: [0; 2],
-        picture: (0, 0),
-        now: 0,
+        blank: 0..0,
+        // MAME's 6502 starts its first instruction in cycle 8, forge's in cycle 7.
+        now: 1,
     };
     Ok(Box::new(Tetris {
         desc: roms.desc,
