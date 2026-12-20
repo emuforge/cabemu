@@ -201,7 +201,7 @@ impl Sound {
 
     /// Adds the sound.
     pub fn mix(&mut self, mixer: &mut AudioMixer) {
-        mixer.mix_resampled_mono(&self.board.out, 256);
+        mixer.mix_resampled_mono(&self.board.out, 332);
         self.board.out.clear();
     }
 }

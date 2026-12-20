@@ -181,7 +181,7 @@ impl Sound {
     /// Adds the frame's sound.
     pub fn mix(&mut self, mixer: &mut AudioMixer) {
         self.board.ay.run_to(self.board.now * 2);
-        self.board.ay.mix(mixer, 168);
+        self.board.ay.mix(mixer, 125);
     }
 }
 
