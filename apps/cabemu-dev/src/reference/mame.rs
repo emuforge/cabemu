@@ -229,6 +229,31 @@ impl Mame {
         calls
     }
 
+    /// Runs `game` once from a first power-on with `script` (its `@ROOT@` the work folder), for
+    /// at most `total` frames; returns the files it left, from `cache` when it has the same run.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scripted(
+        &self,
+        game: &str,
+        roms: &Path,
+        work: &Path,
+        total: i64,
+        kind: &str,
+        script: &str,
+        cache: &Cache,
+    ) -> Result<Files, String> {
+        let (root, _) = self.roots(roms, work);
+        let mut call = self.call(game, roms, work, total, &[], &[], false, None);
+        call.script = script.replace("@ROOT@", &root);
+        let calls = [call];
+        let job = Job { mame: self, game, roms, work, kind, calls: &calls };
+        cache.get_or_run(&job, || {
+            fs::create_dir_all(work.join("nvram")).map_err(|e| e.to_string())?;
+            fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
+            self.execute(roms, work, &calls, "driver.lua")
+        })
+    }
+
     /// Where MAME sees the work and ROM folders.
     fn roots(&self, roms: &Path, work: &Path) -> (String, String) {
         match self {
@@ -497,7 +522,7 @@ fn lua(
 
 /// The raw frames file: a little-endian u32 frame, u16 width and u16 height, then width *
 /// height 32-bit pixels (B, G, R, A in memory).
-fn read_frames(data: &[u8]) -> BTreeMap<i64, Frame> {
+pub fn read_frames(data: &[u8]) -> BTreeMap<i64, Frame> {
     let mut out = BTreeMap::new();
     let mut pos = 0;
     while pos + 8 <= data.len() {
