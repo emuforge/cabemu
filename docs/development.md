@@ -329,7 +329,7 @@ the two blanks reads it is not defined.
 
 **Dials, sticks and pedals.** A span may have `"mame": {"P1_DIAL": 3}`, MAME's analog fields by
 input token (`P1_DIAL`, `P1_TRACKBALL_X`, `P1_AD_STICK_X`, `P1_PADDLE`, `P1_PEDAL`, ...). A dial
-or trackball turns by the value each frame; any other field holds the value, which is the port's own
+or trackball turns by the value each frame, from where its port reads at rest; any other field holds the value, which is the port's own
 (`reference ports` shows it at rest), and goes back to rest after the span. cabemu gets the span's `axes`,
 `l2` and `r2`, which MAME does not see: choose them so that cabemu's port moves alike.
 `pointer` is refused. A field that does not start at bit 0 cannot be set from MAME's Lua, and the run
@@ -347,11 +347,15 @@ where cabemu keeps the last whole one: the best of cabemu's picture and the thre
 size. The table has the MAME tag of each board's main CPU, and for a game of which cabemu shows only a
 part of MAME's screen, that part.
 
+**RAM behind handlers.** A board whose RAM MAME reaches only through handlers (Missile Command's)
+has no RAM range; its memory shares are compared instead.
+
 **Random numbers from a chip.** What a POKEY's `RANDOM` gives depends on the cycle of the read, which
 MAME's scheduler moves about. `apps/cabemu-dev/src/reference/numbers.tsv` lists the games that use one,
 with the CPU and the addresses. MAME reads a fixed sequence there (`numbers.lua`), which starts again with
 every frame by the time of the read, and cabemu's board takes the same one from
-`cab_board::trace::number`. `matrix.lua` does the like for Star Wars, where MAME's rounding decides
+`cab_board::trace::number`. A line marked `pokey` keeps the chip's `$FF` while `SKCTL` holds it in
+init mode, which programs test: MAME's side watches the writes to `SKCTL`, and the board asks the chip. `matrix.lua` does the like for Star Wars, where MAME's rounding decides
 whether a flag read in the cycle in which it changes is still set. A board that helps the
 player where MAME does not leaves its help out while `cab_board::trace::comparing` is true.
 

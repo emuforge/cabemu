@@ -1362,9 +1362,37 @@ impl CentipedExtDriver {
     }
 }
 
+impl CentipedExtDriver {
+    /// What reading `addr` gives when it is work RAM or program ROM, which nothing else changes.
+    #[inline(always)]
+    fn memory(&self, addr: u16) -> Option<u8> {
+        let (rom, mask) = match self.variant {
+            BoardVariant::Millipede => (0x4000, 0x7FFF),
+            BoardVariant::Warlords => (0x5000, 0x7FFF),
+            BoardVariant::MazeInvaders => (0x3000, 0x7FFF),
+            BoardVariant::CentipedeStd | BoardVariant::Caterplr | BoardVariant::Magworm => {
+                (0x2000, 0x3FFF)
+            }
+            _ => return (addr < 0x0400).then(|| self.work_ram[usize::from(addr)]),
+        };
+        let a = addr & mask;
+        if a < 0x0400 {
+            Some(self.work_ram[usize::from(a)])
+        } else if a >= rom {
+            Some(self.prg_rom.get(usize::from(a)).copied().unwrap_or(0xFF))
+        } else {
+            None
+        }
+    }
+}
+
 impl Bus6502 for CentipedExtDriver {
     #[inline(always)]
     fn read(&mut self, addr: u16) -> u8 {
+        if let Some(value) = self.memory(addr) {
+            self.beam.cycle += 1;
+            return value;
+        }
         if self.sound_address(addr) {
             self.run_sound(true);
         }
@@ -1404,7 +1432,7 @@ impl Side for CentipedExtDriver {
     }
 
     fn peek(&self, address: u16) -> Option<u8> {
-        (address < 0x0400).then(|| self.work_ram[usize::from(address)])
+        self.memory(address)
     }
 
     fn pass(&mut self, cycles: u64) {
