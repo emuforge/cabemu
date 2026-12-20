@@ -69,7 +69,7 @@ impl Bus for Player {
     #[inline(always)]
     fn write(&mut self, address: u16, value: u8, at: u64) {
         let a = usize::from(address);
-        let level = i32::from(value & 0x3F) << 8;
+        let level = (i32::from(value & 0x3F) - 0x20) << 8;
         if self.soccer {
             match a {
                 0xA000..0xA800 => self.ram[a & 0x7FF] = value,
