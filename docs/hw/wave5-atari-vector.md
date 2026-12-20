@@ -82,9 +82,9 @@ first, then $FFFF. So the board shows the chip those cycles too.
 
 ## Against MAME 0.289
 
-With the same random numbers, the memory of every 6502 game but Major Havoc is the same as MAME's frame
-by frame, in attract mode and in play. Star Wars and The Empire Strikes Back are in step in attract
-mode and well into play. What differs:
+With the same random numbers, the memory of the games with one 6502 is the same as MAME's frame by frame,
+in attract mode and in play. Black Widow parts from it after 20 seconds of play, and Star Wars and
+The Empire Strikes Back after 10, when a random number is read in another frame. What differs:
 
 - **Random numbers.** A POKEY's random number depends on the cycle of the read, which MAME's
   scheduler moves by a few. The comparison gives both emulators the same ones
