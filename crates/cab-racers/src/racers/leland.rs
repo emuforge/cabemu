@@ -241,6 +241,8 @@ struct Shared {
     battery_on: bool,
     palette_on: bool,
     analog: u8,
+    /// The last address in the RAM that was written.
+    wrote: u16,
     xrom_at: [u16; 2],
     /// The master's interrupt, its line from Ataxx on, and its `NMI`.
     irq: bool,
@@ -612,13 +614,17 @@ impl forge_z80::Bus for Master<'_> {
             }
             // The joystick of Alley Master only counts when this is not 0, and nothing sets it.
             0xE0CA if s.spec.controls == Controls::Bowling => {
-                s.ram[0xCA] = value.max(1);
+                // A block that passes here, as the one that clears the RAM, leaves what it brings.
+                s.ram[0xCA] = if s.wrote == 0xE0C9 { value } else { value.max(1) };
                 // Without a champion's name in the battery's memory a game without one entered hangs.
                 if s.battery[0] == 0 {
                     s.battery[..3].copy_from_slice(b"CIN");
                 }
             }
-            0xE000..=0xEFFF => s.ram[a - 0xE000] = value,
+            0xE000..=0xEFFF => {
+                s.ram[a - 0xE000] = value;
+                s.wrote = address;
+            }
             _ if s.later() => match address {
                 0xF800.. if s.palette_on => s.video.palette[a - 0xF800] = value,
                 0xFFF8 | 0xFFF9 => s.video.set_address(0, a & 1 != 0, value),
@@ -820,6 +826,7 @@ fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDri
             battery_on: false,
             palette_on: false,
             analog: 0xFF,
+            wrote: 0,
             xrom_at: [0; 2],
             irq: false,
             irq_line: 8,
@@ -1001,6 +1008,7 @@ impl Board for Leland {
         s.slave_base = (base as usize).min(s.slave_rom.len() - 1);
         s.palette_on.state(io);
         s.analog.state(io);
+        s.wrote.state(io);
         s.xrom_at.state(io);
         s.irq.state(io);
         s.irq_line.state(io);
