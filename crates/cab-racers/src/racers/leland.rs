@@ -36,6 +36,13 @@ const TURNS: u64 = 4;
 const AY_CLOCK: u64 = 1_666_667;
 const AY_RATE: u64 = 96_000;
 
+/// What an AY-3-8910's output has at each volume, in ohms, as MAME 0.289's `ay8910.cpp` (BSD-3-Clause,
+/// Couriersud) gives it.
+const AY_OHMS: [f32; 16] = [
+    15_950.0, 15_350.0, 15_090.0, 14_760.0, 14_275.0, 13_620.0, 12_890.0, 11_370.0, 10_600.0,
+    8_590.0, 7_190.0, 5_985.0, 4_820.0, 3_945.0, 3_017.0, 2_345.0,
+];
+
 /// The board's registry entry.
 pub const DRIVER: DriverFactory =
     DriverFactory { driver_id: DRIVER_ID, family_name: "Cinematronics and Leland", create };
@@ -136,6 +143,8 @@ struct Music {
     /// Port A is an output.
     outward: bool,
     dacs: [u8; 2],
+    /// What each of the 16 volumes conducts.
+    levels: [f32; 16],
     part: u64,
     made: u64,
     rest: f32,
@@ -151,6 +160,7 @@ impl Music {
             port: 0xFF,
             outward: false,
             dacs: [0; 2],
+            levels: AY_OHMS.map(|r| 1.0 / r),
             part: 0,
             made: 0,
             rest: 0.0,
@@ -164,10 +174,18 @@ impl Music {
         let dacs = self.dacs.iter().map(|&d| f32::from(d)).sum::<f32>() * (0.25 / 256.0);
         while self.made < until {
             self.made += 1;
-            self.part += AY_CLOCK;
-            self.chip.clock_many((self.part / AY_RATE) as u32);
-            self.part %= AY_RATE;
-            let v = self.chip.output() * 0.25 + dacs;
+            let mut level = 0.0;
+            for _ in 0..2 {
+                self.part += AY_CLOCK;
+                self.chip.clock_many((self.part / (2 * AY_RATE)) as u32);
+                self.part %= 2 * AY_RATE;
+                level += (0..3)
+                    .map(|c| self.levels[usize::from(self.chip.channel(c) & 15)])
+                    .sum::<f32>();
+            }
+            // The three channels meet at a resistor of 1k.
+            let v = level * 0.5;
+            let v = v / (v + 1.0 / 1_000.0) * 0.25 + dacs;
             let v = v - self.rest;
             // The output's capacitor, at about 10 Hz: a guess.
             self.rest += v * (std::f32::consts::TAU * 10.0 / AY_RATE as f32);
@@ -590,7 +608,13 @@ impl forge_z80::Bus for Master<'_> {
                 }
             }
             // The joystick of Alley Master only counts when this is not 0, and nothing sets it.
-            0xE0CA if s.spec.controls == Controls::Bowling => s.ram[0xCA] = value.max(1),
+            0xE0CA if s.spec.controls == Controls::Bowling => {
+                s.ram[0xCA] = value.max(1);
+                // Without a champion's name in the battery's memory a game without one entered hangs.
+                if s.battery[0] == 0 {
+                    s.battery[..3].copy_from_slice(b"CIN");
+                }
+            }
             0xE000..=0xEFFF => s.ram[a - 0xE000] = value,
             _ if s.later() => match address {
                 0xF800.. if s.palette_on => s.video.palette[a - 0xF800] = value,

@@ -33,12 +33,14 @@ const PARTS: u64 = 7;
 struct Counter {
     mode: u8,
     latch: u16,
+    /// Which bytes a write gives: 1 the low one, 2 the high one, 3 both in turn.
+    access: u8,
     high: bool,
     /// The next rise in [`PARTS`], or 0 for none.
     rise: u64,
 }
 
-forge_state::state_struct!(Counter { mode, latch, high, rise });
+forge_state::state_struct!(Counter { mode, latch, access, high, rise });
 
 impl Counter {
     fn period(&self, tick: u64) -> u64 {
@@ -64,10 +66,14 @@ impl Counter {
 
     fn write(&mut self, value: u8, now: u64, tick: u64) {
         let shift = if self.high { 8 } else { 0 };
-        self.latch = self.latch & !(0xFF << shift) | u16::from(value) << shift;
-        self.high = !self.high;
+        let kept = if self.access == 3 && self.high { self.latch & 0xFF } else { 0 };
+        self.latch = kept | u16::from(value) << shift;
+        self.high = if self.access == 3 { !self.high } else { self.access == 2 };
+        if self.access == 3 && self.high {
+            return;
+        }
         // A running rate takes its new count from its next rise.
-        if !self.high && (self.rise == 0 || !matches!(self.mode, 2 | 3)) {
+        if self.rise == 0 || !matches!(self.mode, 2 | 3) {
             self.rise = now + self.period(tick);
         }
     }
@@ -103,6 +109,9 @@ struct Board {
     now: u64,
     /// The run should end: something changed that decides how far it goes.
     stop: bool,
+    /// A level of 1 in the output: MAME plays the older boards at half of it, as their AY-3-8910 has
+    /// a speaker of its own there.
+    loud: f32,
     level: f32,
     /// The level summed over time since the last sample, and the time up to which it is.
     sum: f32,
@@ -138,13 +147,13 @@ impl Board {
                 // The output's capacitor, at about 10 Hz: a guess.
                 let v = v - self.rest;
                 self.rest += v * (std::f32::consts::TAU * 10.0 / RATE as f32);
-                self.out.push((v * 16_384.0) as i16);
+                self.out.push((v * self.loud) as i16);
                 if let Some(m) = &mut self.music {
                     // It makes a sample in 64 of its 4 MHz clocks.
                     while (self.music_made + 1) * 128 <= edge {
                         self.music_made += 1;
                         let (l, r) = m.step_sample();
-                        self.music_level = (f32::from(l) + f32::from(r)) * (0.4 / 32_768.0);
+                        self.music_level = (f32::from(l) + f32::from(r)) * (0.4 / 8_192.0);
                     }
                     self.level = self.mix_level();
                 }
@@ -225,12 +234,13 @@ impl Board {
         if register < 3 {
             self.counters[pit * 3 + register].write(data as u8, now, tick);
         } else if data >> 6 & 3 < 3 && data >> 4 & 3 != 0 {
+            let access = (data >> 4 & 3) as u8;
             let mode = match (data >> 1 & 7) as u8 {
                 m @ 6..=7 => m - 4,
                 m => m,
             };
             self.counters[pit * 3 + usize::from(data >> 6 & 3)] =
-                Counter { mode, high: data >> 4 & 3 == 2, ..Counter::default() };
+                Counter { mode, access, high: access == 2, ..Counter::default() };
         }
     }
 
@@ -499,6 +509,7 @@ impl Sound {
                 music_level: 0.0,
                 now: 0,
                 stop: false,
+                loud: if matches!(kind, Kind::Ataxx | Kind::Wsf) { 32_767.0 } else { 16_384.0 },
                 level: 0.0,
                 sum: 0.0,
                 heard: 0,

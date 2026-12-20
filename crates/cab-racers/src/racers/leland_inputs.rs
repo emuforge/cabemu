@@ -205,7 +205,11 @@ impl Ports {
             Controls::Bowling => {
                 low[0] = held(input, 0, &[(0x80, B1), (0x40, B2)]);
                 self.analog[0] = flip(level(0, 1, DOWN, UP));
-                self.analog[1] = (u32::from(level(0, 0, LEFT, RIGHT)) * 224 / 255) as u8;
+                // Its right end is at 224, and its middle at 128.
+                self.analog[1] = match u32::from(level(0, 0, LEFT, RIGHT)) {
+                    x @ 0..=128 => x as u8,
+                    x => (128 + (x - 128) * 96 / 127) as u8,
+                };
             }
             Controls::Sight => {
                 let g = &input.guns[0];
