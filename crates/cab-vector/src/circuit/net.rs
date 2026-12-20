@@ -381,13 +381,18 @@ impl Netlist {
                     self.proms.push(rom);
                     self.proms.len() - 1
                 });
-                self.chips.push(Chip {
-                    kind: Kind::Prom(n as u8),
-                    ins: [5, 6, 7, 4, 3, 2, 1, 15, 13, 14].iter().map(at).collect(),
-                    outs: [12, 11, 10, 9].iter().map(at).collect(),
-                    family: Family::Ttl,
-                    power: (p[16], p[8]),
-                });
+                // Its outputs are cut off while either enable is high.
+                let power = (p[16], p[8]);
+                let on = self.fresh();
+                let chip = |kind, ins, outs| Chip { kind, ins, outs, family: Family::Ttl, power };
+                self.chips.push(chip(Kind::Or(true), vec![p[13], p[14]], vec![on]));
+                let inside: Vec<usize> = (0..4).map(|_| self.fresh()).collect();
+                let ins = [5, 6, 7, 4, 3, 2, 1, 15].iter().map(at).collect();
+                self.chips.push(chip(Kind::Prom(n as u8), ins, inside.clone()));
+                for (a, y) in inside.into_iter().zip([12, 11, 10, 9]) {
+                    let by = By::Pin(on, true, Family::Ttl, power);
+                    self.ties.push(Tie { a, b: p[y], g: 1.0 / 50.0, by });
+                }
             }
             "CD4017" => {
                 logic(Kind::Decade, &[14, 13, 15], &[3, 2, 4, 7, 10, 1, 5, 6, 9, 11, 12], large);
@@ -655,6 +660,7 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
     }
     let signals: Vec<usize> = (0..outputs.len()).map(|i| level.len() + i).collect();
     level.extend(outputs.iter().map(|o| o.3));
+    let mut supplies: BTreeMap<u64, usize> = BTreeMap::new();
     // Outputs that are tied together are low when any is.
     let mut tied: Vec<(Vec<usize>, usize)> = Vec::new();
     for (i, &(out, family, supply, _)) in outputs.iter().enumerate() {
@@ -692,6 +698,15 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         }
         if family == Family::Open && analog(x, &resistors) {
             switches.push((x, 0, 0.1, Closer::Signal(signal, false)));
+            // Off, it still leaks: the curves of some oscillators were measured with a capacitor
+            // that nothing else charges.
+            let rail = *supplies.entry(high.to_bits()).or_insert_with(|| {
+                fixed[spare] = Some(high);
+                from[spare] = From::Given;
+                spare += 1;
+                spare - 1
+            });
+            resistors.push((rail, x, 1e-8));
             continue;
         }
         digital[x] = Some(signal);

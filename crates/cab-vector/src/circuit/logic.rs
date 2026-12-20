@@ -36,7 +36,7 @@ pub enum Kind {
     Address,
     /// 4017: clock, enable (low), reset; Q0 to Q9, carry.
     Decade,
-    /// A PROM of 256 nibbles: A0 to A7 and two enables (low); four outputs. Which ROM it is.
+    /// A PROM of 256 nibbles: A0 to A7; four outputs. Which ROM it is.
     Prom(u8),
     /// A one-shot: trigger (a rise), clear (low); Q, /Q. How long it runs, in samples.
     OneShot(f64),
@@ -289,13 +289,26 @@ impl Logic {
         self.queue.extend_from_slice(&self.heard[signal]);
     }
 
-    /// Works out every gate whose inputs changed, until nothing changes.
+    /// Works out every gate whose inputs changed, until nothing changes. Gates take the same time:
+    /// those that change together all see what was there before, so registers with one clock pass
+    /// their bits on.
     fn settle(&mut self, at: f64) {
-        let mut n = 0;
-        while n < self.queue.len() && n < CHASE {
-            let g = self.queue[n] as usize;
-            n += 1;
-            self.gate(g, at);
+        let (mut n, mut until) = (0, self.queue.len());
+        while n < until && n < CHASE {
+            for i in n..until {
+                self.gate(self.queue[i] as usize, at);
+            }
+            for i in n..until {
+                let g = self.queue[i] as usize;
+                let reg = self.regs[g];
+                for i in 0..self.gates[g].outs.len() {
+                    let out = self.gates[g].outs[i];
+                    if out != usize::MAX {
+                        self.set(out, reg >> i & 1 != 0, at);
+                    }
+                }
+            }
+            (n, until) = (until, self.queue.len());
         }
         self.queue.clear();
     }
@@ -401,13 +414,8 @@ impl Logic {
                 n << 16 | 1 << n | u32::from(n < 5) << 10
             }
             Kind::Prom(rom) => {
-                if pin(8) || pin(9) {
-                    15
-                } else {
-                    let a = (0..8).fold(0, |a, i| a | usize::from(pin(i)) << i);
-                    let rom = &self.proms[usize::from(*rom)];
-                    u32::from(rom.get(a).copied().unwrap_or(0) & 15)
-                }
+                let a = (0..8).fold(0, |a, i| a | usize::from(pin(i)) << i);
+                u32::from(self.proms[usize::from(*rom)].get(a).copied().unwrap_or(0) & 15)
             }
             Kind::OneShot(length) => {
                 let (now, was) = edge(0);
@@ -429,12 +437,6 @@ impl Logic {
         };
         self.last[g] = clock;
         self.regs[g] = reg;
-        for i in 0..self.gates[g].outs.len() {
-            let out = self.gates[g].outs[i];
-            if out != usize::MAX {
-                self.set(out, reg >> i & 1 != 0, at);
-            }
-        }
     }
 }
 
