@@ -447,11 +447,10 @@ impl Board for Champion {
 
     fn hints(&self) -> Vec<ControlHint> {
         match self.kind {
-            Kind::Talbot => vec![("Left stick, D-pad", "move")],
             Kind::BaseBall => {
-                vec![("Left stick, D-pad", "aim, choose a base"), ("A, B, X", "bat, pitch")]
+                vec![("Left stick, D-pad", "move"), ("A, B, X", "throw, steal, change a player")]
             }
-            Kind::Soccer => vec![("Left stick, D-pad", "run"), ("A, B", "shoot, pass")],
+            _ => vec![("Left stick, D-pad", "move")],
         }
     }
 }

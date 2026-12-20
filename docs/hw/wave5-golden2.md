@@ -29,6 +29,18 @@ The boards of `crates/cab-golden2/`.
 | `nitedrvr` | Night Driver | 6502 at 1 MHz | analog |
 | `superbug` | Super Bug | 6800 at 1 MHz | analog |
 | `blockade` | Blockade | 8080 at 2 MHz | a tone, an analog crash |
+| `champbas` | Talbot, Champion Base Ball I and II, Exciting Soccer I and II | Z80 at 3 MHz, HD44801 | AY-3-8910; a Z80 with DACs, and up to four AY-3-8910s |
+| `equites` | Equites, Bull Fighter, Splendor Blast I and II, High Voltage | 68000 at 3 or 6 MHz, HD44801 | 8085A, MSM5232, AY-3-8910, two DACs |
+| `espial` | Espial | Z80 at 3 MHz | Z80, AY-3-8910 |
+| `marineb` | Marine Boy, Springer, Hoccer, Wanted | Z80 at 3 MHz | one or two AY-3-8910s |
+| `zodiack` | Zodiack, Dog Fight | Z80 at 3 MHz | Z80, AY-3-8910 |
+| `vastar` | Vastar | Z80 at 3 MHz | Z80, AY-3-8910 |
+| `funkybee` | Funky Bee | Z80 at 3 MHz | AY-3-8912 |
+| `ikki` | Markham, Strength & Skill, Ikki | Z80 at 4 MHz | Z80, two SN76489As |
+| `mouser` | Mouser | Z80 at 4 MHz | Z80, two AY-3-8910s |
+| `ambush` | Ambush | Z80 at 3 MHz | two AY-3-8912s |
+| `speedbal` | Speed Ball | Z80 at 4 MHz | Z80, YM3812 |
+| `looping` | Looping | TMS9995 at 12 MHz, COP420 | TMS9980A, AY-3-8910, TMS5220 |
 
 ## What they share (`kit/`)
 
@@ -47,7 +59,8 @@ The boards of `crates/cab-golden2/`.
   tone that glides or wobbles, with noise, a low pass and an envelope. Cues are approximations by
   description; a circuit should replace each one when somebody publishes it. They are the effects of
   Targ, Spectar, Side Trak, Circus, Robot Bowl, Crash, Rip Cord, Lunar Rescue, Lupin III, Space Panic,
-  Cosmic Alien, Monkey Magic, Astro Fighter and Blockade.
+  Cosmic Alien, Monkey Magic, Astro Fighter and Blockade, and the bongos of Equites and its
+  relatives.
 
 ## Sun Electronics
 
@@ -150,6 +163,39 @@ whether the car touches a lit dot of the map that stands for a crash or for the 
 Blockade's processor stops when it writes to the characters while they are shown, until the vertical
 blank. A coin resets it.
 
+## Alpha Denshi
+
+The 8201 and its successors 8302 and 8303 are Hitachi's HD44801, a 4-bit microcontroller, with their
+programs inside and a kilobyte of RAM outside. The game writes a command and a list of addresses there,
+gives the RAM away with one line and starts the chip with another. The chip is run from its dump. Some
+games read a number that the chip changes all the time, so what they draw from it depends on the cycle.
+
+Champion Base Ball's second Z80 sends samples to a DAC. Exciting Soccer's Z80 does
+that 4,000 times a second, and plays the music 75 times a second.
+
+Splendor Blast bends its background with two PROMs: one says which dots of a line are left out, the
+other how many lines are skipped. Another PROM has the lines of a sprite at each of sixteen heights.
+The first sprite ROM has a plane of both banks of sprites, in Splendor Blast II as in the others.
+
+The sound board's MSM5232 takes its clock from an oscillator with a potentiometer, which is set per game
+as in MAME. An 8155 gives volumes and interrupts the 8085A through `TRAP`, whose program passes the
+work on to its other two interrupts.
+
+## Orca, Sun and the others
+
+Orca's games mix the same parts: a sound board whose AY-3-8910 tells the interrupt timer how fast to
+run, and the OVG-40C video board with eight sprites, eight bullets and a layer that scrolls in columns.
+Marine Boy's family keeps its sprites in the characters' RAM.
+
+On Sun's boards the second Z80 has the sprites' RAM or the sound, and both share 2 KiB. In Ikki a PROM
+says how each column moves and which ones cover the sprites; one of the sprites' pens is a hole.
+
+Mouser's opcodes go through a PROM, its other bytes do not. Ambush has sprites that are characters. In
+Speed Ball the parts of both layers in one colour lie over the ball.
+
+Looping's COP420 sees four address lines. The game reads an address, and the next read has the answer.
+The TMS9995's data lines go to the ROMs in reverse.
+
 ## Controls
 
 | Game | Controls |
@@ -170,3 +216,6 @@ blank. A coin resets it.
 | Night Driver | the stick, the D-pad or the mouse steers, A or R2 is the gas, R1 and L1 shift; X, Y and B choose the track |
 | Super Bug | as Night Driver; X chooses the track |
 | Blockade | each player has a stick or a D-pad |
+| Champion Base Ball | A throws, B steals, X changes a player |
+| Speed Ball | A, B, X and Y move the flippers |
+| Looping | the stick or the D-pad goes up and down |
