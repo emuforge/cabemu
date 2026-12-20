@@ -599,6 +599,26 @@ problems here, and not to them.
   - `src/devices/sound/es8712.cpp` (`BSD-3-Clause`, Quench, David Graves and R. Belmont)
 - Wave 5 Gaelco and ESD 16-bit (`crates/cab-gaelco/`):
 - Wave 5 Sega G80, Cinematronics and other vector boards (`crates/cab-vector/`):
+  - `src/mame/sega/segag80v.cpp`, `segag80v.h`, `segag80v_v.cpp`, `segag80.cpp`, `segag80r.cpp`,
+    `segag80r_v.cpp`, `segag80r_a.cpp`, `segaspeech.cpp`, `segausb.cpp` (`BSD-3-Clause`, Aaron
+    Giles): Sega's G80 boards, their inputs, video, sound and ROM sets
+  - `src/mame/sega/segag80_m.cpp` (`BSD-3-Clause`, Aaron Giles and Mike Balfour): the security chips
+  - `src/devices/machine/segacrpt_device.cpp` (`BSD-3-Clause`, Nicola Salmoria and David Haywood): the
+    315-5028
+  - `src/devices/sound/tms36xx.cpp` (`BSD-3-Clause`, Juergen Buchmueller): the TMS3617
+  - `src/devices/cpu/ccpu/ccpu.cpp`, `src/mame/cinematronics/cinemat.cpp`, `cinemat_v.cpp` and
+    `cinemat_a.cpp` (`BSD-3-Clause`, Aaron Giles, after Zonn Moore's documentation): the CCPU and its
+    boards
+  - `src/mame/sega/nl_*.cpp` and `src/mame/cinematronics/nl_*.cpp` (`CC0-1.0`, Aaron Giles): the
+    netlists of the sound circuits, which `src/netlists/` has in another form; the models of their
+    parts follow the parts' data sheets
+  - `src/mame/layout/{starcas,armora,tailg,solarq,barrier,warrior,sundance,wotw,omegrace}.lay`
+    (`CC0-1.0`): the coloured sheets
+  - `src/mame/bally/omegrace.cpp` (`BSD-3-Clause`, Bernd Wiebelt): Omega Race
+  - `src/mame/alliedleisure/aztarac.cpp` and `src/mame/cinematronics/cchasm.cpp` (`BSD-3-Clause`,
+    Mathis Rosenhauer): Aztarac and Cosmic Chasm
+  - `src/devices/machine/6840ptm.cpp` (`BSD-3-Clause`, James Wallace): what starts an MC6840's count
+  - `src/devices/sound/ay8910.cpp` (`BSD-3-Clause`, Couriersud): the AY-3-8910's levels
 - Wave 5 Racing and sports boards (`crates/cab-racers/`):
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
 - Wave 5 More 1980s boards (`crates/cab-eighties/`):

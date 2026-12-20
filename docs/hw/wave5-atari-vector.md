@@ -24,7 +24,7 @@ is the 0.6th power, as an operator turns the brightness up until those lines are
 
 ## The generators
 
-**The Digital Vector Generator** (`dvg.rs`) counts the beam's place in two 10-bit counters. What goes
+**The Digital Vector Generator** (`cab_board::dvg`) counts the beam's place in two 10-bit counters. What goes
 past 1,023 is not drawn, and this is the hardware's limit: an object that leaves to the right or the
 top is cut there. MAME shows 1,045 units, so its picture has an empty edge where objects are cut
 before they reach it. cabemu's picture ends where the counters do, so they are cut at the edge of
