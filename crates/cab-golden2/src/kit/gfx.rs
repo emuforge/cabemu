@@ -58,3 +58,30 @@ pub const BGR3: [Rgba; 8] = {
     }
     out
 };
+
+/// A colour of eight bits, red lowest, through resistors of 1000, 470 and 220 ohms; `blue` has the
+/// levels of the last two bits.
+pub const fn rgb332(v: u8, blue: [u8; 2]) -> Rgba {
+    const fn three(v: u8) -> u8 {
+        (v & 1) * 0x21 + (v >> 1 & 1) * 0x47 + (v >> 2 & 1) * 0x97
+    }
+    [three(v), three(v >> 3), (v >> 6 & 1) * blue[0] + (v >> 7) * blue[1], 255]
+}
+
+/// Blue through the second and the third of the resistors, and through 470 and 220 ohms alone.
+pub const BLUE: [[u8; 2]; 2] = [[0x47, 0x97], [0x52, 0xAD]];
+
+/// `n` offsets from `from`, a bit apart.
+pub fn bits(from: usize, n: usize) -> Vec<usize> {
+    (from..from + n).collect()
+}
+
+/// The offsets of `n` lines a byte apart from each of `blocks`, in bytes.
+pub fn lines(blocks: &[usize], n: usize) -> Vec<usize> {
+    blocks.iter().flat_map(|b| (0..n).map(move |y| (b + y) * 8)).collect()
+}
+
+/// The offsets of `n` dots from the start of each byte in `bytes`.
+pub fn dots(bytes: &[usize], n: usize) -> Vec<usize> {
+    bytes.iter().flat_map(|b| bits(b * 8, n)).collect()
+}

@@ -22,6 +22,7 @@ mod missile;
 mod mmagic;
 mod n8080;
 mod nitedrvr;
+mod orca;
 mod redalert;
 mod sbrkout;
 mod starfire;
@@ -50,6 +51,11 @@ static DRIVERS: &[DriverFactory] = &[
     mmagic::DRIVER,
     n8080::DRIVER,
     nitedrvr::DRIVER,
+    orca::espial::DRIVER,
+    orca::funkybee::DRIVER,
+    orca::marineb::DRIVER,
+    orca::vastar::DRIVER,
+    orca::zodiack::DRIVER,
     redalert::DRIVER,
     sbrkout::DRIVER,
     starfire::DRIVER,
@@ -89,6 +95,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         mmagic::ROM_SETS,
         n8080::ROM_SETS,
         nitedrvr::ROM_SETS,
+        orca::ROM_SETS,
         redalert::ROM_SETS,
         sbrkout::ROM_SETS,
         starfire::ROM_SETS,

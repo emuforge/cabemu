@@ -2,6 +2,7 @@
 //! their DIP switches, ROM tables, colour resistors, graphics and sound chips on their clocks.
 
 pub mod alpha8201;
+pub mod canvas;
 pub mod chips;
 pub mod cues;
 pub mod dial;
