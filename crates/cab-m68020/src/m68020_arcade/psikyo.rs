@@ -15,6 +15,7 @@
 
 use cab_board::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2610_ADPCM_A, YM2610_SSG, YMF278B, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68020::{Bus as M68020Bus, Cpu as M68020Cpu, Model as M68020Model};
 use forge_oki6295::Oki6295;
@@ -1967,7 +1968,11 @@ impl PsikyoDriver {
 
         let sound_chip = match cfg.board {
             BoardKind::Sngkace | BoardKind::Gunbird | BoardKind::Btlkroad | BoardKind::S1945n => {
-                PsikyoSoundChip::Ym2610(Box::new(Ym2610::new()))
+                // One speaker takes the SSG once and both sides.
+                let mut ym = Ym2610::new();
+                ym.set_ssg_level(route(0.50, YM2610_SSG));
+                ym.set_adpcm_a_level(route(1.0, YM2610_ADPCM_A));
+                PsikyoSoundChip::Ym2610(Box::new(ym))
             }
             BoardKind::S1945Sh404 => PsikyoSoundChip::Ymf278b(Box::new(Ymf278b::new())),
             BoardKind::S1945Bl => {
@@ -2112,8 +2117,7 @@ impl PsikyoDriver {
                         }
                     }
                     if render_audio {
-                        let mixed = if oki2.is_some() { (s1 + s2) >> 1 } else { s1 };
-                        let clamped = mixed.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                        let clamped = ((s1 + s2) >> 1) as i16;
                         self.raw_audio.push(clamped);
                         self.raw_audio.push(clamped);
                     }
@@ -2257,7 +2261,17 @@ impl ArcadeDriver for PsikyoDriver {
 
         if render_audio {
             self.mixer.begin_frame(total_samples);
-            self.mixer.mix_resampled_stereo(&self.raw_audio, 256);
+            // MAME's `psikyo.cpp`: everything to one speaker, Gunbird's YM2610 at 0.55.
+            let gain = match self.state.sound_chip {
+                PsikyoSoundChip::Ym2610(_) if self.state.cfg.board == BoardKind::Sngkace => {
+                    route(1.0, 1.0)
+                }
+                PsikyoSoundChip::Ym2610(_) => route(0.55, 1.0),
+                PsikyoSoundChip::Ymf278b(_) => route(1.0, YMF278B),
+                // Both sides are there twice at half size.
+                PsikyoSoundChip::BootlegOki { .. } => route(1.0, MSM6295),
+            };
+            self.mixer.mix_resampled_sum(&self.raw_audio, gain);
             self.mixer.finish_frame(false);
         }
 
