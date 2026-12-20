@@ -1,7 +1,7 @@
 //! Allumer's Great Swordsman, sold by Taito.
 //!
 //! Port of MAME 0.289's `src/mame/taito/gsword.cpp`, `gsword.h` and `gsword_v.cpp` by Steve
-//! Ellenoff, Jarek Parchanski and hap (BSD-3-Clause). A Z80 runs the game, a second one the music and
+//! Ellenoff, Jarek Parchanski and Vas Crabb (BSD-3-Clause). A Z80 runs the game, a second one the music and
 //! the controls, and a third the speech; two wired UPI-41s carry bytes between the first two.
 
 mod roms;

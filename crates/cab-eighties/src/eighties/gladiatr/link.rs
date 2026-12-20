@@ -158,7 +158,7 @@ impl Told {
                     _ => p2 & 0x3F | system & 0x80,
                 };
             }
-            if self.answer.count_ones() % 2 != 0 {
+            if !self.answer.count_ones().is_multiple_of(2) {
                 self.answer |= 0x40;
             }
         }

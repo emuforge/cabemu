@@ -657,8 +657,17 @@ problems here, and not to them.
   - `src/mame/shared/taito68705.cpp` (`BSD-3-Clause`, David Haywood, Vas Crabb): Taito's 68705
     interface; `src/devices/sound/ta7630.cpp` (`BSD-3-Clause`, Angelo Salese): the volume control
   - `src/mame/taito/nycaptor.cpp` (`BSD-3-Clause`, Tomasz Slanina), `buggychl.cpp` (`BSD-3-Clause`,
-    Ernesto Corvi, Nicola Salmoria), `msisaac.cpp` and `40love.cpp` (`GPL-2.0+`, Jarek Burczynski):
-    the maps of their sound halves
+    Ernesto Corvi, Nicola Salmoria), `msisaac.cpp`, `40love.cpp`, `40love.h` and `40love_v.cpp`
+    (`GPL-2.0+`, Jarek Burczynski)
+  - `src/mame/taito/retofinv.cpp`, `retofinv_v.cpp` (`BSD-3-Clause`, Jarek Parchanski, Andrea
+    Mazzoleni), `exzisus.cpp` (`BSD-3-Clause`, Yochizo), `lsasquad.cpp` (`BSD-3-Clause`, Nicola
+    Salmoria), `pitnrun.cpp` (`BSD-3-Clause`, Tomasz Slanina, Pierpaolo Prazzoli), `jollyjgr.cpp`
+    (`BSD-3-Clause`, Pierpaolo Prazzoli), `halleys.cpp` (`BSD-3-Clause`, Phil Stroffolino, Acho A.
+    Tang)
+  - `src/mame/taito/gladiatr.cpp`, `gladiatr.h`, `gladiatr_v.cpp` (`BSD-3-Clause`, Victor Trucco,
+    Steve Ellenoff, Phil Stroffolino, Tatsuyuki Satoh, Tomasz Slanina, Nicola Salmoria, Vas Crabb),
+    `gsword.cpp`, `gsword.h`, `gsword_v.cpp` (`BSD-3-Clause`, Steve Ellenoff, Jarek Parchanski, Vas
+    Crabb)
   - `src/mame/namco/toypop.cpp` (`BSD-3-Clause`, Angelo Salese): Libble Rabble; `namcoio.cpp`
     (`BSD-3-Clause`, Nicola Salmoria): the 56XX and 58XX input chips
   - `src/mame/namco/tceptor.cpp`, `tceptor_v.cpp` (`BSD-3-Clause`, BUT), `namco_c45road.cpp`

@@ -1,7 +1,6 @@
 //! Taito's Land Sea Air Squad and Daikaiju no Gyakushu.
 //!
-//! Port of MAME 0.289's `src/mame/taito/lsasquad.cpp` by Tomasz Slanina and Nicola Salmoria
-//! (BSD-3-Clause). A Z80 at 6 MHz runs the game, a 68705 guards the coins, and another Z80 plays a
+//! Port of MAME 0.289's `src/mame/taito/lsasquad.cpp` by Nicola Salmoria (BSD-3-Clause). A Z80 at 6 MHz runs the game, a 68705 guards the coins, and another Z80 plays a
 //! YM2203 and a YM2149. The picture is made of columns of tiles, each with its own place.
 
 mod roms;

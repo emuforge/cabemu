@@ -120,7 +120,7 @@ impl Bus for Wired<'_> {
 
     /// The bits' clock, 12 MHz over 2,048, at the test's second cycle.
     fn t0(&mut self, at: u64) -> bool {
-        (at + 1) * 30 / 1024 & 1 != 0
+        ((at + 1) * 30 / 1024) & 1 != 0
     }
 
     fn t1(&mut self, _at: u64) -> bool {

@@ -20,8 +20,8 @@ use super::common::roms::fixed;
 use super::common::sound::Psg;
 use super::common::taito_sound::{self, Levels, TaitoSound};
 use super::common::{Board, Frame, Grid, Lines, Map, On, create, region};
+use crate::ControlHint;
 use crate::registry::DriverFactory;
-use crate::{ArcadePad, ControlHint};
 
 /// The driver.
 pub const DRIVER: DriverFactory = DriverFactory {

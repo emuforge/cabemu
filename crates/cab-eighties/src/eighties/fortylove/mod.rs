@@ -230,7 +230,7 @@ impl Board for FortyLove {
             }
             Tile {
                 code: code | usize::from(flags & 0x40) << 3,
-                pen: u16::from(flags & 7) * 16 | bank,
+                pen: (u16::from(flags & 7) * 16) | bank,
                 clear: 1,
                 ..Tile::default()
             }

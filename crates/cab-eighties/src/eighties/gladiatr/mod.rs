@@ -546,7 +546,8 @@ impl Board for Gladiator {
                 let t = Tile {
                     code: usize::from(o[i])
                         + bank * 256
-                        + ((row ^ (big * usize::from(fy))) * 2 | (col ^ (big * usize::from(fx)))),
+                        + (row ^ (big * usize::from(fy))) * 2
+                        + (col ^ (big * usize::from(fx))),
                     pen: 0x100 + u16::from(o[i + 1] & 0x1F) * 8,
                     clear: 1,
                     fx,
