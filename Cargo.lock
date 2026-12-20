@@ -228,6 +228,7 @@ version = "0.1.0"
 dependencies = [
  "cab-rom",
  "cab-sched",
+ "forge-6502",
  "forge-m68000",
  "forge-state",
  "forge-z80",
