@@ -24,6 +24,7 @@ forge-state.workspace = true
 forge-t11.workspace = true
 forge-tms32010.workspace = true
 forge-tms5220.workspace = true
+forge-via6522.workspace = true
 forge-opll-patches.workspace = true
 forge-ym2151.workspace = true
 forge-ym2413.workspace = true

@@ -9,6 +9,8 @@ pub mod atarig1;
 mod atarig1_roms;
 pub mod atarig42;
 mod atarig42_roms;
+pub mod atarisy1;
+mod atarisy1_roms;
 pub mod atarisy2;
 mod atarisy2_roms;
 pub mod atetris;
@@ -42,6 +44,8 @@ pub mod skullxbo;
 mod skullxbo_roms;
 pub mod sound;
 pub mod sticks;
+pub mod sy1sound;
+pub mod sy1video;
 pub mod sy2sound;
 pub mod tiles;
 pub mod toobin;
@@ -66,6 +70,7 @@ const fn board(
 static DRIVERS: &[DriverFactory] = &[
     board(atarig1::DRIVER_ID, atarig1::FAMILY_NAME, atarig1::create_driver),
     board(atarig42::DRIVER_ID, atarig42::FAMILY_NAME, atarig42::create_driver),
+    board(atarisy1::DRIVER_ID, atarisy1::FAMILY_NAME, atarisy1::create_driver),
     board(atarisy2::DRIVER_ID, atarisy2::FAMILY_NAME, atarisy2::create_driver),
     board(atetris::DRIVER_ID, atetris::FAMILY_NAME, atetris::create_driver),
     board(badlands::DRIVER_ID, badlands::FAMILY_NAME, badlands::create_driver),
@@ -96,6 +101,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
         atarig1::ROM_SETS,
         atarig42::ROM_SETS,
+        atarisy1::ROM_SETS,
         atarisy2::ROM_SETS,
         atetris::ROM_SETS,
         badlands::ROM_SETS,
