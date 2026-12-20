@@ -12,4 +12,5 @@ set astdelux	10 4 1024 780 1045 789
 set llander	10 0 1024 782 1045 801
 cinemat	maincpu
 omegrace	maincpu
+aztarac	maincpu
 set omegrace	10 10 1024 1024 1045 1045

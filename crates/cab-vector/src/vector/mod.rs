@@ -4,6 +4,7 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+pub mod aztarac;
 pub mod cinemat;
 pub mod g80;
 pub mod omegrace;
@@ -28,6 +29,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Omega Race",
         create: omegrace::create_driver,
     },
+    DriverFactory {
+        driver_id: aztarac::DRIVER_ID,
+        family_name: "Aztarac",
+        create: aztarac::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -39,5 +45,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [g80::roms::SETS, cinemat::roms::SETS, &[&omegrace::OMEGRACE]].concat()
+    [g80::roms::SETS, cinemat::roms::SETS, &[&omegrace::OMEGRACE, &aztarac::AZTARAC]].concat()
 }
