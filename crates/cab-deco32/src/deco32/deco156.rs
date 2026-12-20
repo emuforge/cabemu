@@ -24,7 +24,7 @@ use super::arm::{self, Divider, Ram, merge, merge16, set_word, word};
 use super::beam::{Beam, Blank};
 use super::fghthist::decrypt_156;
 use super::inputs;
-use super::sound::{Adpcm, level, linear};
+use super::sound::{Adpcm, FULL, Pcm, level, linear};
 use super::video::{HEIGHT, Line, Picture, TOP, WIDTH, decode_pairs};
 
 /// Driver ID of the boards of `simpl156.cpp`.
@@ -39,11 +39,16 @@ const VBLANK: u32 = 248;
 /// The palette index of plain black, after the 1,024 colours.
 const BLACK: u16 = 0x400;
 
+/// An address that the processor does not have.
+const NOWHERE: u32 = !3;
+
 /// Where a board has its parts.
 #[derive(Clone, Copy, Debug)]
 pub struct Map {
     /// Heavy Smash's arrangement of everything, rather than `simpl156.cpp`'s.
     heavy: bool,
+    /// Heavy Smash's, with the sound and the palette of World Cup Volleyball '95.
+    volley: bool,
     /// The 512 KiB with the video chips, the second input word and the EEPROM.
     common: u32,
     /// The MSM6295s for effects and for music.
@@ -55,7 +60,7 @@ pub struct Map {
 
 impl Map {
     const fn simple(common: u32, effects: u32, music: u32, music_divider: u64) -> Self {
-        Self { heavy: false, common, effects, music, music_divider }
+        Self { heavy: false, volley: false, common, effects, music, music_divider }
     }
 
     /// The map of the board that set `name` runs on.
@@ -69,9 +74,18 @@ impl Map {
             "magdropp" => Self::simple(0x68_0000, 0x78_0000, 0x4C_0000, 14),
             "hvysmsh" | "hvysmsha" | "hvysmshj" => Self {
                 heavy: true,
+                volley: false,
                 common: 0x18_0000,
                 effects: 0x14_0000,
                 music: 0x16_0000,
+                music_divider: 14,
+            },
+            "wcvol95" | "wcvol95j" | "wcvol95x" => Self {
+                heavy: true,
+                volley: true,
+                common: 0x10_0000,
+                effects: NOWHERE,
+                music: NOWHERE,
                 music_divider: 14,
             },
             // Mitchell's.
@@ -81,7 +95,13 @@ impl Map {
 
     /// Where the 32-bit work RAM starts, and its size.
     const fn ram(&self) -> (u32, u32) {
-        if self.heavy { (0x10_0000, 0x8000) } else { (0x20_1000, 0x1000) }
+        if self.volley {
+            (0x13_0000, 0x8000)
+        } else if self.heavy {
+            (0x10_0000, 0x8000)
+        } else {
+            (0x20_1000, 0x1000)
+        }
     }
 }
 
@@ -105,6 +125,8 @@ struct Hw {
     vblank_irq: bool,
     effects: Adpcm,
     music: Adpcm,
+    /// World Cup Volleyball '95 has a YMZ280B, and no MSM6295.
+    pcm: Option<Pcm>,
     volume: u8,
     beam: Beam,
     /// The input words, high bits first on Heavy Smash.
@@ -189,6 +211,10 @@ impl Hw {
 
     fn run_sound(&mut self, now: u64) {
         let to = self.beam.ticks(now, CLOCK);
+        if let Some(pcm) = &mut self.pcm {
+            pcm.run_to(to, FULL, false, self.render_audio);
+            return;
+        }
         self.effects.run_to(to, linear(self.volume), self.render_audio);
         self.music.run_to(to, linear(self.volume), self.render_audio);
     }
@@ -227,6 +253,51 @@ impl Hw {
         (self.beam.in_vblank(now).into(), self.eeprom.output_at(now).into())
     }
 
+    /// World Cup Volleyball '95's reads outside the tilemap chip's window.
+    fn read_volley(&mut self, addr: u32, now: u64) -> u32 {
+        let at = addr as usize >> 2;
+        match addr {
+            0x14_0000..=0x14_0003 => {
+                let (vblank, data) = self.eeprom_bits(now);
+                self.ports[0] | (vblank ^ 1) << 20 | data << 24
+            }
+            0x16_0000..=0x16_1FFF => 0xFFFF_0000 | u32::from(self.sprites[at & 0x7FF]),
+            0x18_0000..=0x18_0FFF => u32::from(to_555(self.palette[at & 0x3FF])),
+            0x1A_0000..=0x1A_0007 => {
+                self.run_sound(now);
+                self.pcm.as_mut().map_or(0, |pcm| pcm.read(at as u8 & 1).into())
+            }
+            _ => 0,
+        }
+    }
+
+    /// World Cup Volleyball '95's writes outside the tilemap chip's window.
+    fn write_volley(&mut self, addr: u32, data: u32, mask: u32, now: u64) {
+        let at = addr as usize >> 2;
+        match addr {
+            0x15_0000..=0x15_0003 if mask & 0xFF != 0 => {
+                self.eeprom.wire_at(data & 4 != 0, data & 2 != 0, data & 1 != 0, now);
+            }
+            0x16_0000..=0x16_1FFF => self.sprite_w(at, data, mask),
+            0x18_0000..=0x18_0FFF => self.palette_w(at, data, mask),
+            0x1A_0000..=0x1A_0007 if mask & 0xFF != 0 => {
+                self.run_sound(now);
+                if let Some(pcm) = &mut self.pcm {
+                    pcm.write(at as u8 & 1, data as u8);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A write to a palette of 15-bit colours. The top bit, which no colour uses, is kept.
+    fn palette_w(&mut self, at: usize, data: u32, mask: u32) {
+        let cell = &mut self.palette[at & 0x3FF];
+        let mut raw = to_555(*cell);
+        merge16(&mut raw, data, mask);
+        *cell = from_555(raw);
+    }
+
     #[cold]
     fn read_io(&mut self, addr: u32, now: u64) -> u32 {
         const HIGH: u32 = 0xFFFF_0000;
@@ -234,12 +305,18 @@ impl Hw {
         if addr & !3 == map.effects || addr & !3 == map.music {
             self.run_sound(now);
             let chip = if addr & !3 == map.effects { &self.effects } else { &self.music };
-            return 0xFFFF_FF00 | u32::from(chip.read());
+            return u32::from(chip.read()) | if map.heavy { 0 } else { 0xFFFF_FF00 };
         }
         let in_window = addr.wrapping_sub(map.common);
+        if map.volley && in_window >= 0x3_0000 {
+            return self.read_volley(addr, now);
+        }
         if map.heavy {
             let (vblank, data) = self.eeprom_bits(now);
             return match addr {
+                _ if map.volley => {
+                    self.read_tiles(in_window as usize >> 2).map_or(0, |v| HIGH | u32::from(v))
+                }
                 0x12_0000..=0x12_0003 => self.ports[0] | vblank << 20 | data << 24,
                 0x1C_0000..=0x1C_0FFF => self.palette[addr as usize >> 2 & 0x3FF],
                 0x1E_0000..=0x1E_1FFF => HIGH | u32::from(self.sprites[addr as usize >> 2 & 0x7FF]),
@@ -281,6 +358,14 @@ impl Hw {
         }
         let in_window = addr.wrapping_sub(map.common);
         let at = addr as usize >> 2;
+        if map.volley {
+            if in_window < 0x3_0000 {
+                self.write_tiles(in_window as usize >> 2, data, mask, now);
+            } else {
+                self.write_volley(addr, data, mask, now);
+            }
+            return;
+        }
         if map.heavy {
             match addr {
                 0x12_0000..=0x12_0003 if mask & 0xFF != 0 => {
@@ -313,13 +398,7 @@ impl Hw {
         match in_window {
             0x0_0000..=0x0_7FFF => merge16(&mut self.main[at & 0x1FFF], data, mask),
             0x1_0000..=0x1_1FFF => self.sprite_w(at, data, mask),
-            0x2_0000..=0x2_0FFF => {
-                let cell = &mut self.palette[at & 0x3FF];
-                // The top bit, which no colour uses, is kept above the colour.
-                let mut raw = to_555(*cell);
-                merge16(&mut raw, data, mask);
-                *cell = from_555(raw);
-            }
+            0x2_0000..=0x2_0FFF => self.palette_w(at, data, mask),
             0x3_0000..=0x3_0003 => self.eeprom_w(data, now),
             0x4_0000..=0x6_FFFF => self.write_tiles(at, data, mask, now),
             _ => {}
@@ -475,7 +554,11 @@ impl Deco156 {
             super::fghthist::swap_middle(&mut tiles);
         }
         deco56_decrypt_gfx(&mut tiles);
-        let names = if map.heavy { ["oki1", "oki2"] } else { ["okisfx", "okimusic"] };
+        let names = match (map.heavy, map.volley) {
+            (_, true) => ["ymz", "ymz"],
+            (true, _) => ["oki1", "oki2"],
+            _ => ["okisfx", "okimusic"],
+        };
         let music = descramble_sound(set.require_region(names[1])?);
         let mut chip = DecoSpr::new();
         (chip.raw_shift, chip.flip_screen) = (8, true);
@@ -505,6 +588,7 @@ impl Deco156 {
                 vblank_irq: false,
                 effects: Adpcm::new(set.require_region(names[0])?, 28),
                 music: Adpcm::new(&music, map.music_divider),
+                pcm: map.volley.then(|| Pcm::new(music, 2)),
                 volume: 255,
                 beam: Beam::new(CLOCK, (58, 1), 256, VBLANK, blank),
                 ports: [u32::MAX; 2],
@@ -549,7 +633,8 @@ impl ArcadeDriver for Deco156 {
     }
 
     fn hardware_summary(&self) -> String {
-        "Data East 156 (ARM, 28 MHz), 2x MSM6295, 141, 52".into()
+        let sound = if self.hw.map.volley { "YMZ280B" } else { "2x MSM6295" };
+        format!("Data East 156 (ARM, 28 MHz), {sound}, 141, 52")
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
@@ -568,8 +653,12 @@ impl ArcadeDriver for Deco156 {
         }
         hw.run_sound(hw.beam.end());
         self.mixer.begin_frame(hw.beam.samples(DEFAULT_SAMPLE_RATE));
-        hw.effects.mix(&mut self.mixer, self.levels[0]);
-        hw.music.mix(&mut self.mixer, self.levels[1]);
+        if let Some(pcm) = &mut hw.pcm {
+            pcm.mix(&mut self.mixer, 256);
+        } else {
+            hw.effects.mix(&mut self.mixer, self.levels[0]);
+            hw.music.mix(&mut self.mixer, self.levels[1]);
+        }
         self.mixer.finish_frame(false);
     }
 
@@ -587,6 +676,9 @@ impl ArcadeDriver for Deco156 {
         (hw.vblank_irq, hw.volume) = (false, 255);
         hw.effects.reset();
         hw.music.reset();
+        if let Some(pcm) = &mut hw.pcm {
+            pcm.reset();
+        }
         hw.beam.reset();
         self.cpu = arm::cpu();
         self.cpu.set_idle_skip(self.config.cpu != CpuMode::Plain);
@@ -620,8 +712,12 @@ impl ArcadeDriver for Deco156 {
             hw.divider.state(io);
             hw.eeprom.state(io);
             hw.vblank_irq.state(io);
-            hw.effects.state(io);
-            hw.music.state(io);
+            if let Some(pcm) = &mut hw.pcm {
+                pcm.state(io);
+            } else {
+                hw.effects.state(io);
+                hw.music.state(io);
+            }
             hw.volume.state(io);
             hw.beam.state(io);
         });

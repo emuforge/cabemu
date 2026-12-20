@@ -15,14 +15,19 @@ use forge_state::{StateIo, Stateful};
 /// they wait, so that with other counts they play out differently and cannot be compared with it.
 #[must_use]
 pub fn cpu() -> Arm26 {
-    Arm26::new(Timing { interrupt: 0, multiply: 1, status: 3, ..Timing::default() })
+    let mut cpu = Arm26::new(Timing { interrupt: 0, multiply: 1, status: 3, ..Timing::default() });
+    cpu.set_round_up_jumps(true);
+    cpu
 }
 
-/// The 156's coprocessor 0, which divides: registers 0 and 1 take the dividend and the divisor, an
-/// operation leaves the quotient in register 3 and the remainder in 4, each instruction in a clock. It
-/// was worked out by watching Stadium Hero '96 and Hoops '96 run in MAME 0.289. A division by 0
-/// gives all ones; its remainder was not seen, and is here the dividend, as a plain divider leaves it.
-/// No operand had its top bit set: that the division is unsigned is a guess.
+/// The 156's coprocessor 0, which divides, and adds and subtracts decimal digits, each instruction in a
+/// clock. Registers 0 and 1 take the operands. An operation leaves their quotient in register 3 and the
+/// remainder in 4; a write of 0 or 3 to register 2 their decimal sum or difference in 5.
+///
+/// It was worked out by giving MAME 0.289's the same operands. MAME answers 1 in register 2 with
+/// a decimal product. The one program that writes 1 is World Cup Volleyball '95's, which takes away
+/// 24 hours again and again to count days, with a 3 the first time: a product would not end that loop,
+/// so it is a difference here. A difference below 0 wraps around within the eight digits.
 #[derive(Clone, Debug, Default)]
 pub struct Divider {
     regs: [u32; 16],
@@ -35,17 +40,42 @@ impl Divider {
             return None;
         }
         let reg = (op >> 16 & 15) as usize;
+        let [a, b, ..] = self.regs;
         if op & 0x10 == 0 {
-            let [a, b, ..] = self.regs;
             (self.regs[3], self.regs[4]) =
-                (a.checked_div(b).unwrap_or(u32::MAX), a.checked_rem(b).unwrap_or(a));
+                (a.checked_div(b).unwrap_or(u32::MAX), a.checked_rem(b).unwrap_or(u32::MAX));
             return Some((0, 1));
         }
         if op & 1 << 20 == 0 {
             self.regs[reg] = val;
+            match (reg, val) {
+                (2, 0) => self.regs[5] = decimal(from_decimal(a) + from_decimal(b)),
+                (2, 1 | 3) => {
+                    self.regs[5] = decimal(from_decimal(a) + 2 * DIGITS_8 - from_decimal(b));
+                }
+                _ => {}
+            }
         }
         Some((self.regs[reg], 1))
     }
+}
+
+/// One more than eight digits hold.
+const DIGITS_8: u32 = 100_000_000;
+
+/// The number whose decimal digits are the hexadecimal ones of `digits`.
+fn from_decimal(digits: u32) -> u32 {
+    (0..8).rev().fold(0, |n, i| n * 10 + (digits >> (4 * i) & 15))
+}
+
+/// The eight lowest decimal digits of `n`, one to each four bits.
+fn decimal(n: u32) -> u32 {
+    let mut n = n % DIGITS_8;
+    (0..8).fold(0, |digits, i| {
+        let digit = n % 10;
+        n /= 10;
+        digits | digit << (4 * i)
+    })
 }
 
 impl Stateful for Divider {
@@ -139,7 +169,7 @@ mod tests {
     #[test]
     fn the_coprocessor_divides_and_gives_all_ones_for_a_division_by_0() {
         let mut d = Divider::default();
-        for (a, b, quotient, remainder) in [(0x5D8, 7, 0xD5, 5), (9, 0, u32::MAX, 9)] {
+        for (a, b, quotient, remainder) in [(0x5D8, 7, 0xD5, 5), (9, 0, u32::MAX, u32::MAX)] {
             // MCR c0, MCR c1, CDP, MRC c3, MRC c4, as Stadium Hero '96 has them.
             d.run(0xEE00_B010, a);
             d.run(0xEE01_A011, b);
@@ -148,5 +178,23 @@ mod tests {
             assert_eq!(d.run(0xEE14_7014, 0), Some((remainder, 1)));
         }
         assert_eq!(d.run(0xEE00_0100, 0), None, "coprocessor 1");
+    }
+
+    #[test]
+    fn the_coprocessor_adds_and_subtracts_decimal_digits() {
+        let mut d = Divider::default();
+        for (a, b, how, out) in [
+            (0x19, 0x28, 0, 0x47),
+            (0x9999_9999, 1, 0, 0),
+            (0x3000, 0x100, 3, 0x2900),
+            (0x0100, 0x3000, 3, 0x9999_7100),
+            (0x48, 0x24, 1, 0x24),
+        ] {
+            // MCR c0, MCR c1, MCR c2, MRC c5, as World Cup Volleyball '95 has them.
+            d.run(0xEE00_1010, a);
+            d.run(0xEE01_2011, b);
+            d.run(0xEE02_C012, how);
+            assert_eq!(d.run(0xEE15_0015, 0), Some((out, 1)));
+        }
     }
 }

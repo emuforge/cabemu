@@ -113,6 +113,15 @@ pub static ROM_SETS: &[RomSetDesc] = &[
         regions: HVYSMSH_REGIONS,
         ..JOEMACR
     },
+    RomSetDesc {
+        shortname: "wcvol95",
+        description: "World Cup Volleyball '95 (Asia Ver. 1.0)",
+        year: "1995",
+        driver_id: HVYSMSH_ID,
+        buttons: 3,
+        regions: WCVOL95_REGIONS,
+        ..JOEMACR
+    },
 ];
 
 static JOEMACR_REGIONS: &[RomRegionDesc] = &[
@@ -1073,6 +1082,75 @@ static HVYSMSH_REGIONS: &[RomRegionDesc] = &[
             name: "mbg-04.11k",
             size: 0x200000,
             crc32: 0x2281_c758,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+];
+
+static WCVOL95_REGIONS: &[RomRegionDesc] = &[
+    RomRegionDesc {
+        name: "maincpu",
+        total_size: 0x100000,
+        fill_byte: 0x0,
+        entries: &[
+            RomEntry {
+                name: "pw00-0.2f",
+                size: 0x80000,
+                crc32: 0x8676_5209,
+                offset: 0x2,
+                flags: RomFlags::GROUP_2_SKIP_2,
+            },
+            RomEntry {
+                name: "pw01-0.4f",
+                size: 0x80000,
+                crc32: 0x3a0e_e861,
+                offset: 0x0,
+                flags: RomFlags::GROUP_2_SKIP_2,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "tiles",
+        total_size: 0x80000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "mbx-00.9a",
+            size: 0x80000,
+            crc32: 0xa0b2_4204,
+            offset: 0x0,
+            flags: RomFlags::NONE,
+        }],
+    },
+    RomRegionDesc {
+        name: "sprites",
+        total_size: 0x200000,
+        fill_byte: 0x0,
+        entries: &[
+            RomEntry {
+                name: "mbx-01.12a",
+                size: 0x100000,
+                crc32: 0x73de_b3f1,
+                offset: 0x100000,
+                flags: RomFlags::NONE,
+            },
+            RomEntry {
+                name: "mbx-02.13a",
+                size: 0x100000,
+                crc32: 0x3204_d324,
+                offset: 0x0,
+                flags: RomFlags::NONE,
+            },
+        ],
+    },
+    RomRegionDesc {
+        name: "ymz",
+        total_size: 0x200000,
+        fill_byte: 0x0,
+        entries: &[RomEntry {
+            name: "mbx-03.13j",
+            size: 0x200000,
+            crc32: 0x0616_32bc,
             offset: 0x0,
             flags: RomFlags::NONE,
         }],
