@@ -361,7 +361,8 @@ impl I4100 {
             0x840..=0x84C => {
                 let i = (o - 0x840) >> 1;
                 set(&mut self.blitter[i]);
-                if i == 6 && self.blit() {
+                if i == 6 {
+                    self.blit();
                     return Effect::Blit;
                 }
             }
@@ -429,13 +430,16 @@ impl I4100 {
         self.requested &= !(bits & 0x1F);
     }
 
-    /// Unpacks tiles from the graphics ROMs into a layer, the high or the low bytes: whether it
-    /// ran to the stop code.
-    fn blit(&mut self) -> bool {
+    /// Unpacks tiles from the graphics ROMs into a layer, the high or the low bytes.
+    ///
+    /// Without a layer to write to it runs to the stop code all the same and interrupts: Puzzli's
+    /// list of blits can go around through entries that were never filled, and waits for each.
+    /// MAME ignores such a blit, and the game hangs if it gets there.
+    fn blit(&mut self) {
         let long = |i: usize| u32::from(self.blitter[i]) << 16 | u32::from(self.blitter[i + 1]);
         let (layer, from, to) = (long(0), long(2), long(4));
-        if !(1..=3).contains(&layer) || self.rom.is_empty() {
-            return false;
+        if self.rom.is_empty() {
+            return;
         }
         let len = self.rom.len();
         let rom = &self.rom;
@@ -448,14 +452,17 @@ impl I4100 {
             }
             b
         };
-        let base = (layer as usize - 1) * LAYER_WORDS;
-        let vram = &mut self.vram[base..base + LAYER_WORDS];
+        let vram = match layer {
+            1..=3 => &mut self.vram[(layer as usize - 1) * LAYER_WORDS..][..LAYER_WORDS],
+            _ => &mut [],
+        };
         let (shift, keep) = if to & 0x80 != 0 { (0, 0xFF00) } else { (8, 0x00FF) };
         let mut dst = (to >> 8) as usize;
         let start = dst & 0xFF;
         let mut put = |dst: &mut usize, b: u8| {
-            let w = &mut vram[*dst & 0xFFFF];
-            *w = *w & keep | u16::from(b) << shift;
+            if let Some(w) = vram.get_mut(*dst & 0xFFFF) {
+                *w = *w & keep | u16::from(b) << shift;
+            }
             *dst = *dst & !0xFF | (*dst + 1) & 0xFF;
         };
         // A stream without a stop code would never end: no more than the ROM holds is read.
@@ -463,7 +470,7 @@ impl I4100 {
             let op = next();
             let count = usize::from(!op & 0x3F) + 1;
             match op >> 6 {
-                0 if op == 0 => return true,
+                0 if op == 0 => return,
                 0 => {
                     for _ in 0..count {
                         let b = next();
@@ -487,7 +494,6 @@ impl I4100 {
                 _ => dst += count,
             }
         }
-        true
     }
 
     /// The blitter's interrupt, 500 us after it started.
