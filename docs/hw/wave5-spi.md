@@ -108,7 +108,8 @@ that overflows) and quieter here, about 10 dB apart.
 ### The SYS386I
 
 Both MSM6295 run at 1.431818 MHz with pin 7 high, and the second's sample ROM has a bank switch at
-bit 26 of `68Ch`.
+bit 26 of `68Ch`. How loud the board is was not measured by anyone here: the chips are mixed so that
+the games are as loud as on the boards with a YMF271. MAME has them 10 dB louder, which clips.
 
 ## Clock and EEPROM
 

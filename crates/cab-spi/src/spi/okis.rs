@@ -82,11 +82,12 @@ impl Okis {
         }
     }
 
-    /// Mixes what was made since the last frame, each chip at half level.
+    /// Mixes what was made since the last frame, each chip at 5/8: as loud as the same games on the
+    /// boards with a YMF271. MAME is 10 dB louder, and clips.
     pub fn mix(&mut self, mixer: &mut AudioMixer, render: bool) {
         for made in &mut self.made {
             if render {
-                mixer.mix_resampled_mono(made, 128);
+                mixer.mix_resampled_mono(made, 160);
             }
             made.clear();
         }
