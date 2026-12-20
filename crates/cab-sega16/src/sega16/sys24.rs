@@ -1304,18 +1304,21 @@ impl S24Board {
         self.input = *input;
 
         // Update uPD4701A rotary steering/angle encoders.
+        // Rough Racer, the wheel game without analog pedals, misses a turn in its shop that is faster
+        // than 15 counts a frame.
+        let slow = !self.profile.has_adc;
+        let steer = |p: usize| {
+            let x = input.drive.steer(input.axes[p][0]);
+            if slow { (i32::from(x) * 15 / 32) as i16 } else { x }
+        };
         if self.profile.upd4701_count >= 1 {
-            let d0 = Self::dial_delta(
-                input.pads[0],
-                input.drive.steer(input.axes[0][0]),
-                input.pointer.dx,
-            );
-            let d1 = Self::dial_delta(input.pads[1], input.drive.steer(input.axes[1][0]), 0.0);
+            let d0 = Self::dial_delta(input.pads[0], steer(0), input.pointer.dx);
+            let d1 = Self::dial_delta(input.pads[1], steer(1), 0.0);
             self.upd[0].add_xy(d0, d1);
         }
         if self.profile.upd4701_count >= 2 {
-            let d2 = Self::dial_delta(input.pads[2], input.drive.steer(input.axes[2][0]), 0.0);
-            let d3 = Self::dial_delta(input.pads[3], input.drive.steer(input.axes[3][0]), 0.0);
+            let d2 = Self::dial_delta(input.pads[2], steer(2), 0.0);
+            let d3 = Self::dial_delta(input.pads[3], steer(3), 0.0);
             self.upd[1].add_xy(d2, d3);
         }
 

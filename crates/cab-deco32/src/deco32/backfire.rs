@@ -399,7 +399,7 @@ impl Backfire {
 
     fn set_inputs(&mut self, input: &FrameInput) {
         for player in 0..2 {
-            let pad = input.lever(player);
+            let pad = input.pads[player];
             let drive = Drive::read(input, player);
             // The cabinet has an 8-way lever: the car turns to where it points.
             let mut low = inputs::stick(pad, 0, false) | 0xFF00;
@@ -522,6 +522,10 @@ impl ArcadeDriver for Backfire {
         Some(&mut self.hw.ram[..])
     }
 
+    fn left_stick_is_pad(&self) -> bool {
+        true
+    }
+
     fn control_hints(&self) -> Vec<ControlHint> {
         vec![("Left stick, D-pad", "drive that way"), ("R2 or A", "gas"), ("L2 or B", "brake")]
     }
@@ -561,6 +565,8 @@ mod tests {
             for player in 0..2 {
                 let (mut stick, mut d_pad) = (FrameInput::default(), FrameInput::default());
                 stick.axes[player] = [x, y, 0, 0];
+                assert!(board.left_stick_is_pad());
+                stick.pads[player] = stick.left_stick_as_pad(player);
                 d_pad.pads[player] = ArcadePad(button);
                 board.set_inputs(&d_pad);
                 let ports = board.hw.ports;
