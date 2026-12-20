@@ -477,3 +477,24 @@ impl Board for Castles {
         hints
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ball_rolls_with_the_stick_as_with_the_d_pad_and_stops_without_them() {
+        let after = |axis, way| {
+            let mut r = Roll::default();
+            (0..20).for_each(|_| r.turn(axis, way, 0.0));
+            let there = r.value();
+            r.turn(0, 0, 0.0);
+            (there, r.value())
+        };
+        let (stick, stopped) = after(32_767, 0);
+        assert!(stick != 0 && stick == stopped);
+        assert_eq!(after(0, 0), (0, 0));
+        assert_ne!(after(0, 1).0, after(0, -1).0);
+        assert_ne!(after(32_767, 0).0, after(-32_767, 0).0);
+    }
+}

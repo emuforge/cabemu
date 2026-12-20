@@ -182,3 +182,17 @@ impl Stateful for Aim {
         self.base = self.base.min(2);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stick_at_its_ends_puts_the_sight_at_its_limits() {
+        let at = |x, y| stick_place(&GunInput { x, y, ..GunInput::default() });
+        assert_eq!(at(0, AIM_ONE), LOW);
+        assert_eq!(at(AIM_ONE, 0), HIGH);
+        let middle = at(AIM_ONE / 2, AIM_ONE / 2);
+        assert!((0..2).all(|n| (middle[n] * 2 - LOW[n] - HIGH[n]).abs() <= 1));
+    }
+}
