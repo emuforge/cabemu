@@ -462,7 +462,7 @@ impl ArcadeDriver for Cinematronics {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"CINE", 1, |io, _| {
+        io.section(*b"CINE", 2, |io, _| {
             let hw = &mut self.hw;
             self.cpu.state(io);
             hw.inputs.state(io);

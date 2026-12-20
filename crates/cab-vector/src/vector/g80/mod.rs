@@ -622,7 +622,7 @@ impl ArcadeDriver for G80Vector {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SG80", 1, |io, _| {
+        io.section(*b"SG80", 2, |io, _| {
             let hw = &mut self.hw;
             self.cpu.state(io);
             hw.ram.state(io);

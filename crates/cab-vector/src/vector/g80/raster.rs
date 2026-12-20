@@ -1082,7 +1082,7 @@ impl ArcadeDriver for G80Raster {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SG8R", 1, |io, _| {
+        io.section(*b"SG8R", 2, |io, _| {
             let hw = &mut self.hw;
             self.cpu.state(io);
             hw.ram.state(io);

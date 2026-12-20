@@ -694,6 +694,22 @@ mod tests {
     }
 
     #[test]
+    fn a_circuit_at_rest_follows_an_input_that_changes() {
+        // Two filters one after the other: the second rests once the first does.
+        let mut c = circuit(
+            "input IN\nres A 10000\ncap C 1e-7\nres B 10000\ncap D 1e-7\nnet IN A.1\n\
+             net A.2 C.1 B.1\nnet B.2 D.1 OUTPUT\nnet C.2 D.2 GND",
+        );
+        let input = c.voltage("IN").unwrap();
+        c.set_volts(input, 1.0);
+        let (v, _) = run(&mut c, 0.5, 0.0);
+        assert!((v - 1.0).abs() < 1e-6, "{v}");
+        c.set_volts(input, 3.0);
+        let (v, _) = run(&mut c, 0.5, 0.0);
+        assert!((v - 3.0).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
     fn a_loaded_circuit_goes_on_as_the_saved_one() {
         let text = include_str!("../netlists/spacfury.net");
         let mut a = Circuit::new(text, RATE, &[]).unwrap();
