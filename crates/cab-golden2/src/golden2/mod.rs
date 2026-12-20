@@ -6,10 +6,11 @@ use crate::registry::DriverFactory;
 
 mod circus;
 mod exidy;
+mod starfire;
 mod sun;
 
 static DRIVERS: &[DriverFactory] =
-    &[circus::DRIVER, exidy::DRIVER, sun::arabian::DRIVER, sun::kangaroo::DRIVER];
+    &[circus::DRIVER, exidy::DRIVER, starfire::DRIVER, sun::arabian::DRIVER, sun::kangaroo::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -20,5 +21,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [circus::ROM_SETS, exidy::ROM_SETS, sun::ROM_SETS].concat()
+    [circus::ROM_SETS, exidy::ROM_SETS, starfire::ROM_SETS, sun::ROM_SETS].concat()
 }
