@@ -159,10 +159,8 @@ impl Hw {
             4 => self.irq = false,
             5 => {
                 // MAME takes -1 to mean none.
-                self.raster_at = (new != u32::MAX).then(|| {
-                    let line = self.beam.line_start(new % LINES);
-                    if line > now { line } else { line + self.beam.length() }
-                });
+                self.raster_at =
+                    (new != u32::MAX).then(|| self.beam.next_line_start(new % LINES, now));
             }
             _ => {}
         }

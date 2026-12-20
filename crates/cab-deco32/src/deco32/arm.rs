@@ -19,10 +19,10 @@ pub fn cpu() -> Arm26 {
 }
 
 /// The 156's coprocessor 0, which divides: registers 0 and 1 take the dividend and the divisor, an
-/// operation leaves the quotient in register 3 and the remainder in 4. It was worked out by
-/// watching Stadium Hero '96 run in MAME 0.289, which counts a clock for each instruction. No
-/// operand there had its top bit set and no divisor was 0: that the division is unsigned, and
-/// that one by 0 leaves the results, is not checked.
+/// operation leaves the quotient in register 3 and the remainder in 4, each instruction in a clock. It
+/// was worked out by watching Stadium Hero '96 and Hoops '96 run in MAME 0.289. A division by 0
+/// gives all ones; its remainder was not seen, and is here the dividend, as a plain divider leaves it.
+/// No operand had its top bit set: that the division is unsigned is a guess.
 #[derive(Clone, Debug, Default)]
 pub struct Divider {
     regs: [u32; 16],
@@ -37,9 +37,8 @@ impl Divider {
         let reg = (op >> 16 & 15) as usize;
         if op & 0x10 == 0 {
             let [a, b, ..] = self.regs;
-            if b != 0 {
-                (self.regs[3], self.regs[4]) = (a / b, a % b);
-            }
+            (self.regs[3], self.regs[4]) =
+                (a.checked_div(b).unwrap_or(u32::MAX), a.checked_rem(b).unwrap_or(a));
             return Some((0, 1));
         }
         if op & 1 << 20 == 0 {
@@ -131,4 +130,23 @@ pub fn program<const N: usize>(bytes: &[u8]) -> Box<[u32; N]> {
         bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
     words.resize(N, 0);
     words.into_boxed_slice().try_into().expect("the length is N")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_coprocessor_divides_and_gives_all_ones_for_a_division_by_0() {
+        let mut d = Divider::default();
+        for (a, b, quotient, remainder) in [(0x5D8, 7, 0xD5, 5), (9, 0, u32::MAX, 9)] {
+            // MCR c0, MCR c1, CDP, MRC c3, MRC c4, as Stadium Hero '96 has them.
+            d.run(0xEE00_B010, a);
+            d.run(0xEE01_A011, b);
+            d.run(0xEE00_0000, 0);
+            assert_eq!(d.run(0xEE13_6013, 0), Some((quotient, 1)));
+            assert_eq!(d.run(0xEE14_7014, 0), Some((remainder, 1)));
+        }
+        assert_eq!(d.run(0xEE00_0100, 0), None, "coprocessor 1");
+    }
 }

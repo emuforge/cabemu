@@ -1,7 +1,7 @@
 //! The raster beam and the processor's frames.
 //!
 //! A frame starts as vertical blank starts. The processor stops at the first instruction that ends
-//! at or after a line's first cycle, as MAME's does on these boards' screens. Times are the main processor's
+//! at or after a line's start, rounded down to whole cycles, as MAME's does. Times are the main processor's
 //! cycles; other clocks are asked for as ticks since power on.
 
 use forge_state::{StateIo, Stateful};
@@ -52,7 +52,7 @@ impl Beam {
     fn line_at(&self, n: u64) -> u64 {
         let (num, den) =
             (u128::from(self.rate.0) * u128::from(self.lines), u128::from(self.rate.1));
-        (u128::from(n) * u128::from(self.hz) * den).div_ceil(num) as u64
+        (u128::from(n) * u128::from(self.hz) * den / num) as u64
     }
 
     fn scaled(&self, cycles: u64) -> u64 {
@@ -73,12 +73,6 @@ impl Beam {
         self.frame > 1
     }
 
-    /// This frame's length in cycles.
-    #[must_use]
-    pub const fn length(&self) -> u64 {
-        self.len
-    }
-
     /// The cycle this frame ends at.
     #[must_use]
     pub const fn end(&self) -> u64 {
@@ -96,6 +90,18 @@ impl Beam {
     pub fn line_start(&self, line: u32) -> u64 {
         let i = (line + self.lines - self.blank_from) % self.lines;
         self.start + self.line_offset(i)
+    }
+
+    /// The next cycle after `now` where raster line `line` starts, in this frame or the next.
+    #[must_use]
+    pub fn next_line_start(&self, line: u32, now: u64) -> u64 {
+        let at = self.line_start(line);
+        if at > now {
+            return at;
+        }
+        let i = (line + self.lines - self.blank_from) % self.lines;
+        let first = self.frame * u64::from(self.lines);
+        self.end() + self.scaled(self.line_at(first + u64::from(i)) - self.line_at(first))
     }
 
     /// The raster line at cycle `now`, and how far along it in thousandths.
@@ -166,6 +172,19 @@ mod tests {
         assert_eq!(b.position(b.line_start(100)), (100, 0));
         assert_eq!(b.position(b.line_start(100) - 1).0, 99);
         assert!(b.in_vblank(b.vblank_end() - 1) && !b.in_vblank(b.vblank_end()));
+    }
+
+    #[test]
+    fn a_line_asked_for_in_the_next_frame_is_where_that_frame_has_it() {
+        let mut b = Beam::new(14_000_000, (58, 1), 256, 248, Blank::Lines(16));
+        for _ in 0..40 {
+            b.begin();
+            let now = b.line_start(247);
+            let asked: Vec<u64> = (0..247).map(|l| b.next_line_start(l, now)).collect();
+            let mut next = b.clone();
+            next.begin();
+            assert!((0..247).all(|l| next.line_start(l) == asked[l as usize]));
+        }
     }
 
     #[test]
