@@ -1,6 +1,7 @@
 //! The Dallas DS2404 clock and 512 bytes of battery-backed RAM, as the SEI600 shows it: a byte at
 //! a time through four registers (MAME's `ds2404.cpp`, BSD-3-Clause, Aaron Giles; the commands
-//! are the data sheet's). The clock starts at 0 and counts emulated time.
+//! are the data sheet's). The clock starts at the same time at every power on and counts emulated
+//! time.
 
 use forge_state::{StateIo, Stateful};
 
@@ -36,6 +37,13 @@ impl Step {
     ];
 }
 
+/// The clock at power on: ten past noon on the first day that it counts. In the first minute of an
+/// hour the American Raiden Fighters shows its advisory on red, which 0 would do every time.
+const START: [u8; 5] = {
+    let [a, b, c, d] = ((12 * 60 + 10) * 60u32).to_le_bytes();
+    [0, a, b, c, d]
+};
+
 /// The clock chip.
 #[derive(Clone, Debug)]
 pub struct Ds2404 {
@@ -55,7 +63,7 @@ impl Default for Ds2404 {
     fn default() -> Self {
         Self {
             ram: vec![0; RAM],
-            clock: [0; 5],
+            clock: START,
             scratch: [0; 32],
             step: Step::Rom,
             command: 0,
@@ -225,6 +233,6 @@ mod tests {
             chip.advance(75_000, 25_000_000);
         }
         // Three seconds.
-        assert_eq!(chip.clock, [0, 3, 0, 0, 0]);
+        assert_eq!(chip.clock, [0, START[1] + 3, START[2], 0, 0]);
     }
 }

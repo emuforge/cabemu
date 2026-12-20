@@ -113,10 +113,13 @@ bit 26 of `68Ch`.
 ## Clock and EEPROM
 
 The DS2404 counts 256ths of a second and has 512 bytes of battery RAM, which is the board's NVRAM.
-Its clock starts at 0 with each power on and counts emulated time, so that a run can be repeated.
-Senkyu and Battle Balls draw their random numbers from it and keep a coin log by date, so they deal
-other balls than in MAME, whose clock is the host's. With MAME's date and clocks the RAM is the same. Where a board has a 93C46, its contents are the NVRAM, and it
-shows itself busy for 2 ms after a write, which the programs wait to see.
+Its clock starts at ten past noon on its first day with each power on and counts emulated time, so
+that a run can be repeated. The American Raiden Fighters shows its parental advisory on red in the
+first minute of every hour, and on grey-blue in the others. Senkyu and Battle Balls draw their
+random numbers from it and keep a coin log by date, so they deal other balls than in MAME, whose
+clock is the host's. With MAME's date and clocks the RAM is the same. Where a board has a 93C46, its
+contents are the NVRAM, and it shows itself busy for 2 ms after a write, which the programs wait to
+see.
 
 ## Savestates
 
