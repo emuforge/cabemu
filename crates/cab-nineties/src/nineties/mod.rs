@@ -12,6 +12,8 @@ pub mod fuukifg2;
 mod fuukifg2_roms;
 pub mod fuukifg3;
 mod fuukifg3_roms;
+pub mod gunbustr;
+mod gunbustr_roms;
 mod kit;
 mod konami_pcm;
 pub mod mcatadv;
@@ -20,6 +22,9 @@ pub mod prmrsocr;
 mod prmrsocr_roms;
 pub mod rungun;
 mod rungun_roms;
+pub mod slapshot;
+mod slapshot_roms;
+mod taito_picture;
 #[cfg(test)]
 mod tests;
 
@@ -63,6 +68,16 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Premier Exterminator",
         create: exterm::create_driver,
     },
+    DriverFactory {
+        driver_id: slapshot::DRIVER_ID,
+        family_name: "Taito Slap Shot",
+        create: slapshot::create_driver,
+    },
+    DriverFactory {
+        driver_id: gunbustr::DRIVER_ID,
+        family_name: "Taito Gunbuster",
+        create: gunbustr::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -82,6 +97,8 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         prmrsocr_roms::ROM_SETS,
         mcatadv_roms::ROM_SETS,
         exterm_roms::ROM_SETS,
+        slapshot_roms::ROM_SETS,
+        gunbustr_roms::ROM_SETS,
     ]
     .concat()
 }

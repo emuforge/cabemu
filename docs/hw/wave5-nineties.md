@@ -11,6 +11,8 @@ The boards of `crates/cab-nineties/`.
 | `prmrsocr` | Konami GX101 | Premier Soccer |
 | `mcatadv` | Wintechno | Magical Cat Adventure, Nostradamus |
 | `exterm` | Premier Technology | Exterminator |
+| `slapshot` | Taito | Slap Shot, Operation Wolf 3 |
+| `gunbustr` | Taito | Gunbuster |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -135,3 +137,26 @@ The sound board has a 6502 at 2 MHz for a DAC whose volume is a second DAC, and 
 AY-3-8913. All of it is on one speaker.
 
 The joystick twists to aim, which the right stick does here; buttons 3 and 4 do it too.
+
+## Slap Shot and Operation Wolf 3
+
+A 68000 at 16 MHz with the F2 System's sprite lists, here in 64 colours a tile, a TC0480SCP, a TC0360PRI and the
+usual Z80 with a YM2610B behind a TC0140SYT. Interrupt 5 comes at vertical blank and interrupt 6 199,500 cycles
+later. There are no switches: the settings are in the battery RAM of an MK48T08 clock, whose clock stands still
+here.
+
+Operation Wolf 3 writes its settings when that RAM is blank, stops, and runs from the next time it is switched
+on, so the board is switched off and on once by itself, 400 frames after a first start. Its guns go through an
+ADC0808, whose interrupt 3 holds until the result is read. The program counts a step of the converter as two
+pixels, so a gun covers 160 steps across and 112 down. The test mode's "gun pos set" keeps what the
+guns gave at two crosses, which is 0 in a blank RAM and sends every shot to a corner; the first start
+puts in the values that fit the aim here.
+
+## Gunbuster
+
+A 68EC020 at 16 MHz, a TC0480SCP, and the F3 System's sound board, which is never held in reset. A sprite is
+32x32 or 64x64 pixels from a table of 16x16 tiles in ROM, and is drawn at any size from 1 to 128. The cabinet
+shows its monitor in a mirror, so the picture is turned over from left to right here. The guns' ADC0809 raises
+interrupt 5. The shared RAM at c00000 goes to a second cabinet, which is not connected.
+
+The left stick walks and the right one aims.

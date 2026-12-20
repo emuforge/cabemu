@@ -36,6 +36,8 @@ fn places(driver: &str) -> Option<(u32, u32)> {
         "rungun" => (0x3A_0000, 0x30_0000),
         "prmrsocr" => (0x10_4000, 0x10_8000),
         "mcatadv" => (0x11_0000, 0x60_0000),
+        "gunbustr" => (0x22_0000, 0x90_0000),
+        "slapshot" => (0x51_0000, 0x90_0000),
         _ => return None,
     })
 }
@@ -120,6 +122,9 @@ const LAYOUTS: &[(&str, u32)] = &[
     ("exterm", 0x5AE0_E680),
     ("mcatadv", 0xDC55_13A9),
     ("nost", 0xDC55_13A9),
+    ("gunbustr", 0x678E_8DA2),
+    ("slapshot", 0x18FB_F449),
+    ("opwolf3", 0x18FB_F449),
     ("rungund", 0x803F_AF6E),
 ];
 

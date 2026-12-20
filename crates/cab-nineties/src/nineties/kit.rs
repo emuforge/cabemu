@@ -421,6 +421,126 @@ pub fn run_020<B: forge_m68020::Bus>(
     cab_board::trace::write_lines(&lines);
 }
 
+/// A 68020's bus for a board with `rom`, `ram` (both bytes), `irqs` (a bit for each level held) and
+/// `read_word` and `write_word` for all else, which it reaches in 16-bit words: where its ROM ends, where
+/// its work RAM is and how large that is.
+macro_rules! bus_020 {
+    ($board:ty, $rom_end:expr, $ram:expr, $size:expr) => {
+        impl $board {
+            /// Plain memory at `addr`: ROM, or work RAM.
+            #[inline(always)]
+            fn memory<const N: usize>(&self, addr: u32) -> Option<&[u8; N]> {
+                let a = addr as usize;
+                if addr < $rom_end {
+                    return self.rom.get(a..)?.first_chunk();
+                }
+                let a = a.wrapping_sub($ram);
+                if a < $size { self.ram.get(a..)?.first_chunk() } else { None }
+            }
+        }
+
+        impl forge_m68020::Bus for $board {
+            #[inline(always)]
+            fn read_u8(&mut self, addr: u32, at: u64) -> u8 {
+                match self.memory::<1>(addr) {
+                    Some(b) => b[0],
+                    None => {
+                        cab_gaelco::gaelco::common::byte_of(self.read_word(addr & !1, at), addr)
+                    }
+                }
+            }
+
+            #[inline(always)]
+            fn read_u16(&mut self, addr: u32, at: u64) -> u16 {
+                match self.memory::<2>(addr) {
+                    Some(b) => u16::from_be_bytes(*b),
+                    None if addr & 1 == 0 => self.read_word(addr, at),
+                    None => {
+                        let high = self.read_word(addr - 1, at) << 8;
+                        high | self.read_word(addr + 1, at) >> 8
+                    }
+                }
+            }
+
+            #[inline(always)]
+            fn read_u32(&mut self, addr: u32, at: u64) -> u32 {
+                match self.memory::<4>(addr) {
+                    Some(b) => u32::from_be_bytes(*b),
+                    None => {
+                        u32::from(self.read_u16(addr, at)) << 16
+                            | u32::from(self.read_u16(addr.wrapping_add(2) & 0xFF_FFFF, at))
+                    }
+                }
+            }
+
+            #[inline(always)]
+            fn write_u8(&mut self, addr: u32, val: u8, at: u64) {
+                match self.ram.get_mut((addr as usize).wrapping_sub($ram)) {
+                    Some(b) => *b = val,
+                    None => {
+                        let (val, mask) = cab_gaelco::gaelco::common::byte_lane(addr, val);
+                        self.write_word(addr & !1, val, mask, at);
+                    }
+                }
+            }
+
+            #[inline(always)]
+            fn write_u16(&mut self, addr: u32, val: u16, at: u64) {
+                let place = (addr as usize).wrapping_sub($ram);
+                if place < $size - 1 {
+                    self.ram[place..place + 2].copy_from_slice(&val.to_be_bytes());
+                } else if addr & 1 == 0 {
+                    self.write_word(addr, val, 0xFFFF, at);
+                } else {
+                    self.write_word(addr - 1, val >> 8, 0x00FF, at);
+                    self.write_word(addr + 1, val << 8, 0xFF00, at);
+                }
+            }
+
+            #[inline(always)]
+            fn write_u32(&mut self, addr: u32, val: u32, at: u64) {
+                let place = (addr as usize).wrapping_sub($ram);
+                if place < $size - 3 {
+                    self.ram[place..place + 4].copy_from_slice(&val.to_be_bytes());
+                } else {
+                    self.write_u16(addr, (val >> 16) as u16, at);
+                    self.write_u16(addr.wrapping_add(2) & 0xFF_FFFF, val as u16, at);
+                }
+            }
+
+            #[inline(always)]
+            fn ipl(&mut self, _at: u64) -> u8 {
+                7 - self.irqs.leading_zeros().min(7) as u8
+            }
+
+            fn next_interrupt(&mut self, at: u64) -> u64 {
+                if self.irqs == 0 { u64::MAX } else { at }
+            }
+
+            fn acknowledge_irq(&mut self, level: u8, _at: u64) -> Option<u8> {
+                self.irqs &= !(1 << level);
+                None
+            }
+
+            #[inline(always)]
+            fn write_may_affect_ipl(&self, _addr: u32) -> bool {
+                false
+            }
+
+            #[inline(always)]
+            fn read_is_pure(&self, addr: u32) -> bool {
+                addr < $rom_end || addr.wrapping_sub($ram) < $size
+            }
+
+            #[inline(always)]
+            fn write_is_plain(&self, addr: u32) -> bool {
+                addr.wrapping_sub($ram) < $size
+            }
+        }
+    };
+}
+pub(crate) use bus_020;
+
 /// Frames of a whole number of the main processor's cycles.
 #[derive(Clone, Copy, Debug)]
 pub struct Frames {
