@@ -124,7 +124,8 @@ mod tests {
     #[test]
     fn both_ways_to_solve_agree() {
         fn agree<const N: usize>() {
-            let at = |i: usize| if i % (N + 1) == 0 { 9.0 } else { (i * 7 % 5) as f64 - 2.0 };
+            let at =
+                |i: usize| if i.is_multiple_of(N + 1) { 9.0 } else { (i * 7 % 5) as f64 - 2.0 };
             let a: [[f64; N]; N] = std::array::from_fn(|x| std::array::from_fn(|y| at(x * N + y)));
             let b: [f64; N] = std::array::from_fn(|i| i as f64 - 1.5);
             let (mut x, mut y) = (b, b);

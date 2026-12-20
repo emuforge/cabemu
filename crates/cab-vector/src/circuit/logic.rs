@@ -195,14 +195,14 @@ impl Logic {
     ) -> Self {
         let mut heard = Vec::new();
         let mut ears = Vec::with_capacity(level.len());
-        for s in 0..level.len() {
+        for (s, &averaged) in averaged.iter().enumerate().take(level.len()) {
             let from = heard.len() as u32;
             for (g, gate) in gates.iter().enumerate() {
                 for (pin, _) in gate.ins.iter().enumerate().filter(|i| *i.1 == s) {
                     heard.push(Listener { gate: g as u32, bit: 1 << pin, ear: gate.kind.ear(pin) });
                 }
             }
-            ears.push(Ears { from, to: heard.len() as u32, averaged: averaged[s] });
+            ears.push(Ears { from, to: heard.len() as u32, averaged });
         }
         let word = |ins: &[usize]| {
             ins.iter().enumerate().fold(0, |w, (i, s)| w | u16::from(level[*s]) << i)
