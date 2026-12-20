@@ -691,8 +691,8 @@ impl Island {
         closed: &[bool],
         bias: &[f64],
     ) {
-        if self.parts.bends.is_empty() {
-            self.step_linear::<G>(fixed, volts, closed);
+        if self.tight == self.parts.bends.len() {
+            self.step_linear::<G>(fixed, volts, closed, bias);
             return;
         }
         // Whether anything outside changed: while its capacitors still move it steps anyway.
@@ -802,16 +802,19 @@ impl Island {
         self.still = !moved && most < 1e-9 || most == 0.0 && !ota;
     }
 
-    /// [`Self::step`] of an island without junctions: the same steps without them.
+    /// [`Self::step`] of an island whose junctions are all its own: the same steps without those
+    /// for the others.
     #[inline(always)]
     fn step_linear<const G: usize>(
         &mut self,
         fixed: &dyn Fn(usize) -> Option<f64>,
         volts: &[f64],
         closed: &[bool],
+        bias: &[f64],
     ) {
         let n = self.outs.len();
-        let amps = self.parts.caps.len();
+        let rows = self.rows();
+        let amps = rows.amps;
         let mut moved = false;
         {
             let rows = self.rows.as_flattened();
@@ -827,10 +830,12 @@ impl Island {
         }
         moved |= self.switched != switches;
         self.switched = switches;
-        if self.still && !moved {
+        let ota = self.ota;
+        if self.still && !moved && !ota {
             return;
         }
         let cap = 1 + n;
+        let bend = cap + self.parts.caps.len();
         let mut sum = [[0.0; 4]; G];
         for tries in 0..6 {
             self.solved(fixed, switches);
@@ -841,7 +846,23 @@ impl Island {
                 *d = g * v + keep * c;
             }
             sum.copy_from_slice(&s.h[..G]);
-            add(&mut sum, &s.h[G..], &self.drive[1..]);
+            add(&mut sum, &s.h[G..], &self.drive[1..bend]);
+            if self.tight > 0 {
+                let any = bends(
+                    &self.parts.bends,
+                    &self.offs,
+                    &s.bent,
+                    &sum.as_flattened()[rows.bends..rows.amps],
+                    &mut self.volts,
+                    &mut self.held,
+                    &mut self.drive[bend..],
+                    bias,
+                    &mut self.seen,
+                );
+                if any {
+                    add(&mut sum, &s.h[bend * G..], &self.drive[bend..]);
+                }
+            }
             let mut again = false;
             let flat = sum.as_flattened();
             for (k, (o, at)) in self.parts.amps.iter().zip(&mut self.at).enumerate() {
@@ -882,7 +903,7 @@ impl Island {
             most = most.max((v - c.0).abs());
             *c = (v, current);
         }
-        self.still = !moved && most < 1e-9 || most == 0.0;
+        self.still = !moved && most < 1e-9 || most == 0.0 && !ota;
     }
 
     /// Whether a step can change nothing while nothing outside it does, once it is still: no
