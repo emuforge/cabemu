@@ -6,6 +6,7 @@ use crate::registry::DriverFactory;
 
 mod astrof;
 mod beezer;
+mod blockade;
 mod ccastles;
 mod cheekyms;
 mod circus;
@@ -18,6 +19,7 @@ mod killcom;
 mod missile;
 mod mmagic;
 mod n8080;
+mod nitedrvr;
 mod redalert;
 mod sbrkout;
 mod starfire;
@@ -29,6 +31,7 @@ mod victory;
 static DRIVERS: &[DriverFactory] = &[
     astrof::DRIVER,
     beezer::DRIVER,
+    blockade::DRIVER,
     ccastles::DRIVER,
     cheekyms::DRIVER,
     circus::DRIVER,
@@ -41,6 +44,7 @@ static DRIVERS: &[DriverFactory] = &[
     missile::DRIVER,
     mmagic::DRIVER,
     n8080::DRIVER,
+    nitedrvr::DRIVER,
     redalert::DRIVER,
     sbrkout::DRIVER,
     starfire::DRIVER,
@@ -63,6 +67,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
         astrof::ROM_SETS,
         beezer::ROM_SETS,
+        blockade::ROM_SETS,
         ccastles::ROM_SETS,
         cheekyms::ROM_SETS,
         circus::ROM_SETS,
@@ -75,6 +80,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         missile::ROM_SETS,
         mmagic::ROM_SETS,
         n8080::ROM_SETS,
+        nitedrvr::ROM_SETS,
         redalert::ROM_SETS,
         sbrkout::ROM_SETS,
         starfire::ROM_SETS,
