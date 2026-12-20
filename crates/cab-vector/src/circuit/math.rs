@@ -8,7 +8,8 @@ pub fn exp(x: f64) -> f64 {
     let x = x.clamp(-600.0, 600.0);
     // Adding 1.5 * 2^52 rounds to a whole number.
     const ROUND: f64 = 6_755_399_441_055_744.0;
-    let n = (x * LOG2_E + ROUND) - ROUND;
+    let whole = x * LOG2_E + ROUND;
+    let n = whole - ROUND;
     let r = x - n * LN_2;
     let p = 1.0
         + r * (1.0
@@ -16,7 +17,8 @@ pub fn exp(x: f64) -> f64 {
                 + r * (1.0 / 6.0
                     + r * (1.0 / 24.0
                         + r * (1.0 / 120.0 + r * (1.0 / 720.0 + r * (1.0 / 5040.0)))))));
-    p * f64::from_bits(((n as i64 + 1023) as u64) << 52)
+    // The whole number is also in the lowest bits.
+    p * f64::from_bits(whole.to_bits().wrapping_add(1023) << 52)
 }
 
 /// The hyperbolic tangent, and its slope.
@@ -67,8 +69,8 @@ pub fn solve(a: &mut [f64], b: &mut [f64], n: usize, m: usize) {
 
 /// Solves `a x = b` in place for one column, when each row's own element is its greatest.
 #[inline(always)]
-pub fn quick(a: &mut [f64], b: &mut [f64], n: usize) {
-    match (&mut *a, &mut *b) {
+pub fn quick<const N: usize>(a: &mut [[f64; N]; N], b: &mut [f64; N]) {
+    match (a.as_flattened_mut(), &mut b[..]) {
         ([a], [b]) => *b /= *a,
         ([p, q, r, s], [x, y]) => {
             let over = 1.0 / (*p * *s - *q * *r);
@@ -84,24 +86,23 @@ pub fn quick(a: &mut [f64], b: &mut [f64], n: usize) {
             );
         }
         _ => {
-            for k in 0..n {
-                let over = 1.0 / a[k * n + k];
-                let (top, rest) = a.split_at_mut((k + 1) * n);
-                let row = &mut top[k * n..];
-                for (i, other) in rest.chunks_exact_mut(n).enumerate() {
-                    let f = other[k] * over;
-                    if f != 0.0 {
-                        for (o, r) in other[k + 1..].iter_mut().zip(&row[k + 1..]) {
-                            *o -= f * r;
-                        }
-                        b[k + 1 + i] -= f * b[k];
+            for k in 0..N {
+                let row = a[k];
+                let over = 1.0 / row[k];
+                for i in k + 1..N {
+                    let f = a[i][k] * over;
+                    for j in k + 1..N {
+                        a[i][j] -= f * row[j];
                     }
+                    b[i] -= f * b[k];
                 }
             }
-            for k in (0..n).rev() {
-                let row = &a[k * n..(k + 1) * n];
-                let sum: f64 = row[k + 1..].iter().zip(&b[k + 1..n]).map(|(a, b)| a * b).sum();
-                b[k] = (b[k] - sum) / row[k];
+            for k in (0..N).rev() {
+                let mut sum = 0.0;
+                for j in k + 1..N {
+                    sum += a[k][j] * b[j];
+                }
+                b[k] = (b[k] - sum) / a[k][k];
             }
         }
     }
@@ -122,16 +123,20 @@ mod tests {
 
     #[test]
     fn both_ways_to_solve_agree() {
-        for n in 1..6 {
-            let a: Vec<f64> = (0..n * n)
-                .map(|i| if i % (n + 1) == 0 { 9.0 } else { (i * 7 % 5) as f64 - 2.0 })
-                .collect();
-            let b: Vec<f64> = (0..n).map(|i| i as f64 - 1.5).collect();
-            let (mut x, mut y) = (b.clone(), b);
-            solve(&mut a.clone(), &mut x, n, 1);
-            quick(&mut a.clone(), &mut y, n);
+        fn agree<const N: usize>() {
+            let at = |i: usize| if i % (N + 1) == 0 { 9.0 } else { (i * 7 % 5) as f64 - 2.0 };
+            let a: [[f64; N]; N] = std::array::from_fn(|x| std::array::from_fn(|y| at(x * N + y)));
+            let b: [f64; N] = std::array::from_fn(|i| i as f64 - 1.5);
+            let (mut x, mut y) = (b, b);
+            solve(a.clone().as_flattened_mut(), &mut x, N, 1);
+            quick(&mut a.clone(), &mut y);
             assert!(x.iter().zip(&y).all(|(x, y)| (x - y).abs() < 1e-12), "{x:?} {y:?}");
         }
+        agree::<1>();
+        agree::<2>();
+        agree::<3>();
+        agree::<4>();
+        agree::<5>();
     }
 
     #[test]
