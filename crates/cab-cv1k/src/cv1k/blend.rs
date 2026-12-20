@@ -60,77 +60,98 @@ fn level<const S: u8, const D: u8>(sa: u16, da: u16, s: u16, d: u16) -> u16 {
 }
 
 #[inline(never)]
-fn mix<const S: u8, const D: u8, const TRANS: bool>(dst: &mut [u16], src: &[u16], b: &Blend) {
+fn mix<const S: u8, const D: u8, const TRANS: bool, const TINT: bool>(
+    dst: &mut [u16],
+    src: &[u16],
+    b: &Blend,
+) {
     let (sa, da) = (u16::from(b.s_alpha & 31), u16::from(b.d_alpha & 31));
+    let [tr, tg, tb] = b.tint.map(|v| u16::from(v & 0x3F));
+    let tint = |v: u16, t: u16| if TINT { min31(mul(v, t)) } else { v };
     for (d, &p) in dst.iter_mut().zip(src) {
         let q = *d;
-        let r = level::<S, D>(sa, da, p >> 10 & 31, q >> 10 & 31);
-        let g = level::<S, D>(sa, da, p >> 5 & 31, q >> 5 & 31);
-        let l = level::<S, D>(sa, da, p & 31, q & 31);
+        let r = level::<S, D>(sa, da, tint(p >> 10 & 31, tr), q >> 10 & 31);
+        let g = level::<S, D>(sa, da, tint(p >> 5 & 31, tg), q >> 5 & 31);
+        let l = level::<S, D>(sa, da, tint(p & 31, tb), q & 31);
         let v = p & 0x8000 | r << 10 | g << 5 | l;
         *d = if TRANS && p & 0x8000 == 0 { q } else { v };
     }
 }
 
-type Mix = fn(&mut [u16], &[u16], &Blend);
+/// One pass over a run.
+pub type Mix = fn(&mut [u16], &[u16], &Blend);
 
 macro_rules! row {
-    ($t:expr, $s:expr) => {
+    ($t:expr, $n:expr, $s:expr) => {
         [
-            mix::<$s, 0, $t>,
-            mix::<$s, 1, $t>,
-            mix::<$s, 2, $t>,
-            mix::<$s, 3, $t>,
-            mix::<$s, 4, $t>,
-            mix::<$s, 5, $t>,
-            mix::<$s, 6, $t>,
-            mix::<$s, 3, $t>,
+            mix::<$s, 0, $t, $n>,
+            mix::<$s, 1, $t, $n>,
+            mix::<$s, 2, $t, $n>,
+            mix::<$s, 3, $t, $n>,
+            mix::<$s, 4, $t, $n>,
+            mix::<$s, 5, $t, $n>,
+            mix::<$s, 6, $t, $n>,
+            mix::<$s, 3, $t, $n>,
         ]
     };
 }
 macro_rules! table {
-    ($t:expr) => {
+    ($t:expr, $n:expr) => {
         [
-            row!($t, 0),
-            row!($t, 1),
-            row!($t, 2),
-            row!($t, 3),
-            row!($t, 4),
-            row!($t, 5),
-            row!($t, 6),
-            row!($t, 3),
+            row!($t, $n, 0),
+            row!($t, $n, 1),
+            row!($t, $n, 2),
+            row!($t, $n, 3),
+            row!($t, $n, 4),
+            row!($t, $n, 5),
+            row!($t, $n, 6),
+            row!($t, $n, 3),
         ]
     };
 }
-static MIX: [[[Mix; 8]; 8]; 2] = [table!(false), table!(true)];
+/// By transparency and tint, source mode and destination mode.
+static MIX: [[[Mix; 8]; 8]; 4] =
+    [table!(false, false), table!(false, true), table!(true, false), table!(true, true)];
 
-/// Multiplies a run by the tint.
+/// A copy, with the source multiplied by the tint.
 #[inline(never)]
-fn tint(src: &mut [u16], t: [u8; 3]) {
-    let [tr, tg, tb] = t.map(|v| u16::from(v & 0x3F));
-    for p in src {
-        let r = min31(mul(*p >> 10 & 31, tr));
-        let g = min31(mul(*p >> 5 & 31, tg));
-        let b = min31(mul(*p & 31, tb));
-        *p = *p & 0x8000 | r << 10 | g << 5 | b;
+fn tinted<const TRANS: bool>(dst: &mut [u16], src: &[u16], b: &Blend) {
+    let [tr, tg, tb] = b.tint.map(|v| u16::from(v & 0x3F));
+    for (d, &p) in dst.iter_mut().zip(src) {
+        let r = min31(mul(p >> 10 & 31, tr));
+        let g = min31(mul(p >> 5 & 31, tg));
+        let l = min31(mul(p & 31, tb));
+        let v = p & 0x8000 | r << 10 | g << 5 | l;
+        *d = if TRANS && p & 0x8000 == 0 { *d } else { v };
     }
 }
 
-/// Draws `src`, which is used up, over `dst` (as long).
-pub fn draw(dst: &mut [u16], src: &mut [u16], b: &Blend) {
-    if b.tint != NO_TINT {
-        tint(src, b.tint);
+/// A copy of the pixels that are drawn.
+#[inline(never)]
+fn opaque(dst: &mut [u16], src: &[u16], _: &Blend) {
+    for (d, &p) in dst.iter_mut().zip(src) {
+        *d = if p & 0x8000 == 0 { *d } else { p };
     }
+}
+
+#[inline(never)]
+fn copy(dst: &mut [u16], src: &[u16], _: &Blend) {
+    dst.copy_from_slice(src);
+}
+
+/// The pass that draws a run as `b` says: `dst`, as much source, and `b` again.
+#[must_use]
+pub fn pass(b: &Blend) -> Mix {
+    let tint = b.tint != NO_TINT;
     if b.blended {
-        MIX[usize::from(b.transparent)][usize::from(b.s_mode & 7)][usize::from(b.d_mode & 7)](
-            dst, src, b,
-        );
-    } else if b.transparent {
-        for (d, &p) in dst.iter_mut().zip(&*src) {
-            *d = if p & 0x8000 == 0 { *d } else { p };
-        }
-    } else {
-        dst.copy_from_slice(src);
+        let kind = usize::from(b.transparent) * 2 + usize::from(tint);
+        return MIX[kind][usize::from(b.s_mode & 7)][usize::from(b.d_mode & 7)];
+    }
+    match (b.transparent, tint) {
+        (false, false) => copy,
+        (true, false) => opaque,
+        (false, true) => tinted::<false>,
+        (true, true) => tinted::<true>,
     }
 }
 
@@ -189,7 +210,7 @@ mod tests {
             let src: Vec<u16> = (0..61).map(|_| next() as u16).collect();
             let old: Vec<u16> = (0..61).map(|_| next() as u16).collect();
             let mut dst = old.clone();
-            draw(&mut dst, &mut src.clone(), &b);
+            pass(&b)(&mut dst, &src, &b);
             for i in 0..61 {
                 let (s, d) = (u32::from(src[i]), u32::from(old[i]));
                 let mut v = s & 0x8000;

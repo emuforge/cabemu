@@ -24,9 +24,8 @@ const CLOCK: u64 = 102_400_000;
 const FRAMES: (u64, u64) = (60_024, 1000);
 const RAM_BASE: u32 = 0x0C00_0000;
 const ROM_LEN: usize = 0x40_0000;
-/// CPU cycles of an access to the program flash. They matter only at power-on, when the game is
-/// copied to RAM: as MAME, it then starts after 34 frames. The flash of the real board is slower.
-const ROM_CYCLES: u32 = 14;
+/// The program flash (a 29LV160 or 29LV320) is 16 bits wide.
+const ROM_WIDTH: u32 = 2;
 /// The external interrupt pin of the vertical sync.
 const IRQ_VSYNC: usize = 2;
 /// Analog stick travel that counts as the lever's.
@@ -189,7 +188,7 @@ impl Board {
 
 fn cpu() -> Sh3 {
     let mut cpu = Sh3::new();
-    cpu.set_area0(ROM_CYCLES);
+    cpu.set_boot_width(ROM_WIDTH);
     cpu
 }
 

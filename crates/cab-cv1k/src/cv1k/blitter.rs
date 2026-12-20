@@ -229,20 +229,34 @@ impl Blitter {
         let len = (x1 - x0 + 1) as usize;
         // The first source pixel in memory order; the chip's source addresses wrap around video RAM.
         let first = if flip_x { sx + (x + w - 1 - x1) } else { sx + (x0 - x) } as usize % WIDTH;
+        let pass = blend::pass(&b);
+        // A source row in one piece that the destination row does not touch is read in place.
+        let whole = !flip_x && first + len <= WIDTH;
         for dy in y0..=y1 {
             let row = if flip_y { y + h - 1 - dy } else { dy - y };
-            let from = (sy + row) as usize % HEIGHT * STRIDE;
+            let from = (sy + row) as usize % HEIGHT * STRIDE + first;
+            let to = dy as usize * STRIDE + x0 as usize;
+            if whole && from + len <= to {
+                let (src, dst) = self.vram.split_at_mut(to);
+                pass(&mut dst[..len], &src[from..from + len], &b);
+                continue;
+            }
+            if whole && to + len <= from {
+                let (dst, src) = self.vram.split_at_mut(from);
+                pass(&mut dst[to..to + len], &src[..len], &b);
+                continue;
+            }
             let run = &mut self.run[..len];
             let head = len.min(WIDTH - first);
-            run[..head].copy_from_slice(&self.vram[from + first..from + first + head]);
+            run[..head].copy_from_slice(&self.vram[from..from + head]);
             if head < len {
-                run[head..].copy_from_slice(&self.vram[from..from + len - head]);
+                let start = from - first;
+                run[head..].copy_from_slice(&self.vram[start..start + len - head]);
             }
             if flip_x {
                 run.reverse();
             }
-            let to = dy as usize * STRIDE + x0 as usize;
-            blend::draw(&mut self.vram[to..to + len], run, &b);
+            pass(&mut self.vram[to..to + len], run, &b);
         }
     }
 
@@ -250,24 +264,23 @@ impl Blitter {
     pub fn render(&self, fb: &mut [u8]) {
         let (w, h) = SCREEN;
         let x = (self.scroll[0] & 0x1FFF) as usize;
-        for (row, line) in fb.as_chunks_mut::<4>().0.chunks_exact_mut(w).take(h).enumerate() {
+        let inside = w.min(WIDTH - x);
+        for (row, line) in fb.as_chunks_mut::<4>().0.chunks_mut(w).take(h).enumerate() {
             let y = ((self.scroll[1] & 0xFFF) as usize + row) % HEIGHT * STRIDE;
-            let inside = w.min(WIDTH - x);
             let (a, b) = line.split_at_mut(inside);
-            for (px, &v) in a.iter_mut().zip(&self.vram[y + x..]) {
-                *px = rgba(v);
-            }
-            for (px, &v) in b.iter_mut().zip(&self.vram[y..]) {
-                *px = rgba(v);
-            }
+            scan(a, &self.vram[y + x..]);
+            scan(b, &self.vram[y..]);
         }
     }
 }
 
-#[inline(always)]
-fn rgba(v: u16) -> [u8; 4] {
-    let c = |s: u32| ((v >> s & 31) << 3) as u8;
-    [c(10), c(5), c(0), 0xFF]
+/// Turns a run of pixels into RGBA, five bits a colour in the upper bits of each byte.
+fn scan(line: &mut [[u8; 4]], src: &[u16]) {
+    for (px, &v) in line.iter_mut().zip(src) {
+        let v = u32::from(v);
+        let rgba = v >> 7 & 0xF8 | (v << 6 & 0xF800) | (v << 19 & 0xF8_0000) | 0xFF00_0000;
+        *px = rgba.to_le_bytes();
+    }
 }
 
 /// How many of the 32 by 32 pixel rows of video RAM a rectangle touches, counted as the chip
