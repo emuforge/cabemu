@@ -20,6 +20,9 @@ pub struct Screen {
     pub h: usize,
     /// MAME's tag of the main CPU.
     cpu: &'static str,
+    /// MAME's snapshot, and where cabemu's picture starts in it, when MAME shows more.
+    snap: (usize, usize),
+    at: (usize, usize),
 }
 
 /// The vector screen of the game in `zip`, for a run that keeps `pictures` pictures; `None` for
@@ -35,13 +38,32 @@ pub fn screen(zip: &Path, pictures: usize) -> Option<Screen> {
     let (w, h) = (set.screen.width as usize, set.screen.height as usize);
     let (w, h) = if set.screen.orientation.is_vertical() { (h, w) } else { (w, h) };
     let part = if pictures > MANY { 2 } else { 1 };
-    Some(Screen { w: w / part, h: h / part, cpu })
+    let (w, h) = (w / part, h / part);
+    let name = format!("set {}", set.canonical_parent());
+    let cut: Option<Vec<usize>> = include_str!("vector.tsv")
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v.split(' ').filter_map(|v| v.parse().ok()).collect());
+    let (snap, at) = match cut.as_deref() {
+        Some(&[x, y, uw, uh, of_w, of_h]) => {
+            let near = |v: usize, pixels: usize, units: usize| (v * pixels + units / 2) / units;
+            ((near(of_w, w, uw), near(of_h, h, uh)), (near(x, w, uw), near(y, h, uh)))
+        }
+        _ => ((w, h), (0, 0)),
+    };
+    Some(Screen { w, h, cpu, snap, at })
 }
 
 impl Screen {
     /// MAME's arguments for a snapshot of this size, with the game's coloured overlay.
     pub fn args(&self) -> [String; 4] {
-        ["-snapsize".into(), format!("{}x{}", self.w, self.h), "-snapview".into(), "auto".into()]
+        [
+            "-snapsize".into(),
+            format!("{}x{}", self.snap.0, self.snap.1),
+            "-snapview".into(),
+            "auto".into(),
+        ]
     }
 
     /// `mame.lua` for this game: its snapshots as pictures, and its main CPU.
@@ -52,6 +74,16 @@ impl Screen {
              local px = manager.machine.video:snapshot_pixels()",
         )
         .replace("tag:match(\":maincpu$\")", &format!("tag:match(\":{}$\")", self.cpu))
+    }
+
+    /// The part of MAME's snapshot that cabemu shows.
+    pub fn cut(&self, f: Frame) -> Frame {
+        if (f.w, f.h) != self.snap || self.snap == (self.w, self.h) {
+            return f;
+        }
+        let (x, y) = self.at;
+        let rows = (y..y + self.h).flat_map(|y| &f.rgb[(y * f.w + x) * 3..][..self.w * 3]);
+        Frame { w: self.w, h: self.h, rgb: rows.copied().collect() }
     }
 
     /// cabemu's picture at this size.

@@ -56,6 +56,11 @@ impl Wav {
             right: (0..n).map(|i| f64::from(s[2 * i + 1])).collect(),
         }
     }
+
+    /// The samples, left then right.
+    pub fn interleaved(&self) -> Vec<i16> {
+        self.left.iter().zip(&self.right).flat_map(|(l, r)| [*l as i16, *r as i16]).collect()
+    }
 }
 
 const BANDS: [(&str, f64, f64); 8] = [
