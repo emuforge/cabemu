@@ -685,9 +685,9 @@ impl Sound {
     #[must_use]
     pub fn upd(region: Region, main_hz: u64, opm: bool, oki_pin7: bool) -> Self {
         let (fm, bank_mask, oki_gain) = if opm {
-            (UpdFm::Opm(Box::new(Fm2151::new(COLOR_HZ, UPD_HZ, gain(0.80)))), 7, 0.40)
+            (UpdFm::Opm(Box::new(Fm2151::new(COLOR_HZ, UPD_HZ, gain(0.80, OPM)))), 7, 0.40)
         } else {
-            (UpdFm::Opll(Box::new(Fm2413::new(UPD_HZ, gain(0.90)))), 3, 0.10)
+            (UpdFm::Opll(Box::new(Fm2413::new(UPD_HZ, gain(0.90, OPLL)))), 3, 0.10)
         };
         Self::Upd(Box::new(Upd {
             cpu: UpdCpu::new(),
@@ -701,7 +701,7 @@ impl Sound {
                 data: 0,
                 busy: false,
                 fm,
-                oki: Oki::new(region("oki"), 1_200_000, oki_pin7, UPD_HZ, gain(oki_gain)),
+                oki: Oki::new(region("oki"), 1_200_000, oki_pin7, UPD_HZ, gain(oki_gain, OKI)),
             },
             scale: Rate::new(UPD_HZ, 1, main_hz),
         }))
@@ -716,7 +716,7 @@ impl Sound {
             rate: Rate::new(33_868_800, 768, main_hz),
             done: 0,
             out: Vec::with_capacity(4096),
-            gain: gain(1.0),
+            gain: gain(1.0, 1.0),
         }))
     }
 
@@ -727,13 +727,13 @@ impl Sound {
         msm.set_s1_s2(true, false);
         msm.set_reset(true);
         Self::Es8712(Box::new(Es8712 {
-            oki: Oki::new(region("oki"), 1_000_000, true, main_hz, gain(0.50)),
+            oki: Oki::new(region("oki"), 1_000_000, true, main_hz, gain(0.50, OKI)),
             msm,
             rom: region("essnd"),
             rate: Rate::new(640_000, 40, main_hz),
             done: 0,
             out: Vec::with_capacity(1024),
-            gain: gain(1.0),
+            gain: gain(1.0, 1.0),
             playing: false,
             low_nibble: false,
             at: 0,
@@ -760,7 +760,7 @@ impl Sound {
                 rate: Rate::new(8_000_000, 144, 8_000_000),
                 done: 0,
                 out: Vec::with_capacity(4096),
-                gain: gain(1.0),
+                gain: gain(1.0, 1.0),
             },
             scale: Rate::new(8_000_000, 1, main_hz),
         }))
@@ -776,8 +776,14 @@ impl Sound {
         }
         window.copy_within(0..0x2_0000, 0x2_0000);
         Self::Direct(Box::new((
-            Fm2413::new(main_hz, gain(1.0)),
-            Oki::new(window.into_boxed_slice(), 16_000_000 / 1024 * 132, true, main_hz, gain(0.25)),
+            Fm2413::new(main_hz, gain(1.0, OPLL)),
+            Oki::new(
+                window.into_boxed_slice(),
+                16_000_000 / 1024 * 132,
+                true,
+                main_hz,
+                gain(0.25, OKI),
+            ),
             all,
         )))
     }
@@ -1031,7 +1037,14 @@ impl Sound {
     }
 }
 
-/// A MAME route's gain in the mixer's 8 fraction bits.
-const fn gain(of: f64) -> i32 {
-    (of * 256.0) as i32
+/// How loud forge's chips are for a MAME route of 1, as both play the same music.
+const OPLL: f64 = 4.88;
+/// See [`OPLL`].
+const OPM: f64 = 8.0;
+/// See [`OPLL`].
+const OKI: f64 = 4.0;
+
+/// The mixer's gain, with 8 fraction bits, for a MAME route of `of` to a chip of `level`.
+const fn gain(of: f64, level: f64) -> i32 {
+    (of * level * 256.0) as i32
 }
