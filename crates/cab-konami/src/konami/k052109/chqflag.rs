@@ -715,7 +715,7 @@ impl ArcadeDriver for ChqflagDriver {
         if render_audio {
             self.mixer.begin_frame(K052109_AUDIO_FRAMES);
             self.mixer.mix_resampled_stereo(&self.ym_buf, route(1.0, YM2151));
-            self.mixer.mix_resampled_stereo(&self.pcm_buf[0], route(0.20, K007232));
+            self.mixer.mix_resampled_stereo(&self.pcm_buf[0], route(0.20 * 2.0, K007232));
             self.mixer.mix_resampled_sum(&self.pcm_buf[1], route(0.20, K007232));
             self.audio_out.clear();
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));

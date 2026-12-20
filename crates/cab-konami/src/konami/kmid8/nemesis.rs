@@ -24,7 +24,7 @@
 #![forbid(unsafe_code)]
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
-use cab_sched::levels::{K007232, K051649, OPL, VLM5030, YM2151, route, ssg};
+use cab_sched::levels::{K005289, K007232, K051649, OPL, VLM5030, YM2151, route, ssg};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
@@ -2895,14 +2895,14 @@ impl ArcadeDriver for NemesisDriver {
         if render_audio {
             match self.state.profile.sound {
                 SoundKind::Nemesis { boost_k005289 } => {
-                    let k_gain = if boost_k005289 { 155 } else { 110 };
+                    let k_gain = route(if boost_k005289 { 0.60 } else { 0.35 }, K005289);
                     self.state.ay1.mix_into(&mut self.mixer, route(0.20, ssg(10_000.0)));
                     self.state.ay2.mix_into(&mut self.mixer, route(1.0, ssg(10_000.0)));
                     self.state.k005289_ch0.mix_into(&mut self.mixer, k_gain);
                     self.state.k005289_ch1.mix_into(&mut self.mixer, k_gain);
                 }
                 SoundKind::Gx400 { boost_k005289 } => {
-                    let k_gain = if boost_k005289 { 155 } else { 110 };
+                    let k_gain = route(if boost_k005289 { 0.60 } else { 0.35 }, K005289);
                     self.state.ay1.mix_into(&mut self.mixer, route(0.20, ssg(10_000.0)));
                     self.state.ay2.mix_into(&mut self.mixer, route(1.0, ssg(10_000.0)));
                     self.state.k005289_ch0.mix_into(&mut self.mixer, k_gain);

@@ -897,7 +897,7 @@ impl ArcadeDriver for TmntDriver {
                             self.state.title_pos_q16 += step_q16;
                         }
                     }
-                    self.mixer.mix_mono(&self.title_buf, 96);
+                    self.mixer.mix_mono(&self.title_buf, 37);
                 }
             }
             self.mixer.finish_frame(false);
