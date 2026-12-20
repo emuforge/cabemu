@@ -19,6 +19,7 @@ cab-sched.workspace = true
 forge-6502.workspace = true
 forge-riot.workspace = true
 forge-rp2a03.workspace = true
+forge-s14001a.workspace = true
 forge-state.workspace = true
 forge-v30.workspace = true
 forge-vlm5030.workspace = true
