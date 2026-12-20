@@ -24,12 +24,6 @@ static DRIVERS: &[DriverFactory] = &[DriverFactory {
     create: captaven::create_driver,
 }];
 
-/// The levels of the YM2151 and the two MSM6295s, from MAME's route gains.
-#[must_use]
-pub fn levels(ym: f64, oki1: f64, oki2: f64) -> [f64; 3] {
-    [ym, oki1, oki2]
-}
-
 /// This family's board drivers.
 #[must_use]
 pub fn drivers() -> &'static [DriverFactory] {

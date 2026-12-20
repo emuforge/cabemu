@@ -375,7 +375,7 @@ impl Captaven {
                     true,
                     set.require_region("audiocpu")?,
                     samples,
-                    super::levels(0.42, 1.0, 0.35),
+                    [0.42, 1.0, 0.35],
                 ),
                 beam: Beam::new(CLOCK, (CLOCK, 442 * 274), 274, VBLANK, 34),
                 replan: false,

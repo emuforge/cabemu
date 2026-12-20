@@ -7,12 +7,13 @@ use forge_arm26::{Arm26, Bus, Timing, mode};
 
 /// The boards' ARM at power on: a clock for each bus cycle.
 ///
-/// How many clocks Data East's 101 and 156 take to enter an interrupt is not known. MAME counts
-/// none, where Acorn's data sheets have 3; here it is MAME's, as several games draw random numbers
-/// from the instructions they run while they wait and would otherwise play out differently.
+/// How many clocks Data East's 101 and 156 take to enter an interrupt and to multiply is not known.
+/// Acorn's data sheets give 3 and up to 17; MAME counts 0 and 2. Here they are MAME's: some games
+/// draw random numbers from the instructions they run while they wait, so that with other
+/// counts they play out differently and cannot be compared with it.
 #[must_use]
 pub fn cpu() -> Arm26 {
-    Arm26::new(Timing { interrupt: 0, ..Timing::default() })
+    Arm26::new(Timing { interrupt: 0, multiply: 1, ..Timing::default() })
 }
 
 /// Runs `cpu` as [`Arm26::run`] does. While the main processor is traced, each instruction writes

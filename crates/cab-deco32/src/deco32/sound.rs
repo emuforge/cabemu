@@ -27,6 +27,9 @@ const YM_SAMPLE: u64 = 9 * 64;
 /// Ticks of a sample of each MSM6295 (pin 7 high: 132 of its clocks).
 const OKI_SAMPLE: [u64; 2] = [32 * 132, 16 * 132];
 
+/// What forge's YM2151 and MSM6295 leave above one voice: their samples are a quarter of full scale.
+pub const HEADROOM: f64 = 4.0;
+
 /// The sound processor.
 enum Processor {
     /// A HuC6280, its ROM at `$000000` and its RAM at `$1F0000`; the latch on IRQ1.
@@ -257,6 +260,8 @@ impl Sound {
         let mut program = vec![0; 0x10000];
         let len = rom.len().min(program.len());
         program[..len].copy_from_slice(&rom[..len]);
+        let mut ym = Ym2151::new();
+        ym.set_free_prescaler(true);
         let mut sound = Self {
             processor: if huc {
                 Processor::Huc(Box::new(Huc6280::new()))
@@ -267,7 +272,7 @@ impl Sound {
                 huc,
                 rom: program.into_boxed_slice().try_into().expect("64 KiB"),
                 ram: super::arm::ram(),
-                ym: Ym2151::new(),
+                ym,
                 oki: [Oki6295::new(true), Oki6295::new(true)],
                 samples: samples.map(<[u8]>::to_vec),
                 bank: [0; 2],
@@ -281,7 +286,7 @@ impl Sound {
                 ym_out: Vec::with_capacity(4096),
                 oki_out: [Vec::with_capacity(512), Vec::with_capacity(512)],
             },
-            levels: levels.map(|l| (l * 256.0).round() as i32),
+            levels: levels.map(|l| (l * HEADROOM * 256.0).round() as i32),
         };
         sound.reset();
         sound

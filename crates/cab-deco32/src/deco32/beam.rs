@@ -76,10 +76,10 @@ impl Beam {
         self.start + self.len
     }
 
-    /// Whether this frame's number is odd, as MAME counts the screen's frames at its end.
+    /// Whether sprites that flicker are hidden in this frame (MAME: the screen's frame number is odd).
     #[must_use]
     pub const fn odd(&self) -> bool {
-        self.frame & 1 == 1
+        self.frame & 1 == 0
     }
 
     /// The cycle that raster line `line` of this frame starts at.
