@@ -61,8 +61,8 @@ mod tests {
     use std::collections::HashSet;
 
     use super::chips::{
-        Adc0834, Eeprom93c46x16, Tmp68301, Upd4701, right_stick_to_rotary12,
-        right_stick_to_rotary24, xbgr555_to_rgba, xrgb555_to_rgba,
+        Adc0834, Eeprom93c46x16, Tmp68301, Upd4701, right_stick_to_rotary12, xbgr555_to_rgba,
+        xrgb555_to_rgba,
     };
     use super::*;
     use forge_state::{StateIo, Stateful};
@@ -106,11 +106,8 @@ mod tests {
     #[test]
     fn seta_rotary_stick_mapping_covers_all_positions() {
         assert_eq!(right_stick_to_rotary12(0, 0), None);
-        assert_eq!(right_stick_to_rotary24(0, 0), None);
         assert!(right_stick_to_rotary12(0, 30_000).is_some());
         assert!(right_stick_to_rotary12(30_000, 0).is_some());
-        assert!(right_stick_to_rotary24(0, -30_000).is_some());
-        assert!(right_stick_to_rotary24(-30_000, 0).is_some());
     }
 
     #[test]

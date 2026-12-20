@@ -25,6 +25,7 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use crate::rotary::{Facing, NOTCHES, Rotary};
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for SNK Pre-NeoGeo hardware.
@@ -547,6 +548,22 @@ fn spec_for(shortname: &str) -> SnkSpec {
     }
 }
 
+/// Where a game with rotary joysticks keeps the way each player faces (CPU addresses). Every set of a
+/// game has it in the same place; the bootlegs for a plain joystick are not here.
+fn facing_of(shortname: &str) -> Option<Facing> {
+    match shortname {
+        // One byte for both players, who take turns.
+        "tnk3" | "tnk3j" => Some(Facing::new([0xFD47, 0xFD47], 1)),
+        "ikari" | "ikaria" | "ikaria2" | "ikarinc" | "ikarijp" | "victroad" | "dogosoke" => {
+            Some(Facing::new([0xFDB6, 0xFE06], 1))
+        }
+        "gwar" | "gwarj" | "gwara" | "gwarab" => Some(Facing::new([0xE3D3, 0xE437], 1)),
+        "bermudat" | "bermudatj" => Some(Facing::new([0xF408, 0xF4A8], 0)),
+        "worldwar" | "bermudata" => Some(Facing::new([0xF408, 0xF448], 1)),
+        _ => None,
+    }
+}
+
 /// SNK Wave programmable single-voice waveform synthesizer (used on `marvins`,
 /// `vangrd2`, `madcrash`). Ported from MAME `src/devices/sound/snkwave.cpp`
 /// (`BSD-3-Clause`).
@@ -845,9 +862,9 @@ struct SnkHw {
     tc32_posy: i32,
 
     // Input controllers (rotary sticks, dials, trackball, gwar protection).
-    rotary_pos: [u8; 2],
-    rotary_repeat: [u8; 2],
-    prev_rot_btns: [u16; 2],
+    rotary: [Rotary; 2],
+    /// Where the game keeps the way each player faces, as CPU addresses.
+    facing: Option<Facing>,
     gwar_last_val: [u8; 2],
     gwar_cp_count: [u8; 2],
     dial_pos: [u8; 4],
@@ -919,9 +936,7 @@ impl SnkHw {
         self.tc32_posx = 0;
         self.tc32_posy = 0;
 
-        self.rotary_pos = [0; 2];
-        self.rotary_repeat = [0; 2];
-        self.prev_rot_btns = [0; 2];
+        self.rotary = [Rotary::default(); 2];
         self.gwar_last_val = [0; 2];
         self.gwar_cp_count = [0; 2];
         self.dial_pos = [0; 4];
@@ -1025,48 +1040,9 @@ impl SnkHw {
 
     /// Updates modern-gamepad rotary sticks, dials, and trackball once per frame.
     fn update_analog_controls(&mut self) {
-        // 12-position rotary sticks for P1/P2 (L1/R1 step + Right Stick direct aim).
         for p in 0..2 {
-            let pad = self.input.pads[p];
-            let rx = f64::from(self.input.axes[p][2]);
-            let ry = f64::from(self.input.axes[p][3]);
-            let mag_sq = rx * rx + ry * ry;
-            if mag_sq > 8000.0 * 8000.0 {
-                // +X = right, +Y = up. Angle 0 = up, increasing clockwise.
-                let mut angle = rx.atan2(ry);
-                if angle < 0.0 {
-                    angle += std::f64::consts::TAU;
-                }
-                let step = ((angle / std::f64::consts::TAU) * 12.0).round() as i32;
-                let cw_idx = step.rem_euclid(12) as u8;
-                // MAME PORT_REVERSE: CW decreases raw code (0 -> 11 -> 10...).
-                self.rotary_pos[p] = (12 - cw_idx) % 12;
-                self.rotary_repeat[p] = 0;
-            } else {
-                let ccw = pad.has(ArcadePad::BTN5); // L1
-                let cw = pad.has(ArcadePad::BTN6); // R1
-                let prev_ccw = (self.prev_rot_btns[p] & ArcadePad::BTN5) != 0;
-                let prev_cw = (self.prev_rot_btns[p] & ArcadePad::BTN6) != 0;
-
-                if ccw && !cw {
-                    if !prev_ccw || self.rotary_repeat[p] == 0 {
-                        self.rotary_pos[p] = (self.rotary_pos[p] + 1) % 12;
-                        self.rotary_repeat[p] = 6;
-                    } else {
-                        self.rotary_repeat[p] -= 1;
-                    }
-                } else if cw && !ccw {
-                    if !prev_cw || self.rotary_repeat[p] == 0 {
-                        self.rotary_pos[p] = (self.rotary_pos[p] + 11) % 12;
-                        self.rotary_repeat[p] = 6;
-                    } else {
-                        self.rotary_repeat[p] -= 1;
-                    }
-                } else {
-                    self.rotary_repeat[p] = 0;
-                }
-            }
-            self.prev_rot_btns[p] = pad.0 & (ArcadePad::BTN5 | ArcadePad::BTN6);
+            let facing = self.facing.and_then(|f| f.read(self.work_ram_at(f.at[p])));
+            self.rotary[p].turn(&self.input, p, [ArcadePad::BTN5, ArcadePad::BTN6], 8, facing);
         }
 
         // 7-bit spinner dials for `tdfever` / `fsoccer` (P1..P4).
@@ -1132,8 +1108,13 @@ impl SnkHw {
         }
     }
 
+    /// A byte of work RAM by its address in the maps of the games in [`facing_of`].
+    fn work_ram_at(&self, addr: usize) -> u8 {
+        if addr >= 0xF800 { self.tx_videoram[addr - 0xF800] } else { self.spriteram[addr - 0xE000] }
+    }
+
     fn read_gwar_rotary(&mut self, p: usize) -> u8 {
-        let mut value = self.rotary_pos[p] & 0x0F;
+        let mut value = self.rotary[p].anticlockwise();
         let last = self.gwar_last_val[p];
         if (last == 0x5 && value == 0x6) || (last == 0x6 && value == 0x5) {
             if self.gwar_cp_count[p] == 0 {
@@ -1536,14 +1517,14 @@ impl SnkHw {
                     if self.spec.input == InputKind::Tnk3b {
                         self.pad_udlr_hack(0)
                     } else {
-                        self.pad_udlr_low(0) | ((self.rotary_pos[0] & 0x0F) << 4)
+                        self.pad_udlr_low(0) | ((self.rotary[0].anticlockwise()) << 4)
                     }
                 }
                 2 => {
                     if self.spec.input == InputKind::Tnk3b {
                         self.pad_udlr_hack(1)
                     } else {
-                        self.pad_udlr_low(1) | ((self.rotary_pos[1] & 0x0F) << 4)
+                        self.pad_udlr_low(1) | ((self.rotary[1].anticlockwise()) << 4)
                     }
                 }
                 3 => {
@@ -1708,7 +1689,7 @@ impl SnkHw {
                         let rot = self.read_gwar_rotary(0);
                         self.pad_udlr_low(0) | ((rot & 0x0F) << 4)
                     }
-                    _ => self.pad_udlr_low(0) | ((self.rotary_pos[0] & 0x0F) << 4),
+                    _ => self.pad_udlr_low(0) | ((self.rotary[0].anticlockwise()) << 4),
                 },
                 2 => match self.spec.input {
                     InputKind::Dogosokb | InputKind::Choppera | InputKind::Gwarb => {
@@ -1718,7 +1699,7 @@ impl SnkHw {
                         let rot = self.read_gwar_rotary(1);
                         self.pad_udlr_low(1) | ((rot & 0x0F) << 4)
                     }
-                    _ => self.pad_udlr_low(1) | ((self.rotary_pos[1] & 0x0F) << 4),
+                    _ => self.pad_udlr_low(1) | ((self.rotary[1].anticlockwise()) << 4),
                 },
                 3 => {
                     let mut v = 0xFF;
@@ -1765,14 +1746,14 @@ impl SnkHw {
                     if self.spec.input == InputKind::Ikarijpb {
                         self.pad_udlr_hack(0)
                     } else {
-                        self.pad_udlr_low(0) | ((self.rotary_pos[0] & 0x0F) << 4)
+                        self.pad_udlr_low(0) | ((self.rotary[0].anticlockwise()) << 4)
                     }
                 }
                 2 => {
                     if self.spec.input == InputKind::Ikarijpb {
                         self.pad_udlr_hack(1)
                     } else {
-                        self.pad_udlr_low(1) | ((self.rotary_pos[1] & 0x0F) << 4)
+                        self.pad_udlr_low(1) | ((self.rotary[1].anticlockwise()) << 4)
                     }
                 }
                 3 => {
@@ -3331,9 +3312,8 @@ impl SnkBoard {
             tc16_posy: 0,
             tc32_posx: 0,
             tc32_posy: 0,
-            rotary_pos: [0; 2],
-            rotary_repeat: [0; 2],
-            prev_rot_btns: [0; 2],
+            rotary: [Rotary::default(); 2],
+            facing: facing_of(desc.shortname),
             gwar_last_val: [0; 2],
             gwar_cp_count: [0; 2],
             dial_pos: [0; 4],
@@ -4268,7 +4248,7 @@ impl ArcadeDriver for SnkBoard {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SNKZ", 1, |io, _| {
+        io.section(*b"SNKZ", 2, |io, v| {
             self.main_cpu.state(io);
             self.sub_cpu.state(io);
             self.audio_cpu.state(io);
@@ -4340,9 +4320,17 @@ impl ArcadeDriver for SnkBoard {
             self.hw.tc32_posx.state(io);
             self.hw.tc32_posy.state(io);
 
-            self.hw.rotary_pos.state(io);
-            self.hw.rotary_repeat.state(io);
-            self.hw.prev_rot_btns.state(io);
+            if v < 2 {
+                let (mut anticlockwise, mut held, mut buttons) = ([0u8; 2], [0u8; 2], [0u16; 2]);
+                anticlockwise.state(io);
+                held.state(io);
+                buttons.state(io);
+                for (grip, pos) in self.hw.rotary.iter_mut().zip(anticlockwise) {
+                    grip.set(NOTCHES - pos % NOTCHES);
+                }
+            } else {
+                self.hw.rotary.state(io);
+            }
             self.hw.gwar_last_val.state(io);
             self.hw.gwar_cp_count.state(io);
             self.hw.dial_pos.state(io);
@@ -4415,7 +4403,7 @@ mod tests {
     }
 
     #[test]
-    fn rotary_stick_supports_l1_r1_and_right_stick_aim() {
+    fn the_right_stick_turns_the_ikari_soldier_from_where_he_faces() {
         let spec = spec_for("ikari");
         let mut hw = SnkHw {
             spec,
@@ -4476,9 +4464,8 @@ mod tests {
             tc16_posy: 0,
             tc32_posx: 0,
             tc32_posy: 0,
-            rotary_pos: [0; 2],
-            rotary_repeat: [0; 2],
-            prev_rot_btns: [0; 2],
+            rotary: [Rotary::default(); 2],
+            facing: facing_of("ikari"),
             gwar_last_val: [0; 2],
             gwar_cp_count: [0; 2],
             dial_pos: [0; 4],
@@ -4487,25 +4474,27 @@ mod tests {
             tb_y: [0; 2],
         };
 
-        // L1 (BTN5) rotates CCW (+1 mod 12).
         hw.input.pads[0] = ArcadePad(ArcadePad::BTN5);
         hw.update_analog_controls();
-        assert_eq!(hw.rotary_pos[0], 1);
-
-        // R1 (BTN6) rotates CW (-1 mod 12).
+        assert_eq!(hw.rotary[0].anticlockwise(), 1);
         hw.input.pads[0] = ArcadePad(ArcadePad::BTN6);
         hw.update_analog_controls();
-        assert_eq!(hw.rotary_pos[0], 0);
 
-        // Right Stick pointing right (+X, 0) aims 90 deg CW -> step 3 -> raw code (12-3)%12 = 9.
+        // He faces right ($FDB6 holds eighths, times two): down is two notches further, then no more.
+        hw.rotary[0] = Rotary::default();
         hw.input.pads[0] = ArcadePad(0);
-        hw.input.axes[0] = [0, 0, 30_000, 0];
-        hw.update_analog_controls();
-        assert_eq!(hw.rotary_pos[0], 9);
-
-        // Right Stick pointing down (0, -Y) aims 180 deg -> step 6 -> raw code 6.
         hw.input.axes[0] = [0, 0, 0, -30_000];
-        hw.update_analog_controls();
-        assert_eq!(hw.rotary_pos[0], 6);
+        hw.tx_videoram[0x5B6] = 4;
+        let mut notches = vec![hw.rotary[0].clockwise()];
+        for _ in 0..40 {
+            hw.update_analog_controls();
+            let now = hw.rotary[0].clockwise();
+            if now != notches[notches.len() - 1] {
+                notches.push(now);
+                hw.tx_videoram[0x5B6] += 2;
+            }
+        }
+        assert_eq!(notches, [0, 1, 2]);
+        assert_eq!(hw.rotary[1].clockwise(), 0);
     }
 }

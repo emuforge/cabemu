@@ -29,10 +29,11 @@ use forge_state::{StateIo, Stateful};
 use forge_ym2203::Ym2203;
 
 use crate::dataeast::shared::{
-    DecoBac06, DecoMxc06, DecoScreen, DecodedGfx, DrawFlags, RotaryStick, TrackballState,
-    deco_xbgr888_rgba, oki_bank_slice,
+    DecoBac06, DecoMxc06, DecoScreen, DecodedGfx, DrawFlags, TrackballState, deco_xbgr888_rgba,
+    oki_bank_slice,
 };
 use crate::registry::DriverFactory;
+use crate::rotary::{Facing, Rotary};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Driver family identifier for Data East DEC0 / DEC1 boards.
@@ -82,6 +83,21 @@ enum Dec0Variant {
     Bouldash,
     Midres,
     Midres2,
+}
+
+/// The buttons that turn a rotary joystick by a notch: L1 or X, and R1 or Y.
+const TURN_BUTTONS: [u16; 2] =
+    [ArcadePad::BTN5 | ArcadePad::BTN3, ArcadePad::BTN6 | ArcadePad::BTN4];
+
+/// Where a game with rotary joysticks keeps the way each player faces, as indices into the work RAM.
+/// `midres2` is not here: it turns the player with a third button and not with the joystick.
+fn facing_of(shortname: &str) -> Option<Facing> {
+    match shortname {
+        "hbarrel" | "hbarrelu" | "hbarrelua" => Some(Facing::new([0x66, 0xAA], 2)),
+        "midres" | "midresu" => Some(Facing::new([0x21BC, 0x2238], 2)),
+        "midresj" => Some(Facing::new([0x21BE, 0x223A], 2)),
+        _ => None,
+    }
 }
 
 impl Dec0Variant {
@@ -574,7 +590,9 @@ struct Dec0Core {
     input_word: u16,
     system_word: u16,
     dsw_word: u16,
-    rotary: [RotaryStick; 2],
+    rotary: [Rotary; 2],
+    /// Where the game keeps the way each player faces.
+    facing: Option<Facing>,
     trackball: [TrackballState; 2],
     upd4701: [Upd4701; 2],
     frame_number: u64,
@@ -612,9 +630,7 @@ impl Dec0Core {
         self.audio.reset();
         self.audio_huc_nmi_pending = false;
         self.in_vblank = false;
-        for r in &mut self.rotary {
-            r.reset();
-        }
+        self.rotary = [Rotary::default(); 2];
         for tb in &mut self.trackball {
             tb.reset();
         }
@@ -715,8 +731,7 @@ impl Dec0Core {
         }
         // MAME rotary_table with PORT_REVERSE: position 0..12 maps to active-low bit 0..11,
         // upper 4 bits 0xF000 high.
-        let pos = (12 - (self.rotary[player].pos % 12)) % 12;
-        0xFFFF ^ (1u16 << pos)
+        0xFFFF ^ (1u16 << self.rotary[player].anticlockwise())
     }
 
     fn dec0_control_w(&mut self, offset: usize, data: u16, mem_mask: u16) {
@@ -1431,7 +1446,7 @@ impl Stateful for Dec0Core {
         self.audio_huc_nmi_pending.state(io);
         self.in_vblank.state(io);
         for r in &mut self.rotary {
-            r.state(io);
+            r.grip_state(io);
         }
         for tb in &mut self.trackball {
             tb.state(io);
@@ -1544,7 +1559,8 @@ pub fn create_driver(
         input_word: 0xFFFF,
         system_word: 0xFFFF,
         dsw_word: default_dsw(variant, config),
-        rotary: [RotaryStick::new(), RotaryStick::new()],
+        rotary: [Rotary::default(); 2],
+        facing: facing_of(rom_set.desc.shortname),
         trackball: [TrackballState::default(), TrackballState::default()],
         upd4701: [Upd4701::default(), Upd4701::default()],
         frame_number: 0,
@@ -1587,8 +1603,10 @@ impl Dec0Driver {
         let v = self.core.variant;
 
         if v.has_rotary() {
-            self.core.rotary[0].update(input, 0);
-            self.core.rotary[1].update(input, 1);
+            for p in 0..2 {
+                let facing = self.core.facing.and_then(|f| f.in_words(&self.core.ram, p));
+                self.core.rotary[p].turn(input, p, TURN_BUTTONS, 8, facing);
+            }
         }
         if v.has_trackball() {
             self.core.trackball[0].update(input, 0, false);
@@ -2284,7 +2302,7 @@ impl ArcadeDriver for Dec0Driver {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"DEC0", 1, |io, _| {
+        io.section(*b"DEC0", 2, |io, v| {
             self.core.state(io);
             self.maincpu.state(io);
             self.subcpu.state(io);
@@ -2297,6 +2315,13 @@ impl ArcadeDriver for Dec0Driver {
             self.audio_cyc_rem.state(io);
             self.sub_cyc_rem.state(io);
             self.mcu_cyc_rem.state(io);
+            for r in &mut self.core.rotary {
+                if v < 2 {
+                    r.set(r.clockwise());
+                } else {
+                    r.answer_state(io);
+                }
+            }
         });
     }
 

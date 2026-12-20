@@ -15,19 +15,17 @@
 //!   register at `0x080007`, bidirectional sound latch (`soundlatch2` at
 //!   `0x0F8000`), and 12-way optical rotary joysticks (`ikari3*`, `searchar*`).
 //!
-//! Modern gamepad rotary mapping (`ikari3*` and `searchar*`):
+//! On a gamepad (`ikari3w`, `ikari3u`, `ikari3j` and `searchar*`; `ikari3` and `ikari3k` are for a
+//! plain joystick):
 //! - Left Stick / D-pad: 8-way movement.
-//! - Right Stick (`axes[p][2..4]`, `+X` right, `+Y` up): direct 12-way aim angle.
-//! - `L1` / `R1` (`ArcadePad::BTN5` / `BTN6`): step rotate CCW / CW with smooth
-//!   hold repeat.
+//! - Right Stick: the player turns to where it points (`cab_board::rotary`).
+//! - `L1` / `R1` (`ArcadePad::BTN5` / `BTN6`): the grip turns by a notch.
 //! - Face buttons: `BTN1` Fire, `BTN2` Grenade / Jump, `BTN3` Kick (where used).
 //!
 //! Derived from audited MAME `mame0289` (`src/mame/snk/snk68.cpp`,
 //! `src/mame/shared/alpha68k_spr.cpp`, `src/mame/shared/alpha68k_spr.h`,
 //! `src/mame/shared/alpha68k_palette.cpp`, `src/mame/shared/alpha68k_palette.h`,
 //! BSD-3-Clause, Bryan McPhail, Acho A. Tang, Nicola Salmoria, Angelo Salese).
-
-use std::f64::consts::TAU;
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
@@ -37,6 +35,7 @@ use forge_state::{StateIo, Stateful};
 use forge_upd7759::{Mode as UpdMode, Upd7759};
 use forge_z80::{Bus as Z80Bus, Cpu as Z80Cpu};
 
+use crate::rotary::{Facing, NOTCHES, Rotary};
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
 /// Board driver identifier for SNK 68000 hardware.
@@ -60,8 +59,6 @@ const UPD_LINE_DEN: u32 = 25;
 
 const PALETTE_ENTRIES: usize = 2048;
 const BACKDROP_PEN: usize = PALETTE_ENTRIES - 1;
-const ROTARY_REPEAT_FRAMES: u8 = 6;
-const RIGHT_STICK_DEADZONE_SQ: i64 = 8_192 * 8_192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BoardType {
@@ -89,6 +86,8 @@ struct GameProfile {
     pow_sprite_tiles: bool,
     has_upd: bool,
     has_rotary: bool,
+    /// Where the game keeps the way each player faces, as indices into the work RAM.
+    facing: Option<Facing>,
     bitswap_sprites: bool,
 }
 
@@ -101,6 +100,7 @@ impl GameProfile {
                 pow_sprite_tiles: true,
                 has_upd: true,
                 has_rotary: false,
+                facing: None,
                 bitswap_sprites: false,
             },
             "powj" => Self {
@@ -109,6 +109,7 @@ impl GameProfile {
                 pow_sprite_tiles: true,
                 has_upd: true,
                 has_rotary: false,
+                facing: None,
                 bitswap_sprites: false,
             },
             "powbl" => Self {
@@ -117,6 +118,7 @@ impl GameProfile {
                 pow_sprite_tiles: true,
                 has_upd: false,
                 has_rotary: false,
+                facing: None,
                 bitswap_sprites: true,
             },
             "streetsm" => Self {
@@ -125,6 +127,7 @@ impl GameProfile {
                 pow_sprite_tiles: false,
                 has_upd: true,
                 has_rotary: false,
+                facing: None,
                 bitswap_sprites: false,
             },
             "streetsm1" => Self {
@@ -133,6 +136,7 @@ impl GameProfile {
                 pow_sprite_tiles: false,
                 has_upd: true,
                 has_rotary: false,
+                facing: None,
                 bitswap_sprites: false,
             },
             "streetsmw" | "streetsmj" | "streetsmwbl" => Self {
@@ -141,14 +145,26 @@ impl GameProfile {
                 pow_sprite_tiles: false,
                 has_upd: true,
                 has_rotary: false,
+                facing: None,
                 bitswap_sprites: false,
             },
-            "ikari3" | "ikari3w" | "ikari3u" | "ikari3j" | "ikari3k" => Self {
+            // Both of these are for a plain joystick: the player faces where he walks.
+            "ikari3" | "ikari3k" => Self {
                 board: BoardType::Searchar,
                 input: InputProfile::Ikari3,
                 pow_sprite_tiles: false,
                 has_upd: true,
                 has_rotary: true,
+                facing: None,
+                bitswap_sprites: false,
+            },
+            "ikari3w" | "ikari3u" | "ikari3j" => Self {
+                board: BoardType::Searchar,
+                input: InputProfile::Ikari3,
+                pow_sprite_tiles: false,
+                has_upd: true,
+                has_rotary: true,
+                facing: Some(Facing { anticlockwise: true, ..Facing::new([0xB3A, 0xB9A], 0) }),
                 bitswap_sprites: false,
             },
             _ => Self {
@@ -157,6 +173,7 @@ impl GameProfile {
                 pow_sprite_tiles: false,
                 has_upd: true,
                 has_rotary: true,
+                facing: Some(Facing::new([0x60F, 0x64F], 0)),
                 bitswap_sprites: false,
             },
         }
@@ -327,22 +344,6 @@ fn write_u16_hi(slot: &mut u16, val: u8) {
 #[inline]
 fn write_u16_lo(slot: &mut u16, val: u8) {
     *slot = (*slot & 0xFF00) | u16::from(val);
-}
-
-/// Computes the 12-way SNK LS-30 rotary sector (`0..=11`) from right-stick axes
-/// (`+X` right, `+Y` up): `0` = Up, `3` = Left, `6` = Down, `9` = Right (CCW).
-fn right_stick_to_rotary12(rx: i16, ry: i16) -> Option<u8> {
-    let fx = i64::from(rx);
-    let fy = i64::from(ry);
-    if fx * fx + fy * fy < RIGHT_STICK_DEADZONE_SQ {
-        return None;
-    }
-    let mut angle = (-f64::from(rx)).atan2(f64::from(ry));
-    if angle < 0.0 {
-        angle += TAU;
-    }
-    let sector = ((angle * 12.0 / TAU) + 0.5).floor() as u8 % 12;
-    Some(sector)
 }
 
 struct Snk68Audio {
@@ -573,9 +574,7 @@ struct Snk68State {
     irq1_pending: bool,
 
     // 12-way rotary joystick state for P1 and P2.
-    rotary_pos: [u8; 2],
-    rotary_ccw_hold: [u8; 2],
-    rotary_cw_hold: [u8; 2],
+    rotary: [Rotary; 2],
 
     audio_cpu: Z80Cpu,
     audio: Snk68Audio,
@@ -604,9 +603,7 @@ impl Snk68State {
         self.fg_tile_offset = 0;
         self.invert_controls = 0;
         self.irq1_pending = false;
-        self.rotary_pos = [0; 2];
-        self.rotary_ccw_hold = [0; 2];
-        self.rotary_cw_hold = [0; 2];
+        self.rotary = [Rotary::default(); 2];
         self.audio_cpu = crate::z80::power_on();
         self.audio.reset();
         self.line_m68k_start = 0;
@@ -637,37 +634,8 @@ impl Snk68State {
             return;
         }
         for p in 0..2 {
-            let ax = self.input.axes[p];
-            if let Some(sector) = right_stick_to_rotary12(ax[2], ax[3]) {
-                self.rotary_pos[p] = sector;
-                self.rotary_ccw_hold[p] = 0;
-                self.rotary_cw_hold[p] = 0;
-                continue;
-            }
-            let pad = self.input.pads[p];
-            let ccw = pad.has(ArcadePad::BTN5);
-            let cw = pad.has(ArcadePad::BTN6);
-
-            if ccw && !cw {
-                if self.rotary_ccw_hold[p] == 0 {
-                    self.rotary_pos[p] = (self.rotary_pos[p] + 1) % 12;
-                    self.rotary_ccw_hold[p] = ROTARY_REPEAT_FRAMES;
-                } else {
-                    self.rotary_ccw_hold[p] -= 1;
-                }
-                self.rotary_cw_hold[p] = 0;
-            } else if cw && !ccw {
-                if self.rotary_cw_hold[p] == 0 {
-                    self.rotary_pos[p] = (self.rotary_pos[p] + 11) % 12;
-                    self.rotary_cw_hold[p] = ROTARY_REPEAT_FRAMES;
-                } else {
-                    self.rotary_cw_hold[p] -= 1;
-                }
-                self.rotary_ccw_hold[p] = 0;
-            } else {
-                self.rotary_ccw_hold[p] = 0;
-                self.rotary_cw_hold[p] = 0;
-            }
+            let facing = self.profile.facing.and_then(|f| f.in_bytes(&self.wram, p));
+            self.rotary[p].turn(&self.input, p, [ArcadePad::BTN5, ArcadePad::BTN6], 8, facing);
         }
     }
 
@@ -814,7 +782,7 @@ impl Snk68State {
         if !self.profile.has_rotary {
             return 0xFF00;
         }
-        let bit = 1u16 << (self.rotary_pos[0] % 12);
+        let bit = 1u16 << self.rotary[0].anticlockwise();
         ((!bit) << 8) & 0xFF00
     }
 
@@ -822,7 +790,7 @@ impl Snk68State {
         if !self.profile.has_rotary {
             return 0xFF00;
         }
-        let bit = 1u16 << (self.rotary_pos[1] % 12);
+        let bit = 1u16 << self.rotary[1].anticlockwise();
         ((!bit) << 8) & 0xFF00
     }
 
@@ -830,8 +798,8 @@ impl Snk68State {
         if !self.profile.has_rotary {
             return 0xFF00;
         }
-        let b0 = !(1u16 << (self.rotary_pos[0] % 12));
-        let b1 = !(1u16 << (self.rotary_pos[1] % 12));
+        let b0 = !(1u16 << self.rotary[0].anticlockwise());
+        let b1 = !(1u16 << self.rotary[1].anticlockwise());
         ((b1 << 4) & 0xF000) | (b0 & 0x0F00)
     }
 
@@ -1288,9 +1256,7 @@ impl Snk68Board {
             fg_tile_offset: 0,
             invert_controls: 0,
             irq1_pending: false,
-            rotary_pos: [0; 2],
-            rotary_ccw_hold: [0; 2],
-            rotary_cw_hold: [0; 2],
+            rotary: [Rotary::default(); 2],
             audio_cpu: crate::z80::power_on(),
             audio: Snk68Audio::new(sound_rom, upd_rom, profile.has_upd),
             line_m68k_start: 0,
@@ -1405,7 +1371,7 @@ impl ArcadeDriver for Snk68Board {
     }
 
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"SN68", 1, |io, _| {
+        io.section(*b"SN68", 2, |io, v| {
             self.main_cpu.state(io);
             self.state.wram.state(io);
             self.state.fg_videoram.state(io);
@@ -1416,9 +1382,15 @@ impl ArcadeDriver for Snk68Board {
             self.state.fg_tile_offset.state(io);
             self.state.invert_controls.state(io);
             self.state.irq1_pending.state(io);
-            self.state.rotary_pos.state(io);
-            self.state.rotary_ccw_hold.state(io);
-            self.state.rotary_cw_hold.state(io);
+            if v < 2 {
+                let mut old = [[0u8; 2]; 3];
+                old.state(io);
+                for (grip, anticlockwise) in self.state.rotary.iter_mut().zip(old[0]) {
+                    grip.set(NOTCHES - anticlockwise % NOTCHES);
+                }
+            } else {
+                self.state.rotary.state(io);
+            }
             self.state.audio_cpu.state(io);
             self.state.audio.state(io);
             self.state.line_m68k_start.state(io);
@@ -1466,15 +1438,6 @@ mod tests {
     }
 
     #[test]
-    fn snk68_right_stick_maps_cardinal_directions_to_12_way_rotary() {
-        assert_eq!(right_stick_to_rotary12(0, 0), None);
-        assert_eq!(right_stick_to_rotary12(0, 32_000), Some(0)); // Up
-        assert_eq!(right_stick_to_rotary12(-32_000, 0), Some(3)); // Left (CCW 90)
-        assert_eq!(right_stick_to_rotary12(0, -32_000), Some(6)); // Down (180)
-        assert_eq!(right_stick_to_rotary12(32_000, 0), Some(9)); // Right (CW 90)
-    }
-
-    #[test]
     fn snk68_rotary_hardware_encoding_matches_mame_bits() {
         let mut state = Snk68State {
             profile: GameProfile::from_shortname("searchar"),
@@ -1494,9 +1457,7 @@ mod tests {
             fg_tile_offset: 0,
             invert_controls: 0,
             irq1_pending: false,
-            rotary_pos: [0, 9],
-            rotary_ccw_hold: [0; 2],
-            rotary_cw_hold: [0; 2],
+            rotary: [Rotary::default(); 2],
             audio_cpu: crate::z80::power_on(),
             audio: Snk68Audio::new(vec![0; 0x10000], Vec::new(), false),
             line_m68k_start: 0,
@@ -1504,23 +1465,24 @@ mod tests {
             input: FrameInput::default(),
             cfg: DriverConfig::default(),
         };
+        state.rotary[1].set(3);
         // P1 = 0 -> bit 8 cleared in rotary_1_r, P2 = 9 -> bit 13 cleared in rotary_lsb_r.
         assert_eq!(state.rotary_1_r(), 0xFE00);
         assert_eq!(state.rotary_2_r(), 0xFF00);
         assert_eq!(state.rotary_lsb_r(), 0xDF00);
 
-        // L1 (BTN5) steps CCW (+1 mod 12), R1 (BTN6) steps CW (-1 mod 12).
-        state.input.pads[0] = ArcadePad(ArcadePad::BTN5);
+        // He faces down-right (byte $60F counts eighths): the stick to the left turns him on clockwise.
+        state.wram[0x60F] = 3;
+        state.input.axes[0] = [0, 0, -30_000, 0];
         state.update_rotary();
-        assert_eq!(state.rotary_pos[0], 1);
-        state.input.pads[0] = ArcadePad(ArcadePad::BTN6);
-        state.update_rotary();
-        assert_eq!(state.rotary_pos[0], 0);
-        state.input.pads[0] = ArcadePad::default();
-        state.update_rotary();
-        state.input.pads[0] = ArcadePad(ArcadePad::BTN6);
-        state.update_rotary();
-        assert_eq!(state.rotary_pos[0], 11);
+        assert_eq!(state.rotary[0].clockwise(), 1);
+        assert_eq!(state.rotary_1_r(), 0xFF00);
+        assert_eq!(state.rotary_lsb_r(), 0xD700);
+        state.wram[0x60F] = 6;
+        for _ in 0..20 {
+            state.update_rotary();
+        }
+        assert_eq!(state.rotary[0].clockwise(), 1);
     }
 
     #[test]
