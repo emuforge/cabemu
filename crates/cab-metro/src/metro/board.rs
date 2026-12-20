@@ -40,8 +40,10 @@ const SOUND: usize = 5;
 const BLANK: usize = 6;
 
 /// Cycles from an instruction's start to its read of a status register at a long address, the
-/// way the programs poll them.
+/// way the programs poll them, and to its write of a constant to one.
 const READ_DELAY: u64 = 12;
+/// See [`READ_DELAY`].
+const WRITE_DELAY: u64 = 16;
 
 /// A frame rate and its place on the main processor's clock.
 #[derive(Clone, Copy, Debug)]
@@ -288,7 +290,7 @@ impl MetroBus {
             return;
         }
         if self.vdp.write(offs, val, mask) == Effect::Blit {
-            self.set_due(BLIT, at + self.clock.hz / 2000);
+            self.set_due(BLIT, at + WRITE_DELAY + self.clock.hz / 2000);
         }
         self.update_irqs(at);
     }

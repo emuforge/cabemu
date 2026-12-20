@@ -14,7 +14,7 @@ use cab_sched::AudioMixer;
 use forge_msm5205::{ChipVariant, Msm5205};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
-use forge_upd7810::{Cpu as UpdCpu, Port, flag};
+use forge_upd7810::{Cpu as UpdCpu, Port};
 use forge_ym2151::Ym2151;
 use forge_ym2413::Opll;
 use forge_ym2610::Ym2610;
@@ -352,6 +352,17 @@ impl forge_upd7810::Bus for UpdBoard {
         bit
     }
 
+    /// The YM2151's timers pull `INT2` down.
+    fn next_int2(&mut self, at: u64) -> u64 {
+        match &mut self.fm {
+            UpdFm::Opll(_) => u64::MAX,
+            UpdFm::Opm(fm) => {
+                fm.run_to(at);
+                fm.next_irq().max(at + 1)
+            }
+        }
+    }
+
     #[inline(always)]
     fn read_is_pure(&self, addr: u16) -> bool {
         addr < 0x8800
@@ -364,27 +375,6 @@ pub struct Upd {
     /// What is on its bus.
     pub board: UpdBoard,
     scale: Rate,
-}
-
-impl Upd {
-    fn run(&mut self, until: u64) {
-        while self.cpu.cycles() < until {
-            let UpdFm::Opm(fm) = &mut self.board.fm else {
-                return run_upd(&mut self.cpu, &mut self.board, until);
-            };
-            // The YM2151's interrupt is an edge on `INT2`, seen when its timer ends.
-            let next = fm.next_irq();
-            let stop = until.min(next.max(self.cpu.cycles() + 1));
-            run_upd(&mut self.cpu, &mut self.board, stop);
-            if let UpdFm::Opm(fm) = &mut self.board.fm {
-                let was = fm.irq();
-                fm.run_to(self.cpu.cycles());
-                if fm.irq() && !was {
-                    self.cpu.request(flag::F2);
-                }
-            }
-        }
-    }
 }
 
 /// Runs the uPD78C10, writing `PC VA BC DE HL EA SP PSW cycles` before each instruction while it is
@@ -804,7 +794,7 @@ impl Sound {
         match self {
             Self::Upd(u) => {
                 let to = u.scale.at(at);
-                u.run(to);
+                run_upd(&mut u.cpu, &mut u.board, to);
             }
             Self::Opl4(o) => o.run_to(at),
             Self::Es8712(e) => e.run_to(at),
