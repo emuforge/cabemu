@@ -9,13 +9,13 @@ use cab_rom::{LoadedRomSet, Orientation, RomSetDesc};
 use forge_m68000::Cpu;
 use forge_state::{StateIo, Stateful};
 
-use super::common::{Cabinet, Common, Machine, Raster, Timing, bus, merge, press};
+use super::common::{Cabinet, Common, Machine, Raster, Timing, bus, merge, press, second_bus};
 use super::eprom_roms::{EPROM, GUTS};
 use super::motion::{Config, EMPTY, Field, MotionObjects, PRIORITY_SHIFT, stain};
 use super::roms::{self, Title};
 use super::sound::{Kind, Parts, SoundBoard};
 use super::sticks::{self, Converter};
-use super::tiles::{Cell, Layout, Tiles, alpha_row, playfield_row};
+use super::tiles::{Cell, Tiles, alpha_row, playfield_row};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput};
 
 /// Unique driver identifier of the board.
@@ -233,6 +233,34 @@ impl Board {
         }
     }
 
+    #[inline(always)]
+    fn second_read(&mut self, a: u32, at: u64) -> u16 {
+        match a >> 16 {
+            0x00..=0x07 => self.second_rom[(a >> 1) as usize],
+            0x16 => self.shared[(a >> 1) as usize & 0x7FFF],
+            0x26 => self.io_read(a, at),
+            _ => 0,
+        }
+    }
+
+    #[inline(always)]
+    fn second_write(&mut self, a: u32, v: u16, mask: u16, at: u64) {
+        match a >> 16 {
+            0x16 => {
+                let w = &mut self.shared[(a >> 1) as usize & 0x7FFF];
+                *w = merge(*w, v, mask);
+            }
+            0x36 => self.control(a, v, mask, at),
+            _ => {}
+        }
+    }
+
+    /// The vertical blank is the second 68000's only interrupt.
+    #[inline(always)]
+    fn second_level(&self, sample: u64) -> u8 {
+        self.common.only(4, sample)
+    }
+
     const fn quiet(&self, a: u32) -> bool {
         a >> 16 != 0x36 && a >> 16 != 0x26
     }
@@ -245,73 +273,7 @@ impl Board {
 
 bus!(Board);
 
-/// The board as the second 68000 sees it.
-struct Second<'a>(&'a mut Board);
-
-impl Second<'_> {
-    #[inline(always)]
-    fn word(&mut self, a: u32, at: u64) -> u16 {
-        match a >> 16 {
-            0x00..=0x07 => self.0.second_rom[(a >> 1) as usize],
-            0x16 => self.0.shared[(a >> 1) as usize & 0x7FFF],
-            0x26 => self.0.io_read(a, at),
-            _ => 0,
-        }
-    }
-
-    #[inline(always)]
-    fn put(&mut self, a: u32, v: u16, mask: u16, at: u64) {
-        match a >> 16 {
-            0x16 => {
-                let w = &mut self.0.shared[(a >> 1) as usize & 0x7FFF];
-                *w = merge(*w, v, mask);
-            }
-            0x36 => self.0.control(a, v, mask, at),
-            _ => {}
-        }
-    }
-
-    /// The vertical blank is the only interrupt here.
-    #[inline(always)]
-    fn level(&self, sample: u64) -> u8 {
-        let irqs = &self.0.common.irqs;
-        if irqs.held & 0x10 != 0 && sample > irqs.at[4] { 4 } else { 0 }
-    }
-}
-
-impl forge_m68000::Bus for Second<'_> {
-    #[inline(always)]
-    fn read_byte(&mut self, a: u32, at: u64) -> u8 {
-        let v = self.word(a & !1, at);
-        if a & 1 == 0 { (v >> 8) as u8 } else { v as u8 }
-    }
-
-    #[inline(always)]
-    fn read_word(&mut self, a: u32, at: u64) -> u16 {
-        self.word(a, at)
-    }
-
-    #[inline(always)]
-    fn write_byte(&mut self, a: u32, v: u8, at: u64) {
-        let mask = if a & 1 == 0 { 0xFF00 } else { 0x00FF };
-        self.put(a & !1, u16::from(v) * 0x101, mask, at);
-    }
-
-    #[inline(always)]
-    fn write_word(&mut self, a: u32, v: u16, at: u64) {
-        self.put(a, v, 0xFFFF, at);
-    }
-
-    #[inline(always)]
-    fn ipl(&mut self, at: u64) -> u8 {
-        self.level(at)
-    }
-
-    #[inline(always)]
-    fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
-        self.level(sample)
-    }
-}
+second_bus!(Board);
 
 impl Machine for Board {
     const STATE: ([u8; 4], u32) = (*b"EPRM", 1);
@@ -346,7 +308,7 @@ impl Machine for Board {
         let buttons = [
             (0x100, ArcadePad::BTN2),
             (0x200, ArcadePad::BTN1),
-            (0x200, ArcadePad::START),
+            (if self.guts { 0x100 } else { 0x200 }, ArcadePad::START),
             (0x800, ArcadePad::BTN3),
         ];
         self.ports = [press(input, 0, 0xFFFF, &buttons), press(input, 1, 0xFFFF, &buttons)];
@@ -468,6 +430,14 @@ impl Machine for Board {
     }
 
     fn hints(&self) -> Vec<ControlHint> {
+        if self.guts {
+            return vec![
+                ("Left stick, D-pad", "aim"),
+                ("A, B, X", "the mission's weapons"),
+                ("Start", "start"),
+                ("Select", "coin"),
+            ];
+        }
         vec![
             ("Left stick, D-pad", "walk"),
             ("A, Start", "fire, start"),
@@ -518,17 +488,7 @@ pub fn create_driver(
     _config: &DriverConfig,
 ) -> Result<Box<dyn ArcadeDriver>, String> {
     let guts = set.region("extra").is_none();
-    let tiles = |region: &str| -> Result<Tiles, String> {
-        let rom: Vec<u8> = set.require_region(region)?.iter().map(|b| !b).collect();
-        let q = rom.len() / 4 * 8;
-        let layout = Layout {
-            planes: &[0, q, q * 2, q * 3],
-            x: &[0, 1, 2, 3, 4, 5, 6, 7],
-            y: &[0, 8, 16, 24, 32, 40, 48, 56],
-            step: 64,
-        };
-        Ok(Tiles::decode(&rom, rom.len() / 32, &layout))
-    };
+    let tiles = |region| set.require_region(region).map(Tiles::inverted4);
     let rom = roms::program(set, &[])?;
     let mut second_rom = Vec::new();
     if let Some(extra) = set.region("extra") {

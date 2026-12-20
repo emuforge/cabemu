@@ -137,6 +137,14 @@ impl Common {
         level
     }
 
+    /// Interrupt level `level` alone, as a 68000 that sees no other latches it at cycle `sample`.
+    #[inline(always)]
+    #[must_use]
+    pub fn only(&self, level: u8, sample: u64) -> u8 {
+        let up = self.irqs.held & 1 << level != 0 && sample > self.irqs.at[usize::from(level)];
+        if up { level } else { 0 }
+    }
+
     /// The line the beam is on at cycle `at`; the vertical blank's come after the picture's.
     #[must_use]
     pub fn line(&self, at: u64) -> i32 {
@@ -565,7 +573,7 @@ impl<M: Machine> ArcadeDriver for Cabinet<M> {
 /// With `stall`, the board's method of that name says how many cycles the 68000 stands still
 /// before an access.
 macro_rules! bus {
-    ($board:ty $(, $stall:ident)?) => {
+    ($board:ty $(, $stall:ident)? $(; $fetch:ident)?) => {
         impl forge_m68000::Bus for $board {
             #[inline(always)]
             fn read_byte(&mut self, a: u32, at: u64) -> u8 {
@@ -606,6 +614,13 @@ macro_rules! bus {
 
             $(
                 #[inline(always)]
+                fn fetch_word(&mut self, a: u32, at: u64) -> u16 {
+                    self.$fetch(a, at)
+                }
+            )?
+
+            $(
+                #[inline(always)]
                 fn wait_cycles(&mut self, _a: u32, at: u64) -> u64 {
                     self.$stall(at)
                 }
@@ -624,6 +639,50 @@ macro_rules! bus {
     };
 }
 pub(super) use bus;
+
+/// A board as its second 68000 sees it: `Second`, whose words the board's `second_read(address,
+/// at)` and `second_write(address, value, mask, at)` give, and `second_level(sample)` its
+/// interrupts.
+macro_rules! second_bus {
+    ($board:ty) => {
+        struct Second<'a>(&'a mut $board);
+
+        impl forge_m68000::Bus for Second<'_> {
+            #[inline(always)]
+            fn read_byte(&mut self, a: u32, at: u64) -> u8 {
+                let v = self.0.second_read(a & !1, at);
+                if a & 1 == 0 { (v >> 8) as u8 } else { v as u8 }
+            }
+
+            #[inline(always)]
+            fn read_word(&mut self, a: u32, at: u64) -> u16 {
+                self.0.second_read(a, at)
+            }
+
+            #[inline(always)]
+            fn write_byte(&mut self, a: u32, v: u8, at: u64) {
+                let mask = if a & 1 == 0 { 0xFF00 } else { 0x00FF };
+                self.0.second_write(a & !1, u16::from(v) * 0x101, mask, at);
+            }
+
+            #[inline(always)]
+            fn write_word(&mut self, a: u32, v: u16, at: u64) {
+                self.0.second_write(a, v, 0xFFFF, at);
+            }
+
+            #[inline(always)]
+            fn ipl(&mut self, at: u64) -> u8 {
+                self.0.second_level(at)
+            }
+
+            #[inline(always)]
+            fn ipl_sampled(&mut self, sample: u64, _at: u64) -> u8 {
+                self.0.second_level(sample)
+            }
+        }
+    };
+}
+pub(super) use second_bus;
 
 #[cfg(test)]
 mod tests {

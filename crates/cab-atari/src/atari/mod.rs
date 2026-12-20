@@ -37,6 +37,9 @@ pub mod tiles;
 pub mod toobin;
 mod toobin_roms;
 pub mod treads;
+pub mod vad;
+pub mod vadboards;
+mod vadboards_roms;
 pub mod vindictr;
 mod vindictr_roms;
 pub mod xybots;
@@ -61,6 +64,7 @@ static DRIVERS: &[DriverFactory] = &[
     board(klax::DRIVER_ID, klax::FAMILY_NAME, klax::create_driver),
     board(rampart::DRIVER_ID, rampart::FAMILY_NAME, rampart::create_driver),
     board(toobin::DRIVER_ID, toobin::FAMILY_NAME, toobin::create_driver),
+    board(vadboards::DRIVER_ID, vadboards::FAMILY_NAME, vadboards::create_driver),
     board(vindictr::DRIVER_ID, vindictr::FAMILY_NAME, vindictr::create_driver),
     board(xybots::DRIVER_ID, xybots::FAMILY_NAME, xybots::create_driver),
 ];
@@ -85,6 +89,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         klax::ROM_SETS,
         rampart::ROM_SETS,
         toobin::ROM_SETS,
+        vadboards::ROM_SETS,
         vindictr::ROM_SETS,
         xybots::ROM_SETS,
     ]

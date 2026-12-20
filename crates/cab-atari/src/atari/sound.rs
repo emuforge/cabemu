@@ -614,6 +614,27 @@ impl SoundBoard {
         }
     }
 
+    /// The line that holds a JSA board in reset, on boards that have a latch for it.
+    pub fn hold(&mut self, held: bool) {
+        if held == self.held {
+            return;
+        }
+        self.held = held;
+        let b = &mut self.board;
+        b.chips.run(b.now);
+        if held {
+            b.answer_waits = false;
+            b.command_waits = false;
+            b.timed = false;
+            b.chips.reset();
+        } else {
+            while self.timer_at <= b.now {
+                self.timer_at += JSA_TIMER;
+            }
+            self.cpu.reset();
+        }
+    }
+
     /// The 68000's write to a JSA board's reset address.
     pub fn pulse_reset(&mut self) {
         self.board.answer_waits = false;
