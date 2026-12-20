@@ -584,11 +584,14 @@ problems here, and not to them.
   - `src/mame/layout/astdelux.lay`, `bzone.lay`, `redbaron.lay` (`CC0-1.0`): the coloured sheets
 - Wave 5 Atari raster games (`crates/cab-atari/`):
   - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
-    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`
+    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`,
+    `eprom.cpp`, `atarig1.cpp`, `atarig1_v.cpp`, `batman.cpp`, `thunderj.cpp`, `offtwall.cpp`,
+    `skullxbo.cpp`, `badlands.cpp`, `badlands_v.cpp`, `badlands_m.cpp`, `cyberbal.cpp`
     (`BSD-3-Clause`, Aaron Giles),
     `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles)
-  - `src/mame/atari/atarimo.cpp`, `slapstic.cpp`, `atarijsa.cpp`, `atariscom.cpp`
-    (`BSD-3-Clause`, Aaron Giles): the motion objects, the slapstic and the sound boards
+  - `src/mame/atari/atarimo.cpp`, `atarirle.cpp`, `atarivad.cpp`, `slapstic.cpp`, `atarijsa.cpp`,
+    `atarisac.cpp`, `atariscom.cpp` (`BSD-3-Clause`, Aaron Giles): the motion objects, the VAD, the
+    slapstic and the sound boards
   - `src/devices/machine/eeprompar.cpp` (`BSD-3-Clause`, Aaron Giles) and `x2212.cpp`
     (`BSD-3-Clause`, smf, Barry Rodewald): the
     parallel EEPROMs and the X2212

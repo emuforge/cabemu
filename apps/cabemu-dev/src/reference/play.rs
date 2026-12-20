@@ -71,7 +71,7 @@ fn cabemu(o: &Opts, p: &Play, game: &str, counts: &[i64]) -> Result<Seen, String
         rotation: RotationMode::Rot0,
         ..CoreSettings::default()
     };
-    let mut console = Console::load_file(&o.roms.join(format!("{game}.zip")), settings)?;
+    let mut console = Console::load_file(&o.zip(game), settings)?;
     let at = |addr: u32| addr.wrapping_sub(p.ram) as usize;
     let (mut frames, mut log, mut count) = (BTreeMap::new(), Vec::new(), 0i64);
     let mut left = counts.iter().copied().peekable();

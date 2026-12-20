@@ -394,6 +394,7 @@ pub fn create_driver(
         speech: false,
         samples: Vec::new(),
         swapped: false,
+        mono: false,
         level: 256,
     });
     let mut common = Common::new(TIMING, Some(sound), 2, 0x200, 8);

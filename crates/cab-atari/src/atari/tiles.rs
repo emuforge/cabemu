@@ -68,11 +68,39 @@ impl Tiles {
         Self::decode(rom, rom.len() / 32, &layout)
     }
 
+    /// The four-plane 8x8 tiles of the later boards, whose first quarter is the highest plane.
+    /// The ROMs hold them inverted.
+    #[must_use]
+    pub fn inverted4(rom: &[u8]) -> Self {
+        let rom: Vec<u8> = rom.iter().map(|b| !b).collect();
+        let q = rom.len() / 4 * 8;
+        let layout = Layout {
+            planes: &[0, q, q * 2, q * 3],
+            x: &[0, 1, 2, 3, 4, 5, 6, 7],
+            y: &[0, 8, 16, 24, 32, 40, 48, 56],
+            step: 64,
+        };
+        Self::decode(&rom, rom.len() / 32, &layout)
+    }
+
     /// The four-plane 8x8 tiles that have two pixels to a byte.
     #[must_use]
     pub fn packed4(rom: &[u8]) -> Self {
         let pixels = rom.iter().flat_map(|b| [b >> 4, b & 15]).collect();
         Self::from_pixels(8, 8, 16, pixels)
+    }
+
+    /// The four-plane 8x8 tiles whose halves hold every other two pixels.
+    #[must_use]
+    pub fn halves4(rom: &[u8]) -> Self {
+        let h = rom.len() / 2 * 8;
+        let layout = Layout {
+            planes: &[0, 1, 2, 3],
+            x: &[h, h + 4, 0, 4, h + 8, h + 12, 8, 12],
+            y: &[0, 16, 32, 48, 64, 80, 96, 112],
+            step: 128,
+        };
+        Self::decode(rom, rom.len() / 32, &layout)
     }
 
     /// The two-plane 8x8 characters of most boards: 16 bytes each, four pixels a byte.
@@ -160,6 +188,59 @@ pub fn playfield_row(
     }
 }
 
+/// Puts a row of 8-pixel tiles over `line` where their pen is not 0; the rest as
+/// [`playfield_row`].
+#[inline(always)]
+pub fn overlay_row(
+    line: &mut [u16],
+    tiles: &Tiles,
+    scroll: usize,
+    y: usize,
+    mut cell: impl FnMut(usize) -> Cell,
+) {
+    let mut skip = scroll & 7;
+    let mut column = scroll >> 3;
+    let mut rest = line;
+    while !rest.is_empty() {
+        let n = (8 - skip).min(rest.len());
+        let (out, after) = rest.split_at_mut(n);
+        let c = cell(column);
+        if tiles.visible(c.tile).is_some() {
+            let src = tiles.row(c.tile, y);
+            for (i, d) in out.iter_mut().enumerate() {
+                let p = src[if c.flip { 7 - skip - i } else { skip + i }];
+                if p != 0 {
+                    *d = c.color + u16::from(p);
+                }
+            }
+        }
+        skip = 0;
+        column += 1;
+        rest = after;
+    }
+}
+
+/// Nothing is drawn here: what a row over others starts with, for [`overlay_wide`].
+pub const CLEAR: u16 = 0xFFFF;
+
+/// Fills `line` with `half`, each pixel twice.
+#[inline]
+pub fn widen(line: &mut [u16], half: &[u16]) {
+    for (pair, &p) in line.as_chunks_mut::<2>().0.iter_mut().zip(half) {
+        *pair = [p; 2];
+    }
+}
+
+/// Puts `half`, each pixel twice, over `line` where it is not [`CLEAR`].
+#[inline]
+pub fn overlay_wide(line: &mut [u16], half: &[u16]) {
+    for (pair, &p) in line.as_chunks_mut::<2>().0.iter_mut().zip(half) {
+        if p != CLEAR {
+            *pair = [p; 2];
+        }
+    }
+}
+
 /// Puts the characters' row over `line`: `cell(n)` gives the tile, its palette entry and whether
 /// its pen 0 is drawn too.
 #[inline(always)]
@@ -229,6 +310,23 @@ mod tests {
         assert_eq!(line, [3, 4, 5, 6, 7, 15, 14, 13, 12, 11, 10, 9]);
         playfield_row(&mut line, &tiles, 3, 0, |_| Cell { tile: 0, color: 0x10, flip: true });
         assert_eq!(line[..6], [0x14, 0x13, 0x12, 0x11, 0x10, 0x17]);
+    }
+
+    #[test]
+    fn a_half_row_is_drawn_twice_as_wide() {
+        let mut line = [0; 4];
+        widen(&mut line, &[5, 6]);
+        assert_eq!(line, [5, 5, 6, 6]);
+        overlay_wide(&mut line, &[CLEAR, 7]);
+        assert_eq!(line, [5, 5, 7, 7]);
+    }
+
+    #[test]
+    fn an_overlay_leaves_what_is_under_pen_0() {
+        let tiles = Tiles::from_pixels(8, 1, 16, vec![0, 1, 2, 3, 0, 0, 0, 7]);
+        let mut line = [9u16; 12];
+        overlay_row(&mut line, &tiles, 2, 0, |n| Cell { tile: 0, color: 0x20, flip: n == 1 });
+        assert_eq!(line, [0x22, 0x23, 9, 9, 9, 0x27, 0x27, 9, 9, 9, 0x23, 0x22]);
     }
 
     #[test]
