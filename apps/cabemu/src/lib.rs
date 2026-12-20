@@ -287,7 +287,7 @@ impl Game {
 impl Game {
     /// Sticks and analog triggers for analog boards and for light guns, which the sticks aim.
     fn analog_controls(&self) -> bool {
-        self.console.rom_set().uses_analog || self.console.light_guns() > 0
+        self.console.uses_sticks()
     }
 }
 

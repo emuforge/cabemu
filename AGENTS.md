@@ -158,6 +158,10 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   with `uses_analog`. A board that reads such a set's joystick from the pad says so with
   `ArcadeDriver::left_stick_is_pad`, and a dial turns with `FrameInput::axis_turn`. Try the stick by
   itself (`"axes"` in an input script), not only the D-pad.
+- **A right stick of its own** (a rotary joystick, a dial beside a joystick, a second joystick): the
+  game goes into `cabemu-core`'s `TWIN_STICKS` (two joysticks and no buttons) or `AIMS` (with the
+  buttons that a touch screen shows beside the stick). Without that the app does not send the right stick
+  in a set without `uses_analog`, and a touch screen has nothing to aim with.
 - **Twin-stick shooters** (Robotron, Smash TV): Left Stick and D-pad = Move;
   Right Stick and 4-way face-button diamond (`BTN4` North = Up, `BTN1` South =
   Down, `BTN3` West = Left, `BTN2` East = Right) = Aim / Fire.
