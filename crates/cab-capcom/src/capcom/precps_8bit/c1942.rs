@@ -770,7 +770,8 @@ impl ArcadeDriver for C1942Board {
         }
 
         if render_audio && !self.audio_buf.is_empty() {
-            self.mixer.mix_resampled_mono(&self.audio_buf, 256);
+            // MAME plays the two chips through a netlist of the board's amplifier; this is its level.
+            self.mixer.mix_resampled_mono(&self.audio_buf, 161);
         }
         let _ = self.mixer.finish_frame(false);
 

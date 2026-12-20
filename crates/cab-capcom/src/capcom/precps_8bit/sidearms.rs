@@ -15,6 +15,7 @@
 //!   - 1024-entry split xBRG444 palette RAM (`palette` low byte `RRRR_GGGG`, `palette_ext` high byte `xxxx_BBBB`).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_state::{StateIo, Stateful};
 use forge_ym2151::{CLOCKS_PER_SAMPLE as OPM_CLOCKS_PER_SAMPLE, Ym2151};
@@ -222,9 +223,7 @@ impl WhizzSoundBoard {
         }
 
         if render_audio && !self.stereo_buf.is_empty() {
-            // Both YM2151 outputs to the mono speaker at 1.0 (MAME `sidearms.cpp` `whizz`); the
-            // gain is set against MAME's measured level (`forge-ym2151`'s output scale).
-            self.mixer.mix_resampled_stereo(&self.stereo_buf, 2048);
+            self.mixer.mix_resampled_sum(&self.stereo_buf, route(1.0, YM2151));
         }
         self.mixer.finish_frame(false)
     }
@@ -1313,7 +1312,8 @@ pub fn create_driver(
                 irq_mode: OpnIrqMode::Ym1Timer,
                 ym_readable: true,
                 avengers_ack: false,
-                gain_q8: 256,
+                fm_route: 0.25,
+                ssg_route: 0.15,
             },
         )))
     };
