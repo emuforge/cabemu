@@ -25,6 +25,10 @@ if cpu[2].state["FCW"] and cpu[2].state["R0"] then
   for i = 0, 15 do regs[#regs + 1] = "r" .. i end
   fmt = 'tracelog "' .. string.rep("%04X ", #regs) .. '%d ",' .. table.concat(regs, ",")
     .. ",totalcycles"
+elseif cpu[2].state["AX"] and cpu[2].state["IP"] then
+  -- 8086 family: the address, the general registers, ES, SS and DS. MAME has no name for FLAGS.
+  fmt = 'tracelog "%05X %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %d ",'
+    .. '(cs * 10 + ip) & fffff,ax,cx,dx,bx,sp,bp,si,di,es,ss,ds,totalcycles'
 elseif cpu[2].state["R0"] and cpu[2].state["PSW"] and not cpu[2].state["AP"] then
   -- DEC T-11: PC, PSW, R0 to R5 and SP.
   fmt = 'tracelog "%04X %02X %04X %04X %04X %04X %04X %04X %04X %d ",'

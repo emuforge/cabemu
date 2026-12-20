@@ -4,3 +4,6 @@ route16	cpu1
 route16a	cpu1
 speakres	cpu1
 stratvox	cpu1
+tx1	main_cpu
+buggyboy	main_cpu
+buggyboyjr	main_cpu

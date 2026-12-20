@@ -310,7 +310,7 @@ impl Mame {
             args.extend(["-wavwrite".to_string(), format!("{root}/mame.wav")]);
         }
         let mut script = lua(total, spans, checkpoints, record, &root, start);
-        let zip = roms.join(format!("{game}.zip"));
+        let zip = super::zip_of(roms, game);
         if let Some(screen) = vector::screen(&zip, checkpoints.len()).filter(|_| record) {
             args.extend(screen.args());
             script = screen.script(&script);
@@ -368,6 +368,21 @@ fn with_screens(script: String, game: &str) -> String {
     else {
         return script;
     };
+    if tags.contains('|') {
+        let pixels: Vec<String> = tags
+            .split('|')
+            .map(|t| format!("{{ manager.machine.screens[\":{t}\"]:pixels() }}"))
+            .collect();
+        let beside = format!(
+            "local px, w, h\n  do\n    local all, lines = {{ {} }}, {{}}\n    \
+             w, h = 0, all[1][3]\n    for _, s in ipairs(all) do w = w + s[2] end\n    \
+             for y = 0, h - 1 do\n      for _, s in ipairs(all) do\n        \
+             lines[#lines + 1] = s[1]:sub(y * s[2] * 4 + 1, (y + 1) * s[2] * 4)\n      end\n    \
+             end\n    px = table.concat(lines)\n  end\n",
+            pixels.join(", ")
+        );
+        return script.replace("local px, w, h = screen:pixels()\n", &beside);
+    }
     let pixels: Vec<String> =
         tags.split(',').map(|t| format!("manager.machine.screens[\":{t}\"]:pixels()")).collect();
     let stacked = format!(
@@ -393,7 +408,7 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
 
 /// A vector game's pictures cut to what cabemu shows of the screen.
 fn cut(mut run: Run, game: &str, roms: &Path, checkpoints: &[i64]) -> Run {
-    if let Some(screen) = vector::screen(&roms.join(format!("{game}.zip")), checkpoints.len()) {
+    if let Some(screen) = vector::screen(&super::zip_of(roms, game), checkpoints.len()) {
         run.frames = run.frames.into_iter().map(|(f, p)| (f, screen.cut(p))).collect();
     }
     run
@@ -655,7 +670,7 @@ impl Mame {
                 lua(to + 600, &schedule::shift(spans, 1), &[], false, &root, None)
             )
         };
-        let numbers = vector::numbers(&roms.join(format!("{game}.zip")));
+        let numbers = vector::numbers(&super::zip_of(roms, game));
         let script = numbers.unwrap_or_default() + &script + &slices();
         let seconds = (to / 20 + 30).to_string();
         let args = [
