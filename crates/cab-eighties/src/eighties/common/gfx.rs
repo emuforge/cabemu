@@ -416,6 +416,13 @@ pub const fn rgb332(v: u8) -> [u8; 4] {
     rgb(level(v), level(v >> 3), level(v >> 5 & 6))
 }
 
+/// As [`rgb332`], with blue's two bits over the whole range.
+#[must_use]
+pub const fn rgb332_wide(v: u8) -> [u8; 4] {
+    let [r, g, _, _] = rgb332(v);
+    rgb(r, g, (v >> 6 & 1) * 0x52 + (v >> 7) * 0xAD)
+}
+
 /// Colours of three PROMs of `n` nibbles each, red, green and blue, one after another, on resistors.
 #[must_use]
 pub fn rgb444_proms(proms: &[u8], n: usize) -> Vec<[u8; 4]> {
