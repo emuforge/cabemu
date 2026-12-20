@@ -26,6 +26,13 @@ const PSG_LEVEL: f32 = 32_767.0 / 3.0;
 /// How far a PSG channel at full volume swings in MAME, of the full scale that its route names.
 const PSG_SWING: f32 = 0.5;
 
+/// The level of each of the AY-3-8910's 16 volumes, as measured on one (the table of Peter
+/// Sovietov's `ayumi`): its steps are not the even 3 dB that the data manual draws.
+const AY_LEVELS: [f32; 16] = [
+    0.0, 0.009_995, 0.014_450, 0.021_057, 0.030_701, 0.045_548, 0.064_500, 0.107_362, 0.126_589,
+    0.204_990, 0.292_210, 0.372_839, 0.492_531, 0.635_325, 0.805_585, 1.0,
+];
+
 /// An AY-3-8910 or YM2149.
 #[derive(Clone, Debug)]
 pub struct Psg {
@@ -35,6 +42,8 @@ pub struct Psg {
     pub gain: f32,
     /// The chip's clocks for half a sample.
     half: u32,
+    /// Whether it is an AY-3-8910.
+    ay: bool,
     /// The latched register.
     address: u8,
     done: u64,
@@ -45,27 +54,33 @@ impl Psg {
     /// An AY-3-8910 at `clock` Hz.
     #[must_use]
     pub fn ay(clock: u64) -> Self {
-        Self::with(Ym2149::ay38910(), PSG_SAMPLE as u32 / 2, clock)
+        Self::with(Ym2149::ay38910(), PSG_SAMPLE as u32 / 2, clock, true)
     }
 
     /// A YM2149 whose SEL pin is high: the same tones from the same clock.
     #[must_use]
     pub fn ym2149(clock: u64) -> Self {
-        Self::with(Ym2149::new(), PSG_SAMPLE as u32, clock)
+        Self::with(Ym2149::new(), PSG_SAMPLE as u32, clock, false)
     }
 
-    fn with(chip: Ym2149, half: u32, clock: u64) -> Self {
-        Self { chip, gain: 1.0, half, address: 0, done: 0, out: stream(clock, PSG_SAMPLE) }
+    fn with(chip: Ym2149, half: u32, clock: u64, ay: bool) -> Self {
+        Self { chip, gain: 1.0, half, ay, address: 0, done: 0, out: stream(clock, PSG_SAMPLE) }
     }
 
     /// Runs it to clock `at`.
     #[inline]
     pub fn run_to(&mut self, at: u64) {
         while self.done + PSG_SAMPLE <= at {
-            self.chip.clock_many(self.half);
-            let a = self.chip.output();
-            self.chip.clock_many(self.half);
-            let level = (a + self.chip.output()) * (0.5 * PSG_LEVEL) * self.gain;
+            let mut level = 0.0;
+            for _ in 0..2 {
+                self.chip.clock_many(self.half);
+                level += if self.ay {
+                    (0..3).map(|c| AY_LEVELS[usize::from(self.chip.channel(c) & 15)]).sum()
+                } else {
+                    self.chip.output()
+                };
+            }
+            level *= 0.5 * PSG_LEVEL * self.gain;
             self.out.push([level as i16]);
             self.done += PSG_SAMPLE;
         }
