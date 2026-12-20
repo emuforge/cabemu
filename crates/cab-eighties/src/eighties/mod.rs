@@ -18,6 +18,7 @@ mod kikikai;
 mod lsasquad;
 mod msisaac;
 mod nycaptor;
+mod pitnrun;
 mod retofinv;
 mod tceptor;
 mod toypop;
@@ -38,6 +39,7 @@ static DRIVERS: &[DriverFactory] = &[
     lsasquad::DRIVER,
     msisaac::DRIVER,
     nycaptor::DRIVER,
+    pitnrun::DRIVER,
     retofinv::DRIVER,
     tceptor::DRIVER,
     toypop::DRIVER,
@@ -65,6 +67,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         lsasquad::ROM_SETS,
         msisaac::ROM_SETS,
         nycaptor::ROM_SETS,
+        pitnrun::ROM_SETS,
         retofinv::ROM_SETS,
         tceptor::ROM_SETS,
         toypop::ROM_SETS,

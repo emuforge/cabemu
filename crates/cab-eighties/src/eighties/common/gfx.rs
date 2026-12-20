@@ -406,6 +406,16 @@ pub const fn resistors4(v: u8) -> u8 {
     0x0E * (v & 1) + 0x1F * (v >> 1 & 1) + 0x43 * (v >> 2 & 1) + 0x8F * (v >> 3 & 1)
 }
 
+/// A colour of a PROM's byte on resistors of 1,000, 470 and 220 ohms: three bits of red, three of
+/// green, and two of blue on the last two.
+#[must_use]
+pub const fn rgb332(v: u8) -> [u8; 4] {
+    const fn level(v: u8) -> u8 {
+        (v & 1) * 0x21 + (v >> 1 & 1) * 0x47 + (v >> 2 & 1) * 0x97
+    }
+    rgb(level(v), level(v >> 3), level(v >> 5 & 6))
+}
+
 /// Colours of three PROMs of `n` nibbles each, red, green and blue, one after another, on resistors.
 #[must_use]
 pub fn rgb444_proms(proms: &[u8], n: usize) -> Vec<[u8; 4]> {
