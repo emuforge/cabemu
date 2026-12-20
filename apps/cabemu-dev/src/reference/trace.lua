@@ -19,7 +19,15 @@ end
 
 local cpu = find_cpu()
 local fmt
-if cpu[2].state["FCW"] and cpu[2].state["R0"] then
+if cpu[2].state["R0F"] then
+  -- TMS320C3x: PC, the mantissas of R0 to R7, AR0 to AR7, DP, IR0, IR1, BK, SP, ST and RC.
+  local regs = {}
+  for i = 0, 7 do regs[#regs + 1] = "r" .. i end
+  for i = 0, 7 do regs[#regs + 1] = "ar" .. i end
+  for _, r in ipairs({ "dp", "ir0", "ir1", "bk", "sp", "st", "rc" }) do regs[#regs + 1] = r end
+  fmt = 'tracelog "%06X ' .. string.rep("%08X ", #regs) .. '%d ",pc,' .. table.concat(regs, ",")
+    .. ",totalcycles"
+elseif cpu[2].state["FCW"] and cpu[2].state["R0"] then
   -- Z8002: PC, FCW and R0 to R15.
   local regs = { "pc", "fcw" }
   for i = 0, 15 do regs[#regs + 1] = "r" .. i end
