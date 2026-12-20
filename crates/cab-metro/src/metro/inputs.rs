@@ -41,9 +41,14 @@ impl Inputs {
     /// The inputs of `game`.
     #[must_use]
     pub fn new(game: &Game, config: &DriverConfig) -> Self {
-        let open = Ports { p1: 0xFF, p2: 0xFF, p3: 0xFF, p4: 0xFF, coins: 0xFFFF, dsw: game.dsw };
-        let mut inputs =
-            Self { io: game.io, defaults: game.dsw, coin: [0; 2], was: [false; 2], ports: open };
+        Self::of(game.io, game.dsw, config)
+    }
+
+    /// The inputs of a board with its ports in the order `io` and its DIP switches at `dsw`.
+    #[must_use]
+    pub fn of(io: Io, dsw: [u16; 2], config: &DriverConfig) -> Self {
+        let open = Ports { p1: 0xFF, p2: 0xFF, p3: 0xFF, p4: 0xFF, coins: 0xFFFF, dsw };
+        let mut inputs = Self { io, defaults: dsw, coin: [0; 2], was: [false; 2], ports: open };
         inputs.configure(config);
         inputs
     }
@@ -105,6 +110,14 @@ impl Inputs {
                     | bit(coin[1], 5)
                     | bit(credit, 6)
                     | bit(test, 7))
+            }
+            Io::Hyprduel => {
+                ports.dsw[1] = self.defaults[1] & !(u16::from(test) << 15);
+                !(bit(coin[0], 0)
+                    | bit(coin[1], 1)
+                    | bit(credit, 2)
+                    | bit(start[0], 4)
+                    | bit(start[1], 5))
             }
             Io::Blzntrnd => {
                 0xFF & !(bit(credit, 0)

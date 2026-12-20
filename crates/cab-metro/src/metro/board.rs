@@ -352,7 +352,7 @@ impl MetroBus {
                 4 => p.coins,
                 _ => 0,
             },
-            Io::Mouja => 0,
+            Io::Mouja | Io::Hyprduel => 0,
         }
     }
 

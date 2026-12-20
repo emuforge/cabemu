@@ -94,18 +94,21 @@ impl Oki {
         self.chip.read_status()
     }
 
-    fn mix(&mut self, mixer: &mut AudioMixer, on: bool) {
+    /// Adds its sound since the last call.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, on: bool) {
         if on {
             mixer.mix_resampled_mono(&self.out, self.gain);
         }
         self.out.clear();
     }
 
-    fn reset(&mut self) {
+    /// Resets the chip.
+    pub fn reset(&mut self) {
         self.chip.reset();
     }
 
-    fn state(&mut self, io: &mut StateIo) {
+    /// Its savestate.
+    pub fn state(&mut self, io: &mut StateIo) {
         self.chip.state(io);
         self.done.state(io);
         if io.loading() {
@@ -134,7 +137,8 @@ impl Fm2413 {
         if data { self.chip.write_data(val, at) } else { self.chip.write_address(val, at) }
     }
 
-    fn mix(&mut self, mixer: &mut AudioMixer, at: u64, on: bool) {
+    /// Adds its sound up to `at` since the last call.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, at: u64, on: bool) {
         self.chip.run_to(self.clock.at(at));
         if on {
             mixer.mix_resampled_mono(self.chip.samples(), self.gain);
@@ -143,11 +147,12 @@ impl Fm2413 {
     }
 
     /// The reset pin clears the registers; the chip's clock runs on.
-    fn reset(&mut self, at: u64) {
+    pub fn reset(&mut self, at: u64) {
         self.chip.clear_registers(self.clock.at(at));
     }
 
-    fn state(&mut self, io: &mut StateIo) {
+    /// Its savestate.
+    pub fn state(&mut self, io: &mut StateIo) {
         self.chip.state(io);
     }
 }
@@ -1029,17 +1034,17 @@ impl Sound {
 }
 
 /// How loud forge's chips are for a MAME route of 1, as both play the same music.
-const OPLL: f64 = 4.88;
+pub(super) const OPLL: f64 = 4.88;
 /// See [`OPLL`].
-const OPM: f64 = 8.0;
+pub(super) const OPM: f64 = 8.0;
 /// See [`OPLL`].
-const OKI: f64 = 4.0;
+pub(super) const OKI: f64 = 4.0;
 /// See [`OPLL`].
 const OPL4: f64 = 1.92;
 /// See [`OPLL`].
 const MSM: f64 = 0.5;
 
 /// The mixer's gain, with 8 fraction bits, for a MAME route of `of` to a chip of `level`.
-const fn gain(of: f64, level: f64) -> i32 {
+pub(super) const fn gain(of: f64, level: f64) -> i32 {
     (of * level * 256.0) as i32
 }

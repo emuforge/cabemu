@@ -55,6 +55,8 @@ pub enum Io {
     Blzntrnd,
     /// Mouja, whose ports are on the I4300.
     Mouja,
+    /// Hyper Duel and Magical Error.
+    Hyprduel,
 }
 
 /// The interrupts that the board adds to the chip's own.
@@ -158,6 +160,12 @@ const fn shifted(mut c: Config, dx: [i32; 3]) -> Config {
     c.dx = dx;
     c.flip_dx = [-dx[0], -dx[1], -dx[2]];
     c
+}
+
+/// The chip on Technosoft's boards.
+#[must_use]
+pub const fn hyprduel_video() -> Config {
+    Config { buffered_sprites: true, ..video(Model::I4220) }
 }
 
 const fn pages(of: &[(usize, Page)]) -> [Page; 16] {
