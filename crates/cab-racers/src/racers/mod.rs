@@ -5,6 +5,8 @@ use cab_rom::RomSetDesc;
 use crate::registry::DriverFactory;
 
 mod chunks;
+pub mod cyclwarr;
+mod cyclwarr_roms;
 pub mod leland;
 mod leland_inputs;
 mod leland_roms;
@@ -31,6 +33,7 @@ mod tx1_sound;
 mod tx1_video;
 
 static DRIVERS: &[DriverFactory] = &[
+    cyclwarr::DRIVER,
     leland::DRIVER,
     lockon::DRIVER,
     polepos::DRIVER,
@@ -48,5 +51,14 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [leland::SETS, lockon::SETS, polepos::SETS, taito020::SETS, topspeed::SETS, tx1::SETS].concat()
+    [
+        cyclwarr::SETS,
+        leland::SETS,
+        lockon::SETS,
+        polepos::SETS,
+        taito020::SETS,
+        topspeed::SETS,
+        tx1::SETS,
+    ]
+    .concat()
 }
