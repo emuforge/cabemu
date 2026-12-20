@@ -1680,8 +1680,8 @@ impl ArcadeDriver for MidYUnitDriver {
 
 impl Stateful for MidYUnitDriver {
     fn state(&mut self, io: &mut StateIo) {
-        // Version 3 adds how far the processor is behind the screen's lines, and version 2 each pen's colour word, which palette RAM alone does not give when two
-        // palette words alias one pen.
+        // Version 3 adds how far the processor is behind the screen's lines. Version 2 adds each
+        // pen's colour word, which palette RAM alone does not give when two words share a pen.
         io.section(*b"MYUN", 3, |io, version| {
             self.hw.variant.state(io);
             self.hw.term2_hack.state(io);
@@ -1773,7 +1773,7 @@ mod tests {
     }
 
     #[test]
-    fn the_saved_layout_of_myun_v2_keeps_the_colour_of_aliased_pens() {
+    fn the_saved_layout_of_myun_v3_keeps_the_colour_of_aliased_pens() {
         let mut a = term2_driver();
         // The 6bpp palette mask is 0x0FFF: words 0x0005 and 0x1005 both set pen 5.
         a.hw.write_palette(0x0005, 0x001F);
@@ -1791,7 +1791,7 @@ mod tests {
 
         let mut probe = StateIo::probe();
         Stateful::state(&mut a, &mut probe);
-        assert!(probe.shape().starts_with("MYUNv2{"));
+        assert!(probe.shape().starts_with("MYUNv3{"));
     }
 
     #[test]
