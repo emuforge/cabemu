@@ -11,7 +11,7 @@ The boards of `crates/cab-racers/`.
 | `taito_topspeed` | Top Speed | two 68000 at 8 MHz, Z80 | YM2151, two MSM5205 |
 | `lockon` | Lock-On | three V30 at 8 MHz, Z80 | YM2203 |
 | `tatsumi_aba011` | Cycle Warriors, Big Fight | two 68000 at 12.5 MHz, Z80 | YM2151, MSM6295 |
-| `namcofl` | Final Lap R, Speed Racer | i960KA at 20 MHz; the C75 (M37702) not run | C352 (silent) |
+| `namcofl` | Final Lap R, Speed Racer | i960KA at 20 MHz; a stand-in for the C75 (M37702) | C352 (silent) |
 | `amspdwy` | American Speedway | two Z80 at 3 MHz | YM2151 |
 | `sprint4` | Sprint 4 | 6502 at 756 kHz | discrete: motors, tyres, crashes |
 | `sprint1` | Sprint 1 | 6502 at 756 kHz | discrete: motor, tyres, crashes |
@@ -197,10 +197,38 @@ the RAM at 0 and the program ROM at 0x10000000, or the other way round as at pow
 The three interrupt pins (the network's at line 226, the raster's at the line the C116 names, the blank's at line
 224) give vectors 0xF0, 0xE8 and 0xE0. The i960 clears each line by a write to the board's registers.
 
-The C75, an M37702 with its own program in the chip, reads the controls and plays the C352. Its program is not
-here, and nothing stands in for it yet: its part of the RAM it shares with the i960 stays as it is at power on,
-so the games take no coins or controls and the C352 stays silent. A stand-in is to come. The board was compared
-with MAME 0.289 running its sets, the i960 instruction by instruction.
+The C75, an M37702 with its own program in the chip, reads the controls and plays the C352. Its program
+is not here and was not read or watched, nor was MAME's C75 while it ran. A stand-in in the board
+(`namcofl_c75.rs`) writes, once a frame, what the i960 reads of the C75's part of the 32 KiB they share
+(0x30284000 to 0x3028BFFF on the i960's side, little-endian; the C75 sees it at 0x4000). It rests on the
+two games' i960 programs: which addresses their code reads and writes, from which routines and how often,
+and what it does with the values, found by logging the i960's accesses there and reading its code around
+them; on MAME 0.289's `namcofl.cpp` for the map and the wiring; and on the games' own test screens, which
+showed each guess right. Offsets are from 0x30284000:
+
+| Offset | What the i960 finds there | Rests on |
+|---|---|---|
+| 0x6000 bit 7 | set while the C75 writes the controls: Final Lap R waits at power on until it is set, Speed Racer reads the controls once it is clear | both games' code; that it is set once a frame for a moment is a guess they bear out |
+| 0x6000 bits 2 and 3 | the test switch and the service button, set while on | both games' switch tests and test menus |
+| 0x6003 | the panel's switches, set while on: bit 4 the gear lever in High, bit 5 freezes the picture | Final Lap R's switch test (SHIFT) and its main loop |
+| 0x6005 | the cabinet's buttons, set while pressed: Speed Racer's jump and start (bit 7), A (bit 5), B (bit 6) and C (bit 4), which also move through its test menu; in Final Lap R bit 7 freezes the game | Speed Racer's switch test and test menu, Final Lap R's main loop; MAME's input ports named the bits first |
+| 0x6009 bits 6 and 7 | the two DIP switches, both off; the first is also the test switch | both games' switch tests |
+| 0x600A + 2n | the A/D converter's channel n, eight bits: the wheel on 5 (0x80 ahead, higher to the right), the brake on 6, the gas on 7 (0 released); the others read 0xFF | both games' input routines and switch tests; the channels and the levels at rest from MAME's wiring and the calibration in the sets' NVRAM |
+| 0x601E, 0x6020 | coins counted at the first and second slot, 16 bits; the games take a change as a coin | both games' coin routines; a count only on a switch's closing is a guess |
+| 0x60B8 bits 5 and 4 | the first and second coin switch as they are, low while closed | both games' switch tests |
+
+The i960 also writes there: 0xFF to 0x6001 while it waits for the blank, its coin totals or a coin's pulse
+at 0x6026 and 0x6028, outputs at 0x602E to 0x6030, and the sound's commands (from 0x0000, 0x6035 to 0x6043
+and 0x7000). The stand-in leaves these alone, as no sound is played. Final Lap R's gas pedal starts it,
+so Start presses the gas there; Speed Racer's Start is its jump.
+
+The games were compared with MAME 0.289 running its sets, by pictures, with the same coins and controls
+in both. Speed Racer is the same in attract mode, through the coins, the start and the choice of car, and in
+the race the cars, the speed, the time and what each control does stay with MAME's, but for the C169's
+layers in places (MAME notes its own as wrong for this game). Final Lap R starts four frames earlier than
+in MAME, as the stand-in is ready at once, and in play sees a control at times a frame before MAME's C75
+passes it on, whose 60 Hz is not the screen's; otherwise the coins, the start, the choice of course and the
+race go as in MAME.
 
 ## American Speedway (`amspdwy.rs`)
 

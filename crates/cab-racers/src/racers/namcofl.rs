@@ -3,11 +3,11 @@
 //! with a C75 (an M37702) that reads the controls and plays the C352. From MAME 0.289's
 //! `namco/namcofl.cpp` (BSD-3-Clause, R. Belmont, ElSemi); the video chips are `cab-namco32`'s.
 //!
-//! The C75's own program is in the chip and is not here: its part of the RAM it shares with the i960
-//! stays as it is at power on, and the C352 stays silent. A stand-in is to come.
+//! The C75's own program is in the chip and is not here: `namcofl_c75` stands in for it where the
+//! i960 reads the controls and coins, and the C352 stays silent.
 
 use cab_board::ControlHint;
-use cab_board::drive::{self, Drive, LowHigh, Shifter};
+use cab_board::drive::{self, Shifter};
 use cab_namco32::namco32::c116::{C116_BLACK_PEN, ClipRect, NamcoC116};
 use cab_namco32::namco32::c123::NamcoC123;
 use cab_namco32::namco32::c169::NamcoC169;
@@ -18,10 +18,11 @@ use forge_i960::Cpu;
 use forge_state::{StateIo, Stateful};
 
 use super::machine::{Board, Frame, Machine};
+use super::namcofl_c75::{C75, Cabinet};
 pub use super::namcofl_roms::ROM_SETS as SETS;
 use super::roms::{name_in, take};
 use crate::registry::DriverFactory;
-use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput};
+use crate::{ArcadeDriver, DriverConfig, FrameInput};
 
 /// The board's name.
 pub const DRIVER_ID: &str = "namcofl";
@@ -29,6 +30,8 @@ const CLOCK: u64 = 20_000_000;
 /// 384 by 264 pixels of 6.048 MHz.
 const RATE: (u64, u64) = (6_048_000, 384 * 264);
 const LINES: u64 = 264;
+/// The line of the frame (counted from the blank) at which the C75 writes the controls.
+const C75_LINE: u64 = 152;
 const WIDTH: usize = 288;
 const HEIGHT: usize = 224;
 
@@ -223,12 +226,10 @@ struct NamcoFl {
     priority: Vec<u8>,
     rgba: Vec<u8>,
     nvram_default: Vec<u8>,
-    gear: LowHigh,
-    final_lap: bool,
+    c75: C75,
 }
 
 fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDriver>, String> {
-    let final_lap = name_in(set, SETS) == "finalapr";
     let mut c169 = NamcoC169::new(0x10000, 0x1800);
     c169.namcofl = true;
     let nvram = take(set, "nvram")?;
@@ -260,8 +261,10 @@ fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDri
         priority: vec![0; WIDTH * HEIGHT],
         rgba: vec![0; WIDTH * HEIGHT * 4],
         nvram_default: nvram,
-        gear: LowHigh::default(),
-        final_lap,
+        c75: C75::new(match name_in(set, SETS) {
+            "speedrcr" => Cabinet::SpeedRacer,
+            _ => Cabinet::FinalLap,
+        }),
     };
     b.reset();
     Ok(Box::new(Machine::new(set.desc, b, config, RATE, *b"NMFL")))
@@ -325,12 +328,11 @@ impl NamcoFl {
 
 impl Board for NamcoFl {
     fn summary(&self) -> String {
-        "Namco System FL: i960KA at 20 MHz, C123, C169, C355, C116 (C75 and C352 not run)"
+        "Namco System FL: i960KA at 20 MHz, C123, C169, C355, C116, C75 stand-in (C352 silent)"
             .to_string()
     }
 
     fn run(&mut self, frame: Frame, input: &FrameInput, _config: &DriverConfig) {
-        let _ = (input, &self.gear, self.final_lap);
         // The frame starts at the blank, line 224.
         for line in 0..LINES {
             let screen_line = (line + 224) % LINES;
@@ -339,6 +341,11 @@ impl Board for NamcoFl {
             }
             if screen_line == 226 {
                 self.shared.lines[0] = true;
+            }
+            if line == C75_LINE {
+                self.c75.update(&mut self.shared.share, input);
+            } else if line == C75_LINE + 1 {
+                C75::done(&mut self.shared.share);
             }
             if self.shared.raster == Some(screen_line) {
                 self.shared.lines[1] = true;
@@ -378,7 +385,7 @@ impl Board for NamcoFl {
         // The pins' vectors as the games find them: 0xF0, 0xE8, 0xE0 and 0xD8.
         self.cpu.pin_vectors = 0xD8E0_E8F0;
         self.cpu.reset(&mut self.shared);
-        self.gear.reset();
+        self.c75.reset();
     }
 
     fn set_speed(&mut self, frame: Frame) {
@@ -403,7 +410,7 @@ impl Board for NamcoFl {
         let mut raster = s.raster.unwrap_or(u64::MAX);
         raster.state(io);
         s.raster = (raster != u64::MAX).then_some(raster);
-        self.gear.state(io);
+        self.c75.state(io);
     }
 
     fn ram(&mut self) -> Option<&mut [u8]> {
@@ -421,9 +428,11 @@ impl Board for NamcoFl {
     }
 
     fn hints(&self) -> Vec<ControlHint> {
-        drive::hints(Shifter::LowHigh, true, &[])
+        match self.c75.cabinet() {
+            Cabinet::FinalLap => drive::hints(Shifter::LowHigh, true, &[]),
+            Cabinet::SpeedRacer => {
+                drive::hints(Shifter::None, false, &["jump", "gizmo", "cutter", "defense"])
+            }
+        }
     }
 }
-
-#[allow(dead_code)]
-fn unused(_: Drive, _: ArcadePad) {}
