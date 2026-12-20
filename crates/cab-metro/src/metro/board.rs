@@ -242,8 +242,8 @@ impl MetroBus {
 
     /// Draws the lines that have started with the chip as it was then.
     #[inline(always)]
-    fn before_write(&mut self) {
-        if self.drawn < self.started {
+    fn before_write(&mut self, offs: u32, val: u16, mask: u16) {
+        if self.drawn < self.started && self.vdp.shows(offs, val, mask) {
             self.draw();
         }
     }
@@ -267,7 +267,7 @@ impl MetroBus {
     fn vdp_write(&mut self, addr: u32, val: u16, mask: u16, at: u64) {
         let offs = addr & 0x7_FFFF;
         if offs < 0x7_8000 {
-            self.before_write();
+            self.before_write(offs, val, mask);
             self.vdp.write(offs, val, mask);
         } else {
             self.vdp_register(offs, val, mask, at);
@@ -277,7 +277,7 @@ impl MetroBus {
     #[inline(never)]
     fn vdp_register(&mut self, offs: u32, val: u16, mask: u16, at: u64) {
         self.catch_up(at);
-        self.before_write();
+        self.before_write(offs, val, mask);
         if mask & 0xFF != 0 && offs & !1 == 0x7_88A8 && self.game.sound.is_upd() {
             self.snd.command(val as u8, at);
             return;

@@ -56,6 +56,8 @@ struct Board {
     held: bool,
     /// It comes out of reset before its next turn.
     started: bool,
+    /// The second processor's interrupt lines changed while the first one ran.
+    sub_changed: bool,
     blit_at: u64,
     blank_end_at: u64,
     tempo: u64,
@@ -110,9 +112,10 @@ impl Board {
         self.update_main(at);
     }
 
+    /// Draws the lines that have begun with the chip as it was then.
     #[inline(always)]
-    fn before_write(&mut self) {
-        if self.drawn < self.begun {
+    fn before_write(&mut self, offs: u32, val: u16, mask: u16) {
+        if self.drawn < self.begun && self.vdp.shows(offs, val, mask) {
             self.draw();
         }
     }
@@ -157,6 +160,7 @@ impl Board {
     }
 
     fn control(&mut self, val: u16, at: u64) {
+        self.sub_changed = true;
         match val {
             0x0D | 0x0F | 0x01 => {
                 if !self.held {
@@ -176,7 +180,7 @@ impl Board {
     #[inline(never)]
     fn vdp_write(&mut self, addr: u32, val: u16, mask: u16, at: u64) {
         let offs = addr & 0x7_FFFF;
-        self.before_write();
+        self.before_write(offs, val, mask);
         if offs < 0x7_8000 {
             self.vdp.write(offs, val, mask);
             return;
@@ -380,6 +384,15 @@ macro_rules! word_bus {
 impl Bus for MainBus<'_> {
     word_bus!();
 
+    #[inline(always)]
+    fn fetch_word(&mut self, addr: u32, at: u64) -> u16 {
+        let a = (addr & 0xFF_FFFE) as usize;
+        match self.0.rom.get(a..a + 2) {
+            Some(r) => u16::from_be_bytes([r[0], r[1]]),
+            None => self.read(addr, at),
+        }
+    }
+
     fn ipl_sampled(&mut self, sample: u64, at: u64) -> u8 {
         self.0.catch_up(at);
         self.0.main_irqs.ipl(sample)
@@ -409,6 +422,14 @@ impl Bus for MainBus<'_> {
 
 impl Bus for SubBus<'_> {
     word_bus!();
+
+    #[inline(always)]
+    fn fetch_word(&mut self, addr: u32, at: u64) -> u16 {
+        if addr & 0xFF_C000 == 0 {
+            return self.0.ram[(addr >> 1 & 0x1FFF) as usize];
+        }
+        self.read(addr, at)
+    }
 
     fn ipl_sampled(&mut self, sample: u64, at: u64) -> u8 {
         self.0.sub_catch_up(at);
@@ -475,6 +496,7 @@ impl Hyprduel {
                 sub_irqs: Irqs::default(),
                 held: true,
                 started: false,
+                sub_changed: true,
                 blit_at: u64::MAX,
                 blank_end_at: u64::MAX,
                 tempo: 0,
@@ -512,7 +534,9 @@ impl Hyprduel {
                 self.sub.set_cycles(self.main.cycles());
                 m68k::reset(&mut self.sub, &mut SubBus(&mut self.board));
             }
-            self.sub.invalidate_irq_cache();
+            if std::mem::take(&mut self.board.sub_changed) {
+                self.sub.invalidate_irq_cache();
+            }
             trace::run_m68k_as("sub", &mut self.sub, &mut SubBus(&mut self.board), to, |_| true);
         }
     }
@@ -566,6 +590,7 @@ impl ArcadeDriver for Hyprduel {
             self.mixer.finish_frame(false);
         }
         self.board.sound_irq(end);
+        self.board.sub_changed = true;
         self.frames += 1;
     }
 
@@ -629,6 +654,7 @@ impl ArcadeDriver for Hyprduel {
             self.frames.state(io);
         });
         if io.loading() {
+            self.board.sub_changed = true;
             self.main.invalidate_irq_cache();
             self.sub.invalidate_irq_cache();
         }

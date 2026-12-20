@@ -318,6 +318,27 @@ impl I4100 {
         }
     }
 
+    /// Whether the picture from here on can differ for this write.
+    #[inline(always)]
+    pub fn shows(&self, offs: u32, val: u16, mask: u16) -> bool {
+        let o = (offs & 0x7_FFFE) as usize;
+        let now = match o >> 12 {
+            0x00..=0x5F => self.vram[o >> 1],
+            0x60..=0x71 => return false,
+            0x72 | 0x73 => self.palette[o >> 1 & 0xFFF],
+            0x74 => self.sprites[o >> 1 & 0x7FF],
+            page @ 0x75..=0x77 => self.vram[(page - 0x75) * LAYER_WORDS + corner(o >> 1 & 0x7FF)],
+            _ => {
+                let interrupts =
+                    if self.cfg.model == Model::I4300 { 0x820..=0x832 } else { 0x8A2..=0x8A4 };
+                // The blitter draws when its last register is written.
+                let o = o & 0x1FFE;
+                return !(0x840..=0x84A).contains(&o) && !interrupts.contains(&o);
+            }
+        };
+        merge(now, val, mask) != now
+    }
+
     /// Writes the bytes of `val` that `mask` selects at byte offset `offs`.
     #[inline(always)]
     pub fn write(&mut self, offs: u32, val: u16, mask: u16) -> Effect {
