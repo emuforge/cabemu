@@ -251,7 +251,7 @@ impl Netlist {
                 } else {
                     let e = Expr::parse(w.get(2).unwrap_or(&""))?;
                     let args = (0..e.inputs()).map(|i| pin(self, &format!("A{i}"))).collect();
-                    Pace::Curve(e, args, 0.02)
+                    Pace::Curve(e, args, 0.02, true)
                 };
                 self.clocked.push((*name).to_string());
                 self.clocks.push((pace, out, power, Family::Ttl));
@@ -825,11 +825,15 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
             pace: match pace {
                 Pace::Fixed(half) => Pace::Fixed(half * rate),
                 Pace::Noise(hz) => Pace::Noise(hz / rate),
-                // One that a formula makes a wave of is heard, and no faster than two samples a level.
-                Pace::Curve(e, args, least) => {
-                    let heard = n.formulas.iter().any(|f| f.1.iter().any(|a| net(*a) == net(*out)));
-                    let least = if heard { 2.0 } else { *least };
-                    Pace::Curve(e.clone(), args.iter().map(|a| net(*a)).collect(), least)
+                // One that a formula makes a wave of is heard, and no faster than two samples a level. The
+                // wave can charge what sets its own pace, so it does not stand still.
+                Pace::Curve(e, args, least, _) => {
+                    let mut waves =
+                        n.formulas.iter().filter(|f| f.1.iter().any(|a| net(*a) == net(*out)));
+                    let least = if waves.clone().count() > 0 { 2.0 } else { *least };
+                    let stands = !waves.any(|f| analog(net(f.2), &resistors));
+                    let args = args.iter().map(|a| net(*a)).collect();
+                    Pace::Curve(e.clone(), args, least, stands)
                 }
             },
             out: next.next().unwrap_or(0),
@@ -925,7 +929,7 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         needed[s.net] = true;
     }
     for c in &n.clocks {
-        if let Pace::Curve(_, args, _) = &c.0 {
+        if let Pace::Curve(_, args, ..) = &c.0 {
             args.iter().for_each(|a| needed[net(*a)] = true);
         }
     }

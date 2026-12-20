@@ -100,8 +100,9 @@ struct Listener {
 pub enum Pace {
     /// Half a period, in samples.
     Fixed(f64),
-    /// Half a period in seconds, from voltages, and the least it can be in samples.
-    Curve(Expr, Vec<usize>, f64),
+    /// Half a period in seconds, from voltages; the least it can be in samples; and whether it stands
+    /// still at the top of its range.
+    Curve(Expr, Vec<usize>, f64, bool),
     /// MM5837: clocks a sample, of a 17-stage register whose last stage is the output.
     Noise(f64),
 }
@@ -353,7 +354,7 @@ impl Logic {
                 self.ticks[i].at += half;
                 self.set(out, !self.level[out], at);
             }
-            Pace::Curve(curve, args, least) => {
+            Pace::Curve(curve, args, least, stands) => {
                 let mut a = [0.0; 4];
                 for (a, net) in a.iter_mut().zip(args) {
                     *a = volts[*net];
@@ -364,7 +365,7 @@ impl Logic {
                     self.paces[i] = (a, curve.eval(&a));
                 }
                 let half = self.paces[i].1;
-                if half <= STANDS {
+                if *stands && half <= STANDS {
                     self.ticks[i].at += 1.0;
                     return;
                 }
