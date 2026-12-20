@@ -18,6 +18,8 @@ use forge_ym2151::Ym2151;
 const YM_CYCLES: u64 = 32;
 /// Samples a second of the YM2151, with which speech is brought out too.
 const YM_RATE: f64 = 14_318_181.0 / 4.0 / 64.0;
+/// The YM2151's full scale here is a quarter of the converter's, which the boards' levels count in.
+const YM_LEVEL: f64 = 4.0;
 /// 6502 cycles between the JSA boards' timed interrupts (the crystal's 3.58 MHz / 14336).
 const JSA_TIMER: u64 = 7168;
 
@@ -90,9 +92,9 @@ impl Chips {
             return;
         }
         let base = match self.kind {
-            Kind::Gauntlet => (0.48, 0.80),
-            Kind::Jsa1 => (0.60, 1.0),
-            Kind::Jsa2 | Kind::Jsa3 => (0.60, 0.75),
+            Kind::Gauntlet => (0.48 * YM_LEVEL, 0.80),
+            Kind::Jsa1 => (0.60 * YM_LEVEL, 1.0),
+            Kind::Jsa2 | Kind::Jsa3 => (0.60 * YM_LEVEL, 0.75),
         };
         let level =
             |v: f64, volume: i32| (v * f64::from(volume)) as i64 * i64::from(self.level) / 256;

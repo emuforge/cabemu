@@ -97,10 +97,12 @@ const MOTION_RAM: usize = 0x1000;
 const ALPHA_RAM: usize = 0x2800;
 const Y_SCROLL: usize = 0x2FB7;
 const SLIP_RAM: usize = 0x2FC0;
-const VIDEO_WORDS: usize = 0x3000;
+/// The 68010's own RAM is kept behind it.
+const WORK_RAM: usize = 0x3000;
+const RAM_WORDS: usize = 0x4000;
 
 struct Video {
-    ram: Box<[u16; VIDEO_WORDS]>,
+    ram: Box<[u16; RAM_WORDS]>,
     colors: Box<[u16; 0x400]>,
     rgba: Box<[[u8; 4]; 0x400]>,
     x_scroll: u16,
@@ -180,7 +182,6 @@ impl Video {
 
 struct Board {
     rom: Vec<u16>,
-    ram: Box<[u16; 0x1000]>,
     eeprom: Eeprom,
     slapstic: Slapstic,
     video: Video,
@@ -198,10 +199,10 @@ struct Board {
 enum Place {
     Rom(usize),
     Protected(usize),
-    Ram(usize),
     Eeprom(usize),
     Io(u32),
-    Video(usize),
+    /// The board's own RAM or the video RAM, as [`Video::ram`] has them.
+    Ram(usize),
     Color(usize),
     XScroll,
     Nothing,
@@ -222,10 +223,10 @@ impl Board {
             0x80_0000 => match a & 0x3000 {
                 0x2000 => Place::Eeprom(word(0x3FF)),
                 0x3000 => Place::Io(a & 0x17F),
-                _ => Place::Ram(word(0x1FFF)),
+                _ => Place::Ram(WORK_RAM | word(0x1FFF)),
             },
             0x90_0000 => match a & 0x3_0000 {
-                0 if a & 0x7FFF < 0x6000 => Place::Video(word(0x7FFF)),
+                0 if a & 0x7FFF < 0x6000 => Place::Ram(word(0x7FFF)),
                 0x1_0000 => Place::Color(word(0x7FF)),
                 0x3_0000 => Place::XScroll,
                 _ => Place::Nothing,
@@ -313,8 +314,7 @@ impl Board {
         match Self::place(a) {
             Place::Rom(i) => self.rom[i],
             Place::Protected(i) => self.rom[0x1_C000 | self.slapstic.bank() << 12 | i],
-            Place::Ram(i) => self.ram[i & 0xFFF],
-            Place::Video(i) => self.video.ram[i],
+            Place::Ram(i) => self.video.ram[i],
             Place::Color(i) => self.video.colors[i & 0x3FF],
             Place::Eeprom(i) => 0xFF00 | u16::from(self.eeprom.read(i)),
             Place::Io(a) => self.io_read(a, at),
@@ -328,8 +328,7 @@ impl Board {
         self.guard(a);
         let merge = |old: u16| old & !mask | v & mask;
         match Self::place(a) {
-            Place::Ram(i) => self.ram[i & 0xFFF] = merge(self.ram[i & 0xFFF]),
-            Place::Video(i) => {
+            Place::Ram(i) => {
                 let new = merge(self.video.ram[i]);
                 if i == Y_SCROLL && new != self.video.ram[i] {
                     self.draw_before(at, 0);
@@ -457,7 +456,7 @@ impl Gauntlet {
         let mut objects = MotionObjects::new(MOTION, WIDTH, HEIGHT);
         objects.code_xor = 0x800;
         let video = Video {
-            ram: Box::new([0; VIDEO_WORDS]),
+            ram: Box::new([0; RAM_WORDS]),
             colors: Box::new([0; 0x400]),
             rgba: Box::new([[0, 0, 0, 0xFF]; 0x400]),
             x_scroll: 0,
@@ -479,7 +478,6 @@ impl Gauntlet {
         });
         let board = Board {
             rom: roms::program(roms, swapped)?,
-            ram: Box::new([0; 0x1000]),
             eeprom: Eeprom::new(0x200),
             slapstic: Slapstic::new(chip),
             video,
@@ -617,7 +615,6 @@ impl ArcadeDriver for Gauntlet {
     }
 
     fn reset(&mut self) {
-        self.board.ram.fill(0);
         self.board.video.ram.fill(0);
         self.restart();
         self.mixer.reset();
@@ -635,7 +632,6 @@ impl ArcadeDriver for Gauntlet {
         io.section(*b"GAUN", 1, |io, _| {
             self.cpu.state(io);
             let b = &mut self.board;
-            b.ram.state(io);
             b.eeprom.state(io);
             b.slapstic.state(io);
             b.video.ram.state(io);
@@ -664,7 +660,7 @@ impl ArcadeDriver for Gauntlet {
     }
 
     fn system_ram_words(&self) -> Option<&[u16]> {
-        Some(&self.board.ram[..])
+        Some(&self.board.video.ram[..])
     }
 
     fn control_hints(&self) -> Vec<ControlHint> {
