@@ -1,0 +1,12 @@
+# Games whose random numbers come from a chip that counts cycles: the parent set, the MAME tag of the CPU
+# that reads them, and the addresses it reads them at. Both emulators get the same numbers there.
+astdelux	maincpu	2c0a
+tempest	maincpu	60ca 60da
+bzone	maincpu	182a
+redbaron	maincpu	181a
+bwidow	maincpu	600a 680a
+gravitar	maincpu	600a 680a
+spacduel	maincpu	100a 140a
+mhavoc	gamma	2022 202a 2032 203a
+starwars	maincpu	4703
+esb	maincpu	4703

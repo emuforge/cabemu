@@ -31,7 +31,7 @@ Objects are four words each, linked into lists. A "slip" RAM gives the first obj
 every eight lines, so an object is drawn only on the bands whose lists hold it. The fields' places
 in the words differ from board to board (`Config`).
 
-### Slapstic (`slapstic.rs`)
+### Slapstic (`cab_board::slapstic`)
 
 A chip on the address bus chooses which of four 8 KiB banks of the protected ROM is seen. Address 0
 of that ROM wakes it. Then an access to one of four addresses chooses a bank, or one of three

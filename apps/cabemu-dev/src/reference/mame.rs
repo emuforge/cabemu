@@ -188,7 +188,7 @@ impl Mame {
             fs::create_dir_all(work.join("cfg")).map_err(|e| e.to_string())?;
             self.execute(roms, work, &calls, "driver.lua")
         })?;
-        read_run(total, files)
+        read_run(total, files).map(|r| cut(r, game, roms, checkpoints))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -207,7 +207,7 @@ impl Mame {
     ) -> Option<Result<Run, String>> {
         let calls = self.calls(game, roms, work, warm, total, spans, checkpoints, start);
         let job = Job { mame: self, game, roms, work, kind: "run", calls: &calls };
-        cache.peek(&job).map(|f| read_run(total, f))
+        cache.peek(&job).map(|f| read_run(total, f).map(|r| cut(r, game, roms, checkpoints)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -314,6 +314,9 @@ impl Mame {
             args.extend(screen.args());
             script = screen.script(&script);
         }
+        if let Some(numbers) = vector::numbers(&zip) {
+            script = numbers + &script;
+        }
         Call { args, script: with_screens(script, game) }
     }
 
@@ -385,6 +388,14 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
             out.push((name, p));
         }
     }
+}
+
+/// A vector game's pictures cut to what cabemu shows of the screen.
+fn cut(mut run: Run, game: &str, roms: &Path, checkpoints: &[i64]) -> Run {
+    if let Some(screen) = vector::screen(&roms.join(format!("{game}.zip")), checkpoints.len()) {
+        run.frames = run.frames.into_iter().map(|(f, p)| (f, screen.cut(p))).collect();
+    }
+    run
 }
 
 /// What a run recorded, from its files.
@@ -594,6 +605,8 @@ impl Mame {
             .replace("@FROM@", &from.to_string())
             .replace("@TO@", &to.to_string())
             .replace("@ROOT@", &root);
+        let numbers = vector::numbers(&roms.join(format!("{game}.zip")));
+        let script = numbers.unwrap_or_default() + &script;
         let seconds = (to / 20 + 30).to_string();
         let args = [
             game,

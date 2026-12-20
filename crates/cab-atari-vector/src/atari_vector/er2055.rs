@@ -39,9 +39,9 @@ impl Er2055 {
     /// The control register: clock on bit 0, C2 on bit 1, C1 inverted on bit 2, CS1 on bit 3.
     pub fn control(&mut self, value: u8) {
         let before = self.control;
-        let lines = u8::from(value & 4 == 0) * C1
-            | u8::from(value & 2 != 0) * C2
-            | u8::from(value & 8 != 0) * SELECT;
+        let lines = (u8::from(value & 4 == 0) * C1)
+            | (u8::from(value & 2 != 0) * C2)
+            | (u8::from(value & 8 != 0) * SELECT);
         let now = (before & CLOCK) | lines;
         self.control = now;
         if now & SELECT != 0 && now != before {

@@ -15,6 +15,7 @@ pub mod m68k;
 pub mod ports;
 pub mod registry;
 pub mod resnet;
+pub mod slapstic;
 pub mod test_board;
 pub mod trace;
 pub mod z80;

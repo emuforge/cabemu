@@ -16,9 +16,9 @@ use super::atetris_roms::ATETRIS;
 use super::common::{Raster, Timing};
 use super::eeprom::Eeprom;
 use super::roms::Title;
-use super::slapstic::Slapstic;
 use super::tiles::{Cell, Tiles, playfield_row};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
+use cab_board::slapstic::Slapstic;
 
 /// Unique driver identifier of the board.
 pub const DRIVER_ID: &str = "atari_tetris";

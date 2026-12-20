@@ -15,10 +15,10 @@ use super::dial::{Dial, Feel};
 use super::motion::{Config, EMPTY, Field, MotionObjects};
 use super::rampart_roms::{RAMPART, RAMPART2P};
 use super::roms::{self, Title};
-use super::slapstic::Slapstic;
 use super::sound::Voice;
 use super::tiles::{Tiles, irgb1555};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput};
+use cab_board::slapstic::Slapstic;
 
 /// Unique driver identifier of the board.
 pub const DRIVER_ID: &str = "atari_rampart";

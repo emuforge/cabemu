@@ -74,7 +74,7 @@ impl Dial {
         if x.abs() > DEAD {
             // The square of the push: fine near the middle, fast at the edge.
             let push = (((x.abs() - DEAD) * 1024) / (32_767 - DEAD)).min(1024);
-            speed = (feel.least + (((feel.full - feel.least) * (push * push >> 10)) >> 10))
+            speed = (feel.least + (((feel.full - feel.least) * ((push * push) >> 10)) >> 10))
                 * x.signum();
             self.held = 0;
         } else {
@@ -108,6 +108,20 @@ impl Stateful for Dial {
         self.part.state(io);
         self.held.state(io);
     }
+}
+
+/// A potentiometer where the stick is, or at rest. The D-pad moves it at a hand's speed.
+pub fn follow(at: u8, stick: i16, pad: i32, rest: i32, reach: i32) -> u8 {
+    let dead = i32::from(stick.unsigned_abs()) < 2_500;
+    if !dead {
+        let push = (i32::from(stick).abs() - 2_500) * reach / (32_767 - 2_500);
+        return (rest + push * i32::from(stick.signum())) as u8;
+    }
+    if pad == 0 {
+        return rest as u8;
+    }
+    let goal = rest + pad * reach;
+    (i32::from(at) + (goal - i32::from(at)).clamp(-10, 10)) as u8
 }
 
 #[cfg(test)]

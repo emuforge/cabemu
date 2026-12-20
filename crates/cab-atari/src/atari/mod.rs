@@ -21,7 +21,6 @@ pub mod motion;
 pub mod rampart;
 mod rampart_roms;
 mod roms;
-pub mod slapstic;
 pub mod sound;
 pub mod tiles;
 pub mod toobin;

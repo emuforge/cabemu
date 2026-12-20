@@ -313,6 +313,24 @@ runs, so it is in the MAME cache's key; a run without one keeps the script it ha
 `watch` with a script runs MAME for `--attract` frames with it instead of reusing a sweep's
 run, and moves cabemu's spans by `--offset` with its frames.
 
+**Vector screens.** MAME's bitmap of a vector screen is empty, so for the boards in
+`apps/cabemu-dev/src/reference/vector.tsv` the tool takes MAME's snapshots, at cabemu's size and with the
+game's coloured overlay. Lines are never on the same pixels, so a picture is the same when almost every lit
+pixel of each has a lit one within a pixel in the other. MAME shows a list as soon as it is drawn,
+where cabemu keeps the last whole one: the best of cabemu's picture and the three before it counts, and
+`frames_ahead` in the report says which it was. A run of more than 24 pictures keeps them at half
+size. The table has the MAME tag of each board's main CPU, and for a game of which cabemu shows only a
+part of MAME's screen, that part.
+
+**Random numbers from a chip.** What a POKEY's `RANDOM` gives depends on the cycle of the read, which
+MAME's scheduler moves about. `apps/cabemu-dev/src/reference/numbers.tsv` lists the games that use one,
+with the CPU and the addresses. MAME reads a fixed sequence there (`numbers.lua`), which starts again
+every frame, and cabemu's board takes the same one from `cab_board::trace::number`. A board that helps the
+player where MAME does not leaves its help out while `cab_board::trace::comparing` is true.
+
+**Buttons that differ.** A script's span may name cabemu's buttons and MAME's apart, when a board puts an
+action on another button than MAME does: `"cabemu_buttons": ["r2"], "mame_buttons": ["P1_BUTTON2"]`.
+
 **Input ports.** Each report also keeps MAME's input ports with nothing pressed
 (the game's DIP switch defaults) and where each input sits. `cabemu-dev reference
 ports --out DIR --tags IN0,IN1,IN2,IN3` prints them as a table for a board's
@@ -337,7 +355,8 @@ cabemu-dev reference trace --mame-docker cabemu-mame-ref:0.289 --rom-dir DIR \
 ```
 
 `--cpu TAG` traces another CPU by its MAME tag (`audiocpu`, `slave`, `sub`, ...) when the
-board runs it through `cab_drivers::trace::run_z80_as` or `run_m68k_as` with that tag; MAME's
+board runs it through `cab_drivers::trace::run_z80_as` or `run_m68k_as` with that tag, or asks
+`active_for` about it; MAME's
 trace of it starts at the end of the first frame, and both are compared from there.
 
 MAME's trace starts from its first boot (no NVRAM), and the 68000's `pc` in it
