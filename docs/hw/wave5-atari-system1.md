@@ -97,7 +97,8 @@ slopes filled and an edge.
 ## The tests
 
 The self-test switch opens the options (coins for a credit, free play, and those that the cartridge lists),
-then the switches and counters, then the cartridge's own pages. They end when the switch goes off, and the game
+then the switches and counters, then the cartridge's own pages. RoadBlasters does not know free play and starts with
+coins only. They end when the switch goes off, and the game
 starts again.
 
 The EEPROM has other contents than the original's. It starts afresh when the cartridge is another one, or when
