@@ -7,16 +7,25 @@ use crate::registry::DriverFactory;
 mod chaknpop;
 #[expect(dead_code, reason = "some parts are for boards that are not here yet")]
 mod common;
+mod exzisus;
 mod flstory;
 mod kikikai;
+mod retofinv;
 mod tceptor;
 mod toypop;
 
 #[cfg(test)]
 mod tests;
 
-static DRIVERS: &[DriverFactory] =
-    &[chaknpop::DRIVER, flstory::DRIVER, kikikai::DRIVER, tceptor::DRIVER, toypop::DRIVER];
+static DRIVERS: &[DriverFactory] = &[
+    chaknpop::DRIVER,
+    exzisus::DRIVER,
+    flstory::DRIVER,
+    kikikai::DRIVER,
+    retofinv::DRIVER,
+    tceptor::DRIVER,
+    toypop::DRIVER,
+];
 
 /// This family's board drivers.
 #[must_use]
@@ -27,6 +36,14 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [chaknpop::ROM_SETS, flstory::ROM_SETS, kikikai::ROM_SETS, tceptor::ROM_SETS, toypop::ROM_SETS]
-        .concat()
+    [
+        chaknpop::ROM_SETS,
+        exzisus::ROM_SETS,
+        flstory::ROM_SETS,
+        kikikai::ROM_SETS,
+        retofinv::ROM_SETS,
+        tceptor::ROM_SETS,
+        toypop::ROM_SETS,
+    ]
+    .concat()
 }

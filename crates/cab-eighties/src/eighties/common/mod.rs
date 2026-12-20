@@ -4,6 +4,7 @@
 pub mod gfx;
 pub mod mcu;
 pub mod namco_io;
+pub mod pc060ha;
 pub mod ports;
 pub mod roms;
 pub mod sound;
@@ -96,6 +97,96 @@ impl Frame<'_> {
     }
 }
 
+/// A Z80's interrupt lines.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lines {
+    /// An interrupt that ends as the processor takes it.
+    pub once: bool,
+    /// One whose line a device holds until it is served.
+    pub held: bool,
+    /// What the bus holds as the interrupt is taken: an address's low byte or an instruction.
+    pub vector: Option<u8>,
+    /// The NMI has come and was not taken yet.
+    pub nmi: bool,
+}
+
+impl Stateful for Lines {
+    fn state(&mut self, io: &mut StateIo) {
+        self.once.state(io);
+        self.held.state(io);
+        self.vector.state(io);
+        self.nmi.state(io);
+    }
+}
+
+/// What a Z80 reaches, for boards whose interrupts come between its runs or from its own accesses.
+/// [`On`] makes a bus of it.
+pub trait Map {
+    /// Reads memory.
+    fn read(&mut self, address: u16, at: u64) -> u8;
+
+    /// Writes memory.
+    fn write(&mut self, address: u16, value: u8, at: u64);
+
+    /// Reads an I/O port.
+    fn input(&mut self, _port: u16, _at: u64) -> u8 {
+        0xFF
+    }
+
+    /// Writes an I/O port.
+    fn output(&mut self, _port: u16, _value: u8, _at: u64) {}
+
+    /// Its interrupt lines.
+    fn lines(&mut self) -> &mut Lines;
+}
+
+/// The bus of a [`Map`].
+pub struct On<'a, M: Map>(pub &'a mut M);
+
+impl<M: Map> forge_z80::Bus for On<'_, M> {
+    #[inline(always)]
+    fn read(&mut self, address: u16, at: u64) -> u8 {
+        self.0.read(address, at)
+    }
+
+    #[inline(always)]
+    fn write(&mut self, address: u16, value: u8, at: u64) {
+        self.0.write(address, value, at);
+    }
+
+    fn input(&mut self, port: u16, at: u64) -> u8 {
+        self.0.input(port, at)
+    }
+
+    fn output(&mut self, port: u16, value: u8, at: u64) -> u32 {
+        self.0.output(port, value, at);
+        0
+    }
+
+    fn int(&mut self, _at: u64) -> bool {
+        let l = self.0.lines();
+        l.once || l.held
+    }
+
+    fn next_interrupt(&mut self, at: u64) -> u64 {
+        if self.int(at) { at } else { u64::MAX }
+    }
+
+    fn acknowledge(&mut self, _at: u64) -> u8 {
+        let l = self.0.lines();
+        l.once = false;
+        l.vector.unwrap_or(0xFF)
+    }
+
+    fn nmi(&mut self, _at: u64) -> bool {
+        std::mem::take(&mut self.0.lines().nmi)
+    }
+
+    fn next_nmi(&mut self, at: u64) -> u64 {
+        if self.0.lines().nmi { at } else { u64::MAX }
+    }
+}
+
 /// A Z80 beside the main one, with its reset line.
 #[derive(Clone, Copy, Debug)]
 pub struct Side {
@@ -127,6 +218,14 @@ impl Side {
             self.cpu.reset();
         }
         self.held = on;
+    }
+
+    /// Its reset line, changed at its cycle `at`: one let go starts there.
+    pub fn hold_at(&mut self, on: bool, at: u64) {
+        if self.held && !on {
+            self.cpu.set_cycles(at);
+        }
+        self.hold(on);
     }
 
     /// Whether it is held in reset.
@@ -486,6 +585,52 @@ mod tests {
             assert_eq!(end, g.at(4_000_000, k + 1, 0, 1));
         }
         assert_eq!(g.at(4_000_000, 7, 132, 264), g.at(4_000_000, 7, 1, 2));
+    }
+
+    /// A Z80 that halts with its interrupts on, and counts those it takes.
+    struct Sleeper {
+        rom: [u8; 0x70],
+        count: u8,
+        lines: Lines,
+    }
+
+    impl Map for Sleeper {
+        fn read(&mut self, address: u16, _at: u64) -> u8 {
+            match usize::from(address) {
+                a @ 0..0x70 => self.rom[a],
+                0x8000 => self.count,
+                _ => 0,
+            }
+        }
+
+        fn write(&mut self, address: u16, value: u8, _at: u64) {
+            if address == 0x8000 {
+                self.count = value;
+            }
+        }
+
+        fn lines(&mut self) -> &mut Lines {
+            &mut self.lines
+        }
+    }
+
+    #[test]
+    fn a_halted_z80_takes_an_interrupt_that_came_before_its_run() {
+        let mut m = Sleeper { rom: [0; 0x70], count: 0, lines: Lines::default() };
+        // LD SP,$9000; LD HL,$8000; IM 1; EI; HALT; JR -4
+        m.rom[..12]
+            .copy_from_slice(&[0x31, 0, 0x90, 0x21, 0, 0x80, 0xED, 0x56, 0xFB, 0x76, 0x18, 0xFC]);
+        // INC (HL); EI; RETI, and INC (HL) twice; RETN
+        m.rom[0x38..0x3C].copy_from_slice(&[0x34, 0xFB, 0xED, 0x4D]);
+        m.rom[0x66..0x6A].copy_from_slice(&[0x34, 0x34, 0xED, 0x45]);
+        let mut z80 = Side::default();
+        z80.run("maincpu", &mut On(&mut m), 1000);
+        m.lines.once = true;
+        z80.run("maincpu", &mut On(&mut m), 2000);
+        assert_eq!(m.count, 1);
+        m.lines.nmi = true;
+        z80.run("maincpu", &mut On(&mut m), 3000);
+        assert_eq!(m.count, 3);
     }
 
     #[test]

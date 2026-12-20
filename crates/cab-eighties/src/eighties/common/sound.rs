@@ -5,6 +5,7 @@ use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Stream};
 use forge_msm5232::{CLOCKS_PER_SAMPLE, Msm5232};
 use forge_state::{StateIo, Stateful};
 use forge_ym2149::Ym2149;
+use forge_ym2151::Ym2151;
 use forge_ym2203::Ym2203;
 
 /// A stream of a chip on a `clock` Hz clock with a sample every `clocks`.
@@ -222,6 +223,132 @@ impl Stateful for Opn {
         self.set_rate();
         self.fm.state(io);
         self.ssg.state(io);
+    }
+}
+
+/// An SN76489 of either kind.
+#[derive(Clone, Debug)]
+pub struct Sn {
+    /// The chip.
+    pub chip: forge_sn76489::Psg,
+    out: Stream,
+}
+
+/// What MAME's chip gives for one channel at its loudest over [`forge_sn76489::SWING`].
+const SN_LEVEL: f32 = 1.0;
+
+impl Sn {
+    /// TI's chip at `clock` Hz.
+    #[must_use]
+    pub fn new(clock: u64) -> Self {
+        Self {
+            chip: forge_sn76489::Psg::new(forge_sn76489::Kind::Ti),
+            out: stream(clock, forge_sn76489::DIVIDER),
+        }
+    }
+
+    /// Writes a byte at clock `at`.
+    pub fn write(&mut self, value: u8, at: u64) {
+        self.run_to(at);
+        self.chip.write(value, at);
+    }
+
+    /// Runs it to clock `at`.
+    pub fn run_to(&mut self, at: u64) {
+        self.chip.run_to(at);
+        self.out.push(self.chip.samples().iter().step_by(2).copied());
+        self.chip.clear();
+    }
+
+    /// Adds the samples.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        mix(mixer, &mut self.out, gain * SN_LEVEL);
+    }
+}
+
+impl Stateful for Sn {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.out.state(io);
+    }
+}
+
+/// A YM2151.
+#[derive(Clone, Debug)]
+pub struct Opm {
+    /// The chip.
+    pub chip: Ym2151,
+    done: u64,
+    sides: [Stream; 2],
+}
+
+/// The clocks of one of its samples, and what its samples are of MAME's at a route of 1.0.
+const OPM_SAMPLE: u64 = 64;
+const OPM_LEVEL: f32 = 4.0;
+
+impl Opm {
+    /// A chip at `clock` Hz.
+    #[must_use]
+    pub fn new(clock: u64) -> Self {
+        let side = || stream(clock, OPM_SAMPLE);
+        Self { chip: Ym2151::new(), done: 0, sides: [side(), side()] }
+    }
+
+    /// Runs it to clock `at`.
+    #[inline]
+    pub fn run_to(&mut self, at: u64) {
+        while self.done + OPM_SAMPLE <= at {
+            self.done += OPM_SAMPLE;
+            let (l, r) = self.chip.step_sample();
+            self.sides[0].push([l]);
+            self.sides[1].push([r]);
+        }
+    }
+
+    /// Its status at clock `at`.
+    pub fn status(&mut self, at: u64) -> u8 {
+        self.run_to(at);
+        self.chip.read_status()
+    }
+
+    /// Writes its port 0 (address) or 1 (data) at clock `at`.
+    pub fn write(&mut self, port: u8, value: u8, at: u64) {
+        self.run_to(at);
+        self.chip.write_port(port, value);
+    }
+
+    /// Its interrupt line at clock `at`.
+    pub fn irq(&mut self, at: u64) -> bool {
+        self.run_to(at);
+        self.chip.irq()
+    }
+
+    /// The clock at which the line may next change by itself.
+    #[must_use]
+    pub const fn next(&self) -> u64 {
+        self.done + OPM_SAMPLE
+    }
+
+    /// Adds the samples, each side to its own.
+    pub fn mix(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        mixer.mix_stereo_streams(&mut self.sides, (gain * OPM_LEVEL * 65_536.0) as i32);
+    }
+
+    /// Adds both sides to both, as a board with one loudspeaker does.
+    pub fn mix_mono(&mut self, mixer: &mut AudioMixer, gain: f32) {
+        for s in &mut self.sides {
+            mix(mixer, s, gain * OPM_LEVEL);
+        }
+    }
+}
+
+impl Stateful for Opm {
+    fn state(&mut self, io: &mut StateIo) {
+        self.chip.state(io);
+        self.done.state(io);
+        for s in &mut self.sides {
+            s.state(io);
+        }
     }
 }
 
