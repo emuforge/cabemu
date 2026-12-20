@@ -17,6 +17,8 @@ pub mod type1;
 mod type1_mcu_roms;
 mod type1_roms;
 mod type1_video;
+pub mod xorworld;
+mod xorworld_roms;
 
 use cab_rom::RomSetDesc;
 
@@ -43,6 +45,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "ESD 16-bit",
         create: esd16::create_driver,
     },
+    DriverFactory {
+        driver_id: xorworld::DRIVER_ID,
+        family_name: "Gaelco Xor World",
+        create: xorworld::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -60,6 +67,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         gaelco2_roms::ROM_SETS,
         abm_roms::ROM_SETS,
         esd16_roms::ROM_SETS,
+        xorworld_roms::ROM_SETS,
     ]
     .concat()
 }

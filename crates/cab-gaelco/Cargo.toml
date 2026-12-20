@@ -23,6 +23,7 @@ forge-m68000.workspace = true
 forge-mcs51.workspace = true
 forge-oki6295.workspace = true
 forge-opl.workspace = true
+forge-saa1099.workspace = true
 forge-state.workspace = true
 forge-z80.workspace = true
 
