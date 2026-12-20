@@ -11,9 +11,9 @@ use cab_rom::{Catalog, DiskDesc, LoadedRomSet, Revision, RomSetDesc, SetDisks};
 
 use crate::{
     ArcadeDriver, DriverConfig, atari, atari_vector, capcom, classic, classic_ext, cps1, cv1k,
-    dataeast, deco32, early80s, gaelco, golden, igs, irem_seibu, konami, m68020_arcade, metro,
-    mid80s, mid90s, midway, namco_snk, namco32, neogeo, sega16, sh2_arcade, shmup16, spi, taito,
-    test_board, v60_arcade,
+    dataeast, deco32, early80s, eighties, gaelco, golden, golden2, igs, irem_seibu, konami,
+    m68020_arcade, metro, mid80s, mid90s, midway, namco_snk, namco32, neogeo, nineties, racers,
+    sega16, sh2_arcade, shmup16, spi, taito, test_board, v60_arcade, vector,
 };
 
 pub use cab_board::registry::{BUILTIN_DRIVERS, DriverConstructor, DriverFactory};
@@ -52,6 +52,11 @@ pub fn all_drivers() -> Vec<DriverFactory> {
     out.extend_from_slice(deco32::drivers());
     out.extend_from_slice(metro::drivers());
     out.extend_from_slice(gaelco::drivers());
+    out.extend_from_slice(vector::drivers());
+    out.extend_from_slice(racers::drivers());
+    out.extend_from_slice(golden2::drivers());
+    out.extend_from_slice(eighties::drivers());
+    out.extend_from_slice(nineties::drivers());
     out
 }
 
@@ -89,6 +94,11 @@ pub fn all_rom_sets() -> Vec<&'static RomSetDesc> {
     out.extend(deco32::rom_sets());
     out.extend(metro::rom_sets());
     out.extend(gaelco::rom_sets());
+    out.extend(vector::rom_sets());
+    out.extend(racers::rom_sets());
+    out.extend(golden2::rom_sets());
+    out.extend(eighties::rom_sets());
+    out.extend(nineties::rom_sets());
     out
 }
 

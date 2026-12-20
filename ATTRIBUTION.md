@@ -571,6 +571,11 @@ problems here, and not to them.
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
 - Wave 5 Metro and Imagetek (`crates/cab-metro/`):
 - Wave 5 Gaelco and ESD 16-bit (`crates/cab-gaelco/`):
+- Wave 5 Sega G80, Cinematronics and other vector boards (`crates/cab-vector/`):
+- Wave 5 Racing and sports boards (`crates/cab-racers/`):
+- Wave 5 More golden-age boards (`crates/cab-golden2/`):
+- Wave 5 More 1980s boards (`crates/cab-eighties/`):
+- Wave 5 More 1990s boards (`crates/cab-nineties/`):
 
 ## Others
 

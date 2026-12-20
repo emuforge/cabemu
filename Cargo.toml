@@ -131,6 +131,11 @@ cab-spi = { path = "crates/cab-spi" }
 cab-deco32 = { path = "crates/cab-deco32" }
 cab-metro = { path = "crates/cab-metro" }
 cab-gaelco = { path = "crates/cab-gaelco" }
+cab-vector = { path = "crates/cab-vector" }
+cab-racers = { path = "crates/cab-racers" }
+cab-golden2 = { path = "crates/cab-golden2" }
+cab-eighties = { path = "crates/cab-eighties" }
+cab-nineties = { path = "crates/cab-nineties" }
 cab-rom = { path = "crates/cab-rom" }
 cab-sched = { path = "crates/cab-sched" }
 cabemu-core = { path = "crates/cabemu-core" }
