@@ -6,6 +6,7 @@ use crate::registry::DriverFactory;
 
 mod circus;
 mod exidy;
+mod n8080;
 mod starfire;
 mod sun;
 mod taito8080;
@@ -14,6 +15,7 @@ mod victory;
 static DRIVERS: &[DriverFactory] = &[
     circus::DRIVER,
     exidy::DRIVER,
+    n8080::DRIVER,
     starfire::DRIVER,
     sun::arabian::DRIVER,
     sun::kangaroo::DRIVER,
@@ -33,6 +35,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
         circus::ROM_SETS,
         exidy::ROM_SETS,
+        n8080::ROM_SETS,
         starfire::ROM_SETS,
         sun::ROM_SETS,
         taito8080::ROM_SETS,
