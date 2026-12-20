@@ -318,7 +318,7 @@ impl Mame {
         if let Some(numbers) = vector::numbers(&zip) {
             script = numbers + &script;
         }
-        Call { args, script: with_screens(script, game) }
+        Call { args, script: with_main_cpu(with_screens(script, game), game) }
     }
 
     /// Runs `calls` one after another, each with its script as `work/script`; returns what
@@ -529,6 +529,21 @@ fn slices() -> String {
     }
 }
 
+/// `script` for a game whose main CPU has another tag than `maincpu` (`main_cpu.tsv`). Every other
+/// game's script, and with it the key of its cached runs, stays as it is.
+fn with_main_cpu(script: String, game: &str) -> String {
+    let tag = include_str!("main_cpu.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(g, _)| *g == game)
+        .map(|(_, tag)| tag.trim());
+    match tag {
+        Some(tag) => script.replace(":maincpu$", &format!(":{tag}$")),
+        None => script,
+    }
+}
+
 fn lua(
     total: i64,
     spans: &[Span],
@@ -640,7 +655,8 @@ impl Mame {
         let script = if spans.is_empty() {
             script
         } else {
-            // The debugger ends a frame of its own at power on.
+            // The debugger ends a frame of its own at power on. Without buttons the script, and
+            // so its cache key, is the same as before there were any.
             lua(to + 100, spans, &[], false, &root, None)
                 .replace("local frame = 0", "local frame = -1")
                 + &script

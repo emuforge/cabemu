@@ -16,9 +16,17 @@ workspace = true
 cab-board.workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
+cab-sega16.workspace = true
+forge-6502.workspace = true
+forge-msm5205.workspace = true
+forge-sn76489.workspace = true
 forge-state.workspace = true
+forge-tms5220.workspace = true
+forge-ym2149.workspace = true
+forge-ym2203.workspace = true
+forge-z80.workspace = true
 
 [features]
 # Development only: the CPU cores built once for all their buses (forge's `dyn-bus`), for
 # quicker builds. The same results, slower; never in a published or measured build.
-dyn-bus = ["cab-board/dyn-bus"]
+dyn-bus = ["cab-board/dyn-bus", "cab-sega16/dyn-bus", "forge-6502/dyn-bus", "forge-z80/dyn-bus"]
