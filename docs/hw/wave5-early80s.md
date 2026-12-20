@@ -49,10 +49,12 @@ upper one shows the big portraits and the score, the lower one the ring with its
 
 - **2A03** (`forge-rp2a03`, with `forge-6502`): sounds only in the right channel, as the cabinet
   has an amplifier for each chip. An unused triangle generator rests at zero.
-- **VLM5030** (`forge-vlm5030`): its tables, speeds, phrase table and level were measured with speech
-  data made for it. The ten-bit output is used at full scale. A phrase is taken as ST falls, also
-  when ST rose before a reset, which Arm Wrestling's first coin needs. MAME repeats the last fade
-  in every silent frame; here it fades once.
+- **VLM5030** (`forge-vlm5030`): its tables, speeds, glides and phrase table were measured with speech
+  data made for it, and the games' own phrases give MAME's samples until the first noise, which MAME
+  draws at random. The ten-bit output is used at full scale, each sample held and smoothed by a
+  low-pass at 4.1 kHz, as MAME's output rolls off. A phrase is taken as ST falls, also when ST rose
+  before a reset, which Arm Wrestling's first coin needs. In MAME the last fade sounds again in
+  every further frame of silence, and stops short at a phrase's end; here it is heard once, whole.
 - **Security**: Super Punch-Out!! has a Ricoh RP5C01 whose clock does not run, used as a RAM with
   bits missing, and a blank RP5H01 PROM behind a counter. The game keeps counters of play in it.
 
