@@ -34,6 +34,7 @@ fn places(driver: &str) -> Option<(u32, u32)> {
     Some(match driver {
         "fuukifg2" | "fuukifg3" => (0x41_0000, 0x70_0000),
         "rungun" => (0x3A_0000, 0x30_0000),
+        "prmrsocr" => (0x10_4000, 0x10_8000),
         _ => return None,
     })
 }
@@ -114,6 +115,7 @@ const LAYOUTS: &[(&str, u32)] = &[
     ("asurabld", 0x4B0D_0818),
     ("gogomile", 0x3F2C_8A35),
     ("rungun", 0x0788_E1F9),
+    ("prmrsocr", 0x7F5F_E850),
     ("rungund", 0x803F_AF6E),
 ];
 

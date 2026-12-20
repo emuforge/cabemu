@@ -20,7 +20,9 @@ use forge_tms34010::{Bus as TmsBus, Tms34010};
 
 use crate::{ArcadeDriver, ArcadePad, DriverConfig, FrameInput, VideoFrame};
 
-use super::dma2::{TmsDisplayParams, tms_begin_scanline, tms_display_params, tms_end_scanline};
+use super::dma2::{
+    LineTime, TmsDisplayParams, tms_begin_scanline, tms_display_params, tms_end_scanline, tms_run,
+};
 pub use super::midyunit_manifest::{DRIVER_ID, ROM_SETS};
 use super::williams_sound::{SOUND_CPU_HZ, WilliamsSound, WilliamsSoundKind};
 
@@ -1039,6 +1041,7 @@ pub struct MidYUnitDriver {
     mixer: AudioMixer,
     config: DriverConfig,
     audio_phase: f64,
+    time: LineTime,
 }
 
 /// Expands `mazebl` 256 KiB sound ROM `"1"` from `0x10000..0x50000` into the
@@ -1103,6 +1106,7 @@ pub fn create_driver(
         mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
         config: *config,
         audio_phase: 0.0,
+        time: LineTime::default(),
     };
     drv.reset();
     Ok(Box::new(drv))
@@ -1529,6 +1533,7 @@ impl ArcadeDriver for MidYUnitDriver {
         self.cpu.reset(&mut bus);
         self.fb.clear([0, 0, 0, 0xFF]);
         self.audio_phase = 0.0;
+        self.time = LineTime::default();
     }
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
@@ -1566,9 +1571,9 @@ impl ArcadeDriver for MidYUnitDriver {
             self.mixer.begin_frame(frame_samples);
         }
 
-        let main_state_hz = (self.hw.cpu_hz / 8) as f64;
-        let main_cyc_per_line =
-            (main_state_hz / (refresh_hz * f64::from(total_lines))).round() as u32;
+        let per_line =
+            LineTime::per_line(self.hw.cpu_hz as u32 / 8, refresh_hz * f64::from(total_lines));
+        let speed = self.config.cpu_speed_percent.clamp(25, 400);
         let snd_cyc_per_frame = (SOUND_CPU_HZ as f64 / refresh_hz).round() as u64;
 
         let mut prev_snd_cyc = 0u64;
@@ -1578,10 +1583,14 @@ impl ArcadeDriver for MidYUnitDriver {
         for line in 0..total_lines {
             tms_begin_scanline(&mut self.cpu, line as u16);
 
-            let mut bus = YunitBus(&mut self.hw);
-            let used = self.cpu.run(&mut bus, main_cyc_per_line);
-            let dma_irq = self.hw.step_dma_cycles(used);
-            self.cpu.set_irq1(dma_irq);
+            self.time.begin(per_line, speed);
+            while self.time.next(1) > 0 {
+                let mut bus = YunitBus(&mut self.hw);
+                let used = tms_run("maincpu", &mut self.cpu, &mut bus, self.time.next(64));
+                self.time.spend(used);
+                let dma_irq = self.hw.step_dma_cycles(used);
+                self.cpu.set_irq1(dma_irq);
+            }
 
             if line >= vis_min_y && line < vis_max_y {
                 let params = tms_display_params(&self.cpu, 2);
@@ -1671,9 +1680,9 @@ impl ArcadeDriver for MidYUnitDriver {
 
 impl Stateful for MidYUnitDriver {
     fn state(&mut self, io: &mut StateIo) {
-        // Version 2 adds each pen's colour word, which palette RAM alone does not give when two
-        // palette words alias one pen.
-        io.section(*b"MYUN", 2, |io, version| {
+        // Version 3 adds how far the processor is behind the screen's lines. Version 2 adds each
+        // pen's colour word, which palette RAM alone does not give when two words share a pen.
+        io.section(*b"MYUN", 3, |io, version| {
             self.hw.variant.state(io);
             self.hw.term2_hack.state(io);
             self.cpu.state(io);
@@ -1700,6 +1709,9 @@ impl Stateful for MidYUnitDriver {
             self.hw.sound.state(io);
             self.mixer.state(io);
             self.audio_phase.state(io);
+            if version >= 3 {
+                self.time.state(io);
+            }
             if version >= 2 {
                 self.hw.pen_words.state(io);
             } else if io.loading() {
@@ -1756,11 +1768,12 @@ mod tests {
             mixer: AudioMixer::new(DEFAULT_SAMPLE_RATE),
             config: DriverConfig::default(),
             audio_phase: 0.0,
+            time: LineTime::default(),
         }
     }
 
     #[test]
-    fn the_saved_layout_of_myun_v2_keeps_the_colour_of_aliased_pens() {
+    fn the_saved_layout_of_myun_v3_keeps_the_colour_of_aliased_pens() {
         let mut a = term2_driver();
         // The 6bpp palette mask is 0x0FFF: words 0x0005 and 0x1005 both set pen 5.
         a.hw.write_palette(0x0005, 0x001F);
@@ -1778,7 +1791,7 @@ mod tests {
 
         let mut probe = StateIo::probe();
         Stateful::state(&mut a, &mut probe);
-        assert!(probe.shape().starts_with("MYUNv2{"));
+        assert!(probe.shape().starts_with("MYUNv3{"));
     }
 
     #[test]
