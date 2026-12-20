@@ -6,6 +6,8 @@ use crate::registry::DriverFactory;
 
 pub mod docastle;
 mod docastle_roms;
+pub mod freekick;
+mod freekick_roms;
 pub mod kyugo;
 mod kyugo_roms;
 pub mod ladybug;
@@ -29,6 +31,7 @@ static DRIVERS: &[DriverFactory] = &[
     ninjakd2::DRIVER,
     kyugo::DRIVER,
     route16::DRIVER,
+    freekick::DRIVER,
 ];
 
 /// This family's board drivers.
@@ -48,6 +51,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         ninjakd2::SETS,
         kyugo::SETS,
         route16::SETS,
+        freekick::SETS,
     ]
     .concat()
 }

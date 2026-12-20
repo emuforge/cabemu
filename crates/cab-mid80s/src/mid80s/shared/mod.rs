@@ -3,6 +3,7 @@
 
 pub mod colors;
 pub mod crtc;
+pub mod dial;
 pub mod gfx;
 pub mod inputs;
 pub mod m6502;
