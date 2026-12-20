@@ -332,6 +332,20 @@ fn start_of(zip: &Path) -> Option<mame::Start> {
     })
 }
 
+/// For how many frames MAME's untouched first boot runs, so that the compared run starts with the
+/// NVRAM it wrote: [`WARM`], or longer for a board that `warm.tsv` lists.
+fn warm_of(zip: &Path) -> i64 {
+    let driver = driver_of(zip);
+    include_str!("warm.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| {
+            let mut f = l.split('\t');
+            (f.next()? == driver).then(|| f.next()?.parse().ok())?
+        })
+        .unwrap_or(WARM)
+}
+
 fn driver_of(zip: &Path) -> String {
     let settings = cabemu_core::CoreSettings {
         save_nvram: false,
@@ -630,7 +644,7 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
         g,
         &o.roms,
         &work,
-        WARM,
+        warm_of(&zip),
         total,
         &schedule::build(total, o.attract),
         &checkpoints(total),
@@ -644,7 +658,17 @@ fn watch(o: &Opts, g: &str, addrs: &[u32], from: i64, to: i64, offset: i64) -> R
             m
         }
         _ => {
-            let m = o.mame.run(g, &o.roms, &work, WARM, o.attract, &o.inputs, &[], start, &o.cache);
+            let m = o.mame.run(
+                g,
+                &o.roms,
+                &work,
+                warm_of(&zip),
+                o.attract,
+                &o.inputs,
+                &[],
+                start,
+                &o.cache,
+            );
             let _ = fs::remove_dir_all(&work);
             m?
         }
@@ -729,7 +753,17 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
     let _ = fs::remove_dir_all(&work);
     // MAME's picture at a frame's end is the frame before's.
     let after: Vec<i64> = frames.iter().map(|f| f + 1).collect();
-    let m = o.mame.run(g, &o.roms, &work, WARM, total, &o.inputs, &after, start_of(&zip), &o.cache);
+    let m = o.mame.run(
+        g,
+        &o.roms,
+        &work,
+        warm_of(&zip),
+        total,
+        &o.inputs,
+        &after,
+        start_of(&zip),
+        &o.cache,
+    );
     let _ = fs::remove_dir_all(&work);
     let m = m?;
     let q = cab::run(&zip, total, &o.inputs, &frames.iter().copied().collect())?;
@@ -796,7 +830,8 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
     let spans =
         if o.inputs.is_empty() { schedule::build(total, o.attract) } else { o.inputs.clone() };
     let cps = checkpoints(total);
-    let m = o.mame.run(g, &o.roms, work, WARM, total, &spans, &cps, start_of(&zip), &o.cache);
+    let m =
+        o.mame.run(g, &o.roms, work, warm_of(&zip), total, &spans, &cps, start_of(&zip), &o.cache);
     // The time limit for cabemu starts here.
     let _ = fs::write(out.join("mame.done"), "");
     let m = match m {

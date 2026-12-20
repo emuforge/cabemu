@@ -1,0 +1,3 @@
+# Boards whose first boot in MAME runs longer than usual before the compared run.
+# driver	frames	why
+seibu_spi	23000	a newly fitted SPI cartridge programs the sound flash for minutes; cabemu starts with the flash programmed
