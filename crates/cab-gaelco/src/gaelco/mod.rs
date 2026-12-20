@@ -13,6 +13,8 @@ pub mod gaelco2;
 mod gaelco2_roms;
 mod karnak_sound;
 mod mcu;
+#[cfg(test)]
+mod tests;
 pub mod type1;
 mod type1_mcu_roms;
 mod type1_roms;
