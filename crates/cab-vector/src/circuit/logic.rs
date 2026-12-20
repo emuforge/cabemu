@@ -576,6 +576,8 @@ impl Stateful for Logic {
         ticks.state(io);
         self.shots.state(io);
         self.due.state(io);
+        self.paces.state(io);
+        self.moved.state(io);
         if io.loading() {
             for (t, (at, shift)) in self.ticks.iter_mut().zip(ticks) {
                 *t = Tick { at, shift };
@@ -587,7 +589,8 @@ impl Stateful for Logic {
             self.shots.retain(|s| s.0 < self.gates.len());
             self.due.retain(|d| d.1 < self.level.len());
             self.mean.fill(Mean::default());
-            self.moved.clear();
+            self.paces.resize(self.clocks.len(), ([f64::NAN; 4], 0.0));
+            self.moved.retain(|s| *s < self.mean.len());
         }
     }
 }

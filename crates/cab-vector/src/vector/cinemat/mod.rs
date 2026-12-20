@@ -6,6 +6,7 @@
 
 use cab_board::beam::{self, BeamScreen, Stroke, Window};
 use cab_board::drive::{self, Drive};
+use cab_board::gun::AIM_ONE;
 use cab_board::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
@@ -159,6 +160,8 @@ pub struct Cinematronics {
     /// Speed Freak's gear, Space Wars' option, and what was pressed to change them.
     choice: u8,
     changing: u16,
+    /// How far the D-pad pushes Tail Gunner's stick.
+    pushed: [i32; 2],
     dial: Dial,
 }
 
@@ -204,6 +207,7 @@ impl Cinematronics {
             coined: false,
             choice: 1,
             changing: 0,
+            pushed: [0; 2],
             dial: Dial::default(),
         })
     }
@@ -248,6 +252,22 @@ impl Cinematronics {
                 }
                 low |= u32::from(pad & ArcadePad::BTN4 != 0) << 22;
             }
+            Extra::Speeds => {
+                // How far the stick is pushed chooses the sight's speed, when no button does.
+                for (p, at) in [(0, [14, 12, 9]), (1, [8, 13, 15])] {
+                    let buttons = ArcadePad::BTN2 | ArcadePad::BTN3 | ArcadePad::BTN4;
+                    let [x, y, ..] = input.axes[p].map(|a| i32::from(a).abs());
+                    let speed = match x.max(y) {
+                        0..8_000 => continue,
+                        8_000..18_000 => 0,
+                        18_000..29_000 => 1,
+                        _ => 2,
+                    };
+                    if input.pads[p].0 & buttons == 0 {
+                        low |= 1 << at[speed];
+                    }
+                }
+            }
             Extra::Skill => {
                 for (button, at) in
                     [(ArcadePad::BTN1, 0), (ArcadePad::BTN2, 2), (ArcadePad::BTN3, 6)]
@@ -291,8 +311,8 @@ impl Cinematronics {
                 }
             }
             Extra::Stick => {
-                low |= u32::from(input.triggers[0][1] > 40) << 5;
-                low |= u32::from(input.triggers[0][0] > 40) << 6;
+                low |= u32::from(input.guns[0].fire) << 5;
+                low |= u32::from(input.guns[0].second || input.triggers[0][0] > 40) << 6;
                 self.aim(input);
             }
             Extra::Dial => {
@@ -311,23 +331,31 @@ impl Cinematronics {
         self.coined = coin;
     }
 
-    /// Tail Gunner's stick is where the pad's is, or goes there at a hand's speed with the D-pad.
+    /// Tail Gunner's sight is where its stick is: the pad's stick, or the mouse or a finger, whose
+    /// place the sight goes to. The D-pad moves the stick at a hand's speed, and it springs back.
     fn aim(&mut self, input: &FrameInput) {
-        let axes = [input.axes[0][0], input.axes[0][1]];
-        let pads = [(ArcadePad::LEFT, ArcadePad::RIGHT), (ArcadePad::DOWN, ArcadePad::UP)];
-        for (i, (low, high)) in pads.into_iter().enumerate() {
-            let pushed = i32::from(axes[i]);
-            let goal = if pushed.abs() > 2_500 {
-                0x800 + (pushed - 2_500 * pushed.signum()) * 0x600 / (32_767 - 2_500)
-            } else {
-                let way = i32::from(held(input, 0, high)) - i32::from(held(input, 0, low));
-                let at = i32::from(self.hw.stick[i]);
-                at + (0x800 + way * 0x600 - at).clamp(-0x80, 0x80)
-            };
-            self.hw.stick[i] = goal as u16;
+        let (p, gun) = (&input.pointer, &input.guns[0]);
+        let one = |v: f32| (f64::from(v.clamp(0.0, 1.0)) * f64::from(AIM_ONE)).round() as i32;
+        let pointed = p.on_screen && (one(p.x), one(p.y)) == (gun.x, gun.y);
+        // The stick's travel, and what of it the picture's width and height are.
+        let (wide, tall) = if pointed { (4_100, 3_076) } else { (2 * REACH, 2 * REACH) };
+        let from = |v: i32, size: i32| {
+            (i64::from(v - AIM_ONE / 2) * i64::from(size) / i64::from(AIM_ONE)) as i32
+        };
+        let ways = [
+            (ArcadePad::LEFT, ArcadePad::RIGHT, from(gun.x, wide)),
+            (ArcadePad::DOWN, ArcadePad::UP, -from(gun.y, tall)),
+        ];
+        for (i, (low, high, at)) in ways.into_iter().enumerate() {
+            let way = i32::from(held(input, 0, high)) - i32::from(held(input, 0, low));
+            self.pushed[i] += (way * REACH - self.pushed[i]).clamp(-0x80, 0x80);
+            self.hw.stick[i] = (0x800 + (at + self.pushed[i]).clamp(-REACH, REACH)) as u16;
         }
     }
 }
+
+/// How far Tail Gunner's stick goes from its middle.
+const REACH: i32 = 0x600;
 
 /// The keys that player `p` holds on one of Sundance's pads of nine: the one that the stick points at,
 /// or the middle one.
@@ -372,6 +400,7 @@ impl ArcadeDriver for Cinematronics {
         self.shown.clear();
         self.mixer.reset();
         (self.choice, self.changing, self.coined) = (1, 0, false);
+        self.pushed = [0; 2];
         self.screen.show(&[]);
     }
 
@@ -417,13 +446,19 @@ impl ArcadeDriver for Cinematronics {
         Some(&self.cpu.ram)
     }
 
+    fn light_guns(&self) -> usize {
+        usize::from(self.hw.game.extra == Extra::Stick)
+    }
+
+    fn game_draws_sights(&self) -> bool {
+        true
+    }
+
     fn control_hints(&self) -> Vec<ControlHint> {
-        let mut hints = match self.hw.game.extra {
+        match self.hw.game.extra {
             Extra::Wheel => drive::hints(drive::Shifter::UpDown, false, &[]),
             _ => self.hw.game.hints.to_vec(),
-        };
-        hints.extend(cab_board::COIN_START_HINTS);
-        hints
+        }
     }
 
     fn state(&mut self, io: &mut StateIo) {
@@ -442,6 +477,7 @@ impl ArcadeDriver for Cinematronics {
             self.coined.state(io);
             self.choice.state(io);
             self.changing.state(io);
+            self.pushed.state(io);
             self.dial.state(io);
             self.mixer.state(io);
             self.screen.state(io);

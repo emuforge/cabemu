@@ -595,7 +595,7 @@ impl ArcadeDriver for G80Vector {
     }
 
     fn control_hints(&self) -> Vec<ControlHint> {
-        let mut hints = match self.hw.game {
+        match self.hw.game {
             Game::Eliminator | Game::Eliminator4 | Game::SpaceFury => {
                 vec![("Left stick, D-pad", "turn"), ("A", "fire"), ("B, R2 or up", "thrust")]
             }
@@ -614,9 +614,7 @@ impl ArcadeDriver for G80Vector {
                 ("X or R1", "photon torpedo"),
                 ("Y or L1", "warp"),
             ],
-        };
-        hints.extend(cab_board::COIN_START_HINTS);
-        hints
+        }
     }
 
     fn state(&mut self, io: &mut StateIo) {

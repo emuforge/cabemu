@@ -190,6 +190,8 @@ pub struct Island {
     rows: Vec<f64>,
     /// Nothing moves until something outside does.
     still: bool,
+    /// The switches' positions in the last step.
+    switched: u64,
     work: Vec<f64>,
 }
 
@@ -291,6 +293,7 @@ impl Island {
             held: vec![0.0; tight],
             rows: vec![0.0; stride(rows)],
             still: false,
+            switched: 0,
             work: Vec::new(),
             parts,
         }
@@ -591,8 +594,8 @@ impl Island {
         for (i, s) in self.parts.switches.iter().enumerate() {
             switches |= u64::from(closed[s.3]) << i;
         }
-        moved |=
-            self.solved.get(self.now).is_none_or(|s| s.mask >> (2 * self.at.len()) != switches);
+        moved |= self.switched != switches;
+        self.switched = switches;
         let tight = &self.parts.bends[..self.tight];
         // A bias that changes is not looked for.
         let ota = tight.iter().any(|b| matches!(b.law, Law::Ota(_)));
@@ -832,6 +835,7 @@ impl forge_state::Stateful for Island {
         self.drive.state(io);
         self.rows.state(io);
         self.still.state(io);
+        self.switched.state(io);
         if io.loading() {
             for (a, v) in self.at.iter_mut().zip(at) {
                 *a = [At::Low, At::Free, At::High][usize::from(v.min(2))];

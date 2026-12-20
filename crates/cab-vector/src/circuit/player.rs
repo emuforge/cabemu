@@ -4,6 +4,9 @@ use forge_state::{StateIo, Stateful};
 
 use super::{Circuit, RATE};
 
+/// The share of the way to the output that its resting level goes in a sample: 5 Hz.
+const COUPLING: f64 = std::f64::consts::TAU * 5.0 / RATE as f64;
+
 /// A circuit on a board.
 #[derive(Clone, Debug)]
 pub struct Player {
@@ -15,6 +18,8 @@ pub struct Player {
     clock: (u64, u64),
     /// What a volt is in the samples.
     gain: f64,
+    /// The output's resting level, which no loudspeaker's capacitor lets through.
+    rest: f64,
     /// Samples so far.
     at: u64,
     out: Vec<i16>,
@@ -33,6 +38,7 @@ impl Player {
             circuit,
             clock,
             gain: gain * 32_767.0,
+            rest: 0.0,
             at: 0,
             out: Vec::with_capacity(2048),
         }
@@ -41,6 +47,7 @@ impl Player {
     /// Power on again.
     pub fn reset(&mut self) {
         self.circuit = self.fresh.clone();
+        self.rest = 0.0;
         self.at = 0;
     }
 
@@ -65,7 +72,8 @@ impl Player {
     pub fn step(&mut self) {
         self.at += 1;
         let v = self.circuit.step() * self.gain;
-        self.out.push(v.clamp(-32_768.0, 32_767.0) as i16);
+        self.rest += (v - self.rest) * COUPLING;
+        self.out.push((v - self.rest).clamp(-32_768.0, 32_767.0) as i16);
     }
 
     /// Runs up to the processor's cycle `cycle`.
@@ -93,6 +101,7 @@ impl Player {
 impl Stateful for Player {
     fn state(&mut self, io: &mut StateIo) {
         self.circuit.state(io);
+        self.rest.state(io);
         self.at.state(io);
     }
 }

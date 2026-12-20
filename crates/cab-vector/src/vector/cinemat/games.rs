@@ -50,6 +50,8 @@ pub enum Extra {
     Wheel,
     /// Sundance's two pads of nine keys.
     Pads,
+    /// Star Hawk's buttons for the speed of the sight.
+    Speeds,
     /// Tail Gunner's stick.
     Stick,
     /// Boxing Bugs' dial.
@@ -165,7 +167,11 @@ pub static GAMES: &[Game] = &[
         switches: &[(5, 0, Button(1)), (6, 0, Button(2)), (7, 0, Start)],
         extra: Extra::Stick,
         sheet: sheets::TAILG,
-        hints: &[("Stick, D-pad, mouse", "aim"), ("A or R2", "fire"), ("B or L2", "shield")],
+        hints: &[
+            ("Left stick, D-pad, mouse", "aim (where it points)"),
+            ("A or R2", "fire"),
+            ("B or L2", "shield"),
+        ],
         ..BASE
     },
     Game {
@@ -223,7 +229,12 @@ pub static GAMES: &[Game] = &[
             (20, 1, Start),
             (21, 1, Button(1)),
         ],
-        hints: &[("Left stick, D-pad", "aim"), ("A", "fire"), ("B, X, Y", "slow, medium, fast")],
+        extra: Extra::Speeds,
+        hints: &[
+            ("Left stick, D-pad", "aim, the faster the further"),
+            ("A", "fire"),
+            ("B, X, Y", "aim slowly, as usual, fast"),
+        ],
         ..BASE
     },
     Game {
@@ -259,6 +270,8 @@ pub static GAMES: &[Game] = &[
             (1, 0, Button(1)),
             (2, 0, Thrust),
             (3, 0, Button(3)),
+            // The game starts with it.
+            (3, 0, Start),
             (4, 0, Right),
             (5, 0, Left),
         ],
@@ -332,7 +345,9 @@ pub static GAMES: &[Game] = &[
             (0, 1, Button(1)),
             (1, 1, Button(2)),
             (2, 1, Button(3)),
+            (2, 1, Start),
             (3, 0, Button(3)),
+            (3, 0, Start),
             (4, 0, Button(2)),
             (5, 0, Button(1)),
         ],
