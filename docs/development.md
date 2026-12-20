@@ -196,9 +196,14 @@ as it goes:
   a palette difference (one consistent colour mapping explains 90% of what
   differs) or different. Games get `EXACT`, `SAME`, `CLOSE`, `PARTLY`,
   `DIFFERENT` or `BLANK`, and up to six differing pairs as JPEG.
-- **Sound:** level, DC offset, clipping, balance, onset after the coin and the
-  octave-band spectrum before and after the first input, with symptoms such as
-  `AUDIO_SILENT`, `AUDIO_PITCH_SLOW` or `AUDIO_LEVEL_LOW`. With `--wavs`, the sweep keeps both
+- **Sound:** `whole` takes the same windows of both recordings over all of attract mode and all of
+  play, below 8 kHz (from there on MAME's resampler takes treble away that its chips make): a level
+  for each, their ratio, each octave's difference in dB, and the mean difference of the third octaves, each counted
+  by its amplitude in MAME, with (`off_db`) and without (`tone_db`) the level. The sweep prints the ratio and `off_db` of play. Where the RAM is
+  in step, 0.1 dB means something; where the games part, they play other sounds. DC offset, clipping, balance and onset
+  after the coin are there too, with symptoms such as `AUDIO_SILENT`, `AUDIO_TONE` or `AUDIO_LEVEL_LOW`.
+  The spectrum in `cabemu`, `mame` and `diff` is an older one, from 24 short windows that each emulator picks for
+  itself: it is kept for old reports, and moves by a tenth when nothing has changed. With `--wavs`, the sweep keeps both
   sounds, as `cabemu.wav` and `mame.wav` in the game's folder, for comparing single effects.
 
 MAME runs one processor until its next timer ends, and then the others: where two talk to each
