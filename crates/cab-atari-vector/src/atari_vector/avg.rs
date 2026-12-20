@@ -153,9 +153,7 @@ impl Avg {
     pub fn go(&mut self, now: u64) {
         self.pc = 0;
         self.sp = 0;
-        if !self.done(now) {
-            self.strokes.flush();
-        }
+        self.strokes.start(!self.done(now));
         self.halt = false;
         self.halted = u64::MAX;
         self.time = now;

@@ -87,6 +87,11 @@ struct Layout {
 }
 
 impl Game {
+    /// Cycles in a frame of MAME's screen.
+    const fn frame_cycles(self) -> u64 {
+        if matches!(self, Self::Tempest) { 25_200 } else { TICK * self.layout().ticks }
+    }
+
     const fn layout(self) -> Layout {
         let base = Layout {
             model: Model::Colour,
@@ -253,7 +258,7 @@ impl Hw {
     /// A read of a POKEY's register; 10 is its random number.
     pub fn read_pokey(&mut self, n: usize, a: u16) -> u8 {
         if a & 15 == 10
-            && let Some(v) = cab_board::trace::number()
+            && let Some(v) = cab_board::trace::number(self.cycle, self.game.frame_cycles())
         {
             return v;
         }
@@ -537,7 +542,7 @@ impl AvgBoard {
             screen: BeamScreen::new(width, height, window, l.sheets, TONE),
             mixer: AudioMixer::new(RATE),
             coupling: Default::default(),
-            frame_cycles: if game == Game::Tempest { 25_200 } else { TICK * l.ticks },
+            frame_cycles: game.frame_cycles(),
         };
         board.reset();
         Ok(board)

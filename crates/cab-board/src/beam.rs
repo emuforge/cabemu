@@ -283,38 +283,59 @@ impl BeamScreen {
             if steep { (self.height, self.width) } else { (self.width, self.height) };
         let first = ((p.0 - REACH) >> FRAC).max(0);
         let last = ((q.0 + REACH) >> FRAC).min(size_u as i32 - 1);
-        let width = self.width;
-        for u in first..=last {
-            let to_u = i64::from((u << FRAC) + ONE / 2 - p.0);
-            let mid = p.1 + ((to_u * slope) >> 16) as i32;
-            let lo = ((mid - spread + ONE / 2) >> FRAC).max(0);
-            let hi = ((mid + spread - ONE / 2) >> FRAC).min(size_v as i32 - 1);
-            if lo > hi {
-                continue;
+        let along = |u: i32| (i64::from((u << FRAC) + ONE / 2 - p.0) * length) / du;
+        let near_end = |u: i32| {
+            let at = along(u);
+            at < i64::from(3 * ONE) || length - at < i64::from(3 * ONE)
+        };
+        // Only a few steps are near an end, and those between need no more than the distance across.
+        let (mut from, mut to) = (first, last);
+        while from <= last && near_end(from) {
+            from += 1;
+        }
+        while to >= from && near_end(to) {
+            to -= 1;
+        }
+        // The line's middle at a step, in 1/65536 of 1/256 pixels past `p.1`.
+        let mid = |u: i32| i64::from((u << FRAC) + ONE / 2 - p.0) * slope;
+        let sides = Sides { steep, spread, size: size_v as i32 };
+        for u in (first..from).chain(to + 1..=last) {
+            let at = along(u);
+            let shade = |off| weight(off, cos, sin, at, length, true);
+            self.across(u as usize, p.1 + (mid(u) >> 16) as i32, sides, shade);
+        }
+        let mut v = mid(from);
+        for u in from..=to {
+            self.across(u as usize, p.1 + (v >> 16) as i32, sides, |off| across(off, cos));
+            v += slope << FRAC;
+        }
+    }
+
+    /// The pixels of a line at one step of its longer axis, whose middle is at `mid` on the other.
+    #[inline(always)]
+    fn across(&mut self, u: usize, mid: i32, sides: Sides, shade: impl Fn(i32) -> usize) {
+        let Sides { steep, spread, size } = sides;
+        let lo = ((mid - spread + ONE / 2) >> FRAC).max(0);
+        let hi = ((mid + spread - ONE / 2) >> FRAC).min(size - 1);
+        if lo > hi {
+            return;
+        }
+        let mut off = (lo << FRAC) + ONE / 2 - mid;
+        let (lo, hi, width) = (lo as usize, hi as usize, self.width);
+        if steep {
+            self.lit[u / BAND] |= 1 << (lo / BLOCK) | 1 << (hi / BLOCK);
+            let row = u * width;
+            for pixel in &mut self.rgba[row + lo..=row + hi] {
+                add(pixel, self.shades[shade(off)]);
+                off += ONE;
             }
-            // How far along the line this step's middle is, and whether an end is near.
-            let along = (to_u * length) / du;
-            let near_end = along < i64::from(3 * ONE) || length - along < i64::from(3 * ONE);
-            let (lo, hi) = (lo as usize, hi as usize);
-            if steep {
-                let row = u as usize * width;
-                self.lit[u as usize / BAND] |= 1 << (lo / BLOCK) | 1 << (hi / BLOCK);
-                for v in lo..=hi {
-                    let off = ((v as i32) << FRAC) + ONE / 2 - mid;
-                    let w = weight(off, cos, sin, along, length, near_end);
-                    add(&mut self.rgba[row + v], self.shades[w]);
-                }
-            } else {
-                let bit = 1 << (u as usize / BLOCK);
-                self.lit[lo / BAND] |= bit;
-                self.lit[hi / BAND] |= bit;
-                let mut at = lo * width + u as usize;
-                for v in lo..=hi {
-                    let off = ((v as i32) << FRAC) + ONE / 2 - mid;
-                    let w = weight(off, cos, sin, along, length, near_end);
-                    add(&mut self.rgba[at], self.shades[w]);
-                    at += width;
-                }
+        } else {
+            let bit = 1 << (u / BLOCK);
+            self.lit[lo / BAND] |= bit;
+            self.lit[hi / BAND] |= bit;
+            for pixel in self.rgba[lo * width + u..].iter_mut().step_by(width).take(hi - lo + 1) {
+                add(pixel, self.shades[shade(off)]);
+                off += ONE;
             }
         }
     }
@@ -365,12 +386,27 @@ impl Stateful for BeamScreen {
     }
 }
 
-/// The light (`0..=256`) a line gives a pixel `off` from its middle across the longer axis, at a
-/// step whose middle is `along` from its start.
+/// Whether a line runs down more than across, how far its light reaches to each side of a step's
+/// middle, and the picture's size that way.
+#[derive(Clone, Copy)]
+struct Sides {
+    steep: bool,
+    spread: i32,
+    size: i32,
+}
+
+/// The light (`0..=256`) a line gives a pixel `off` from its middle across the longer axis.
+#[inline(always)]
+fn across(off: i32, cos: i32) -> usize {
+    // At most 3 pixels and a bit, times 1.
+    let step = (off.unsigned_abs() * cos as u32) >> 16;
+    usize::from(*ACROSS.get(step as usize * STEPS / ONE as usize).unwrap_or(&0))
+}
+
+/// The same at a step whose middle is `along` from its start.
 #[inline(always)]
 fn weight(off: i32, cos: i32, sin: i64, along: i64, length: i64, near_end: bool) -> usize {
-    let across = ((i64::from(off.abs()) * i64::from(cos)) >> 16) as usize * STEPS / ONE as usize;
-    let w = u32::from(*ACROSS.get(across).unwrap_or(&0));
+    let w = across(off, cos) as u32;
     if !near_end {
         return w as usize;
     }

@@ -95,7 +95,8 @@ const USAGE: &str = "usage:
   as its input token (P2_BUTTON1, COIN2 and so on); axes, pointer, l2 and r2 are refused
   cabemu-dev reference trace --rom-dir DIR --out DIR [--mame-docker IMAGE | --mame PATH]
       [--cpu TAG] [--inputs-json PATH] GAME FROM TO
-      both emulators from power on with nothing pressed (or the script's buttons), one CPU (MAME's tag, maincpu by
+      both emulators from power on with nothing pressed (or, from the NVRAM that a first boot
+      leaves, with the script's buttons), one CPU (MAME's tag, maincpu by
       default) traced instruction by instruction in frames FROM..=TO (a board that runs it
       through cab_drivers::trace):
       the first instruction where the address, the registers or the cycles taken differ,
