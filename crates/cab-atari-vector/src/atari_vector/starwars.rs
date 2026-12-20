@@ -58,6 +58,9 @@ struct Audio {
     rom: Vec<u8>,
     riot: Riot,
     riot_at: u64,
+    /// The chip's interrupt line, and the cycle before which it stays so. Derived.
+    line: bool,
+    line_until: u64,
     pokeys: [Pokey; 4],
     pokeys_at: u64,
     speech: Tms5220,
@@ -101,6 +104,7 @@ impl Audio {
 
     /// What the RIOT's pins read: the speech chip's READY (low), and the two latches' flags.
     fn set_pins(&mut self) {
+        self.line_until = 0;
         self.riot.set_port_a_in(
             0x3B | bit(0x04, !self.speech.ready())
                 | bit(0x40, self.main_waits)
@@ -162,6 +166,7 @@ impl Audio {
             self.riot.write_ram(a, v);
             return;
         }
+        self.line_until = 0;
         self.tick_riot();
         self.riot.write_reg(a & 0x1F, v);
         let strobes = self.riot.port_a_pins() & 3;
@@ -243,9 +248,14 @@ impl Side for Audio {
 
     #[inline(always)]
     fn irq(&mut self) -> bool {
-        self.arrive();
-        self.tick_riot();
-        self.riot.irq()
+        if self.cycle >= self.line_until {
+            self.arrive();
+            self.tick_riot();
+            self.line = self.riot.irq();
+            let command = self.coming.front().map_or(u64::MAX, |c| c.0 + 1);
+            self.line_until = command.min(self.cycle + u64::from(self.riot.clocks_to_underflow()));
+        }
+        self.line
     }
 
     fn quiet_until(&self, _until: u64) -> u64 {
@@ -393,6 +403,7 @@ impl Main {
             0x4400 => {
                 self.catch_up_nearly();
                 self.audio.coming.push_back((self.cycle, v));
+                self.audio.line_until = 0;
             }
             0x4500..=0x45FF => self.nvram[usize::from(a & 0xFF)] = v & 0xF,
             0x4600..=0x461F => {
@@ -594,6 +605,8 @@ impl StarWarsBoard {
             rom: chips.iter().flat_map(|&c| sound[c..c + 0x2000].iter().copied()).collect(),
             riot: Riot::new(),
             riot_at: 0,
+            line: false,
+            line_until: 0,
             pokeys: std::array::from_fn(|_| {
                 let mut p = Pokey::new();
                 p.set_output(CLOCK, POKEY_STEP, LOAD);
@@ -920,6 +933,7 @@ impl ArcadeDriver for StarWarsBoard {
             self.frames.state(io);
             if io.loading() {
                 m.bank &= 0x1_0000;
+                m.audio.line_until = 0;
             }
         });
     }
