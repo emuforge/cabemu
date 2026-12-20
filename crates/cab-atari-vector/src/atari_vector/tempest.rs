@@ -117,7 +117,7 @@ pub fn set_inputs(
 /// The controls.
 pub fn hints() -> Vec<ControlHint> {
     vec![
-        ("Left stick, D-pad, mouse", "spin around the web"),
+        ("Left stick, D-pad, mouse", "spin, right is clockwise"),
         ("A or R2", "fire"),
         ("B or L2", "Superzapper"),
     ]

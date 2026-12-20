@@ -203,7 +203,7 @@ pub enum Sound {
 
 impl Hw {
     /// The time on the master clock.
-    fn now(&self) -> u64 {
+    fn master(&self) -> u64 {
         self.cycle * MASTER
     }
 
@@ -211,7 +211,7 @@ impl Hw {
     #[inline(always)]
     pub fn draw(&mut self) {
         if self.avg.busy() {
-            let now = self.now();
+            let now = self.master();
             let (rom, ram, pages) = (&self.rom, &self.ram, &self.pages);
             let (base, mask, vectors) = (self.vector_base, self.mask, self.vectors);
             self.avg.run(now, |a| {
@@ -240,7 +240,8 @@ impl Hw {
     /// The generator's halt flag on bit 6 and the 3 kHz clock on bit 7, as every board has them.
     pub fn halt_and_clock(&mut self) -> u8 {
         self.draw();
-        u8::from(self.avg.done(self.now())) << 6 | u8::from((self.cycle - START) & 0x100 != 0) << 7
+        u8::from(self.avg.done(self.master())) << 6
+            | u8::from((self.cycle - START) & 0x100 != 0) << 7
     }
 
     /// POKEY `n`, up to date.
@@ -403,8 +404,12 @@ impl Bus for Hw {
 }
 
 impl Side for Hw {
+    fn now(&self) -> u64 {
+        self.cycle
+    }
+
     fn quiet_until(&self, until: u64) -> u64 {
-        (self.tick_at - START).min(until)
+        self.tick_at.min(until)
     }
 
     fn peek(&self, address: u16) -> Option<u8> {
@@ -613,7 +618,7 @@ impl ArcadeDriver for AvgBoard {
         for p in &mut hw.pokeys {
             p.clear_audio();
         }
-        mos6502::run("maincpu", &mut self.cpu, hw, end);
+        mos6502::run("maincpu", &mut self.cpu, hw, end + START);
         hw.draw();
         hw.play();
         hw.tick_pokeys();

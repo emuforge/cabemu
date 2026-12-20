@@ -98,7 +98,11 @@ pub fn read_plane(hw: &mut Hw, a: u16) -> u8 {
         0x1802 => hw.ports[EXTRA],
         0x1804 => hw.math.low(),
         0x1806 => hw.math.high(),
-        // The stick's two potentiometers share the POKEY's inputs.
+        // The stick's two potentiometers share the POKEY's inputs. MAME gives $FF for them in the
+        // init mode of attract, and the program learns their range wrong.
+        0x1810..=0x181F if cab_board::trace::comparing() && hw.pokey(0).init_mode() => {
+            hw.read_pokey(0, a)
+        }
         0x1810..=0x181F => hw.read_switched(0, a, hw.stick[usize::from(hw.select & 1 ^ 1)]),
         0x1820..=0x185F => hw.earom.read(),
         _ => 0,
@@ -168,6 +172,20 @@ fn follow(at: u8, stick: i16, pad: i32, rest: i32, reach: i32) -> u8 {
     (i32::from(at) + (goal - i32::from(at)).clamp(-10, 10)) as u8
 }
 
+/// Red Baron's stick as its operator would move it after power on. The program learns how far the
+/// potentiometers go from what it has seen, and until then a first push to the left or up does
+/// nothing for a second.
+fn tried(cycle: u64) -> u8 {
+    const SECOND: u64 = 1_512_000;
+    if cycle < SECOND * 9 / 2 {
+        0x40
+    } else if cycle < 7 * SECOND {
+        0xC0
+    } else {
+        0x80
+    }
+}
+
 /// Sets the switches for a frame.
 pub fn set_inputs(hw: &mut Hw, input: &FrameInput, config: &DriverConfig) {
     let pad = &input.pads[0];
@@ -190,6 +208,10 @@ pub fn set_inputs(hw: &mut Hw, input: &FrameInput, config: &DriverConfig) {
                 (cross(ArcadePad::LEFT, ArcadePad::RIGHT), cross(ArcadePad::UP, ArcadePad::DOWN));
             hw.stick[0] = follow(hw.stick[0], x, across, 0x80, 64);
             hw.stick[1] = follow(hw.stick[1], y.saturating_neg(), down, 0x80, 64);
+            hw.latched.1 |= hw.stick != [0x80; 3] || cab_board::trace::comparing();
+            if !hw.latched.1 {
+                hw.stick[..2].fill(tried(hw.cycle));
+            }
         }
         Game::Bradley => {
             tank_switches(hw, input, config);

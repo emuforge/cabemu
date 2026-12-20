@@ -44,8 +44,10 @@ enum Game {
 
 /// Where the boards' dividers stand as the processor comes out of reset, as in MAME.
 const START: u64 = 2;
-/// Bytes of work RAM.
-const RAM: usize = 0x400;
+/// Where vector RAM and the two switched pages lie in [`Hw::ram`]. Lunar Lander has only $100 bytes
+/// in front, just below vector RAM.
+const VECTORS: usize = 0x200;
+const PAGES: usize = VECTORS + 0x800;
 
 /// What the processor is connected to.
 struct Hw {
@@ -58,7 +60,7 @@ struct Hw {
     self_test: bool,
     /// When the program last held the watchdog off.
     kicked: u64,
-    /// Work RAM, then vector RAM.
+    /// Work RAM, vector RAM, then the pages that the RAM select line swaps.
     ram: Vec<u8>,
     /// The 32 KiB that the 15 address lines reach, with the ROMs in place.
     rom: Vec<u8>,
@@ -118,7 +120,7 @@ impl Hw {
     fn draw(&mut self) {
         let now = self.cycle * MASTER;
         if self.dvg.busy() {
-            let (vram, rom) = (&self.ram[RAM..], &self.rom);
+            let (vram, rom) = (&self.ram[VECTORS..], &self.rom);
             self.dvg.run(now, |a| {
                 let at = usize::from(a & 0x1FFF);
                 if at < 0x800 { vram[at] } else { rom[0x4000 + at] }
@@ -129,10 +131,9 @@ impl Hw {
     #[inline(always)]
     fn ram_at(&self, a: u16) -> usize {
         match self.game {
-            Game::Lander => usize::from(a & 0xFF),
-            // The RAM select line swaps pages 2 and 3.
-            _ if a & 0x200 != 0 => usize::from(a & 0x3FF ^ self.swap),
-            _ => usize::from(a & 0x3FF),
+            Game::Lander => 0x100 + usize::from(a & 0xFF),
+            _ if a & 0x200 != 0 => PAGES + usize::from(a & 0x1FF ^ self.swap),
+            _ => usize::from(a & 0x1FF),
         }
     }
 
@@ -256,7 +257,7 @@ impl Bus for Hw {
         } else if a < 0x2000 {
             if a < 0x400 || self.game == Game::Lander { self.ram[self.ram_at(a)] } else { 0 }
         } else if a >= 0x4000 {
-            self.ram[RAM + usize::from(a - 0x4000)]
+            self.ram[VECTORS + usize::from(a - 0x4000)]
         } else {
             self.read_io(a)
         };
@@ -274,7 +275,7 @@ impl Bus for Hw {
             }
         } else if (0x4000..0x4800).contains(&a) {
             self.draw();
-            self.ram[RAM + usize::from(a - 0x4000)] = value;
+            self.ram[VECTORS + usize::from(a - 0x4000)] = value;
         } else if a < 0x4000 {
             self.write_io(a, value);
         }
@@ -303,15 +304,19 @@ impl Bus for Hw {
 }
 
 impl Side for Hw {
+    fn now(&self) -> u64 {
+        self.cycle
+    }
+
     fn quiet_until(&self, until: u64) -> u64 {
-        (self.nmi_at - START).min(until)
+        self.nmi_at.min(until)
     }
 
     fn peek(&self, address: u16) -> Option<u8> {
         let a = address & 0x7FFF;
         match a {
             0x4800.. => Some(self.rom[usize::from(a)]),
-            0x4000..0x4800 => Some(self.ram[RAM + usize::from(a - 0x4000)]),
+            0x4000..0x4800 => Some(self.ram[VECTORS + usize::from(a - 0x4000)]),
             0..0x400 => Some(self.ram[self.ram_at(a)]),
             _ => None,
         }
@@ -374,7 +379,7 @@ impl AsteroidBoard {
                 nmi: false,
                 self_test: false,
                 kicked: 0,
-                ram: vec![0; RAM + 0x800],
+                ram: vec![0; PAGES + 0x200],
                 rom,
                 swap: 0,
                 dvg: Dvg::new(prom),
@@ -515,7 +520,7 @@ impl ArcadeDriver for AsteroidBoard {
         if let Some(p) = &mut hw.pokey {
             p.clear_audio();
         }
-        mos6502::run("maincpu", &mut self.cpu, hw, end);
+        mos6502::run("maincpu", &mut self.cpu, hw, end + START);
         hw.draw();
         hw.play();
         if hw.cycle - hw.kicked > WATCHDOG {
@@ -561,7 +566,8 @@ impl ArcadeDriver for AsteroidBoard {
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        Some(&mut self.hw.ram)
+        let from = if self.hw.game == Game::Lander { 0x100 } else { 0 };
+        Some(&mut self.hw.ram[from..PAGES])
     }
 
     fn nvram(&self) -> Option<&[u8]> {

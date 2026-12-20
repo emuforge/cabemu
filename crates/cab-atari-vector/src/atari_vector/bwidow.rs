@@ -231,6 +231,7 @@ pub fn hints(game: Game) -> Vec<ControlHint> {
         return vec![
             ("Left stick, D-pad", "move"),
             ("Right stick", "fire that way"),
+            ("Left stick + Start", "begin"),
             ("Y, A, X, B", "fire up, down, left, right"),
         ];
     }

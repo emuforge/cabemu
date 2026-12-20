@@ -17,6 +17,7 @@ mod discrete;
 mod dvg;
 mod er2055;
 mod mathbox;
+pub mod mhavoc;
 mod mos6502;
 mod pad;
 mod roms;
@@ -54,6 +55,11 @@ static DRIVERS: &[DriverFactory] = &[
         driver_id: "atari_bwidow",
         family_name: "Atari Black Widow",
         create: avg_board::create_driver,
+    },
+    DriverFactory {
+        driver_id: mhavoc::DRIVER_ID,
+        family_name: "Atari Major Havoc",
+        create: mhavoc::create_driver,
     },
 ];
 
