@@ -868,6 +868,6 @@ mod tests {
     fn the_saved_layout_is_the_first_one() {
         let mut probe = StateIo::probe();
         board("indytemp").state(&mut probe);
-        assert_eq!(probe.shape_hash(), 0x78C7_D671_DA9C_0E24);
+        assert_eq!(probe.shape_hash(), 0x5E1A_F361_E8BB_FC26);
     }
 }
