@@ -552,8 +552,7 @@ fn spec_for(shortname: &str) -> SnkSpec {
 /// game has it in the same place; the bootlegs for a plain joystick are not here.
 fn facing_of(shortname: &str) -> Option<Facing> {
     match shortname {
-        // One byte for both players, who take turns.
-        "tnk3" | "tnk3j" => Some(Facing::new([0xFD47, 0xFD47], 1)),
+        "tnk3" | "tnk3j" => Some(Facing::new([0xFD47, 0xFD8D], 1)),
         "ikari" | "ikaria" | "ikaria2" | "ikarinc" | "ikarijp" | "victroad" | "dogosoke" => {
             Some(Facing::new([0xFDB6, 0xFE06], 1))
         }
@@ -1041,7 +1040,7 @@ impl SnkHw {
     /// Updates modern-gamepad rotary sticks, dials, and trackball once per frame.
     fn update_analog_controls(&mut self) {
         for p in 0..2 {
-            let facing = self.facing.and_then(|f| f.read(self.work_ram_at(f.at[p])));
+            let facing = self.player_facing(p);
             self.rotary[p].turn(&self.input, p, [ArcadePad::BTN5, ArcadePad::BTN6], 8, facing);
         }
 
@@ -1106,6 +1105,17 @@ impl SnkHw {
                 self.tb_y[p] = self.tb_y[p].wrapping_add(dy) & 0x7F;
             }
         }
+    }
+
+    /// The way faced by the player whom the joystick of player `p` moves, as the game keeps it. In TNK III they
+    /// take turns, on one joystick where the cabinet is upright: bit 4 of $FC58 says whose turn it is.
+    fn player_facing(&self, p: usize) -> Option<u8> {
+        let facing = self.facing?;
+        let player = match self.spec.input {
+            InputKind::Tnk3 => usize::from(self.work_ram_at(0xFC58) >> 4 & 1),
+            _ => p,
+        };
+        facing.read(self.work_ram_at(facing.at[player]))
     }
 
     /// A byte of work RAM by its address in the maps of the games in [`facing_of`].
@@ -4496,5 +4506,14 @@ mod tests {
         }
         assert_eq!(notches, [0, 1, 2]);
         assert_eq!(hw.rotary[1].clockwise(), 0);
+
+        // In TNK III the same joystick turns player 2's turret when it is that player's turn.
+        hw.spec = spec_for("tnk3");
+        hw.facing = facing_of("tnk3");
+        hw.tx_videoram.fill(0);
+        hw.tx_videoram[0x58D] = 6;
+        assert_eq!(hw.player_facing(0), Some(0));
+        hw.tx_videoram[0x458] = 0x34;
+        assert_eq!(hw.player_facing(0), Some(3));
     }
 }

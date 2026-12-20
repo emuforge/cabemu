@@ -202,7 +202,7 @@ modern gamepads without requiring dedicated arcade hardware:
     | Games | Player 1, 2 | Value |
     |---|---|---|
     | `ikari`, `victroad` and their sets | `$FDB6`, `$FE06` | 0 up, 2 up-right, ... 14 up-left |
-    | `tnk3`, `tnk3j` | `$FD47` for both | the same |
+    | `tnk3`, `tnk3j`, whose players take turns (bit 4 of `$FC58`: player 2's) | `$FD47`, `$FD8D` | the same |
     | `gwar` and its sets | `$E3D3`, `$E437` | the same |
     | `bermudat`, `bermudatj` | `$F408`, `$F4A8` | 0 to 7 |
     | `worldwar`, `bermudata` | `$F408`, `$F448` | 0 to 14 by 2 |
