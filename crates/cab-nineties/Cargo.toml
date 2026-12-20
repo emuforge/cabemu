@@ -18,6 +18,7 @@ cab-capcom.workspace = true
 cab-gaelco.workspace = true
 cab-konami.workspace = true
 cab-m68020.workspace = true
+cab-shmup16.workspace = true
 cab-midway.workspace = true
 cab-rom.workspace = true
 cab-sched.workspace = true
@@ -40,6 +41,7 @@ forge-ym2203.workspace = true
 forge-ym2610.workspace = true
 forge-ym2612.workspace = true
 forge-ymf278b.workspace = true
+forge-ymz280b.workspace = true
 forge-z80.workspace = true
 
 [features]
@@ -52,6 +54,7 @@ dyn-bus = [
     "cab-gaelco/dyn-bus",
     "cab-konami/dyn-bus",
     "cab-m68020/dyn-bus",
+    "cab-shmup16/dyn-bus",
     "cab-midway/dyn-bus",
     "cab-taito/dyn-bus",
     "forge-6502/dyn-bus",

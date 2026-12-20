@@ -26,6 +26,8 @@ pub mod gcpinbal;
 mod gcpinbal_roms;
 pub mod gunbustr;
 mod gunbustr_roms;
+pub mod jchan;
+mod jchan_roms;
 mod kit;
 mod konami_pcm;
 pub mod mcatadv;
@@ -144,6 +146,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Excellent System ES-9206",
         create: aquarium::create_driver,
     },
+    DriverFactory {
+        driver_id: jchan::DRIVER_ID,
+        family_name: "Kaneko Jackie Chan",
+        create: jchan::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -174,6 +181,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         battlera_roms::ROM_SETS,
         gcpinbal_roms::ROM_SETS,
         aquarium_roms::ROM_SETS,
+        jchan_roms::ROM_SETS,
     ]
     .concat()
 }
