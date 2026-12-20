@@ -34,10 +34,12 @@ pub fn run(
     pictures: &BTreeSet<i64>,
 ) -> Result<Run, String> {
     let nvram = warm_nvram(zip);
+    // MAME's snapshot of a vector screen stands upright, its other pictures as the board draws.
+    let vector = super::vector::screen(zip, pictures.len());
     let settings = CoreSettings {
         crosshair: false,
         save_nvram: nvram.is_some(),
-        rotation: RotationMode::Rot0,
+        rotation: if vector.is_some() { RotationMode::Auto } else { RotationMode::Rot0 },
         ..CoreSettings::default()
     };
     let mut console = Console::load_file(zip, settings)?;
@@ -64,7 +66,9 @@ pub fn run(
             for px in rgba.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&px[..3]);
             }
-            frames.insert(f, Frame { w: w as usize, h: h as usize, rgb });
+            let frame = Frame { w: w as usize, h: h as usize, rgb };
+            frames
+                .insert(f, vector.as_ref().map_or_else(|| frame.clone(), |v| v.fit(frame.clone())));
         }
     }
     let rate = console.audio_sample_rate();
