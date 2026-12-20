@@ -18,6 +18,7 @@ pixels run at half of it, the sound computer's 6502 at an eighth.
 | `atari_eprom` | Escape from the Planet of the Robot Monsters, Guts n' Glory | two 68000s (one in Guts n' Glory), 6502 (JSA I, JSA II) | YM2151, TMS5220C or MSM6295 |
 | `atari_g1` | Pit-Fighter, Hydra | 68000 at 14.318 MHz, 6502 (JSA II) | YM2151, MSM6295 |
 | `atari_g42` | Guardians of the 'Hood, Road Riot 4WD, Danger Express | 68000 at 14.318 MHz, 6502 (JSA III), ASIC65 (TMS320C15) | YM2151, MSM6295 |
+| `atari_gt` | Primal Rage, T-MEK | 68EC020 at 25 MHz, TMS320C31 at 33.8688 MHz (CAGE) | four converters fed by the TMS320C31's DMA |
 | `atari_vad` | Batman, ThunderJaws, Off the Wall | 68000 at 14.318 MHz in Batman, at 7.159 in the others, two of them in ThunderJaws, 6502 (JSA III, JSA II) | YM2151, MSM6295 |
 | `atari_skullxbo` | Skull & Crossbones | 68000, 6502 (JSA II) | YM2151, MSM6295 |
 | `atari_badlands` | Bad Lands | 68000, 6502 | YM2151 |
@@ -144,6 +145,21 @@ Road Riot learns in its switch test how far the wheel and the pedal go, and keep
 The set's EEPROM has zeros there, and with those the game drives straight ahead at half throttle,
 also in MAME. cabemu starts with the four bytes that the test writes (both copies).
 
+**GT.** The 68EC020 mixes each pixel from tables. The playfield, the objects or the characters choose
+a colour of the first table, whose three parts go through a table for each of red, green and blue.
+T-MEK has a second layer of objects with a table of its own, which shines through the first or dims
+it. A timer interrupts 250 times a second.
+
+Its sound board, the CAGE, is a TMS320C31 with 64K words of RAM. The chip's boot loader copies the
+program from a boot table in ROM, as TI's manual describes, and cabemu does the same without the
+chip's own ROM. The DMA sends 256 words at a time from the chip's RAM to the serial port, at 88,200
+words a second: 22,050 for each of four channels.
+
+The protection chips of both games answer only what the games ask for, as in MAME. In T-MEK, two
+instructions would cover the ground and the radar, and their writes are left out.
+
+T-MEK has a stick for each tread. Both pushed sideways slide the tank. The D-pad drives both treads.
+
 **VAD boards.** Batman and ThunderJaws have two playfields; a tile's colour decides which one is in
 front. Off the Wall has one, a paddle for each of its players, and a chip that answers in a part
 of the program's addresses: cabemu answers as MAME does.
@@ -183,6 +199,8 @@ frame with three players in the game. What differs with the real times:
 - **When a read sees the bus.** MAME's 68000 reads some 12 cycles after its instruction starts, here
   the read has the time of its instruction's start. A loop that waits for the edge of the vertical
   blank may turn once more, and Cyberball's field is then one step of the camera apart.
+- **The CAGE's sound.** MAME's converters put a 0 in place of every third sample. Its sounds are
+  a third lower there, with a tone at 16 kHz over them.
 - **System 2's timed interrupt** comes 244.14 times a second, counted from the 6502's start as in
   MAME. The board's counter runs on by itself, and its phase at the start is not known.
 - **720 Degrees** chooses notes with the POKEY's random number, which is another one on every cycle.
