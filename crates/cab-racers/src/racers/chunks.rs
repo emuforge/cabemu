@@ -56,14 +56,14 @@ impl Canvas {
             if y < 0 || y >= self.height as i32 {
                 continue;
             }
-            let at = if p.flip.1 { p.height - 1 - line } else { line } * step_y >> 16;
+            let at = (if p.flip.1 { p.height - 1 - line } else { line } * step_y) >> 16;
             let pixels = row(at as usize);
             if pixels == [0; 16] {
                 continue;
             }
             let start = y as usize * self.width;
             for x in from..to {
-                let n = if p.flip.0 { p.width - 1 - (x - p.x) } else { x - p.x } * step_x >> 16;
+                let n = (if p.flip.0 { p.width - 1 - (x - p.x) } else { x - p.x } * step_x) >> 16;
                 let pen = pixels[(n & 15) as usize];
                 if pen != 0 {
                     let at = start + x as usize;
@@ -82,7 +82,7 @@ const SPREAD: [[u8; 8]; 256] = {
     let mut out = [[0; 8]; 256];
     let mut i = 0;
     while i < 2048 {
-        out[i / 8][i % 8] = (i / 8 >> (7 - i % 8) & 1) as u8;
+        out[i / 8][i % 8] = ((i / 8) >> (7 - i % 8) & 1) as u8;
         i += 1;
     }
     out

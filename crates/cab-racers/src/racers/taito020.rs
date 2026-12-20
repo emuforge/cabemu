@@ -503,15 +503,20 @@ impl Taito020 {
             Game::UnderFire => {
                 let trigger = |p: usize| {
                     let g = &input.guns[p];
-                    on(g.fire) | on(g.second) << 1
+                    on(g.trigger(false)) | on(g.second) << 1
                 };
                 m.ports[1] = !(8 | trigger(0) << 4 | trigger(1) << 6);
                 m.ports[2] = !starts;
                 m.ports[7] = !coins;
                 for (p, gun) in m.guns.iter_mut().enumerate() {
                     let g = &input.guns[p];
-                    let across = |v: i32| (v.clamp(0, AIM_ONE - 1) as u32 * 0x100 >> 16) as u16;
-                    *gun = [(255 - across(g.x)) << 6, across(g.y) << 6];
+                    let across = |v: i32| ((v.clamp(0, AIM_ONE - 1) as u32 * 0x100) >> 16) as u16;
+                    // The game reloads when the gun points past its calibrated edges.
+                    *gun = if g.shoots_off_screen(false) {
+                        [255 << 6, 0]
+                    } else {
+                        [(255 - across(g.x)) << 6, across(g.y) << 6]
+                    };
                 }
             }
         }
@@ -911,7 +916,12 @@ impl Board for Taito020 {
     fn hints(&self) -> Vec<ControlHint> {
         match self.main.game {
             Game::UnderFire => {
-                vec![("Either stick", "aim"), ("R2 or A", "shoot"), ("L2 or B", "shotgun")]
+                vec![
+                    ("Either stick", "aim"),
+                    ("R2 or A", "shoot"),
+                    ("L2 or B", "shotgun"),
+                    ("X", "reload"),
+                ]
             }
             Game::GroundEffects => drive::hints(Shifter::LowHigh, true, &[]),
             _ => drive::hints(Shifter::LowHigh, true, &["nitro"]),
@@ -920,5 +930,19 @@ impl Board for Taito020 {
 
     fn guns(&self) -> usize {
         if self.main.game == Game::UnderFire { 2 } else { 0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn super_chase_reaches_the_devices_at_the_places_of_the_other_boards() {
+        assert_eq!(place(Game::SuperChase, 0x14_0010), 0x30_0010);
+        assert_eq!(place(Game::SuperChase, 0x1B_0004), 0x83_0004);
+        assert_eq!(place(Game::SuperChase, 0x28_1234), 0xA0_1234);
+        assert_eq!(place(Game::SuperChase, 0x34_0003), 0x60_0003);
+        assert_eq!(place(Game::UnderFire, 0x14_0010), 0x14_0010);
     }
 }

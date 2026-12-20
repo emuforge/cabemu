@@ -42,6 +42,8 @@ struct Sound {
     pace: u64,
     latch: u8,
     nmi: bool,
+    /// The Z80 cycle at which the YM2151 is no longer busy.
+    busy: u64,
     /// Where the two chips are, in Z80 cycles.
     made: [u64; 2],
     speed: u64,
@@ -57,15 +59,16 @@ impl Sound {
         while self.made[0] + SAMPLE <= until {
             self.made[0] += SAMPLE;
             let (l, r) = self.music.step_sample();
-            // MAME's 0.45 of the chip's level, whose core gives a quarter.
+            // MAME's level, measured: its 0.45 of the chip's.
             for (out, v) in self.out.iter_mut().zip([l, r]) {
-                out.push((i32::from(v) * 9 / 5) as i16);
+                out.push((i32::from(v) * 27 / 10).clamp(-32_768, 32_767) as i16);
             }
         }
         while self.made[1] + self.pace <= until {
             self.made[1] += self.pace;
             let v = self.voice.step_sample(&self.voices);
-            self.out[2].push((i32::from(v) * 3 / 4) as i16);
+            // MAME's 0.75 of the chip's level, whose core gives a quarter.
+            self.out[2].push((i32::from(v) * 3).clamp(-32_768, 32_767) as i16);
         }
     }
 }
@@ -77,7 +80,9 @@ impl forge_z80::Bus for Sound {
             0xE000..=0xFFEF => self.ram[usize::from(address & 0x1FFF)],
             0xFFF0 | 0xFFF1 => {
                 self.hear(at);
-                self.music.read_port(address as u8 & 1)
+                // The chip is busy for 64 of its clocks after a write of data; the games test it.
+                let busy = if at < self.busy { 0x80 } else { 0 };
+                self.music.read_port(address as u8 & 1) | busy
             }
             // The games read the chip's busy bits the other way round.
             0xFFF4 => {
@@ -95,6 +100,9 @@ impl forge_z80::Bus for Sound {
             0xFFF0 | 0xFFF1 => {
                 self.hear(at);
                 self.music.write_port(address as u8 & 1, value);
+                if address & 1 != 0 {
+                    self.busy = at + 64 * self.speed / 100;
+                }
             }
             0xFFF4 => {
                 self.hear(at);
@@ -328,7 +336,7 @@ fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDri
     }
     let decode = |rom: &[u8]| {
         let mut out = vec![0; rom.len() * 2];
-        for (tile, bytes) in rom.chunks_exact(4).enumerate() {
+        for (tile, bytes) in rom.as_chunks::<4>().0.iter().enumerate() {
             let px = &mut out[tile * 8..tile * 8 + 8];
             for (n, &b) in [1, 0, 3, 2].iter().enumerate() {
                 px[n * 2] = bytes[b] >> 4;
@@ -367,6 +375,7 @@ fn create(set: &LoadedRomSet, config: &DriverConfig) -> Result<Box<dyn ArcadeDri
                 pace,
                 latch: 0,
                 nmi: false,
+                busy: 0,
                 made: [0; 2],
                 speed: 100,
                 sides: [stream.clone(), stream],
@@ -420,8 +429,7 @@ impl Aba011 {
         let third = 0x0D & if service { !4 } else { 0xFF };
         let mut dips = if s.big_fight { [0xFF, 0x7F] } else { [0xFF, 0x6E] };
         if config.difficulty != Difficulty::Default {
-            let hard =
-                [0x40, 0x40, 0x60, 0x20, 0][config.difficulty.to_index().min(5) as usize - 1];
+            let hard = [0x40, 0x40, 0x60, 0x20, 0][config.difficulty.to_index().min(5) - 1];
             dips[1] = dips[1] & !0x60 | hard;
         }
         for (dip, set) in dips.iter_mut().zip([config.dip_a, config.dip_b]) {
@@ -474,7 +482,7 @@ impl Aba011 {
                 if (cell & 0x8000 != 0) != front {
                     continue;
                 }
-                let bank = s.banks >> ((cell & 0xC00) >> 10) * 4 & 15;
+                let bank = s.banks >> (((cell & 0xC00) >> 10) * 4) & 15;
                 let tile = usize::from(cell & 0x3FF | bank << 10);
                 let (px, py) = (map_x & 7, map_y & 7);
                 let seen =
@@ -509,7 +517,7 @@ impl Aba011 {
         } else {
             self.gfx.cluts.iter().map(|&c| rgb(s.palette[4096 + usize::from(c)])).collect()
         };
-        for entry in s.sprites[bank..bank + 0x800].chunks_exact(6) {
+        for entry in s.sprites[bank..bank + 0x800].as_chunks::<6>().0 {
             let index = usize::from(entry[0]);
             if index == 0xFFFF || entry[4] == 0xFFFF {
                 return;
@@ -531,11 +539,11 @@ impl Aba011 {
             while lines > 0 {
                 let line =
                     if h & 1 != 0 { &low[at_low..at_low + 4] } else { &high[at_high..at_high + 4] };
-                let width = i32::from(line[0]) + 1;
+                let width = usize::from(line[0]) + 1;
                 let offset = i32::from(line[1]) * scale * 8;
-                let mut base = (usize::from(line[2]) | usize::from(line[3]) << 8) * 2;
+                let first = (usize::from(line[2]) | (usize::from(line[3]) << 8)) * 2;
                 let mut x = if flip.0 { render_x - offset - scale * 8 } else { render_x + offset };
-                for _ in 0..width {
+                for base in (first..).take(width) {
                     let half = base & 1;
                     let tiles = &self.gfx.sprites[half];
                     let tile = (base >> 1) % (tiles.len() / 64).max(1);
@@ -546,7 +554,6 @@ impl Aba011 {
                         palette: &palette,
                     };
                     zoomed(out, tiles, tile, color, flip, (x, render_y), scale, shadows);
-                    base += 1;
                     x += if flip.0 { -scale * 8 } else { scale * 8 };
                 }
                 if h & 1 != 0 {
@@ -721,7 +728,7 @@ impl Board for Aba011 {
         o.ram.fill(0);
         o.music.reset();
         o.voice.reset();
-        (o.latch, o.nmi, o.made) = (0, false, [0; 2]);
+        (o.latch, o.nmi, o.made, o.busy) = (0, false, [0; 2], 0);
         for (n, cpu) in self.cpus.iter_mut().enumerate() {
             *cpu = forge_m68000::Cpu::new();
             cpu.reset(&mut Wires(n, s));
@@ -767,6 +774,7 @@ impl Board for Aba011 {
         o.voice.state(io);
         o.latch.state(io);
         o.nmi.state(io);
+        o.busy.state(io);
         o.made.state(io);
         o.sides.state(io);
         o.voice_stream.state(io);
@@ -787,5 +795,17 @@ impl Board for Aba011 {
 
     fn left_stick_is_pad(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn five_bits_of_a_colour_spread_over_the_whole_byte() {
+        assert_eq!(level(0), 0);
+        assert_eq!(level(31), 255);
+        assert_eq!(rgb(0x7C00).to_le_bytes(), [255, 0, 0, 255]);
     }
 }

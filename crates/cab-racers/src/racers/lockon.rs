@@ -90,8 +90,8 @@ impl Sound {
             self.made += SAMPLE;
             let (fm, ssg) = self.chip.step_sample_parts();
             for (n, out) in self.out.iter_mut().enumerate() {
-                let v = (i32::from(fm) * FM >> 8) * (gains[n] >> 2)
-                    + (i32::from(ssg) * SSG >> 8) * (tone[n] >> 2);
+                let v = ((i32::from(fm) * FM) >> 8) * (gains[n] >> 2)
+                    + ((i32::from(ssg) * SSG) >> 8) * (tone[n] >> 2);
                 out.push((v >> 14).clamp(-32_768, 32_767) as i16);
             }
         }
@@ -499,7 +499,7 @@ impl LockOn {
         ];
         let hard = match config.difficulty {
             Difficulty::Default => 0,
-            d => [4, 4, 0, 8, 12][d.to_index().min(5) as usize - 1],
+            d => [4, 4, 0, 8, 12][d.to_index().min(5) - 1],
         };
         let mut dips = [0xD0 | hard, 0x40];
         for (dip, set) in dips.iter_mut().zip([config.dip_a, config.dip_b]) {
@@ -540,11 +540,11 @@ impl LockOn {
     fn fill(&mut self) -> Option<u64> {
         let s = &self.shared;
         let buffer = &mut self.buffers[0];
-        for (y, line) in buffer.chunks_exact_mut(512).take(TALL).enumerate() {
+        for (y, line) in buffer.as_chunks_mut::<512>().0.iter_mut().take(TALL).enumerate() {
             scenery(&self.gfx, s, y, &mut line[..WIDE]);
         }
         let mut end = None;
-        for (y, line) in buffer.chunks_exact_mut(512).take(TALL).enumerate() {
+        for (y, line) in buffer.as_chunks_mut::<512>().0.iter_mut().take(TALL).enumerate() {
             ground(&self.gfx, s, y, &mut line[..WIDE]);
             if word(&s.ground[..], (3 + (y + 1) * 3 + 2) & 0x7FF) & 0x8000 != 0 {
                 end = Some((WIDE * y) as u64 * CLOCK / BUFFER);
@@ -583,7 +583,7 @@ impl LockOn {
         };
         column &= 0xFF;
         let mut pens = [0u16; 320];
-        for (y, out) in self.rgba.chunks_exact_mut(320).enumerate() {
+        for (y, out) in self.rgba.as_chunks_mut::<320>().0.iter_mut().enumerate() {
             let (mut cx, mut ax, mut cy, mut ay) = (column, sum_x, line, sum_y);
             for pen in &mut pens {
                 *pen = self.buffers[1][(cy & 0x1FF) as usize * 512 + (cx & 0x1FF) as usize];
@@ -605,13 +605,13 @@ impl LockOn {
 
 /// A line of the scenery.
 fn scenery(gfx: &Gfx, s: &Shared, y: usize, line: &mut [u16]) {
-    let row = y + usize::from(s.scroll[1]) & 0x1FF;
+    let row = (y + usize::from(s.scroll[1])) & 0x1FF;
     // With this bit the map does not go round, which shows when the picture rolls.
     let mask = if s.scroll[1] & 0x8000 != 0 && row & 0x100 != 0 { 7 } else { 0x7FF };
     let mut column = usize::from(s.scroll[0]).wrapping_sub(8) & 0x1FF;
     let mut x = 0;
     while x < line.len() {
-        let tile = word(&s.scene[..], ((row & !7) << 3) + (column >> 3) & mask);
+        let tile = word(&s.scene[..], (((row & !7) << 3) + (column >> 3)) & mask);
         let color = u16::from(gfx.scene[0x3_0000 + usize::from(tile & 0x7FFF)] & 0x3F) << 3;
         let at = usize::from(tile & 0xFFF) << 3 | row & 7;
         let planes = [gfx.scene[at], gfx.scene[0x1_0000 + at], gfx.scene[0x2_0000 + at]];
@@ -623,7 +623,7 @@ fn scenery(gfx: &Gfx, s: &Shared, y: usize, line: &mut [u16]) {
             *px = 0xA00 + color + u16::from(pen);
         }
         x += n;
-        column = column + n & 0x1FF;
+        column = (column + n) & 0x1FF;
     }
 }
 
@@ -631,7 +631,8 @@ fn scenery(gfx: &Gfx, s: &Shared, y: usize, line: &mut [u16]) {
 /// goes through them.
 fn ground(gfx: &Gfx, s: &Shared, y: usize, line: &mut [u16]) {
     let at = 3 + y * 3;
-    let [first, start, pace] = [0, 1, 2].map(|n| usize::from(word(&s.ground[..], at + n & 0x7FF)));
+    let [first, start, pace] =
+        [0, 1, 2].map(|n| usize::from(word(&s.ground[..], (at + n) & 0x7FF)));
     if first & 0x8000 != 0 {
         return;
     }
@@ -661,7 +662,7 @@ fn ground(gfx: &Gfx, s: &Shared, y: usize, line: &mut [u16]) {
         *px = 0x800 + tile.0 + u16::from(pen);
         sum += pace & 0xFF;
         if sum > 0xFF || pace & 0x100 != 0 {
-            column = column + 1 & 0xFF;
+            column = (column + 1) & 0xFF;
         }
         sum &= 0xFF;
     }
@@ -700,7 +701,7 @@ fn objects(gfx: &Gfx, s: &Shared, buffer: &mut [u16]) {
             if turned {
                 count ^= (15 >> (3 - tall)) << wide;
             }
-            let mut count = count + usize::from(piece & 0xFF) & 0xFF;
+            let mut count = (count + usize::from(piece & 0xFF)) & 0xFF;
             let line = &mut buffer[y * 512..][..WIDE];
             let mut px = usize::from(x & 0x7FF);
             for tile in 0..1 << wide {
@@ -710,7 +711,7 @@ fn objects(gfx: &Gfx, s: &Shared, buffer: &mut [u16]) {
                 count = if mirrored { count.wrapping_sub(1) } else { count + 1 } & 0xFF;
                 for half in 0..2 {
                     let at = at + if (half != 0) != mirrored { 0x2_0000 } else { 0 };
-                    let drawn = gfx.scale[(scale & 0x7F) << 4 | tile * 2 + half];
+                    let drawn = gfx.scale[((scale & 0x7F) << 4) | (tile * 2 + half)];
                     let planes =
                         [0x1_8000, 0x1_0000, 0x8000, 0].map(|plane| !gfx.objects[at + plane]);
                     for n in 0..8 {
@@ -727,7 +728,7 @@ fn objects(gfx: &Gfx, s: &Shared, buffer: &mut [u16]) {
                                     line[px] = 0x400 + u16::from(color);
                                 }
                             }
-                            px = px + 1 & 0x7FF;
+                            px = (px + 1) & 0x7FF;
                         }
                     }
                 }
@@ -769,7 +770,7 @@ fn hud(gfx: &Gfx, s: &Shared, y: usize, line: &mut [u16; 320]) {
         let code = first >> 9 & 0x7F;
         let tall = [8, 8, 16, 32][code >> 5];
         let row = (first & 0x1FF) + y;
-        if row < 0x201 || row - 1 & 0xFF >= tall {
+        if row < 0x201 || (row - 1) & 0xFF >= tall {
             continue;
         }
         let row = row - 1;
@@ -929,5 +930,26 @@ impl Board for LockOn {
             ("X", "missile"),
             ("B or L2", "hover"),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_volume_grows_as_fewer_resistors_are_shunted_and_never_reaches_half() {
+        let all: Vec<i32> = (0..16).map(gain).collect();
+        assert!(all[0] > all[15] * 20);
+        assert!(all[0] < 32_768);
+        assert!(all[1] < all[0] && all[8] < all[1]);
+    }
+
+    #[test]
+    fn a_colour_with_all_bits_set_is_brighter_than_with_none_and_the_pull_down_dims_it() {
+        assert!(level(31, false) > 240);
+        // The bias resistor keeps black above zero.
+        assert!((20..80).contains(&level(0, false)));
+        assert!(level(31, true) < level(31, false));
     }
 }

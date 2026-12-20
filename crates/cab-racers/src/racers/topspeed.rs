@@ -156,8 +156,10 @@ impl Sound {
             }
             let (l, r) = self.music.step_sample();
             let of = |v: i16, volume: u8| i32::from(v) * i32::from(volume) / 255;
-            let voices = of(self.voices[0].chip.output(), self.volumes[0])
-                + of(self.voices[1].chip.output(), self.volumes[1]);
+            // The voices at MAME's level, measured: the first a little and the engine's half as loud as
+            // the chip's core.
+            let voices = of(self.voices[0].chip.output(), self.volumes[0]) * 3 / 4
+                + of(self.voices[1].chip.output(), self.volumes[1]) / 2;
             for (out, (music, volume)) in
                 self.out.iter_mut().zip([(l, self.volumes[2]), (r, self.volumes[3])])
             {
@@ -502,7 +504,7 @@ impl TopSpeed {
         }
         if config.difficulty != Difficulty::Default {
             // Easy, medium, hard and hardest are 2, 3, 1 and 0.
-            let hard = [2, 2, 3, 1, 0][config.difficulty.to_index().min(5) as usize - 1];
+            let hard = [2, 2, 3, 1, 0][config.difficulty.to_index().min(5) - 1];
             dips[1] = dips[1] & !3 | hard;
         }
         for (dip, set) in dips.iter_mut().zip([config.dip_a, config.dip_b]) {
@@ -534,10 +536,10 @@ impl TopSpeed {
             let row = y as i32 + 16 - i32::from(scroll_y as i16) - 8;
             let source = (row & 0x1FF) as usize;
             let line = (source as i32 + i32::from(scroll_y as i16)) as usize & 0x1FF;
-            let control = self.shared.work[control + (line + 8 - 2 & 0xFF)];
+            let control = self.shared.work[control + ((line + 8 - 2) & 0xFF)];
             let shift = i32::from(scroll_x as i16) + i32::from(t.ram[base + 0x2000 + line] as i16);
             for x in 0..320usize {
-                let sx = (x as i32 + 16 - shift & 0x1FF) as usize;
+                let sx = ((x as i32 + 16 - shift) & 0x1FF) as usize;
                 let at = base + ((source >> 3) * 64 + (sx >> 3)) * 2;
                 let (attribute, code) = (t.ram[at], usize::from(t.ram[at + 1] & 0x3FFF));
                 let px = if attribute & 0x4000 != 0 { 7 - (sx & 7) } else { sx & 7 };
@@ -728,5 +730,19 @@ impl Board for TopSpeed {
 
     fn hints(&self) -> Vec<ControlHint> {
         drive::hints(Shifter::LowHigh, true, &["nitro"])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_road_takes_its_body_colour_where_its_line_says_and_its_ground_colour_always() {
+        assert_eq!(road_pen(0x0123, 0), 0x0123);
+        assert_eq!(road_pen(0x0121, 0x08), 0x0124);
+        assert_eq!(road_pen(0x0125, 0), 0x0125);
+        assert_eq!(road_pen(0x0125, 0x02), 0x012A);
+        assert_eq!(road_pen(0x0124, 0xFFE0), 0x012E);
     }
 }

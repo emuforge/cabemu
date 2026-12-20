@@ -7,6 +7,10 @@ The boards of `crates/cab-racers/`.
 | `namco_polepos` | Pole Position, Pole Position II | Z80 and two Z8002 at 3.072 MHz | eight wavetable voices, the engine's samples, 52XX speech, 54XX noise |
 | `tatsumi_tx1` | Buggy Boy, Buggy Boy Junior, TX-1 | two 8086 at 5 MHz, arithmetic unit, Z80 | two YM2149 or an AY-3-8910, engines from a timer, tyres |
 | `leland` | Cerberus to Asylum, with Super Off Road, Quarterback, Pig Out, Ataxx, Danger Zone, Indy Heat | two Z80 at 6 MHz, from Redline Racer on an 80186 at 8 MHz for the sound | AY-3-8910 and two DACs, or DACs alone, or with a YM2151 |
+| `taito_68020` | Super Chase, Chase Bombers, Ground Effects, Under Fire | 68EC020 at 20 MHz, a 68000 at 16 MHz in two | Taito's Ensoniq board: 68000, ES5505, ES5510 |
+| `taito_topspeed` | Top Speed | two 68000 at 8 MHz, Z80 | YM2151, two MSM5205 |
+| `lockon` | Lock-On | three V30 at 8 MHz, Z80 | YM2203 |
+| `tatsumi_aba011` | Cycle Warriors, Big Fight | two 68000 at 12.5 MHz, Z80 | YM2151, MSM6295 |
 
 Every driving game uses one layout for the gamepad (`cab_board::drive`): the left stick steers, R2 is
 the gas, L2 the brake, R1 and L1 the gears.
@@ -111,3 +115,69 @@ is the right stick.
 
 Known differences: MAME plays the boards with an 80186 and an AY-3-8910 at half the level of the others, and so
 does cabemu. Demos whose teams or players are random show others than MAME's.
+
+## Taito's 68020 boards (`taito020.rs`)
+
+Super Chase, Chase Bombers, Ground Effects and Under Fire share a board: a 68EC020 at 20 MHz, a TC0480SCP with
+four zooming layers and text, a TC0620SCC under it (a TC0100SCN of six bits a pixel: four from one ROM and two
+from another), zoomed sprites that a map in ROM puts together from tiles of 16 by 16, and Taito's Ensoniq sound
+board (`taito_en`). Super Chase has the devices at other addresses, which `place` moves onto the others' map.
+Super Chase and Chase Bombers add a 68000 at 16 MHz that works out the road in RAM shared with the 68020; the
+68020 holds it in reset by a bit of its control word.
+
+The wheel, the pedals and the volume knob are read through an ADC0809, whose end of conversion is an interrupt;
+the rest through a TC0510NIO, with the EEPROM on its fourth port. Under Fire's two guns are read as two longs.
+Chase Bombers sets its priorities in a TC0360PRI; the others have them fixed. Ground Effects shows a mirror through
+its text layer, which MAME draws as a rectangle, and so does cabemu.
+
+Ground Effects' gas pedal rests at the top of its range: the car goes at 0. MAME's port rests at 0, so in MAME
+the car does not move with its default inputs.
+
+The sound board sets its volume with an MB87078 that MAME applies twice (to the ES5505 and to the effects chip);
+cabemu applies it once. The three games that keep it at its top are as loud as in MAME; Chase Bombers, which lowers
+it, is louder than in MAME.
+
+## Top Speed (`topspeed.rs`)
+
+Two 68000s at 8 MHz share 64 KiB: the first runs the game and the second reads the controls through a TC0040IOC
+and drives the cabinet's motors, whose board answers with a number that changes at every look. Two PC080SN draw the
+scenery and the road; each line of the road's two layers recolours its pixels by a word of the first 68000's RAM,
+which makes the lines and the ground move. The sprites are made of 128 chunks of 8 by 16 each, from a map in RAM.
+
+The Z80 has a YM2151, whose CT pins bank its ROM, and two MSM5205: the first at 8 kHz, the second paced by a Z80
+CTC's first channel, at every second end of its count. It loops the engine's sample at the end of its 4 KiB. Each
+of the four outputs has its own volume, written by the Z80. The pedals give three bits of Gray code.
+
+## Lock-On (`lockon.rs`)
+
+Three V30s at 8 MHz: one runs the game, one fills the ground's list of lines and one the objects' list. The first
+holds the others' buses to reach their memory through windows that its control register banks, and a Z80's. At the
+start of every frame the board draws the scenery, the ground and the objects into one of two frame buffers of
+512 by 512, and the next frame shows it, turned and shifted by two pairs of counters with sums whose carries move
+them, under the text and a head-up display of 1-bit tiles. When the ground's list ends, the ground's V30 gets an
+interrupt and the objects' V30 is let out of its `POLL`. The main V30's interrupt comes at the CRT controller's
+cursor, at the last line.
+
+The objects' palette RAM is written through the objects' V30 while a bit is set: the first object in the list
+names the palette. A pixel of colour 255 is a shadow, which does not fall on the sky. Colours above 1024 are
+copies of the palette's that the main V30 picks.
+
+The Z80 has a YM2203, whose first tone channel goes straight out and the rest through two volume networks of four
+resistors each. The stick and two of the buttons are read through an M58990 converter; the fourth input fires the
+missiles, though MAME names the third one so.
+
+## Tatsumi's ABA-011 board (`cyclwarr.rs`)
+
+Cycle Warriors and Big Fight: two 68000s at 12.5 MHz that share 64 KiB, four tilemaps of 8 by 8 tiles in two
+banks of RAM that also hold their scroll tables, and the TZB315's sprites. A tile's three bits pick one of eight
+colours from its own entry in a table in ROM, and it is clear only where both are 0. Each line of a layer may have
+its own scroll, and a page register keeps the maps from wrapping; Cycle Warriors' road layer also picks a colour
+bank by line. Tiles with their top bit set stand in front of the sprites.
+
+The TZB315 builds a sprite from a table in its ROMs, line by line, of 8 by 8 tiles from two banks, scaled. Its
+colours go through tables at the end of the same ROMs to the palette's second half; colour 255 is a shadow, which
+halves what is under it. The sprites are drawn twice: once to mark the shadows, before the layers behind them, and
+once for their colours.
+
+The second 68000 is held by a bit of a CXD1095's fifth port, which is an output only once its direction is set.
+The sound is a Z80 with a YM2151 and an MSM6295, whose busy bits the games read inverted; a command is an NMI.
