@@ -3093,6 +3093,11 @@ impl Seta1Driver {
 }
 
 impl ArcadeDriver for Seta1Driver {
+    /// Gundhara moves with one joystick and aims with another.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.rom_set().canonical_parent(), "gundhara")
+    }
+
     fn light_guns(&self) -> usize {
         if self.hw.spec.is_zombraid { 2 } else { 0 }
     }

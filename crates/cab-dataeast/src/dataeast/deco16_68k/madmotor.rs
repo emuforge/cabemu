@@ -14,7 +14,8 @@ use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
 
 use crate::dataeast::shared::{
-    DecoBac06, DecoHucSoundBoard, DecoHucSoundConfig, DecoMxc06, DecoScreen, DecodedGfx, DrawFlags,
+    DecoBac06, DecoHucSoundBoard, DecoHucSoundConfig, DecoMix, DecoMxc06, DecoScreen, DecodedGfx,
+    DrawFlags,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -595,6 +596,7 @@ pub fn create_driver(
         soundlatch_irq_mask: huc_irq::IRQ1,
         soundlatch_triggers_nmi: false,
         enable_psg: false,
+        mix: DecoMix { mono: true, ym2203: 0.40, ym2151: 0.45, oki: [0.50, 0.25] },
         ym2203_base: 0x10_0000,
         ym2151_base: 0x11_0000,
         oki1_base: 0x12_0000,
@@ -602,6 +604,7 @@ pub fn create_driver(
         latch_base: 0x14_0000,
         ram_base: 0x1F_0000,
         ct2_switches_oki1_bank: false,
+        ct1_switches_oki2_bank: false,
     };
 
     let mut driver = MadmotorDriver {

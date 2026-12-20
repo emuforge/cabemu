@@ -18,8 +18,8 @@ use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_state::{StateIo, Stateful};
 
 use crate::dataeast::shared::{
-    Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoScreen, DecoSpr, DecodedGfx,
-    DrawFlags,
+    Deco16Ic, Deco16Size, DecoHucSoundBoard, DecoHucSoundConfig, DecoMix, DecoScreen, DecoSpr,
+    DecodedGfx, DrawFlags,
 };
 use crate::{ArcadeDriver, ArcadePad, Difficulty, DriverConfig, FrameInput, VideoFrame};
 
@@ -172,6 +172,7 @@ impl DarksealBoard {
             soundlatch_irq_mask: huc_irq::IRQ1,
             soundlatch_triggers_nmi: false,
             enable_psg: false,
+            mix: DecoMix { mono: true, ym2203: 0.45, ym2151: 0.55, oki: [1.00, 0.60] },
             ym2203_base: 0x10_0000,
             ym2151_base: 0x11_0000,
             oki1_base: 0x12_0000,
@@ -179,6 +180,7 @@ impl DarksealBoard {
             latch_base: 0x14_0000,
             ram_base: 0x1F_0000,
             ct2_switches_oki1_bank: false,
+            ct1_switches_oki2_bank: false,
         };
 
         let mut board = Self {

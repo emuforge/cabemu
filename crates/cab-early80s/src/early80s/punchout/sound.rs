@@ -110,6 +110,36 @@ impl Bus for Chips {
     }
 }
 
+/// The speech converter's steps and what smooths them: each sample is held for four, and a
+/// low-pass of the fourth order at 4.1 kHz takes most of the images away. The whole is within a
+/// decibel of how MAME's output rolls off from 2 to 6 kHz.
+#[derive(Clone, Copy, Debug, Default)]
+struct Smooth([[f32; 2]; 2]);
+
+impl Smooth {
+    /// Gain and the two feedback terms of each half, for four times the chip's 8,135 Hz.
+    const HALVES: [[f32; 3]; 2] =
+        [[0.089_698, 0.847_958, -0.206_751], [0.116_847, 1.104_602, -0.571_988]];
+
+    fn four(&mut self, sample: i16) -> [i16; 4] {
+        // A tail ends instead of falling for ever.
+        if sample == 0 && self.0.as_flattened().iter().all(|z| z.abs() < 1e-2) {
+            self.0 = Default::default();
+            return [0; 4];
+        }
+        std::array::from_fn(|_| {
+            let mut v = f32::from(sample);
+            for ([z1, z2], [gain, a1, a2]) in self.0.iter_mut().zip(Self::HALVES) {
+                let x = v * gain;
+                v = x + *z1;
+                *z1 = 2.0 * x + a1 * v + *z2;
+                *z2 = x + a2 * v;
+            }
+            v.clamp(-32_768.0, 32_767.0) as i16
+        })
+    }
+}
+
 /// The sound half.
 #[derive(Clone, Debug)]
 pub struct Sound {
@@ -118,6 +148,7 @@ pub struct Sound {
     in_reset: bool,
     speech: Vlm5030,
     speech_rom: Vec<u8>,
+    smooth: Smooth,
     /// Samples spoken since power on.
     spoken: u64,
     speech_out: Vec<i16>,
@@ -147,8 +178,9 @@ impl Sound {
             in_reset: false,
             speech: Vlm5030::new((CRYSTAL / 6) as u32),
             speech_rom: speech_rom.to_vec(),
+            smooth: Smooth::default(),
             spoken: 0,
-            speech_out: Vec::with_capacity(256),
+            speech_out: Vec::with_capacity(1024),
         }
     }
 
@@ -219,7 +251,8 @@ impl Sound {
             (u128::from(at) * u128::from(CRYSTAL) / u128::from(6 * SPEECH_SAMPLE * MAIN)) as u64;
         while self.spoken < due {
             self.spoken += 1;
-            self.speech_out.push(self.speech.step_sample(&self.speech_rom));
+            let s = self.speech.step_sample(&self.speech_rom);
+            self.speech_out.extend(self.smooth.four(s));
         }
     }
 
@@ -261,7 +294,7 @@ impl Sound {
 
 impl Stateful for Sound {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"PNSN", 1, |io, _| {
+        io.section(*b"PNSN", 2, |io, version| {
             self.cpu.state(io);
             let c = &mut self.chips;
             c.ram.state(io);
@@ -275,6 +308,9 @@ impl Stateful for Sound {
             self.in_reset.state(io);
             self.speech.state(io);
             self.spoken.state(io);
+            if version > 1 {
+                self.smooth.0.state(io);
+            }
         });
         if io.loading() {
             self.chips.phase %= BIN;

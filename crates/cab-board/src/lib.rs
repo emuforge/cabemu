@@ -8,6 +8,7 @@
 pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
 
 pub mod beam;
+pub mod bsmt;
 pub mod drive;
 pub mod frame;
 pub mod gun;
@@ -107,6 +108,36 @@ pub struct FrameInput {
     pub dip_b: u8,
     /// Effective cabinet Service / Test mode trigger evaluated from core settings.
     pub service_active: bool,
+}
+
+impl FrameInput {
+    /// The left stick of player `p` as D-pad buttons, in eight equal ways from 40% on.
+    #[must_use]
+    pub fn left_stick_as_pad(&self, p: usize) -> ArcadePad {
+        const PUSHED: f32 = 13_107.0;
+        const TAN_22: f32 = 0.414;
+        let [x, y] = [self.axes[p][0], self.axes[p][1]].map(f32::from);
+        if x * x + y * y < PUSHED * PUSHED {
+            return ArcadePad(0);
+        }
+        let way = |v: f32, other: f32, less: u16, more: u16| match v.abs() > TAN_22 * other.abs() {
+            true if v > 0.0 => more,
+            true => less,
+            false => 0,
+        };
+        ArcadePad(
+            way(x, y, ArcadePad::LEFT, ArcadePad::RIGHT)
+                | way(y, x, ArcadePad::DOWN, ArcadePad::UP),
+        )
+    }
+
+    /// How far a dial or ball turns in this frame for axis `a` of player `p`: `full` counts at the
+    /// stick's end, less nearer its middle, in proportion.
+    #[must_use]
+    pub fn axis_turn(&self, p: usize, a: usize, full: i32) -> i32 {
+        let v = i32::from(self.axes[p][a]);
+        if v.abs() < 3_277 { 0 } else { (v * full + v.signum() * 16_383) / 32_767 }
+    }
 }
 
 /// Hardware jumper / BIOS region selection.
@@ -402,6 +433,19 @@ pub trait ArcadeDriver: Send {
         false
     }
 
+    /// How many monitors the picture shows, side by side and one above another. Each is a 4:3 tube in
+    /// the set's orientation.
+    fn monitors(&self) -> (u32, u32) {
+        (1, 1)
+    }
+
+    /// Whether the left stick is the cabinet's joystick, like the D-pad. A set with `uses_analog` gets
+    /// its sticks only as `FrameInput::axes`, so a board that reads such a set's joystick from the
+    /// pad says so here, and `cabemu-core` presses the directions of the stick too.
+    fn left_stick_is_pad(&self) -> bool {
+        false
+    }
+
     /// How the loaded game is played on a gamepad, for the menu: each control and what it does
     /// in this game. Empty (the default) leaves it to `cabemu-core`: the gun layout on a board
     /// with guns, or else [`standard_hints`]. Driving boards give [`drive::hints`].
@@ -411,4 +455,30 @@ pub trait ArcadeDriver: Send {
 
     /// Optional BIOS / MCU firmware override for `--features firmware` boundary watching.
     fn set_firmware_override(&mut self, _bytes: Vec<u8>) {}
+}
+
+#[cfg(test)]
+mod stick_tests {
+    use super::{ArcadePad, FrameInput};
+
+    #[test]
+    fn the_left_stick_presses_the_directions_it_points_to() {
+        let at = |x, y| {
+            let mut input = FrameInput::default();
+            input.axes[1] = [x, y, 0, 0];
+            input.left_stick_as_pad(1).0
+        };
+        assert_eq!(at(0, 0), 0);
+        assert_eq!(at(9_000, 9_000), 0, "not pushed far enough");
+        assert_eq!(at(-32_767, 4_000), ArcadePad::LEFT);
+        assert_eq!(at(2_000, 32_767), ArcadePad::UP);
+        assert_eq!(at(23_000, -23_000), ArcadePad::RIGHT | ArcadePad::DOWN);
+    }
+
+    #[test]
+    fn a_dial_turns_in_proportion_to_the_stick() {
+        let mut input = FrameInput::default();
+        input.axes[0] = [32_767, -16_384, 1_000, 0];
+        assert_eq!([0, 1, 2].map(|a| input.axis_turn(0, a, 10)), [10, -5, 0]);
+    }
 }

@@ -2574,6 +2574,11 @@ impl Z80Bus for McrMainBus<'_> {
 }
 
 impl ArcadeDriver for McrDriver {
+    /// Tron and Discs of Tron have a joystick beside the dial.
+    fn left_stick_is_pad(&self) -> bool {
+        matches!(self.rom_set().canonical_parent(), "tron" | "dotron")
+    }
+
     fn control_hints(&self) -> Vec<ControlHint> {
         use crate::drive::hints;
         match self.profile {

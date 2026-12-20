@@ -10,6 +10,7 @@
 //! - Reusable Capcom dual-YM2203 (OPN) Z80 sound board (`OpnSoundBoard`).
 //! - Reusable Capcom dual-AY-3-8910 Z80 sound board (`AySoundBoard`).
 
+use cab_sched::levels::{SN76489, YM2203_FM, YM2203_SSG, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer, Palette};
 use forge_sn76489::{Kind as SnKind, Psg as Sn76489};
 use forge_state::{StateIo, Stateful};
@@ -471,8 +472,10 @@ pub struct OpnSoundConfig {
     pub ym_readable: bool,
     /// Whether `0xE006` read triggers Avengers soundlatch ack (clears NMI/pending).
     pub avengers_ack: bool,
-    /// Output gain in Q8 (`256` = unity).
-    pub gain_q8: i32,
+    /// MAME's route of each YM2203's FM output.
+    pub fm_route: f64,
+    /// The same for each SSG output.
+    pub ssg_route: f64,
 }
 
 struct OpnBus<'a> {
@@ -698,6 +701,8 @@ impl OpnSoundBoard {
             _ => 0,
         };
 
+        let fm = route(self.cfg.fm_route, YM2203_FM);
+        let ssg = route(self.cfg.ssg_route, YM2203_SSG);
         let mut prev_cpu_cycles = 0u64;
         for slice in 0..slices {
             if irq_interval > 0 && (slice % irq_interval) == 0 {
@@ -730,9 +735,10 @@ impl OpnSoundBoard {
             while self.ym_clock_accum >= ym_clocks_per_step {
                 self.ym_clock_accum -= ym_clocks_per_step;
                 if render_audio {
-                    let s1 = i32::from(self.ym1.step_sample());
-                    let s2 = i32::from(self.ym2.step_sample());
-                    let mixed = ((s1 + s2) >> 1).clamp(-32768, 32767) as i16;
+                    let mixed = (self.ym1.step_sample_mixed(fm, ssg)
+                        + self.ym2.step_sample_mixed(fm, ssg))
+                        >> 1;
+                    let mixed = mixed.clamp(-32768, 32767) as i16;
                     self.frame_buf.push(mixed);
                 } else {
                     self.ym1.step_timers_only(1);
@@ -742,7 +748,7 @@ impl OpnSoundBoard {
         }
 
         if render_audio && !self.frame_buf.is_empty() {
-            self.mixer.mix_resampled_mono(&self.frame_buf, self.cfg.gain_q8);
+            self.mixer.mix_resampled_mono(&self.frame_buf, 512);
         }
         self.mixer.finish_frame(false)
     }
@@ -1043,8 +1049,8 @@ impl AySoundBoard {
             self.sn1.run_to(now);
             self.sn2.run_to(now);
             if render_audio {
-                self.mixer.mix_resampled_stereo(self.sn1.samples(), 160);
-                self.mixer.mix_resampled_stereo(self.sn2.samples(), 160);
+                self.mixer.mix_resampled_stereo(self.sn1.samples(), route(0.36, SN76489));
+                self.mixer.mix_resampled_stereo(self.sn2.samples(), route(0.36, SN76489));
             }
             self.sn1.clear();
             self.sn2.clear();

@@ -12,6 +12,9 @@ use cabemu_core::{Console, CoreSettings, RawInput, RotationMode};
 
 use super::{Opts, USAGE, mame::Frame, schedule};
 
+/// `--counter host`: the count is of host frames, for a game that drops none or has no count.
+const HOST: u32 = u32::MAX;
+
 /// What the command was asked for beyond the common options.
 pub struct Play {
     /// MAME's address of the count, and of the first byte of work RAM.
@@ -38,7 +41,10 @@ impl Play {
         while let Some(a) = it.next() {
             let mut val = || it.next().ok_or(format!("{a} needs a value"));
             match a.as_str() {
-                "--counter" => counter = Some(hex(val()?)?),
+                "--counter" => {
+                    let v = val()?;
+                    counter = Some(if v == "host" { HOST } else { hex(v)? });
+                }
                 "--ram" => ram = Some(hex(val()?)?),
                 "--colour-bits" => {
                     let n: u32 = val()?.parse().map_err(|_| "invalid --colour-bits")?;
@@ -71,7 +77,7 @@ fn cabemu(o: &Opts, p: &Play, game: &str, counts: &[i64]) -> Result<Seen, String
         rotation: RotationMode::Rot0,
         ..CoreSettings::default()
     };
-    let mut console = Console::load_file(&o.roms.join(format!("{game}.zip")), settings)?;
+    let mut console = Console::load_file(&o.zip(game), settings)?;
     let at = |addr: u32| addr.wrapping_sub(p.ram) as usize;
     let (mut frames, mut log, mut count) = (BTreeMap::new(), Vec::new(), 0i64);
     let mut left = counts.iter().copied().peekable();
@@ -80,8 +86,12 @@ fn cabemu(o: &Opts, p: &Play, game: &str, counts: &[i64]) -> Result<Seen, String
         console.step_frame_opts(&input, true, true);
         let ram = console.system_ram().ok_or("the board shows no work RAM as bytes")?;
         let word = |ram: &[u8], a: usize| ram.get(a..a + 4).and_then(|b| b.try_into().ok());
-        let bytes = word(ram, at(p.counter)).ok_or("--counter is outside work RAM")?;
-        count = i64::from(u32::from_be_bytes(bytes));
+        count = if p.counter == HOST {
+            log.len() as i64 + 1
+        } else {
+            let bytes = word(ram, at(p.counter)).ok_or("--counter is outside work RAM")?;
+            i64::from(u32::from_be_bytes(bytes))
+        };
         for &(_, addr, value) in p.pokes.iter().filter(|x| x.0 == count) {
             let a = at(addr);
             ram.get_mut(a..a + 4)
@@ -179,7 +189,10 @@ impl super::mame::Mame {
         });
         let pokes = p.pokes.iter().map(|(n, a, v)| format!("{{ {n}, {a}, {v} }}"));
         let script = include_str!("play.lua")
-            .replace("@COUNTER@", &p.counter.to_string())
+            .replace(
+                "@COUNTER@",
+                &if p.counter == HOST { "nil".to_string() } else { p.counter.to_string() },
+            )
             .replace("@LIMIT@", &p.limit.to_string())
             .replace("@WANTED@", &list(counts.iter().map(i64::to_string).collect(), ", "))
             .replace("@POKES@", &list(pokes.collect(), ", "))

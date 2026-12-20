@@ -118,6 +118,32 @@ pub fn tms_end_scanline(tms: &mut Tms34010, vcount: u16) {
     }
 }
 
+/// Runs the TMS34010 or TMS34020 that MAME tags `tag` as [`Tms34010::run`] does, writing a line
+/// before each instruction while the trace is active: `PC ST A0-A14 B0-B14 SP cycles`.
+pub fn tms_run<B: forge_tms34010::Bus>(
+    tag: &str,
+    tms: &mut Tms34010,
+    bus: &mut B,
+    cycles: u32,
+) -> u32 {
+    use std::fmt::Write as _;
+    if !crate::trace::active_for(tag) {
+        return tms.run(bus, cycles);
+    }
+    let mut lines = String::new();
+    let mut done = 0;
+    while done < cycles {
+        let _ = write!(lines, "{:08X} {:08X}", tms.pc, tms.st);
+        for r in tms.a.iter().chain(&tms.b).chain([&tms.sp]) {
+            let _ = write!(lines, " {r:08X}");
+        }
+        let _ = writeln!(lines, " {}", tms.cycles());
+        done += tms.step(bus);
+    }
+    crate::trace::write_lines(&lines);
+    done
+}
+
 /// Number of 16-bit words in local VRAM (`1 MiB = 512 KiW`).
 pub const VRAM_WORDS: usize = 0x8_0000;
 

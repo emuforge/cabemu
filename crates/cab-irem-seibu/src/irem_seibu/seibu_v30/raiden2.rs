@@ -1161,8 +1161,8 @@ impl Raiden2Driver {
             invert_coins: true,
             coin_impulse_frames: 4,
             godzilla_oki_bank_io: false,
-            fm_gain_q8: if fm_kind == SeibuFmKind::Ym2151 { 180 } else { 220 },
-            oki_gain_q8: 110,
+            fm_route: if fm_kind == SeibuFmKind::Ym2151 { 0.50 } else { 1.0 },
+            oki_route: 0.40,
         };
 
         let mut cpu = V30::with_model(V30Model::V30);

@@ -368,6 +368,21 @@ fn with_screens(script: String, game: &str) -> String {
     else {
         return script;
     };
+    if tags.contains('|') {
+        let pixels: Vec<String> = tags
+            .split('|')
+            .map(|t| format!("{{ manager.machine.screens[\":{t}\"]:pixels() }}"))
+            .collect();
+        let beside = format!(
+            "local px, w, h\n  do\n    local all, lines = {{ {} }}, {{}}\n    \
+             w, h = 0, all[1][3]\n    for _, s in ipairs(all) do w = w + s[2] end\n    \
+             for y = 0, h - 1 do\n      for _, s in ipairs(all) do\n        \
+             lines[#lines + 1] = s[1]:sub(y * s[2] * 4 + 1, (y + 1) * s[2] * 4)\n      end\n    \
+             end\n    px = table.concat(lines)\n  end\n",
+            pixels.join(", ")
+        );
+        return script.replace("local px, w, h = screen:pixels()\n", &beside);
+    }
     let pixels: Vec<String> =
         tags.split(',').map(|t| format!("manager.machine.screens[\":{t}\"]:pixels()")).collect();
     let stacked = format!(

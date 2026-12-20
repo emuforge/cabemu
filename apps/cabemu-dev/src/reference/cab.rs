@@ -9,6 +9,25 @@ use cabemu_core::{Console, CoreSettings, RawInput, RotationMode};
 use super::mame::Frame;
 use super::schedule::{self, Span};
 
+/// The core's settings for comparing `zip`: the DIP switches of `dips.tsv` where cabemu starts a game
+/// with others than MAME.
+fn settings_for(zip: &Path) -> CoreSettings {
+    let game = zip.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let switches = |line: &str| {
+        let mut fields = line.split('\t');
+        (fields.next() == Some(game)).then(|| {
+            let mut bank = || u8::from_str_radix(fields.next().unwrap_or("0").trim(), 16);
+            (bank().unwrap_or(0), bank().unwrap_or(0))
+        })
+    };
+    let (dip_a, dip_b) = include_str!("dips.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(switches)
+        .unwrap_or((0, 0));
+    CoreSettings { dip_a, dip_b, ..CoreSettings::default() }
+}
+
 /// What one run of cabemu kept.
 pub struct Run {
     /// The board family.
@@ -40,7 +59,7 @@ pub fn run(
         crosshair: false,
         save_nvram: nvram.is_some(),
         rotation: if vector.is_some() { RotationMode::Auto } else { RotationMode::Rot0 },
-        ..CoreSettings::default()
+        ..settings_for(zip)
     };
     let mut console = Console::load_file(zip, settings)?;
     if let Some(bytes) = &nvram {
@@ -92,7 +111,7 @@ pub fn trace(
         save_nvram: nvram.is_some(),
         rotation: RotationMode::Rot0,
         crosshair: false,
-        ..CoreSettings::default()
+        ..settings_for(zip)
     };
     let mut console = Console::load_file(zip, settings)?;
     if let Some(bytes) = &nvram {
@@ -124,7 +143,7 @@ pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     {
         return nvram.clone();
     }
-    let settings = CoreSettings { save_nvram: true, crosshair: false, ..CoreSettings::default() };
+    let settings = CoreSettings { save_nvram: true, crosshair: false, ..settings_for(zip) };
     let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
         cab_drivers::trace::same_numbers(super::vector::numbers(zip).is_some());
         for f in 0..super::WARM {

@@ -10,6 +10,7 @@ use forge_state::{StateIo, Stateful};
 /// Declares a [`cab_rom::RomSetDesc`] from a compact table:
 /// `NAME, "set", parent, "title", "year", "maker", driver, [width, height, hz, orientation],
 /// players, buttons, pointer, analog, { "region" size fill [ [name, size, crc, offset, flag] ... ]; ... }`.
+#[macro_export]
 macro_rules! romset {
     ($id:ident, $name:literal, $parent:expr, $title:literal, $year:literal, $maker:literal,
      $driver:expr, [$w:literal, $h:literal, $hz:literal, $o:ident], $players:literal,
@@ -50,7 +51,7 @@ macro_rules! romset {
         };
     };
 }
-pub(crate) use romset;
+pub use romset;
 
 /// A program ROM as big-endian words, filled to a power of two.
 #[must_use]

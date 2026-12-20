@@ -1944,9 +1944,9 @@ impl ArcadeDriver for DeadangBoard {
         self.mixer.begin_frame(out_frames);
         if render_audio {
             if self.shared.variant == Variant::Popnrun {
-                self.shared.sound.mix_into(&mut self.mixer, 256, 0);
+                self.shared.sound.mix_into(&mut self.mixer, 0.50, 0.0);
             } else {
-                self.shared.sound.mix_into(&mut self.mixer, 180, 180);
+                self.shared.sound.mix_into(&mut self.mixer, 0.15, 0.40);
             }
         }
         let samples = self.mixer.finish_frame(false);

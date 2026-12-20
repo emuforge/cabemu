@@ -5,11 +5,12 @@
 //! - [`Framebuffer`], [`Palette`], [`RotationMode`], [`Rotator`]: reusable 2D
 //!   tilemap/sprite/palette/priority blitter and 0/90/180/270-degree + TATE
 //!   screen rotation transform.
-//! - [`AudioMixer`]: multi-chip stereo mixer and linear resampler with an
-//!   optional zero-cost-when-off arcade cabinet low-pass filter.
+//! - [`AudioMixer`]: multi-chip stereo mixer and band-limited resampler with an
+//!   optional zero-cost-when-off arcade cabinet low-pass filter; [`levels`] turns MAME's routes into gains.
 #![forbid(unsafe_code)]
 
 mod audio;
+pub mod levels;
 mod scheduler;
 mod stream;
 mod video;

@@ -13,7 +13,7 @@ top-level `forge-state` sections:
 
 | Order | Tag | Version | Owning crate | Contents |
 |---|---|---|---|---|
-| 1 | `CORE` | 3 | `cabemu-core` | Active driver ID, frame counter, Hold-Start service counter, 4x `Autofire` counters, low-pass filter state, `CoreSettings` snapshot (without the Light-Gun Crosshair display choice), 4x light-gun aim (version 2; a version 1 state loads with every aim centred), and the light-gun stick dead zone and edge (version 3; older states load the defaults) |
+| 1 | `CORE` | 3 | `cabemu-core` | Active driver ID, frame counter, Hold-Start service counter, 4x `Autofire` counters, low-pass filter state, `CoreSettings` snapshot (without the Light-Gun Crosshair and Right Stick Shoots choices), 4x light-gun aim (version 2; a version 1 state loads with every aim centred), and the light-gun stick dead zone and edge (version 3; older states load the defaults) |
 | 2 | `DRVR` | 1 | `cab-drivers` | Active arcade board driver state |
 
 ## Board driver and shared subsections (inside `DRVR`)

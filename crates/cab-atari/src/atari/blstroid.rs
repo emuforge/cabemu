@@ -306,6 +306,7 @@ pub fn create_driver(
         speech: false,
         samples: Vec::new(),
         swapped: false,
+        mono: false,
         level: 256,
     });
     let board = Board {

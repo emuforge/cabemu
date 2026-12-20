@@ -1,0 +1,5 @@
+# Games that cabemu starts with other DIP switches than MAME, with MAME's two banks in hexadecimal (00:
+# cabemu's own) for the comparison.
+# game	bank A	bank B
+btoads	F8	00
+gogomile	FF	00

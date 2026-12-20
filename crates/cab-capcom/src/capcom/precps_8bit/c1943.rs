@@ -895,7 +895,8 @@ pub fn create_driver(
             irq_mode: OpnIrqMode::Periodic(4),
             ym_readable: false,
             avengers_ack: false,
-            gain_q8: 256,
+            fm_route: 0.10,
+            ssg_route: 0.15,
         },
     );
 

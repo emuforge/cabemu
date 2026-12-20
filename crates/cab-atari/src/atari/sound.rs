@@ -34,8 +34,18 @@ pub enum Kind {
     Jsa1,
     /// JSA II: YM2151 and MSM6295.
     Jsa2,
+    /// Bad Lands' own: a YM2151 alone, on the JSA boards' map.
+    BadLands,
     /// JSA III: as JSA II, with more memory for the MSM6295 and a volume for everything.
     Jsa3,
+}
+
+impl Kind {
+    /// Whether it makes its own timed interrupt, and takes the YM2151's: the JSA boards. The
+    /// others are interrupted by the picture's lines.
+    const fn keeps_time(self) -> bool {
+        matches!(self, Self::Jsa1 | Self::Jsa2 | Self::Jsa3)
+    }
 }
 
 /// What a board is made of.
@@ -53,6 +63,8 @@ pub struct Parts {
     pub samples: Vec<u8>,
     /// The YM2151's two outputs go to the other sides.
     pub swapped: bool,
+    /// The board's outputs go to one speaker together.
+    pub mono: bool,
     /// How loud the whole board is, 256 for the levels of its own mixer.
     pub level: i32,
 }
@@ -61,6 +73,8 @@ pub struct Parts {
 struct Chips {
     kind: Kind,
     swapped: bool,
+    /// Both outputs go to one speaker.
+    joined: bool,
     level: i32,
     ym: Ym2151,
     pokey: Option<Pokey>,
@@ -99,6 +113,7 @@ impl Chips {
         }
         let base = match self.kind {
             Kind::Gauntlet => (0.48 * YM_LEVEL, 0.80),
+            Kind::BadLands => (0.30 * YM_LEVEL, 0.0),
             Kind::Jsa1 => (0.60 * YM_LEVEL, 1.0),
             Kind::Jsa2 | Kind::Jsa3 => (0.60 * YM_LEVEL, 0.75 * OKI_LEVEL),
         };
@@ -133,15 +148,24 @@ impl Chips {
                 }
                 voice = i32::from(oki.output());
             }
-            let voice = i64::from(self.filter.run(voice)) * voice_gain;
-            let mix = |v: i16| ((i64::from(v) * ym_gain + voice) >> 16).clamp(-32768, 32767) as i16;
+            let voice = i64::from(self.filter.run(voice)) * voice_gain * self.sides();
+            let mix = |v: i32| ((i64::from(v) * ym_gain + voice) >> 16).clamp(-32768, 32767) as i16;
+            let (l, r) = (i32::from(l), i32::from(r));
+            let (l, r) = if self.joined { (l + r, l + r) } else { (l, r) };
             self.stereo.push(mix(l));
             self.stereo.push(mix(r));
         }
     }
 
+    /// How often the speech and the POKEY come out of one speaker: a JSA I gives them to both of
+    /// its outputs.
+    const fn sides(&self) -> i64 {
+        if self.joined && matches!(self.kind, Kind::Jsa1) { 2 } else { 1 }
+    }
+
     /// Runs the POKEY to cycle `now`.
     fn run_pokey(&mut self, now: u64) {
+        let sides = self.sides();
         let Some(pokey) = &mut self.pokey else { return };
         let cycles = now.saturating_sub(self.pokey_at) as u32;
         if cycles == 0 {
@@ -152,7 +176,7 @@ impl Chips {
         let gated = self.kind == Kind::Gauntlet || self.ym.ct1();
         let base = if self.kind == Kind::Gauntlet { 0.32 } else { 0.40 };
         let gain = if gated {
-            (base * f64::from(self.volume_pokey)) as i64 * i64::from(self.level) / 256
+            (base * f64::from(self.volume_pokey)) as i64 * i64::from(self.level) / 256 * sides
         } else {
             0
         };
@@ -405,7 +429,7 @@ impl Board {
                     self.chips.set_sample_bank(self.chips.sample_bank & 2 | v >> 1 & 1);
                 }
             }
-            0x0A06 => {
+            0x0A06 if self.chips.kind != Kind::BadLands => {
                 self.chips.volume_ym = sevenths(v >> 1);
                 if self.chips.kind == Kind::Jsa1 {
                     self.chips.volume_voice = thirds(v >> 6);
@@ -490,7 +514,7 @@ impl Bus for Board {
 
     #[inline(always)]
     fn irq(&mut self) -> bool {
-        self.timed || (self.chips.ym.irq() && self.chips.kind != Kind::Gauntlet)
+        self.timed || (self.chips.ym.irq() && self.chips.kind.keeps_time())
     }
 }
 
@@ -516,6 +540,7 @@ impl SoundBoard {
         let chips = Chips {
             kind: parts.kind,
             swapped: parts.swapped,
+            joined: parts.mono,
             level: parts.level,
             ym: Ym2151::new(),
             pokey: parts.pokey.then(pokey),
@@ -600,6 +625,27 @@ impl SoundBoard {
         }
     }
 
+    /// The line that holds a JSA board in reset, on boards that have a latch for it.
+    pub fn hold(&mut self, held: bool) {
+        if held == self.held {
+            return;
+        }
+        self.held = held;
+        let b = &mut self.board;
+        b.chips.run(b.now);
+        if held {
+            b.answer_waits = false;
+            b.command_waits = false;
+            b.timed = false;
+            b.chips.reset();
+        } else {
+            while self.timer_at <= b.now {
+                self.timer_at += JSA_TIMER;
+            }
+            self.cpu.reset();
+        }
+    }
+
     /// The 68000's write to a JSA board's reset address.
     pub fn pulse_reset(&mut self) {
         self.board.answer_waits = false;
@@ -636,7 +682,7 @@ impl SoundBoard {
         self.board.answer_waits
     }
 
-    /// Gauntlet's timed interrupt, from line 32 of every 64.
+    /// The timed interrupt of Gauntlet and Bad Lands, from a line of every 64.
     pub fn raise_timed(&mut self) {
         self.board.timed = true;
     }
@@ -647,7 +693,7 @@ impl SoundBoard {
             self.board.now = self.board.now.max(until);
             return;
         }
-        let jsa = self.board.chips.kind != Kind::Gauntlet;
+        let jsa = self.board.chips.kind.keeps_time();
         while self.board.now < until {
             let mut stop = until;
             if jsa {
@@ -923,6 +969,7 @@ mod tests {
             speech: voice,
             samples: Vec::new(),
             swapped: false,
+            mono: false,
             level: 256,
         })
     }

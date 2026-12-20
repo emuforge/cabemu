@@ -13,7 +13,7 @@
 
 pub mod asterix;
 pub mod bishi;
-mod common;
+pub mod common;
 pub mod dbz;
 pub mod gijoe;
 pub mod lethal;

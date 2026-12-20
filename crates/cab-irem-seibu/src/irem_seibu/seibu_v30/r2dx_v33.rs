@@ -14,6 +14,7 @@
 //! Reference: MAME `seibu/r2dx_v33.cpp`, `seibu/raiden2_v.cpp`, `seibu/r2crypt.cpp` (BSD-3-Clause / LGPL-2.1+).
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE, Framebuffer};
 use forge_oki6295::Oki6295;
 use forge_state::{StateIo, Stateful};
@@ -802,8 +803,8 @@ impl R2dxV33Driver {
                     invert_coins: true,
                     coin_impulse_frames: 4,
                     godzilla_oki_bank_io: false,
-                    fm_gain_q8: 256,
-                    oki_gain_q8: 110,
+                    fm_route: 1.0,
+                    oki_route: 0.40,
                 };
                 Some(SeibuSound::new(cfg, audio_rom, oki_rom.clone(), Vec::new()))
             }
@@ -1038,7 +1039,7 @@ impl ArcadeDriver for R2dxV33Driver {
             if let Some(snd) = self.board.sound.as_ref() {
                 snd.mix_into(&mut self.audio_mixer);
             } else {
-                self.audio_mixer.mix_resampled_mono(&self.board.r2dx_oki_buf, 180);
+                self.audio_mixer.mix_resampled_mono(&self.board.r2dx_oki_buf, route(0.50, MSM6295));
             }
         }
         self.audio_mixer.finish_frame(false);

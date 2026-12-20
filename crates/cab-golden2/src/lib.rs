@@ -4,6 +4,7 @@
 pub use cab_board::*;
 
 pub mod golden2;
+pub mod kit;
 
 /// This family's sets and drivers with the self-test board's, for its own tests.
 pub mod registry {

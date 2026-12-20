@@ -18,6 +18,7 @@ use super::dial::{Dial, Feel};
 use super::motion::{Config, EMPTY, Field, MotionObjects, PRIORITY_SHIFT};
 use super::roms::{Title, repeat, scatter};
 use super::skate::Skate;
+use super::sticks;
 use super::sy2sound::SoundBoard;
 use super::tiles::{Cell, Layout, Tiles, alpha_row, playfield_row};
 use crate::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, VideoFrame};
@@ -491,16 +492,7 @@ impl System2 {
             press(0x8000, input.service_active);
             match self.panel {
                 Panel::Handlebar => {
-                    let [x, y, ..] = input.axes[0];
-                    let way = |less, more, axis: i16| match (held(0, less), held(0, more)) {
-                        (true, false) => 0x10,
-                        (false, true) => 0xF0,
-                        // A stick that rests a little off its centre is at rest.
-                        _ if axis.unsigned_abs() < 2_500 => 0x80,
-                        _ => (0x80 + i32::from(axis) * 0x70 / 32767) as u8,
-                    };
-                    levels[0] = way(ArcadePad::LEFT, ArcadePad::RIGHT, x);
-                    levels[1] = way(ArcadePad::UP, ArcadePad::DOWN, y);
+                    (levels[0], levels[1]) = sticks::volts(input, 0);
                     let right = [ArcadePad::BTN1, ArcadePad::BTN4, ArcadePad::START];
                     press(0x80, right.iter().any(|&b| held(0, b)));
                     press(0x40, held(0, ArcadePad::BTN2) || held(0, ArcadePad::BTN3));

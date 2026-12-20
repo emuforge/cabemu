@@ -677,7 +677,8 @@ impl ArcadeDriver for DconDriver {
         self.audio_out.clear();
         if render_audio && out_frames > 0 {
             self.mixer.begin_frame(out_frames);
-            self.sound.mix_into(&mut self.mixer, 210, 160);
+            let fm = if self.variant == DconVariant::Sdgndmps { 0.50 } else { 1.0 };
+            self.sound.mix_into(&mut self.mixer, fm, 0.40);
             self.audio_out.extend_from_slice(self.mixer.finish_frame(false));
         }
     }

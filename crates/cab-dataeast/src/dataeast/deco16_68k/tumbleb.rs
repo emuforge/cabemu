@@ -20,6 +20,7 @@
 //!   (`forge-mcs51`) or reset-copied `protdata` shared RAM block, `xBGR_444` or `xBGR_555` palette.
 
 use cab_rom::{LoadedRomSet, RomSetDesc};
+use cab_sched::levels::{MSM6295, YM2151, route};
 use cab_sched::{AudioMixer, DEFAULT_SAMPLE_RATE};
 use forge_m68000::{Bus as M68kBus, Cpu as M68kCpu};
 use forge_mcs51::{
@@ -2584,11 +2585,15 @@ impl ArcadeDriver for TumblebBoard {
             let out_frames = stereo_frames_per_video_frame(DEFAULT_SAMPLE_RATE, cfg.refresh_hz);
             self.mixer.begin_frame(out_frames);
             if !self.ym_buf.is_empty() {
-                self.mixer.mix_resampled_stereo(&self.ym_buf, 80);
+                self.mixer.mix_resampled_sum(&self.ym_buf, route(0.10, YM2151));
             }
             if !self.oki_buf.is_empty() {
-                let oki_gain = if cfg.uses_ym2151() { 220 } else { 192 };
-                self.mixer.mix_resampled_mono(&self.oki_buf, oki_gain);
+                let oki = match cfg.sound_kind {
+                    SoundKind::SuprtrioZ80 => 0.50,
+                    _ if cfg.uses_ym2151() => 1.0,
+                    _ => 0.70,
+                };
+                self.mixer.mix_resampled_mono(&self.oki_buf, route(oki, MSM6295));
             }
             self.mixer.finish_frame(false);
         }
