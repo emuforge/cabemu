@@ -946,7 +946,7 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
     // Steps a sample for comparators that swing by themselves; a slow one needs but one.
     let swings = n.params.get("SWINGS").and_then(|s| s.parse().ok()).unwrap_or(4);
     let bias_pins: Vec<usize> = n.otas.iter().map(|o| net(o.bias)).collect();
-    let Built { islands, stages, timed, gates: resting } = parts.islands(
+    let Built { islands, stages, timed, gates: resting, formulas } = parts.islands(
         &mut needed,
         &mut biases,
         &bias_pins,
@@ -997,6 +997,7 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         rests,
         islands,
         stages,
+        formulas,
         drivers,
         driven,
         mixed: Vec::new(),
@@ -1039,6 +1040,7 @@ struct Analog<'a> {
 struct Built {
     islands: Vec<Island>,
     stages: Vec<Stage>,
+    formulas: Vec<Formula>,
     timed: Vec<Vec<usize>>,
     gates: Vec<Vec<usize>>,
 }
@@ -1120,7 +1122,8 @@ impl Analog<'_> {
             }
         }
         let fixed = |x: usize| self.fixed[x];
-        let Built { mut islands, mut stages, mut timed, gates: mut resting } = Built::default();
+        let Built { mut islands, mut stages, mut timed, gates: mut resting, formulas: mut made } =
+            Built::default();
         let mut waiting = Vec::new();
         for (g, members) in groups.iter().enumerate() {
             let here = |x: usize| group[x] == g && free(x);
@@ -1140,13 +1143,8 @@ impl Analog<'_> {
                     self.drivers.iter().find(|d| d.net == *a).map(|d| (i, d.low, d.high))
                 });
                 let curve = formulas[f].0.clone();
-                stages.push(Stage::Formula(Formula {
-                    curve,
-                    args,
-                    out: own[0],
-                    swings,
-                    last: ([f64::NAN; 4], 0.0),
-                }));
+                stages.push(Stage::Formula(made.len()));
+                made.push(Formula { curve, args, out: own[0], swings, last: ([f64::NAN; 4], 0.0) });
                 continue;
             }
             let two = |l: &[(usize, usize, f64)]| -> Vec<(usize, usize, f64)> {
@@ -1203,7 +1201,7 @@ impl Analog<'_> {
             waiting.extend(bias);
         }
         stages.extend(waiting);
-        Ok(Built { islands, stages, timed, gates: resting })
+        Ok(Built { islands, stages, timed, gates: resting, formulas: made })
     }
 
     /// For each group the amplifiers that all it does goes through, or `None` when it is also heard

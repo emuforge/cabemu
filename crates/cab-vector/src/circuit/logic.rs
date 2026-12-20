@@ -144,6 +144,8 @@ struct Tick {
 struct Mean {
     since: f64,
     sum: f64,
+    /// Whether it changed in the last sample.
+    moved: bool,
 }
 
 /// The digital half of a circuit.
@@ -276,6 +278,9 @@ impl Logic {
 
     /// Runs one sample with the voltages `volts`, which set the pace of some clocks.
     pub fn step(&mut self, volts: &[f64]) {
+        for &s in &self.moved {
+            self.mean[s].moved = false;
+        }
         self.moved.clear();
         loop {
             // The first of what happens in this sample.
@@ -350,7 +355,7 @@ impl Logic {
 
     /// Whether `signal`, one whose mean is kept, changed in the last sample.
     pub fn changed(&self, signal: usize) -> bool {
-        self.moved.contains(&signal)
+        self.mean[signal].moved
     }
 
     /// The signals that changed in the last sample, and how much of it each was high.
@@ -407,6 +412,7 @@ impl Logic {
             let m = &mut self.mean[signal];
             if m.since == 0.0 && m.sum == 0.0 {
                 self.moved.push(signal);
+                m.moved = true;
             }
             if !level {
                 m.sum += at - m.since;
@@ -610,6 +616,9 @@ impl Stateful for Logic {
             self.mean.fill(Mean::default());
             self.paces.resize(self.clocks.len(), ([f64::NAN; 4], 0.0));
             self.moved.retain(|s| *s < self.mean.len());
+            for &s in &self.moved {
+                self.mean[s].moved = true;
+            }
         }
     }
 }

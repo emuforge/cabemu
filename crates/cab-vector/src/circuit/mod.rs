@@ -86,7 +86,7 @@ struct Bias {
 #[derive(Clone, Debug)]
 enum Stage {
     Island(usize),
-    Formula(Formula),
+    Formula(usize),
     Bias(usize),
 }
 
@@ -134,6 +134,7 @@ pub struct Circuit {
     rests: Vec<Rest>,
     islands: Vec<Island>,
     stages: Vec<Stage>,
+    formulas: Vec<Formula>,
     drivers: Vec<Driver>,
     /// The drivers of each signal.
     driven: Vec<Vec<usize>>,
@@ -264,7 +265,7 @@ impl Circuit {
         }
         let fixed = &self.fixed;
         let fixed = |n: usize| fixed[n];
-        for stage in &mut self.stages {
+        for stage in &self.stages {
             match stage {
                 Stage::Island(i) => {
                     let gates = &self.gates[*i];
@@ -365,6 +366,7 @@ impl Circuit {
                     }
                 }
                 Stage::Formula(f) => {
+                    let f = &mut self.formulas[*f];
                     let mut a = [0.0; 4];
                     for (a, n) in a.iter_mut().zip(&f.args) {
                         *a = volts[*n];
