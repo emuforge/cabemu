@@ -2,7 +2,7 @@
 //!
 //! Ported from MAME's `src/devices/video/avgdvg.cpp` (`BSD-3-Clause`, Mathis Rosenhauer).
 
-use cab_board::beam::Stroke;
+use crate::beam::Stroke;
 use forge_state::{StateIo, Stateful};
 
 /// Strokes a picture holds at most.

@@ -6,8 +6,10 @@ use crate::registry::DriverFactory;
 
 pub mod cinemat;
 pub mod g80;
+pub mod omegrace;
 mod overlay;
 mod pad;
+mod psg;
 mod sets;
 
 static DRIVERS: &[DriverFactory] = &[
@@ -21,6 +23,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Cinematronics vector",
         create: cinemat::create_driver,
     },
+    DriverFactory {
+        driver_id: omegrace::DRIVER_ID,
+        family_name: "Omega Race",
+        create: omegrace::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -32,5 +39,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [g80::roms::SETS, cinemat::roms::SETS].concat()
+    [g80::roms::SETS, cinemat::roms::SETS, &[&omegrace::OMEGRACE]].concat()
 }

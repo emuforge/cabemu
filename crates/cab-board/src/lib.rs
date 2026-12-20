@@ -9,6 +9,7 @@ pub const DYN_BUS: bool = cfg!(feature = "dyn-bus");
 
 pub mod beam;
 pub mod drive;
+pub mod dvg;
 pub mod frame;
 pub mod gun;
 pub mod m68k;
@@ -17,6 +18,7 @@ pub mod registry;
 pub mod resnet;
 pub mod slapstic;
 pub mod sp0250;
+pub mod strokes;
 pub mod test_board;
 pub mod trace;
 pub mod z80;
