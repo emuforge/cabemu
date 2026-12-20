@@ -137,6 +137,10 @@ command that clears the screen to a colour.
 Beezer's companding DAC serves four voices in turns of 16 cycles. The sound processor gives each a
 level, and the 6522's timer and the 6840's three give the signs.
 
+Its sound program takes its clock from the 6522's shift register under timer 2. The data sheet's timing
+figure (WDC W65C22, 2-10) gives each half of the shift clock N+2 cycles. MAME's byte takes about half as
+long, so its effects are over in about half the time.
+
 ## Atari's black and white games
 
 Super Breakout, Night Driver and Super Bug have a few rows of characters or a map, and objects that
