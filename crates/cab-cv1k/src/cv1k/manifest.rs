@@ -58,7 +58,7 @@ const fn set(
 /// Whether `shortname` runs on a CV1000-D, which has twice the main RAM and program flash.
 #[must_use]
 pub fn is_type_d(shortname: &str) -> bool {
-    matches!(shortname, "dsmbl" | "ddpdfk" | "ddpdfk10" | "dfkbl")
+    matches!(shortname, "dsmbl" | "ddpdfk" | "ddpdfk10" | "dfkbl" | "akatana" | "ddpsdoj")
 }
 
 /// Whether switch S2:1 is the game's test switch.
@@ -426,8 +426,52 @@ static DFKBL: RomSetDesc = set(
     ],
 );
 
+static AKATANA: RomSetDesc = set(
+    "akatana",
+    "Akai Katana (Japan, 2010/ 8/13 MASTER VER.)",
+    "2010",
+    "Cave",
+    Orientation::Horizontal,
+    4,
+    &[
+        region("maincpu", 0x0040_0000, &[words("u4", 0x0040_0000, 0x613F_D380, 0x0000_0000)]),
+        region("nand", 0x0840_0000, &[nand("u2", 0x89A2_E1A5)]),
+        region(
+            "ymz770",
+            0x0080_0000,
+            &[
+                words("u23", 0x0040_0000, 0x34A6_7E24, 0x0000_0000),
+                words("u24", 0x0040_0000, 0x1076_0FED, 0x0040_0000),
+            ],
+        ),
+    ],
+);
+
+/// The dumps of this set's word-wide chips have 256 bytes more than the chips map: the regions have
+/// room for them, and the board leaves them out.
+static DDPSDOJ: RomSetDesc = set(
+    "ddpsdoj",
+    "DoDonPachi SaiDaiOuJou (Japan, 2012/ 4/20)",
+    "2012",
+    "Cave",
+    Orientation::Rotate270,
+    4,
+    &[
+        region("maincpu", 0x0040_0100, &[words("u4", 0x0040_0100, 0xE2A4_411C, 0x0000_0000)]),
+        region("nand", 0x0840_0000, &[nand("u2", 0x668E_4CD6)]),
+        region(
+            "ymz770",
+            0x0080_0100,
+            &[
+                words("u23", 0x0040_0100, 0xAC94_801C, 0x0000_0000),
+                words("u24", 0x0040_0100, 0xF593_045B, 0x0040_0000),
+            ],
+        ),
+    ],
+);
+
 /// Every set, the best known first.
 pub static ROM_SETS: &[&RomSetDesc] = &[
     &MUSHISAM, &ESPGAL2, &IBARA, &IBARABLK, &PINKSWTS, &MUSHITAM, &FUTARI15, &FUTARIBL, &MMPORK,
-    &DEATHSML, &DSMBL, &DDPDFK, &DFKBL,
+    &DEATHSML, &DSMBL, &DDPDFK, &DFKBL, &AKATANA, &DDPSDOJ,
 ];

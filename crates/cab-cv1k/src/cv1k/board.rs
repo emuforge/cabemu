@@ -24,6 +24,8 @@ const CLOCK: u64 = 102_400_000;
 const FRAMES: (u64, u64) = (60_024, 1000);
 const RAM_BASE: u32 = 0x0C00_0000;
 const ROM_LEN: usize = 0x40_0000;
+/// Two sound flashes of 4 MiB.
+const SOUND_LEN: usize = 0x80_0000;
 /// The program flash (a 29LV160 or 29LV320) is 16 bits wide.
 const ROM_WIDTH: u32 = 2;
 /// The external interrupt pin of the vertical sync.
@@ -217,7 +219,9 @@ impl Cv1kDriver {
         let mut rom = set.require_region("maincpu")?.to_vec();
         rom.resize(ROM_LEN, 0xFF);
         let nand = Nand::new(set.require_region("nand")?.to_vec());
-        let sound = Ymz770::new(set.require_region("ymz770")?.to_vec());
+        let mut sound = set.require_region("ymz770")?.to_vec();
+        sound.truncate(SOUND_LEN);
+        let sound = Ymz770::new(sound);
         let ram = if is_type_d(set.desc.shortname) { 0x100_0000 } else { 0x80_0000 };
         let mut s = Self {
             desc: set.desc,
