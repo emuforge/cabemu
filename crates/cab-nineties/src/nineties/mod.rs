@@ -32,6 +32,8 @@ mod kit;
 mod konami_pcm;
 pub mod mcatadv;
 mod mcatadv_roms;
+pub mod playmark;
+mod playmark_roms;
 pub mod prmrsocr;
 mod prmrsocr_roms;
 pub mod rungun;
@@ -151,6 +153,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Kaneko Jackie Chan",
         create: jchan::create_driver,
     },
+    DriverFactory {
+        driver_id: playmark::DRIVER_ID,
+        family_name: "Playmark",
+        create: playmark::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -182,6 +189,7 @@ pub fn rom_sets() -> Vec<&'static RomSetDesc> {
         gcpinbal_roms::ROM_SETS,
         aquarium_roms::ROM_SETS,
         jchan_roms::ROM_SETS,
+        playmark_roms::ROM_SETS,
     ]
     .concat()
 }

@@ -648,6 +648,8 @@ problems here, and not to them.
     `aquarium.cpp` and `excellent_spr.cpp` (`BSD-3-Clause`, David Haywood), and
     `src/devices/sound/es8712.cpp` (`BSD-3-Clause`, Quench, David Graves, R. Belmont)
   - `src/mame/kaneko/jchan.cpp` (`BSD-3-Clause`, David Haywood)
+  - `src/mame/playmark/playmark.cpp`, `playmark_v.cpp` (`BSD-3-Clause`, Nicola Salmoria, Pierpaolo
+    Prazzoli, Quench)
 - Wave 5 Data East ARM boards (`crates/cab-deco32/`):
   - `src/mame/dataeast/captaven.cpp`, `fghthist.cpp`, `fghthist_v.cpp`, `deco_ace.cpp`,
     `deco156.cpp`, `deco16ic.cpp`, `hvysmsh.cpp`, `deco_mlc.cpp`, `deco_mlc_v.cpp`,

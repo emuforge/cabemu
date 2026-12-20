@@ -23,6 +23,7 @@ The boards of `crates/cab-nineties/`.
 | `gcpinbal` | Excellent System ES-9209B | Grand Cross, Power Flipper |
 | `aquarium` | Excellent System ES-9206 | Aquarium |
 | `jchan` | Kaneko | Jackie Chan, Jackie Chan in Fists of Fire |
+| `playmark` | Playmark | Hard Times, World Beach Volley |
 
 A frame starts at vertical blank, with its interrupt, and its picture is drawn at its end
 (`cab_board::frame`). The sound processors run behind the main one and catch up when it looks.
@@ -247,3 +248,15 @@ RLE sprite chips (`cab_shmup16`'s) draw the sprite RAM of the frame before into 
 go over the maps by their priority against the maps' and, between the chips, the higher one first. A switch
 chooses where buttons 3 and 4 are read; with its default, button 4 of each player is in the fourth input port.
 MAME's script token for button 4 presses the field of the other layout, so a scripted press reaches only cabemu.
+
+## Playmark
+
+A 68000 at 12 MHz with one interrupt at vertical blank (6 on Hard Times, 2 on World Beach Volley), a back map
+that is opaque, a front one and a text map, and sprites of 16x16 tiles drawn from the end of their list, each in
+front of the maps or behind the front one. A PIC16C57 at 12 MHz (3 million instructions a second) takes the
+68000's commands through a latch whose flag it reads on port C, and drives an MSM6295 through port B; port A
+(and on Hard Times also port C) chooses which 128 KiB of the samples the upper half of the chip's space shows.
+Hard Times' tiles are 4 bits a pixel, its front map four pages of 32x32 tiles side by side. World Beach Volley's
+are 6 bits (the sprites 5), its front map can scroll each line, its coins are high when pressed, and a 93C46
+keeps its settings: it comes zeroed, and the program waits for the chip to be busy after each write. Its palette
+cannot be read, nor the RAM between its maps.

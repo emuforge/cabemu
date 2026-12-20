@@ -139,6 +139,8 @@ const LAYOUTS: &[(&str, u32)] = &[
     ("heberpop", 0x91F5_CBF0),
     ("blocken", 0x91F5_CBF0),
     ("aquarium", 0x9DF9_214F),
+    ("hrdtimes", 0x2497_890E),
+    ("wbeachvl", 0x2497_890E),
     ("jchan", 0xA4D0_0A9D),
     ("jchan2", 0xA4D0_0A9D),
     ("gcpinbal", 0x6336_2287),
