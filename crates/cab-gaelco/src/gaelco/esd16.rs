@@ -3,7 +3,7 @@
 //! Fantasy Story.
 //!
 //! A port of MAME 0.289's `src/mame/misc/esd16.cpp` (BSD-3-Clause, Luca Elia, David Haywood),
-//! with its sprites as `src/mame/dataeast/decospr.cpp` (BSD-3-Clause, Bryan McPhail, David
+//! with its sprites as `src/mame/shared/decospr.cpp` (BSD-3-Clause, Bryan McPhail, David
 //! Haywood) draws them for copies of Data East's chip.
 //!
 //! The boards differ in where their parts lie in the 68000's space, and in DIP switches or an
