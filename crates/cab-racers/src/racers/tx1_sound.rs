@@ -217,6 +217,10 @@ impl Sound {
         let clocks = if self.board == Board::Tx1 { 8 } else { 16 };
         let mut sum = [0.0; 2];
         for (chip, sum) in self.chips.iter_mut().zip(&mut sum) {
+            if (8..11).all(|volume| chip.read(volume) & 0x1F == 0) {
+                chip.clock_many(clocks * steps as u32);
+                continue;
+            }
             let mut total = 0.0;
             for _ in 0..steps {
                 chip.clock_many(clocks);
@@ -297,7 +301,7 @@ impl Sound {
         let d = (self.noise >> 13 & 15) << 1 | p10;
         self.noise = b | a << 5 | c << 9 | d << 13;
         if p10 != 0 && self.noise >> 12 & 1 == 0 {
-            self.tyres = self.tyres + 1 & 0xFFF;
+            self.tyres = (self.tyres + 1) & 0xFFF;
         }
     }
 

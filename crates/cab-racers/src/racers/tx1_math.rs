@@ -282,7 +282,7 @@ impl Math {
             if next & 0x8000 != 0 {
                 return;
             }
-            self.promaddr = self.promaddr + 1 & 0x1FF;
+            self.promaddr = (self.promaddr + 1) & 0x1FF;
         }
     }
 
@@ -339,7 +339,7 @@ impl Math {
     }
 
     fn advance(&mut self) {
-        self.promaddr = self.promaddr + 1 & 0x1FF;
+        self.promaddr = (self.promaddr + 1) & 0x1FF;
         self.run();
     }
 

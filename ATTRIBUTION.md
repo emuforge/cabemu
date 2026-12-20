@@ -660,6 +660,9 @@ problems here, and not to them.
     boards and what their custom chips are told
   - `src/devices/sound/namco.cpp` (`BSD-3-Clause`, Nicola Salmoria, Aaron Giles): its voices;
     `src/devices/machine/adc0804.cpp` (`BSD-3-Clause`, AJR): its pedals
+  - `src/mame/tatsumi/tx1.cpp`, `tx1.h`, `tx1_a.cpp`, `tx1_m.cpp` and `tx1_v.cpp` (`BSD-3-Clause`,
+    Philip Bennett): TX-1, Buggy Boy and their arithmetic units; `src/emu/video/resnet.cpp`
+    (`BSD-3-Clause`, Couriersud): what a TTL output gives into a resistor
 - Wave 5 More golden-age boards (`crates/cab-golden2/`):
   - `src/mame/sunelectronics/kangaroo.cpp` (`BSD-3-Clause`, Ville Laitinen, Aaron Giles) and
     `arabian.cpp` (`BSD-3-Clause`, Dan Boris)

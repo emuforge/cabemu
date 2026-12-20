@@ -347,16 +347,13 @@ impl Video {
             if front && (color & 0x80 == 0 || low | high == 0) {
                 continue;
             }
-            let pens: [u8; 4] = std::array::from_fn(|p| {
-                let v = color | p as u8;
-                match sky {
-                    Some(sky) if p == 0 => sky,
-                    _ => {
-                        let c = colors[usize::from(v)];
-                        front_bank | (v & 0xC0) >> 2 | c & 15
-                    }
-                }
-            });
+            let pen = |p: u8| front_bank | color >> 2 & 0x30 | colors[usize::from(color | p)] & 15;
+            let first = sky.unwrap_or_else(|| pen(0));
+            if low | high == 0 {
+                out.fill(first);
+                continue;
+            }
+            let pens = [first, pen(1), pen(2), pen(3)];
             let pixels = (SPREAD[usize::from(high)] << 1 | SPREAD[usize::from(low)]).to_le_bytes();
             for (px, &p) in out.iter_mut().zip(&pixels[fine..]) {
                 if !front || p != 0 {
@@ -615,7 +612,7 @@ impl Video {
                         *px = color;
                     }
                 }
-                x = x + 1 & o.mask;
+                x = (x + 1) & o.mask;
                 place = place.wrapping_add(o.step);
             }
             if tile.end && ended {

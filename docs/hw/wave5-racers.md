@@ -5,6 +5,7 @@ The boards of `crates/cab-racers/`.
 | Board | Games | Processors | Sound |
 |---|---|---|---|
 | `namco_polepos` | Pole Position, Pole Position II | Z80 and two Z8002 at 3.072 MHz | eight wavetable voices, the engine's samples, 52XX speech, 54XX noise |
+| `tatsumi_tx1` | Buggy Boy, Buggy Boy Junior, TX-1 | two 8086 at 5 MHz, arithmetic unit, Z80 | two YM2149 or an AY-3-8910, engines from a timer, tyres |
 
 Every driving game uses one layout for the gamepad (`cab_board::drive`): the left stick steers, R2 is
 the gas, L2 the brake, R1 and L1 the gears.
@@ -49,3 +50,33 @@ takes a push as long as it lasts. The game takes no notice of a wheel that turns
 
 Pole Position II has a multiplier on the first Z8002's bus, which answers with the product of the
 two bytes before.
+
+## Buggy Boy and TX-1 (`tx1.rs`)
+
+Both cabinets have three monitors side by side, and cabemu shows one picture of 768 by 240 in their
+shape, four units wide and one high. Buggy Boy Junior is the upright with one monitor.
+
+The first 8086 runs the game and the second the road's geometry; a latch tells one that the other is done,
+and the second waits for it with `WAIT` on its `TEST` pin. **The 8086** is `forge-v30`'s, written from
+Intel's manual: a word at an even address takes one bus cycle. MAME 0.289 charges it the 8088's clocks
+(`PUSH` 15, `POP` 12, `RET` 20), so a frame's work ends at another place there and the games part by a
+frame here and there. Registers are the same through the game's start-up, and the pictures are the same
+where the games are at the same frame.
+
+**The arithmetic unit** (`tx1_math.rs`) is an SN74S516 multiplier and divider with a sequencer of PROMs that
+feeds it from ROM and RAM as the second 8086 reads its window. TX-1's and Buggy Boy's
+sequencers differ. Only reads of the window itself step it, and not program fetches of its mirrors.
+
+**The picture** (`tx1_video.rs`) has a character layer, the road and objects of scaled tiles. The road is
+drawn by line from slices of the road RAM. Each of a colour's bits drives a resistor from a TTL output.
+
+**The wheel and the pedals** go through the sound board: its Z80 reads four bits of each and adds up how
+they change. The games keep the wheel's place, steer up to 55 (Buggy Boy) or 56 steps (TX-1) from the
+middle, and move the middle along when it goes on. So the stick sets the wheel's place, and held at its
+end it goes on by a step a frame, which turns through Buggy Boy's courses. A pedal goes from 0 to 20 and
+moves by at most 5 a frame, as a jump of 8 or more reads as one the other way.
+
+**Sound.** Port B of TX-1's AY-3-8910 sets how loud the chip is in the middle speaker, and cabemu folds that
+speaker into both sides. MAME puts the same gain on the engines instead, which are a half louder there.
+
+MAME gives Buggy Boy 289 lines, though the game sets its CRTC to 288; cabemu follows MAME.

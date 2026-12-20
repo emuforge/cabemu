@@ -218,7 +218,7 @@ impl MainBus<'_> {
     fn word(&mut self, a: u32) -> u16 {
         let i = a as usize >> 1;
         match a {
-            0x00000..=0x03FFF | 0x04000..=0x05FFF if a < 0x4000 || self.tx1 => {
+            0x00000..=0x05FFF if a < 0x4000 || self.tx1 => {
                 let i = self.ram_at(a);
                 u16::from_le_bytes([self.ram[i], self.ram[i | 1]])
             }
@@ -243,7 +243,7 @@ impl MainBus<'_> {
         let i = a as usize >> 1;
         let put = |w: &mut u16| *w = *w & !mask | value & mask;
         match a {
-            0x00000..=0x03FFF | 0x04000..=0x05FFF if a < 0x4000 || self.tx1 => {
+            0x00000..=0x05FFF if a < 0x4000 || self.tx1 => {
                 let i = self.ram_at(a);
                 let mut w = u16::from_le_bytes([self.ram[i], self.ram[i | 1]]);
                 put(&mut w);
