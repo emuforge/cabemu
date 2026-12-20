@@ -60,10 +60,13 @@ pub enum By {
 pub enum Special {
     /// Nothing more.
     None,
-    /// Q*bert's turned stick in the low four bits.
-    Hop,
-    /// A knob at 0x5803, with its counts a frame at full turn.
+    /// A stick turned by 45 degrees in the low four bits: the bits of down-right, up-left,
+    /// up-right and down-left, and whether the face buttons are hops too.
+    Hop([u8; 4], bool),
+    /// A knob at 0x5803 beside a stick, with its counts a frame at full turn.
     Knob(i32),
+    /// A knob at 0x5803 that the left stick turns, with its counts a frame at full turn.
+    Wall(i32),
     /// A ball at 0x5802 and 0x5803, with its counts a frame at full push.
     Ball(i32),
     /// The joystick that the latch chooses, in the low four bits.
@@ -156,7 +159,7 @@ const QBERT: Game = Game {
     difficulty: &[],
     idle: [0, 0],
     inputs: QBERT_INPUTS,
-    special: Special::Hop,
+    special: Special::Hop([1, 2, 4, 8], true),
     hints: HOP_HINTS,
 };
 
@@ -255,6 +258,9 @@ pub static GAMES: &[Game] = &[
             pad(1, 0x04, 0, COIN),
             pad(1, 0x08, 1, COIN),
             pad(4, 0x02, 0, B1),
+            // The panel has no start buttons: a batter's starts a game for one, a pitcher's for two.
+            pad(4, 0x02, 0, START),
+            pad(4, 0x04, 1, START),
             pad(4, 0x40, 0, B2),
             // Alone, the player also pitches; a second player has the pitching side.
             pad(4, 0x04, 0, ArcadePad::BTN3),
@@ -296,7 +302,7 @@ pub static GAMES: &[Game] = &[
             any(4, 0x08, LEFT),
         ],
         special: Special::None,
-        hints: &[("Left stick, D-pad", "move"), ("A, B", "buttons 1 and 2")],
+        hints: &[("Left stick, D-pad", "move"), ("A or B", "spray")],
         ..QBERT
     },
     Game {
@@ -311,16 +317,13 @@ pub static GAMES: &[Game] = &[
             SELECT_2,
             pad(1, 0x08, 0, COIN),
             pad(1, 0x04, 1, COIN),
-            any(4, 0x01, DOWN),
-            any(4, 0x02, RIGHT),
-            any(4, 0x04, UP),
-            any(4, 0x08, LEFT),
             any(4, 0x10, B1),
             pad(4, 0x20, 0, START),
             pad(4, 0x40, 1, START),
         ],
-        special: Special::None,
-        hints: &[("Left stick, D-pad", "move"), ("A", "button")],
+        // Its stick's directions are the board's diagonals, as on Q*bert.
+        special: Special::Hop([2, 8, 4, 1], false),
+        hints: &[HOP_HINTS[0], HOP_HINTS[1], ("A", "fire")],
         ..QBERT
     },
     Game {
@@ -430,7 +433,7 @@ pub static GAMES: &[Game] = &[
             pad(4, 0x40, 1, START),
         ],
         special: Special::None,
-        hints: &[("Left stick, D-pad", "move"), ("A, B", "buttons 1 and 2")],
+        hints: &[("Left stick, D-pad", "move"), ("A or B", "pick up or drop a cage")],
     },
     Game {
         name: "wizwarz",
@@ -444,19 +447,20 @@ pub static GAMES: &[Game] = &[
             SELECT_2,
             pad(1, 0x04, 0, COIN),
             pad(1, 0x08, 1, COIN),
-            any(4, 0x01, LEFT),
-            any(4, 0x02, UP),
-            any(4, 0x04, RIGHT),
-            any(4, 0x08, DOWN),
-            any(4, 0x20, B1),
+            high(4, 0x01, By::Second(2)),
+            high(4, 0x02, By::Second(0)),
+            high(4, 0x04, By::Second(3)),
+            high(4, 0x08, By::Second(1)),
+            any(4, 0x20, ArcadePad::BTN5),
+            any(4, 0x20, ArcadePad::BTN6),
             pad(4, 0x40, 0, START),
             pad(4, 0x80, 1, START),
         ],
-        special: Special::Knob(12),
+        special: Special::Wall(12),
         hints: &[
-            ("Left stick, D-pad", "move"),
-            ("Right stick left and right, L1, R1", "turn (the knob)"),
-            ("R2 or A", "fire"),
+            ("Left stick or D-pad, left and right", "walk along the wall (the knob)"),
+            ("Right stick, or Y, A, X, B", "hurl bolts up, down, left, right"),
+            ("L1, R1", "electrify the wall"),
         ],
         ..QBERT
     },

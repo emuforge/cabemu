@@ -33,7 +33,7 @@ pub static QBERT: RomSetDesc = RomSetDesc {
     players: 2,
     buttons: 0,
     uses_pointer: false,
-    uses_analog: false,
+    uses_analog: true,
     regions: &[
         region(
             "maincpu",
@@ -95,7 +95,7 @@ pub static SQBERT: RomSetDesc = RomSetDesc {
     players: 2,
     buttons: 0,
     uses_pointer: false,
-    uses_analog: false,
+    uses_analog: true,
     regions: &[
         region(
             "maincpu",
@@ -157,7 +157,7 @@ pub static QBERTQUB: RomSetDesc = RomSetDesc {
     players: 2,
     buttons: 0,
     uses_pointer: false,
-    uses_analog: false,
+    uses_analog: true,
     regions: &[
         region(
             "maincpu",
@@ -453,7 +453,7 @@ pub static TYLZ: RomSetDesc = RomSetDesc {
     players: 2,
     buttons: 1,
     uses_pointer: false,
-    uses_analog: false,
+    uses_analog: true,
     regions: &[
         region(
             "maincpu",

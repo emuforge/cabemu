@@ -267,12 +267,17 @@ impl Gottlieb {
     }
 
     fn read_inputs(&mut self, input: &FrameInput) {
+        // A stick is a D-pad too, but for what reads its angle.
+        let mut sticks = *input;
+        for p in 0..sticks.pads.len() {
+            sticks.pads[p].0 |= controls::left_stick(input, p);
+        }
         let mut one = self.game.idle[0];
         let mut four = self.game.idle[1];
         let second = controls::second_stick(input, 0);
         let pad = |p: usize, button: u16| {
             // R2 is the trigger of games whose right stick is busy.
-            input.pads[p].has(button)
+            sticks.pads[p].has(button)
                 || button == ArcadePad::BTN1
                     && matches!(self.game.special, Special::Knob(_))
                     && input.triggers[p][1] >= 64
@@ -292,11 +297,17 @@ impl Gottlieb {
         }
         match self.game.special {
             Special::None => {}
-            Special::Hop => {
-                let one = self.hop.read(input, 0);
-                // A second player at one panel can use a pad of their own.
-                four |= if one == 0 { HopStick::default().read(input, 1) } else { one };
+            Special::Hop(bits, face) => {
+                let mut hop = self.hop.read(input, 0, face);
+                if hop == 0 {
+                    // A second player at one panel can use a pad of their own.
+                    hop = HopStick::default().read(input, 1, face);
+                }
+                for (i, bit) in bits.into_iter().enumerate() {
+                    four |= if hop >> i & 1 != 0 { bit } else { 0 };
+                }
             }
+            Special::Wall(speed) => self.board.knobs[1].walk(input, speed),
             Special::Knob(speed) => self.board.knobs[1].turn(input, speed),
             Special::Ball(speed) => {
                 for (axis, knob) in self.board.knobs.iter_mut().enumerate() {
@@ -314,12 +325,12 @@ impl Gottlieb {
                     [ArcadePad::UP, ArcadePad::RIGHT, ArcadePad::DOWN, ArcadePad::LEFT]
                         .iter()
                         .enumerate()
-                        .fold(0, |v, (i, &b)| v | u8::from(input.pads[p].has(b)) << i)
+                        .fold(0, |v, (i, &b)| v | u8::from(sticks.pads[p].has(b)) << i)
                 });
             }
         }
         let knob = |k: usize| match self.game.special {
-            Special::Knob(_) if k == 1 => self.board.knobs[1].value(),
+            Special::Knob(_) | Special::Wall(_) if k == 1 => self.board.knobs[1].value(),
             Special::Ball(_) => self.board.knobs[k].value(),
             _ => 0xFF,
         };
