@@ -777,22 +777,6 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes cabemu's picture and MAME's next to each other as a PNG.
-fn side_by_side(c: &mame::Frame, m: &mame::Frame, path: &Path) -> Result<(), String> {
-    let (w, h) = (c.w + 8 + m.w, c.h.max(m.h));
-    let mut rgb = vec![255u8; w * h * 3];
-    for (x0, p) in [(0, c), (c.w + 8, m)] {
-        for y in 0..p.h {
-            let row = &p.rgb[y * p.w * 3..(y + 1) * p.w * 3];
-            rgb[(y * w + x0) * 3..(y * w + x0 + p.w) * 3].copy_from_slice(row);
-        }
-    }
-    let file = fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
-    enc.set_color(png::ColorType::Rgb);
-    enc.write_header().and_then(|mut wr| wr.write_image_data(&rgb)).map_err(|e| e.to_string())
-}
-
 /// The frames whose picture MAME keeps in a run of `total` frames.
 fn checkpoints(total: i64) -> Vec<i64> {
     (EVERY - 1..total).step_by(EVERY as usize).collect()
