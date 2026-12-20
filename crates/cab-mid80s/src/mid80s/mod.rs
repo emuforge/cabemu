@@ -14,6 +14,8 @@ pub mod mrdo;
 mod mrdo_roms;
 pub mod ninjakd2;
 mod ninjakd2_roms;
+pub mod route16;
+mod route16_roms;
 mod shared;
 pub mod snk6502;
 mod snk6502_roms;
@@ -26,6 +28,7 @@ static DRIVERS: &[DriverFactory] = &[
     snk6502::DRIVER,
     ninjakd2::DRIVER,
     kyugo::DRIVER,
+    route16::DRIVER,
 ];
 
 /// This family's board drivers.
@@ -37,5 +40,14 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [mrdo::SETS, ladybug::SETS, docastle::SETS, snk6502::SETS, ninjakd2::SETS, kyugo::SETS].concat()
+    [
+        mrdo::SETS,
+        ladybug::SETS,
+        docastle::SETS,
+        snk6502::SETS,
+        ninjakd2::SETS,
+        kyugo::SETS,
+        route16::SETS,
+    ]
+    .concat()
 }
