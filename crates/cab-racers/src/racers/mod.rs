@@ -4,6 +4,8 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
+pub mod amspdwy;
+mod amspdwy_roms;
 mod chunks;
 pub mod cyclwarr;
 mod cyclwarr_roms;
@@ -35,6 +37,7 @@ mod tx1_sound;
 mod tx1_video;
 
 static DRIVERS: &[DriverFactory] = &[
+    amspdwy::DRIVER,
     cyclwarr::DRIVER,
     leland::DRIVER,
     lockon::DRIVER,
@@ -55,6 +58,7 @@ pub fn drivers() -> &'static [DriverFactory] {
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
     [
+        amspdwy::SETS,
         cyclwarr::SETS,
         leland::SETS,
         lockon::SETS,
