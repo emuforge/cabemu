@@ -10,8 +10,6 @@ use super::math::{exp, quick, solve, tanh};
 
 /// The voltage kT/q at 27 degrees.
 pub const VT: f64 = 0.02586;
-/// What a junction's voltage does not go over in one step of the search, in kT/q.
-const LEAP: f64 = 2.0;
 /// Gain of an op amp without feedback.
 const GAIN: f64 = 2e5;
 /// Conductance from every node to ground, so that none floats.
@@ -116,8 +114,11 @@ enum At {
 #[derive(Clone, Debug)]
 struct Solved {
     mask: u64,
-    /// Rows of what is wanted by columns of what drives it.
+    /// What each of what drives the island (a column) adds to what is wanted, column after column of
+    /// [`stride`] values.
     h: Vec<f64>,
+    /// The same of the tight bends to themselves, a row after another.
+    bent: Vec<f64>,
     /// For each capacitor, its conductance in the step, and how much of its last current it keeps.
     caps: Vec<(f64, f64)>,
     /// How an op amp's inputs follow its output while it is held at a limit.
@@ -146,8 +147,9 @@ pub struct Island {
     tight: usize,
     /// The voltage under which each tight bend does not conduct.
     offs: Vec<f64>,
-    /// The tight bends' voltages.
+    /// The tight bends' voltages, and those at which each conducted last.
     volts: Vec<f64>,
+    held: Vec<f64>,
     /// The rows worked out.
     rows: Vec<f64>,
     /// Nothing moves until something outside does.
@@ -160,6 +162,26 @@ struct Rows {
     bends: usize,
     amps: usize,
     wanted: usize,
+}
+
+/// Values in a column of so many rows: whole groups of four.
+const fn stride(rows: usize) -> usize {
+    rows.next_multiple_of(4)
+}
+
+/// Adds to `rows` each column of `columns` times its `by`.
+#[inline(always)]
+fn add(rows: &mut [f64], columns: &[f64], by: &[f64]) {
+    for (column, by) in columns.chunks_exact(rows.len()).zip(by) {
+        if *by == 0.0 {
+            continue;
+        }
+        for (r, c) in rows.as_chunks_mut::<4>().0.iter_mut().zip(column.as_chunks::<4>().0) {
+            for i in 0..4 {
+                r[i] += c[i] * by;
+            }
+        }
+    }
 }
 
 impl Island {
@@ -230,7 +252,8 @@ impl Island {
             tight,
             offs,
             volts: vec![0.0; tight],
-            rows: vec![0.0; rows],
+            held: vec![0.0; tight],
+            rows: vec![0.0; stride(rows)],
             still: false,
             work: Vec::new(),
             parts,
@@ -238,8 +261,8 @@ impl Island {
     }
 
     /// The island with its comparators (op amps whose feedback pushes them on) at a limit, and in
-    /// smaller steps when it has any that can swing.
-    pub fn swinging(mut self, fixed: &dyn Fn(usize) -> Option<f64>, rate: f64) -> Self {
+    /// `steps` a sample when it has any that can swing.
+    pub fn swinging(mut self, fixed: &dyn Fn(usize) -> Option<f64>, rate: f64, steps: u32) -> Self {
         if self.at.is_empty() {
             return self;
         }
@@ -247,8 +270,8 @@ impl Island {
         let loops = self.solve(fixed, 0, 0).loops;
         self.at = loops.iter().map(|l| if *l < -1e-6 { At::Free } else { At::Low }).collect();
         if loops.iter().any(|l| *l > 1e-3) && self.steps == 1 {
-            self.steps = 4;
-            self.dt = 1.0 / (rate * 4.0);
+            self.steps = steps;
+            self.dt = 1.0 / (rate * f64::from(steps));
         }
         self
     }
@@ -435,7 +458,18 @@ impl Island {
                 at(o.plus) - at(o.minus)
             })
             .collect();
-        Solved { mask, h, caps, loops }
+        // Columns lie together, as each is added as a whole.
+        let rows = h.len() / cols;
+        let wide = stride(rows);
+        let mut by_column = vec![0.0; wide * cols];
+        for (i, v) in h.iter().enumerate() {
+            by_column[(i % cols) * wide + i / cols] = *v;
+        }
+        let first = p.caps.len();
+        let bent = (0..self.tight)
+            .flat_map(|i| h[(first + i) * cols + bend..][..self.tight].iter().copied())
+            .collect();
+        Solved { mask, h: by_column, bent, caps, loops }
     }
 
     /// One step. `volts` are all nets' voltages, `closed` the circuit's switches and `bias` the
@@ -476,7 +510,6 @@ impl Island {
             return;
         }
         let rows = self.rows();
-        let cols = self.drive.len();
         let bend = cap + self.parts.caps.len();
         for tries in 0..6 {
             self.solved(fixed, switches);
@@ -485,28 +518,23 @@ impl Island {
                 let (g, keep) = s.caps[i];
                 self.drive[cap + i] = g * v + keep * c;
             }
-            for (r, row) in self.rows.iter_mut().zip(s.h.chunks_exact(cols)) {
-                *r = row[..bend].iter().zip(&self.drive[..bend]).map(|(a, b)| a * b).sum();
-            }
+            let wide = self.rows.len();
+            self.rows.copy_from_slice(&s.h[..wide]);
+            add(&mut self.rows, &s.h[wide..], &self.drive[1..bend]);
             if self.tight > 0 {
                 let any = bends(
                     &self.parts.bends[..self.tight],
                     &self.offs,
-                    &s.h[rows.bends * cols..],
-                    (cols, bend),
+                    &s.bent,
                     &self.rows[rows.bends..],
                     &mut self.volts,
+                    &mut self.held,
                     &mut self.drive[bend..],
                     bias,
                     &mut self.work,
                 );
-                let rest = if any { &mut self.rows[..] } else { &mut [] };
-                for (r, row) in rest.iter_mut().zip(s.h.chunks_exact(cols)) {
-                    *r += row[bend..]
-                        .iter()
-                        .zip(&self.drive[bend..])
-                        .map(|(a, b)| a * b)
-                        .sum::<f64>();
+                if any {
+                    add(&mut self.rows, &s.h[bend * wide..], &self.drive[bend..]);
                 }
             }
             // An op amp past its limit is held there; one held there is let go when its inputs
@@ -559,7 +587,7 @@ impl Island {
     /// The voltages of the nets wanted, in [`Parts::wanted`]'s order.
     #[inline(always)]
     pub fn wanted(&self) -> &[f64] {
-        &self.rows[self.rows().wanted..]
+        &self.rows[self.rows().wanted..][..self.parts.wanted.len()]
     }
 
     /// The current of meter `m`.
@@ -581,9 +609,9 @@ fn bends(
     parts: &[Bend],
     offs: &[f64],
     h: &[f64],
-    (cols, first): (usize, usize),
     base: &[f64],
     volts: &mut [f64],
+    held: &mut [f64],
     currents: &mut [f64],
     bias: &[f64],
     work: &mut Vec<f64>,
@@ -593,7 +621,12 @@ fn bends(
     let mut on = 0u32;
     for k in 0..n {
         currents[k] = 0.0;
-        on |= u32::from(base[k] > offs[k] || volts[k] > offs[k]) << k;
+        let was = volts[k] > offs[k];
+        on |= u32::from(base[k] > offs[k] || was) << k;
+        if !was && base[k] > offs[k] {
+            // One that starts to conduct will do so about as it did before.
+            volts[k] = held[k].max(offs[k]).min(base[k]);
+        }
     }
     let mut list = [0usize; 32];
     for _ in 0..4 {
@@ -606,16 +639,15 @@ fn bends(
         }
         let list = &list[..m];
         if m > 0 {
-            search(parts, list, h, (cols, first), base, volts, currents, bias, work);
+            search(parts, list, h, base, volts, currents, bias, work);
         }
         // Those that do not conduct: do they, with the others' currents?
         let mut more = 0;
         for k in 0..n {
             if on >> k & 1 == 0 {
-                let row = &h[k * cols + first..(k + 1) * cols];
+                let row = &h[k * n..(k + 1) * n];
                 let v = base[k] + list.iter().map(|&j| row[j] * currents[j]).sum::<f64>();
-                // One that starts to conduct is looked for from there.
-                volts[k] = v.min(offs[k]);
+                volts[k] = if v > offs[k] { held[k].max(offs[k]).min(v) } else { v };
                 more |= u32::from(v > offs[k]) << k;
             }
         }
@@ -623,6 +655,11 @@ fn bends(
             break;
         }
         on |= more;
+    }
+    for k in 0..n {
+        if volts[k] > offs[k] {
+            held[k] = volts[k];
+        }
     }
     on != 0
 }
@@ -634,14 +671,13 @@ fn search(
     parts: &[Bend],
     list: &[usize],
     h: &[f64],
-    (cols, first): (usize, usize),
     base: &[f64],
     volts: &mut [f64],
     currents: &mut [f64],
     bias: &[f64],
     work: &mut Vec<f64>,
 ) {
-    let n = list.len();
+    let (n, all) = (list.len(), parts.len());
     work.resize(n * (n + 2), 0.0);
     let (a, rest) = work.split_at_mut(n * n);
     let (f, slope) = rest.split_at_mut(n);
@@ -650,7 +686,7 @@ fn search(
             (currents[k], *s) = parts[k].law.current(volts[k], bias);
         }
         for (i, &at) in list.iter().enumerate() {
-            let row = &h[at * cols + first..(at + 1) * cols];
+            let row = &h[at * all..(at + 1) * all];
             f[i] = base[at] - volts[at];
             for (j, &k) in list.iter().enumerate() {
                 f[i] += row[k] * currents[k];
@@ -662,19 +698,21 @@ fn search(
         let mut most = 0.0f64;
         for (i, &k) in list.iter().enumerate() {
             let mut d = f[i];
-            if let Law::Junction { vt, .. } = parts[k].law
-                && d > LEAP * vt
-                && volts[k] + d > 10.0 * vt
+            if let Law::Junction { is, vt } = parts[k].law
+                && d > vt
             {
-                // A junction's current grows e times with each vt: go up by the logarithm.
-                let from = volts[k].max(10.0 * vt);
-                d = from - volts[k] + vt * ln(1.0 + (volts[k] + d - from).max(0.0) / vt);
+                // No junction's current is more than all the voltages there are would send through
+                // the resistances of them all, which bounds its voltage.
+                let most: f64 = 1.0 + list.iter().map(|&k| base[k].abs()).sum::<f64>();
+                let into: f64 = list.iter().map(|&k| 1.0 / (-h[k * all + k]).max(1e-3)).sum();
+                d = d.min((vt * ln(1.0 + most * into / is) - volts[k]).max(vt));
             }
             volts[k] += d;
             most = most.max(d.abs());
         }
-        if most < 1e-4 || round == 39 {
-            // Another step would change less than a millionth of a volt: the currents at the line.
+        if most < 2e-3 || round == 39 {
+            // Another step would change less than a ten-thousandth of a volt: the currents at the
+            // line.
             for (i, &k) in list.iter().enumerate() {
                 currents[k] += slope[i] * f[i];
             }
@@ -683,12 +721,15 @@ fn search(
     }
 }
 
-/// A logarithm good enough to bound a step.
+/// A logarithm, to about 1 part in 10,000.
+#[inline(always)]
 fn ln(x: f64) -> f64 {
     let bits = x.to_bits();
     let e = (bits >> 52) as i64 - 1023;
-    let m = f64::from_bits(bits & 0x000F_FFFF_FFFF_FFFF | 1023 << 52) - 1.0;
-    (e as f64 + m) * std::f64::consts::LN_2
+    let m = f64::from_bits(bits & 0x000F_FFFF_FFFF_FFFF | 1023 << 52);
+    let s = (m - 1.0) / (m + 1.0);
+    let t = s * s;
+    e as f64 * std::f64::consts::LN_2 + 2.0 * s * (1.0 + t * (1.0 / 3.0 + t * (0.2 + t / 7.0)))
 }
 
 impl forge_state::Stateful for Island {
@@ -697,6 +738,7 @@ impl forge_state::Stateful for Island {
         at.state(io);
         self.cap.state(io);
         self.volts.state(io);
+        self.held.state(io);
         self.drive.state(io);
         self.rows.state(io);
         self.still.state(io);
@@ -706,10 +748,11 @@ impl forge_state::Stateful for Island {
             }
             self.cap.resize(self.parts.caps.len(), (0.0, 0.0));
             self.volts.resize(self.tight, 0.0);
+            self.held.resize(self.tight, 0.0);
             let n = 1 + self.outs.len() + self.cap.len() + self.parts.bends.len();
             self.drive.resize(n, 0.0);
             let r = self.rows();
-            self.rows.resize(r.wanted + self.parts.wanted.len(), 0.0);
+            self.rows.resize(stride(r.wanted + self.parts.wanted.len()), 0.0);
         }
     }
 }

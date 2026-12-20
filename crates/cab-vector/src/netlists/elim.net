@@ -1,5 +1,16 @@
 # Eliminator's sound board, from MAME 0.289's
 # src/mame/sega/nl_elim.cpp (CC0-1.0, Aaron Giles), a part or a connection a line.
+# Clocks that are not heard while these inputs are high, and the seconds that it takes to fade.
+rest SKITTERCLK 1 I_HI_D4
+rest BGCLK 2 I_HI_D6 I_HI_D7
+rest _200HZACLK 1 I_HI_D6 I_HI_D7
+rest _200HZBCLK 1 I_HI_D6 I_HI_D7
+rest _100HZCLK 1 I_HI_D5 I_HI_D6 I_HI_D7
+rest _10HZCLK 1 I_HI_D5
+rest _50HZCLK 5 I_HI_D6 I_HI_D7 I_LO_D1 I_LO_D5
+rest U4 10 I_LO_D1 I_LO_D2 I_LO_D3 I_LO_D4 I_LO_D5 I_LO_D6 I_LO_D7 I_HI_D0 I_HI_D1 I_HI_D2 I_HI_D3
+rest TORP1CLK 3 I_LO_D6
+rest TORP2CLK 3 I_LO_D7
 logic I_LO_D1 0
 alias I_FIREBALL I_LO_D1
 logic I_LO_D2 0

@@ -21,6 +21,9 @@ use logic::Logic;
 /// Samples a second.
 pub const RATE: u32 = 48_000;
 
+/// A bias current at which an amplifier is off, 110 dB under its greatest.
+const OFF: f64 = 1e-9;
+
 /// What closes a switch.
 #[derive(Clone, Debug)]
 enum Closer {
@@ -82,6 +85,17 @@ enum Stage {
     Bias(usize),
 }
 
+/// A clock that stops while nothing is heard of it: what it drives then comes to rest.
+#[derive(Clone, Debug)]
+struct Rest {
+    clock: usize,
+    /// Logic inputs that are all high then.
+    inputs: Vec<usize>,
+    /// Samples that it goes on after one was low, and how many are left.
+    hold: u32,
+    left: u32,
+}
+
 /// A voltage worked out from others.
 #[derive(Clone, Debug)]
 struct Formula {
@@ -108,6 +122,7 @@ struct Random {
 #[derive(Clone, Debug)]
 pub struct Circuit {
     logic: Logic,
+    rests: Vec<Rest>,
     islands: Vec<Island>,
     stages: Vec<Stage>,
     drivers: Vec<Driver>,
@@ -121,6 +136,9 @@ pub struct Circuit {
     timers: Vec<Timer>,
     /// The timers that each island steps.
     timed: Vec<Vec<usize>>,
+    /// The amplifiers that each island is heard through, when it is only through some: while they
+    /// are all off it rests.
+    gates: Vec<Vec<usize>>,
     biases: Vec<Bias>,
     bias: Vec<f64>,
     randoms: Vec<Random>,
@@ -183,6 +201,16 @@ impl Circuit {
     /// The next sample: the output's voltage.
     pub fn step(&mut self) -> f64 {
         let Self { logic, volts, drivers, driven, mixed, .. } = self;
+        for r in &mut self.rests {
+            r.left = if r.inputs.iter().all(|i| logic.level[*i]) {
+                r.left.saturating_sub(1)
+            } else {
+                r.hold
+            };
+            if r.left == 0 {
+                logic.pause(r.clock);
+            }
+        }
         logic.step(volts);
         for f in &mut self.free {
             f.1 = (f.1 - 1.0).max(0.0);
@@ -217,6 +245,10 @@ impl Circuit {
         for stage in &self.stages {
             match stage {
                 Stage::Island(i) => {
+                    let gates = &self.gates[*i];
+                    if !gates.is_empty() && gates.iter().all(|g| self.bias[*g] == 0.0) {
+                        continue;
+                    }
                     let island = &mut self.islands[*i];
                     let timed = &self.timed[*i];
                     let steps = island.steps();
@@ -237,7 +269,7 @@ impl Circuit {
                                 }
                             }
                         }
-                        if timed.is_empty() && island.still() {
+                        if island.still() {
                             break;
                         }
                     }
@@ -263,7 +295,7 @@ impl Circuit {
                     let mut i: f64 =
                         from.through.iter().map(|&(n, g)| (volts[n] - from.pin) * g).sum();
                     i += from.meters.iter().map(|&(i, m)| self.islands[i].meter(m)).sum::<f64>();
-                    self.bias[*b] = i.max(0.0);
+                    self.bias[*b] = if i < OFF { 0.0 } else { i };
                 }
             }
         }
@@ -328,6 +360,9 @@ impl Stateful for Circuit {
         }
         self.closed.state(io);
         self.bias.state(io);
+        for r in &mut self.rests {
+            r.left.state(io);
+        }
         for t in &mut self.timers {
             t.was.state(io);
             t.set.state(io);
@@ -341,6 +376,157 @@ impl Stateful for Circuit {
             self.bias.resize(biases, 0.0);
             let signals = self.driven.len();
             self.mixed.retain(|s| *s < signals);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RAILS: &str = "volts V12 12\nvolts VM12 -12\nvolts V5 5\n";
+
+    fn circuit(text: &str) -> Circuit {
+        Circuit::new(&format!("{RAILS}{text}"), RATE, &[]).unwrap()
+    }
+
+    /// The output's mean over the last tenth of `seconds`, and how often it rises over `level`.
+    fn run(c: &mut Circuit, seconds: f64, level: f64) -> (f64, usize) {
+        let n = (seconds * f64::from(RATE)) as usize;
+        let (mut sum, mut rises, mut was) = (0.0, 0, 0.0);
+        for i in 0..n {
+            let v = c.step();
+            rises += usize::from(was <= level && v > level);
+            was = v;
+            if i >= n * 9 / 10 {
+                sum += v;
+            }
+        }
+        (sum / (n - n * 9 / 10) as f64, rises)
+    }
+
+    #[test]
+    fn a_capacitor_charges_as_fast_as_its_resistor_lets_it() {
+        for farads in [1e-9, 1e-8, 1e-6] {
+            let mut c = circuit(&format!(
+                "res R 10000\ncap C {farads}\nnet V5 R.1\nnet R.2 C.1 OUTPUT\nnet C.2 GND"
+            ));
+            let mut v = c.step();
+            for _ in 0..5 {
+                let exact = 5.0 - (5.0 - v) * (-1.0 / (f64::from(RATE) * 1e4 * farads)).exp();
+                v = c.step();
+                assert!((v - exact).abs() < 1e-4, "{farads} {v} {exact}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_op_amp_amplifies_up_to_its_limits() {
+        for (resistor, out) in [(20_000, -10.0), (100_000, -11.25)] {
+            let mut c = circuit(&format!(
+                "chip U TL081\nnet U.7 V12\nnet U.4 VM12\nres A 10000\nres B {resistor}\n\
+                 net V5 A.1\nnet A.2 B.1 U.2\nnet U.3 GND\nnet B.2 U.6 OUTPUT"
+            ));
+            let (v, _) = run(&mut c, 0.01, 0.0);
+            assert!((v - out).abs() < 0.001, "{v}");
+        }
+    }
+
+    #[test]
+    fn an_op_amp_whose_feedback_pushes_it_on_oscillates() {
+        // A capacitor charged through R, between half of each limit: the period is 2 RC ln 3.
+        let mut c = circuit(
+            "chip U TL081\nnet U.7 V12\nnet U.4 VM12\nres R 100000\ncap C 1e-8\nres A 10000\n\
+             res B 10000\nnet U.6 R.1 A.1 OUTPUT\nnet R.2 C.1 U.2\nnet C.2 B.2 GND\nnet A.2 B.1 U.3",
+        );
+        let (_, rises) = run(&mut c, 1.0, 0.0);
+        let exact = 1.0 / (2.0 * 1e-3 * 3f64.ln());
+        assert!((rises as f64 - exact).abs() < exact * 0.01, "{rises} {exact}");
+    }
+
+    #[test]
+    fn a_timer_has_the_frequency_of_its_parts() {
+        let mut c = circuit(
+            "chip U NE555\nnet U.8 U.4 V5\nnet U.1 GND\nres A 10000\nres B 47000\ncap C 1e-8\n\
+             net V5 A.1\nnet A.2 U.7 B.1\nnet B.2 U.2 U.6 C.1\nnet C.2 GND\nnet U.3 R.1\n\
+             res R 1000\nres S 1000\nnet R.2 S.1 OUTPUT\nnet S.2 GND",
+        );
+        let (_, rises) = run(&mut c, 1.0, 1.0);
+        let exact = 1.0 / (2f64.ln() * 104_000.0 * 1e-8);
+        assert!((rises as f64 - exact).abs() < exact * 0.01, "{rises} {exact}");
+    }
+
+    #[test]
+    fn junctions_take_their_voltage() {
+        // A diode leaves about half a volt at 100 uA; a transistor with its base at ground gives
+        // its collector what its emitter's resistor lets in.
+        let mut c =
+            circuit("diode D 1N914\nres R 43000\nnet V5 R.1\nnet R.2 D.A OUTPUT\nnet D.K GND");
+        let (v, _) = run(&mut c, 0.01, 0.0);
+        assert!((0.45..0.55).contains(&v), "{v}");
+        let mut c = circuit(
+            "bjt Q 2N3906\nres R 10000\nres S 10000\nnet V5 R.1\nnet R.2 Q.E\nnet Q.B GND\n\
+             net Q.C S.1 OUTPUT\nnet S.2 VM12",
+        );
+        let (v, _) = run(&mut c, 0.01, 0.0);
+        assert!((v - (-12.0 + 4.35)).abs() < 0.08, "{v}");
+    }
+
+    #[test]
+    fn a_transistor_pair_divides_its_current() {
+        // The tail's current is given by a transistor too, so nothing holds the emitters but the
+        // pair's own junctions.
+        let mut c = circuit(
+            "res T 10000\nnet V12 T.1\nbjt Q0 2N3906\nnet T.2 Q0.E\nres B 10000\nres C 10000\n\
+             net V12 B.1\nnet B.2 C.1 Q0.B\nnet C.2 GND\nbjt Q1 2N3906\nbjt Q2 2N3906\n\
+             net Q0.C Q1.E Q2.E\nnet Q1.B Q2.B GND\nres X 10000\nres Y 10000\n\
+             net Q1.C X.1 OUTPUT\nnet Q2.C Y.1\nnet X.2 Y.2 VM12",
+        );
+        let (v, _) = run(&mut c, 0.01, 0.0);
+        assert!((-9.6..-9.1).contains(&v), "{v}");
+    }
+
+    const SHOT: &str = "logic IN 1\nnet IN.VCC V5\nnet IN.GND GND\nchip U CD4011\nnet U.14 V12\n\
+         net U.7 GND\nchip O 7407\nnet O.14 V5\nnet O.7 GND\nres P 100000\nnet V12 P.1 R.1\n\
+         net IN O.1\nnet O.2 P.2 U.1\nres R 1000000\ncap C 5e-8\nnet R.2 C.1 U.2\n\
+         net U.3 U.5 U.6\nnet U.4 C.2\nres A 100000\nres B 100000\nnet U.4 A.1\nnet A.2 B.1 OUTPUT\n\
+         net B.2 GND";
+
+    #[test]
+    fn a_short_pulse_starts_a_one_shot() {
+        let mut c = circuit(SHOT);
+        let (rest, _) = run(&mut c, 1.0, 0.0);
+        let input = c.input("IN").unwrap();
+        c.set(input, false);
+        c.set(input, true);
+        let mut low = 0;
+        for _ in 0..RATE {
+            low += u32::from(c.step() < rest / 2.0);
+        }
+        // The capacitor charges to 70% of the supply through 1 M.
+        let exact = 0.05 * -(0.3f64.ln()) * f64::from(RATE);
+        assert!((f64::from(low) - exact).abs() < exact * 0.03, "{low} {exact}");
+    }
+
+    #[test]
+    fn a_loaded_circuit_goes_on_as_the_saved_one() {
+        let text = include_str!("../netlists/spacfury.net");
+        let mut a = Circuit::new(text, RATE, &[]).unwrap();
+        for bit in [1, 3] {
+            let input = a.input(&format!("I_HI_D{bit}")).unwrap();
+            a.set(input, true);
+        }
+        for _ in 0..5000 {
+            a.step();
+        }
+        let mut io = StateIo::save();
+        a.state(&mut io);
+        let mut b = Circuit::new(text, RATE, &[]).unwrap();
+        let mut io = StateIo::load(io.into_bytes());
+        b.state(&mut io);
+        assert_eq!(io.failed(), None);
+        for i in 0..5000 {
+            assert_eq!(a.step().to_bits(), b.step().to_bits(), "sample {i}");
         }
     }
 }

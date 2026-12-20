@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::expr::Expr;
 use super::island::{Bend, Island, Law, OpAmp, Parts, VT};
 use super::logic::{Clock, Gate, Kind, Logic, Pace};
-use super::{Bias, Circuit, Closer, Driver, Formula, Random, Sense, Stage, Timer};
+use super::{Bias, Circuit, Closer, Driver, Formula, Random, Rest, Sense, Stage, Timer};
 
 /// A pin that is always low, and one that is always high.
 const LOW: usize = usize::MAX - 1;
@@ -99,6 +99,9 @@ struct Netlist {
     proms: Vec<String>,
     params: BTreeMap<String, String>,
     probes: Vec<usize>,
+    /// The names of the clocks, in order; and which rest, for how long after what.
+    clocked: Vec<String>,
+    rests: Vec<(String, f64, Vec<String>)>,
 }
 
 fn number(s: Option<&&str>) -> Result<f64, String> {
@@ -248,6 +251,7 @@ impl Netlist {
                     let args = (0..e.inputs()).map(|i| pin(self, &format!("A{i}"))).collect();
                     Pace::Curve(e, args, 0.02)
                 };
+                self.clocked.push((*name).to_string());
                 self.clocks.push((pace, out, power, Family::Ttl));
             }
             "func" => {
@@ -265,6 +269,12 @@ impl Netlist {
             "probe" => {
                 let p = self.pin(name);
                 self.probes.push(p);
+            }
+            // A clock that nothing is heard of while these inputs are high, and for so many seconds
+            // after.
+            "rest" => {
+                let inputs = w[3..].iter().map(|i| (*i).to_string()).collect();
+                self.rests.push(((*name).to_string(), number(w.get(2))?, inputs));
             }
             "param" => {
                 self.params.insert((*name).to_string(), w[2..].join(" "));
@@ -391,6 +401,7 @@ impl Netlist {
                 let hz = self.params.get(&format!("{name}.FREQ")).and_then(|f| f.parse().ok());
                 // Its register's last stage low gives the supply at pin 4.
                 let pace = Pace::Noise(hz.unwrap_or(48_000.0));
+                self.clocked.push(name.to_string());
                 self.clocks.push((pace, p[3], (p[1], p[4]), Family::Noise));
             }
             "74123" | "74121" => self.one_shot(kind, p),
@@ -637,9 +648,9 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         // One that only resistors pull up is as good as any other output.
         let pulled = family == Family::Open
             && caps.iter().all(|c| c.0 != x && c.1 != x)
-            && resistors.iter().all(|r| {
-                (r.0 != x || fixed[r.1].is_some()) && (r.1 != x || fixed[r.0].is_some())
-            })
+            && resistors
+                .iter()
+                .all(|r| (r.0 != x || fixed[r.1].is_some()) && (r.1 != x || fixed[r.0].is_some()))
             && n.bends.iter().all(|b| {
                 let here = b.into.iter().any(|i| net(i.0) == x);
                 !here || b.into.iter().all(|i| net(i.0) == x || fixed[net(i.0)].is_some())
@@ -744,10 +755,10 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
             pace: match pace {
                 Pace::Fixed(half) => Pace::Fixed(half * rate),
                 Pace::Noise(hz) => Pace::Noise(hz / rate),
-                // One that a formula makes a wave of is heard, and no faster than the samples.
+                // One that a formula makes a wave of is heard, and no faster than two samples a level.
                 Pace::Curve(e, args, least) => {
                     let heard = n.formulas.iter().any(|f| f.1.iter().any(|a| net(*a) == net(*out)));
-                    let least = if heard { 1.0 } else { *least };
+                    let least = if heard { 2.0 } else { *least };
                     Pace::Curve(e.clone(), args.iter().map(|a| net(*a)).collect(), least)
                 }
             },
@@ -851,9 +862,17 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
             needed[x] = true;
         }
     }
+    // Steps a sample for comparators that swing by themselves; a slow one needs but one.
+    let swings = n.params.get("SWINGS").and_then(|s| s.parse().ok()).unwrap_or(4);
     let bias_pins: Vec<usize> = n.otas.iter().map(|o| net(o.bias)).collect();
-    let (islands, stages, timed) =
-        parts.islands(&mut needed, &mut biases, &bias_pins, &timers, rate, &n.formulas)?;
+    let Built { islands, stages, timed, gates: resting } = parts.islands(
+        &mut needed,
+        &mut biases,
+        &bias_pins,
+        &timers,
+        (rate, swings),
+        &n.formulas,
+    )?;
     let mut volts: Vec<f64> = fixed.iter().map(|f| f.unwrap_or(0.0)).collect();
     let mut driven = vec![Vec::new(); level.len()];
     let mut averaged = vec![false; level.len()];
@@ -866,12 +885,23 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
     }
     let roms =
         (0..n.proms.len()).map(|i| proms.get(i).map_or_else(Vec::new, |p| p.to_vec())).collect();
+    let find = |name: &String| inputs.iter().find(|i| i.0 == *name).map(|i| i.1);
+    let rests = n
+        .rests
+        .iter()
+        .filter_map(|(clock, seconds, names)| {
+            let clock = n.clocked.iter().position(|c| c == clock)?;
+            let hold = (seconds * rate) as u32;
+            Some(Rest { clock, hold, left: hold, inputs: names.iter().filter_map(find).collect() })
+        })
+        .collect();
     let logic = Logic::new(level, gates, clocks, averaged, roms, rate);
     for d in &drivers {
         volts[d.net] = if logic.level[d.signal] { d.high } else { d.low };
     }
     Ok(Circuit {
         logic,
+        rests,
         islands,
         stages,
         drivers,
@@ -882,6 +912,7 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
         senses,
         timers,
         timed,
+        gates: resting,
         bias: vec![0.0; biases.len()],
         biases,
         randoms,
@@ -908,7 +939,15 @@ struct Analog<'a> {
     drivers: &'a [Driver],
 }
 
-type Built = (Vec<Island>, Vec<Stage>, Vec<Vec<usize>>);
+/// The islands, in what order they are worked out, each one's timers, and the amplifiers each is
+/// heard through.
+#[derive(Default)]
+struct Built {
+    islands: Vec<Island>,
+    stages: Vec<Stage>,
+    timed: Vec<Vec<usize>>,
+    gates: Vec<Vec<usize>>,
+}
 
 impl Analog<'_> {
     /// Splits it into groups of nets that depend on each other, in the order of what follows from
@@ -919,7 +958,7 @@ impl Analog<'_> {
         biases: &mut [Bias],
         bias_pins: &[usize],
         timers: &[Timer],
-        rate: f64,
+        (rate, swings): (f64, u32),
         formulas: &[(Expr, Vec<usize>, usize)],
     ) -> Result<Built, String> {
         let nets = self.from.len();
@@ -979,6 +1018,7 @@ impl Analog<'_> {
         for (g, members) in groups.iter().enumerate() {
             members.iter().for_each(|m| group[*m] = g);
         }
+        let gates = self.heard_through(&groups, &group, &goes, needed, bias_pins.len());
         // Voltages that cross from one group into another.
         for (a, to) in goes.iter().enumerate().take(nets) {
             if to.iter().any(|b| group[*b] != group[a]) {
@@ -986,7 +1026,7 @@ impl Analog<'_> {
             }
         }
         let fixed = |x: usize| self.fixed[x];
-        let (mut islands, mut stages, mut timed) = (Vec::new(), Vec::new(), Vec::new());
+        let Built { mut islands, mut stages, mut timed, gates: mut resting } = Built::default();
         let mut waiting = Vec::new();
         for (g, members) in groups.iter().enumerate() {
             let here = |x: usize| group[x] == g && free(x);
@@ -1056,28 +1096,72 @@ impl Analog<'_> {
                 (0..timers.len()).filter(|t| group[timers[*t].threshold] == g).collect();
             let island = Island::new(parts, &fixed, rate, if clocked.is_empty() { 1 } else { 8 });
             stages.push(Stage::Island(islands.len()));
-            let island = island.swinging(&fixed, rate);
-            if std::env::var("CDBG").is_ok() {
-                let p = island.parts();
-                eprintln!(
-                    "island {} nets {} caps {} bends {} amps {} sw {} res {} steps {} wanted {:?}",
-                    islands.len(),
-                    p.nets.len(),
-                    p.caps.len(),
-                    p.bends.len(),
-                    p.amps.len(),
-                    p.switches.len(),
-                    p.resistors.len(),
-                    island.steps(),
-                    p.wanted
-                );
-            }
+            let island = island.swinging(&fixed, rate, swings);
             islands.push(island);
             timed.push(clocked);
+            resting.push(gates[g].clone().unwrap_or_default());
             waiting.extend(bias);
         }
         stages.extend(waiting);
-        Ok((islands, stages, timed))
+        Ok(Built { islands, stages, timed, gates: resting })
+    }
+
+    /// For each group the amplifiers that all it does goes through, or `None` when it is also heard
+    /// another way.
+    fn heard_through(
+        &self,
+        groups: &[Vec<usize>],
+        group: &[usize],
+        goes: &[Vec<usize>],
+        needed: &[bool],
+        biases: usize,
+    ) -> Vec<Option<Vec<usize>>> {
+        let nets = self.from.len();
+        let mut gates: Vec<Option<Vec<usize>>> = vec![None; groups.len()];
+        for (g, members) in groups.iter().enumerate().rev() {
+            let mut through = Some(Vec::new());
+            for &a in members {
+                if a >= nets || needed[a] {
+                    through = None;
+                }
+                for &b in &goes[a] {
+                    if group[b] == g {
+                        continue;
+                    }
+                    // The amplifiers that this net only steers, if it is not a part of that group.
+                    let steered: Vec<usize> = (0..biases)
+                        .filter(|i| {
+                            self.bends.iter().any(|x| {
+                                matches!(x.law, Law::Ota(o) if o == *i)
+                                    && (x.on.0 == a || x.on.1 == a)
+                                    && x.into.iter().any(|t| t.0 == b)
+                            })
+                        })
+                        .collect();
+                    let part =
+                        |r: &(usize, usize, f64)| (r.0 == a && r.1 == b) || (r.1 == a && r.0 == b);
+                    let joined = self.resistors.iter().chain(self.caps).any(part);
+                    let next = if !steered.is_empty() && !joined {
+                        Some(steered)
+                    } else if b < nets {
+                        gates[group[b]].clone()
+                    } else {
+                        None
+                    };
+                    through = match (through, next) {
+                        (Some(mut t), Some(n)) => {
+                            t.extend(n);
+                            t.sort_unstable();
+                            t.dedup();
+                            Some(t)
+                        }
+                        _ => None,
+                    };
+                }
+            }
+            gates[g] = through;
+        }
+        gates
     }
 }
 

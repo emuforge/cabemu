@@ -1,5 +1,18 @@
 # Space Fury's sound board, from MAME 0.289's
 # src/mame/sega/nl_spacfury.cpp (CC0-1.0, Aaron Giles), a part or a connection a line.
+param SWINGS 1
+# Clocks that are not heard while these inputs are high, and the seconds that it takes to fade.
+rest O1CLK 0.2 I_LO_D1
+rest O2CLK 0.2 I_LO_D1
+rest O3CLK 0.2 I_LO_D1
+rest O1CLKA 6 I_LO_D6 I_LO_D7
+rest O2CLKB 6 I_LO_D6 I_LO_D7
+rest O3CLKC 6 I_LO_D6 I_LO_D7
+rest U9 12 I_LO_D2 I_LO_D6 I_LO_D7 I_HI_D2 I_HI_D3 I_HI_D4
+rest O4CLK 5 I_HI_D0 I_HI_D5
+rest O5CLK 5 I_HI_D0 I_HI_D5
+rest O6CLK 5 I_HI_D0 I_HI_D5
+rest SHOOTCLK 3 I_HI_D1
 logic I_LO_D0 0
 alias I_CRAFTS_SCALE I_LO_D0
 logic I_LO_D1 0

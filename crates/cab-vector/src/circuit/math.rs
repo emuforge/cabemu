@@ -74,6 +74,15 @@ pub fn quick(a: &mut [f64], b: &mut [f64], n: usize) {
             let over = 1.0 / (*p * *s - *q * *r);
             (*x, *y) = ((*x * *s - *y * *q) * over, (*y * *p - *x * *r) * over);
         }
+        ([a, b, c, d, e, f, g, h, i], [x, y, z]) => {
+            let (p, q, r) = (*e * *i - *f * *h, *f * *g - *d * *i, *d * *h - *e * *g);
+            let over = 1.0 / (*a * p + *b * q + *c * r);
+            (*x, *y, *z) = (
+                (*x * p + *y * (*c * *h - *b * *i) + *z * (*b * *f - *c * *e)) * over,
+                (*x * q + *y * (*a * *i - *c * *g) + *z * (*c * *d - *a * *f)) * over,
+                (*x * r + *y * (*b * *g - *a * *h) + *z * (*a * *e - *b * *d)) * over,
+            );
+        }
         _ => {
             for k in 0..n {
                 let over = 1.0 / a[k * n + k];

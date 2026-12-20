@@ -174,8 +174,7 @@ pub fn run_z80_as(tag: &str, cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80:
         // pushes that disable interrupts.
         let took = cpu.cycles() - cycles;
         let pushed = cpu.sp == sp.wrapping_sub(2);
-        let entry =
-            pushed && ((cpu.pc == 0x0066 && took == 11) || (enabled && !cpu.iff1));
+        let entry = pushed && ((cpu.pc == 0x0066 && took == 11) || (enabled && !cpu.iff1));
         lines.push_str(&line);
         lines.push_str(if entry { " int\n" } else { "\n" });
     }

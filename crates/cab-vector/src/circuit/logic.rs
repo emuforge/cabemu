@@ -171,6 +171,12 @@ impl Logic {
         self.due.push((at, signal, level));
     }
 
+    /// Holds clock `i` where it is for the next sample.
+    #[inline(always)]
+    pub fn pause(&mut self, i: usize) {
+        self.ticks[i].at += 1.0;
+    }
+
     /// Runs one sample with the voltages `volts`, which set the pace of some clocks.
     pub fn step(&mut self, volts: &[f64]) {
         self.moved.clear();
