@@ -401,8 +401,8 @@ impl Equites {
             let pens = &self.sprite_pens[(b >> 8 & 31) << 3..][..8];
             let rows = &self.sizes[0x100 + (tall << 4) + 15 - tall..];
             let middle = 240 - i32::from(two[at] & 0xFF);
-            for n in 0..=tall {
-                let row = usize::from(rows[n]) & 15;
+            for (n, &row) in rows.iter().enumerate().take(tall + 1) {
+                let row = usize::from(row) & 15;
                 for lower in [false, true] {
                     let y = if lower { middle + 1 + n as i32 } else { middle - n as i32 };
                     if !(0..256).contains(&y) {
