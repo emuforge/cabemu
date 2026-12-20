@@ -56,6 +56,10 @@ struct Hw {
     ram: Box<[u8; 0x800]>,
     vram: Box<[u8; 0x1000]>,
     chip: Chip,
+    /// The last access was to the sound board's RAM, which adds no waits.
+    quick: bool,
+    /// Cycles that the processor is stopped for.
+    held: u64,
     /// The address of the `LD (nn),A` that runs, if one does.
     store: Option<u16>,
     /// The inputs as the schematics number them: D7 and D6, D5 and D4, D3 and D2, D1 and D0.
@@ -135,7 +139,10 @@ impl Bus for Hw {
         match address {
             0xC800..=0xCFFF => self.ram[usize::from(address & 0x7FF)],
             0xE000..=0xEFFF => self.vram[usize::from(address & 0xFFF)],
-            0xD000..=0xDFFF => self.usb.as_ref().map_or(0, |u| u.read(address)),
+            0xD000..=0xDFFF => {
+                self.quick = self.usb.is_some();
+                self.usb.as_ref().map_or(0, |u| u.read(address))
+            }
             _ => 0,
         }
     }
@@ -151,6 +158,7 @@ impl Bus for Hw {
             0xE000..=0xEFFF => self.vram[usize::from(address & 0xFFF)] = value,
             0xD000..=0xDFFF => {
                 if let Some(u) = &mut self.usb {
+                    self.quick = true;
                     u.write(address, value);
                 }
             }
@@ -160,7 +168,12 @@ impl Bus for Hw {
 
     fn input(&mut self, port: u16, at: u64) -> u8 {
         match port as u8 {
-            0x3F => self.usb.as_mut().map_or(0, |u| u.status(Self::on(at, usb::CLOCK))),
+            0x3F => {
+                // MAME stops the processor for 200 cycles here, to keep its two in step. The board
+                // does not, so this one does it only to be compared.
+                self.held = if trace::comparing() { 200 } else { 0 };
+                self.usb.as_mut().map_or(0, |u| u.status(Self::on(at, usb::CLOCK)))
+            }
             0xBE => {
                 let low = self.product as u8;
                 self.product >>= 8;
@@ -223,6 +236,10 @@ impl Bus for Hw {
         0xFF
     }
 
+    fn bus_request(&mut self, _at: u64) -> u64 {
+        std::mem::take(&mut self.held)
+    }
+
     fn nmi(&mut self, _at: u64) -> bool {
         std::mem::take(&mut self.nmi)
     }
@@ -238,7 +255,7 @@ impl Bus for Hw {
 
     #[inline(always)]
     fn memory_waits(&mut self) -> u32 {
-        WAITS
+        if std::mem::take(&mut self.quick) { 0 } else { WAITS }
     }
 
     fn has_waits(&self) -> bool {
@@ -261,6 +278,8 @@ pub struct G80Vector {
     mixer: AudioMixer,
     dial: Dial,
     service: bool,
+    /// The four players' coins in the last frame.
+    coined: [bool; 4],
 }
 
 impl G80Vector {
@@ -314,6 +333,8 @@ impl G80Vector {
                     Game::Eliminator4 | Game::TacScan => Chip::S76,
                     Game::Zektor => Chip::S82,
                 },
+                quick: false,
+                held: 0,
                 store: None,
                 ports: [0xFF; 4],
                 controls: 0,
@@ -343,6 +364,7 @@ impl G80Vector {
             mixer: AudioMixer::new(RATE),
             dial: Dial::default(),
             service: false,
+            coined: [false; 4],
         })
     }
 
@@ -372,7 +394,13 @@ impl G80Vector {
                     | bit(0x04, right(input, 1));
             }
             Game::Eliminator4 => {
-                let inserted = coin[0] || coin[1] || coin[2] || coin[3];
+                // A coin is seen for one frame, on its own line and on one for all four.
+                let mut new = [false; 4];
+                for (p, new) in new.iter_mut().enumerate() {
+                    *new = coin[p] && !self.coined[p];
+                }
+                self.coined = coin;
+                let any = new != [false; 4];
                 let buttons = |p: usize| {
                     bit(0x01, held(input, p, ArcadePad::BTN1))
                         | bit(0x02, thrust(input, p))
@@ -380,13 +408,13 @@ impl G80Vector {
                         | bit(0x08, left(input, p))
                 };
                 let two = buttons(1);
-                d7d6 = bit(0x01, inserted) | bit(0x40, two & 1 != 0);
+                d7d6 = bit(0x01, any) | bit(0x40, two & 1 != 0);
                 d5d4 = two & 0x0E | buttons(0) << 4;
                 d3d2 = 0x47;
                 d1d0 = 0x1F;
                 controls = !(buttons(3) | buttons(2) << 4);
                 hw.coins = 0xFF;
-                for (i, c) in coin.iter().enumerate() {
+                for (i, c) in new.iter().enumerate() {
                     hw.coins &= !bit(1 << i, *c);
                 }
             }
@@ -430,7 +458,7 @@ impl G80Vector {
         hw.ports = [!d7d6, !d5d4, d3d2, d1d0];
         hw.controls = controls;
         // A coin that drops sets the interrupt.
-        hw.coin |= was & !hw.ports[0] & 0x11 != 0;
+        hw.coin |= hw.game != Game::Eliminator4 && was & !hw.ports[0] & 0x11 != 0;
         hw.nmi |= input.service_active && !self.service;
         self.service = input.service_active;
     }
@@ -493,7 +521,9 @@ impl ArcadeDriver for G80Vector {
 
     fn step_frame(&mut self, input: &FrameInput, render_video: bool, render_audio: bool) {
         self.set_inputs(input);
-        let (start, end) = cab_board::frame::bounds(self.cpu.cycles(), FRAME);
+        // Frame `k` ends at cycle `k * FRAME`: 25 ms are a whole number of MAME's time units, and no
+        // interrupt is raised at power on.
+        let end = (self.cpu.cycles() / FRAME + 1) * FRAME;
         let hw = &mut self.hw;
         if let Some(e) = &mut hw.effects {
             e.begin_frame();
@@ -504,10 +534,9 @@ impl ArcadeDriver for G80Vector {
         if let Some(u) = &mut hw.usb {
             u.begin_frame();
         }
-        if start >= 0 {
-            hw.frame(start as u64, &self.sines, &mut self.strokes);
-        }
         trace::run_z80(&mut self.cpu, hw, end);
+        // The generator starts on its next list with the interrupt: that is the picture.
+        hw.frame(end, &self.sines, &mut self.strokes);
         let at = self.cpu.cycles();
         self.mixer.begin_frame((RATE / 40) as usize);
         let (mut own, mut other) = (true, true);
@@ -617,6 +646,7 @@ impl ArcadeDriver for G80Vector {
             self.strokes.state(io);
             self.dial.state(io);
             self.service.state(io);
+            self.coined.state(io);
             self.mixer.state(io);
             self.screen.state(io);
         });

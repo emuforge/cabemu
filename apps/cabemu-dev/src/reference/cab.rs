@@ -48,6 +48,7 @@ pub fn run(
     }
     let driver = console.rom_set().driver_id;
     let same = super::vector::numbers(zip).is_some();
+    cab_drivers::trace::compare(true);
     let size = console.work_ram().map_or(0, |r| r.len());
     let mut ram = Vec::with_capacity(size * total as usize);
     let mut frames = BTreeMap::new();
@@ -93,6 +94,7 @@ pub fn trace(zip: &Path, path: &Path, cpu: &str, from: i64, to: i64) -> Result<(
         .map_err(|e| e.to_string())?;
     let input = RawInput { buttons: [0; 4], axes: [[0; 4]; 4] };
     let same = super::vector::numbers(zip).is_some();
+    cab_drivers::trace::compare(true);
     for f in 0..=to {
         cab_drivers::trace::same_numbers(same.then_some(f as u32));
         cab_drivers::trace::set_frame(f as u64);
@@ -117,6 +119,7 @@ pub(super) fn warm_nvram(zip: &Path) -> Option<Vec<u8>> {
     let settings = CoreSettings { save_nvram: true, crosshair: false, ..CoreSettings::default() };
     let nvram = Console::load_file(zip, settings).ok().and_then(|mut console| {
         let same = super::vector::numbers(zip).is_some();
+        cab_drivers::trace::compare(true);
         for f in 0..super::WARM {
             cab_drivers::trace::same_numbers(same.then_some(f as u32));
             console.step_frame_opts(&RawInput::default(), false, false);

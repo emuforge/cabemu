@@ -29,11 +29,19 @@ pub fn same_numbers(frame: Option<u32>) {
     NUMBERS.store(seed, Ordering::Relaxed);
 }
 
-/// Whether a comparison gives both emulators the same numbers. A board that helps the player where
+/// Whether a board runs to be compared with MAME.
+static COMPARED: AtomicBool = AtomicBool::new(false);
+
+/// Says that the boards that run from here on are compared with MAME, or not any more.
+pub fn compare(on: bool) {
+    COMPARED.store(on, Ordering::Relaxed);
+}
+
+/// Whether the board is being compared with MAME. A board that helps the player where
 /// MAME does not leaves its help out then.
 #[must_use]
 pub fn comparing() -> bool {
-    NUMBERS.load(Ordering::Relaxed) != 0
+    COMPARED.load(Ordering::Relaxed)
 }
 
 /// The frame's next number, when a comparison runs.
@@ -160,14 +168,14 @@ pub fn run_z80_as(tag: &str, cpu: &mut forge_z80::Cpu, bus: &mut impl forge_z80:
             cpu.sp,
             cpu.cycles()
         );
-        let (sp, cycles) = (cpu.sp, cpu.cycles());
+        let (sp, cycles, enabled) = (cpu.sp, cpu.cycles(), cpu.iff1);
         cpu.step(bus);
-        // Interrupt entries are marked: NMI lands on 0066, mode 1 on 0038 in 13 cycles
-        // (RST 38h takes 11), mode 2 takes 19.
+        // Interrupt entries are marked: NMI lands on 0066 in 11 cycles; the others are the only
+        // pushes that disable interrupts.
         let took = cpu.cycles() - cycles;
         let pushed = cpu.sp == sp.wrapping_sub(2);
-        let entry = pushed
-            && ((cpu.pc == 0x0066 && took == 11) || (cpu.pc == 0x0038 && took == 13) || took == 19);
+        let entry =
+            pushed && ((cpu.pc == 0x0066 && took == 11) || (enabled && !cpu.iff1));
         lines.push_str(&line);
         lines.push_str(if entry { " int\n" } else { "\n" });
     }
