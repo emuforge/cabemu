@@ -4,7 +4,9 @@ use cab_rom::RomSetDesc;
 
 use crate::registry::DriverFactory;
 
-static DRIVERS: &[DriverFactory] = &[];
+mod gottlieb;
+
+static DRIVERS: &[DriverFactory] = &[gottlieb::DRIVER];
 
 /// This family's board drivers.
 #[must_use]
@@ -15,5 +17,5 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    Vec::new()
+    gottlieb::ROM_SETS.to_vec()
 }
