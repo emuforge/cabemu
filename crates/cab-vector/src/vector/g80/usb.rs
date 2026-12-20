@@ -468,6 +468,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_conditional_jump_stays_in_the_page_of_its_second_byte() {
+        // MOV A,#1; JMP 0x5C3; there a JNZ to 0x5D7, which goes nowhere further. forge-mcs48 keeps the
+        // jump out of line for this.
+        let mut usb = Usb::new();
+        usb.command(0x80, 0);
+        let code: [(u16, &[u8]); 3] =
+            [(0x000, &[0x23, 0x01, 0xA4, 0xC3]), (0x5C3, &[0x96, 0xD7]), (0x5D7, &[0xA4, 0xD7])];
+        for (at, bytes) in code {
+            for (i, b) in bytes.iter().enumerate() {
+                usb.write(at + i as u16, *b);
+            }
+        }
+        usb.command(0x00, 0);
+        usb.run_to(CLOCK / 1000);
+        assert_eq!(usb.cpu.pc, 0x5D7);
+    }
+
+    #[test]
     fn a_counter_in_mode_3_has_the_period_of_its_count() {
         for count in [100u16, 101, 4] {
             let mut c = Counter::default();
