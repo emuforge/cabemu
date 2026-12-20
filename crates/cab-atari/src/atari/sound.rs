@@ -15,11 +15,11 @@ use forge_tms5220::{NoVsm, Tms5220, Variant as Speech};
 use forge_ym2151::Ym2151;
 
 /// 6502 cycles in one sample of the YM2151.
-const YM_CYCLES: u64 = 32;
+pub(super) const YM_CYCLES: u64 = 32;
 /// Samples a second of the YM2151, with which speech is brought out too.
-const YM_RATE: f64 = 14_318_181.0 / 4.0 / 64.0;
+pub(super) const YM_RATE: f64 = 14_318_181.0 / 4.0 / 64.0;
 /// The YM2151's full scale here is a quarter of the converter's, which the boards' levels count in.
-const YM_LEVEL: f64 = 4.0;
+pub(super) const YM_LEVEL: f64 = 4.0;
 /// The same for the MSM6295.
 const OKI_LEVEL: f64 = 4.0;
 /// 6502 cycles between the JSA boards' timed interrupts (the crystal's 3.58 MHz / 14336).
@@ -198,7 +198,7 @@ impl Chips {
 }
 
 /// A POKEY that gives a sample with each of the YM2151's.
-fn pokey() -> Pokey {
+pub(super) fn pokey() -> Pokey {
     let mut p = Pokey::new();
     // MAME's level for a step of a channel's volume, at which the boards' mixers were set.
     p.set_output(1_789_773, YM_CYCLES as u32, Load::Linear(745));
@@ -859,16 +859,16 @@ impl Stateful for Voice {
 /// A fourth-order Butterworth low-pass for the speech chips: they hold each sample for an eighth
 /// of a millisecond, and a board's filter takes off what that puts above the sound.
 #[derive(Clone, Debug)]
-struct LowPass {
+pub(super) struct LowPass {
     /// Two sections of `b0 a1 a2`, in 1/2^20ths.
     sections: [[i64; 3]; 2],
     /// Each section's last two inputs and outputs, in 1/256ths.
-    state: [[i32; 4]; 2],
+    pub(super) state: [[i32; 4]; 2],
 }
 
 impl LowPass {
     /// Passes what is below `cutoff`, a fraction of the sample rate.
-    fn new(cutoff: f64) -> Self {
+    pub(super) fn new(cutoff: f64) -> Self {
         let w = (std::f64::consts::PI * cutoff).tan();
         let section = |q: f64| {
             let n = 1.0 / (1.0 + w / q + w * w);
@@ -879,7 +879,7 @@ impl LowPass {
     }
 
     #[inline]
-    fn run(&mut self, v: i32) -> i32 {
+    pub(super) fn run(&mut self, v: i32) -> i32 {
         if v == 0 && self.state == [[0; 4]; 2] {
             return 0;
         }

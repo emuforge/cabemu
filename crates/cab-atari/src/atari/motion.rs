@@ -63,6 +63,8 @@ pub struct Config {
     pub link: Field,
     /// The first tile.
     pub code: Field,
+    /// The bits of its number above those of `code`.
+    pub code_high: Field,
     /// The colour.
     pub color: Field,
     /// The place.
@@ -81,6 +83,10 @@ pub struct Config {
     pub priority: Field,
     /// The place is the screen's, not the scrolled space's.
     pub absolute: Field,
+    /// The object hangs on to another: it stands a tile to the right of the one drawn before it.
+    pub hold: Field,
+    /// The bit of `hold` moves the next object instead.
+    pub hold_next: bool,
 }
 
 impl Config {
@@ -99,6 +105,7 @@ impl Config {
         space: (512, 512),
         link: Field::NONE,
         code: Field::NONE,
+        code_high: Field::NONE,
         color: Field::NONE,
         x: Field::NONE,
         y: Field::NONE,
@@ -108,6 +115,8 @@ impl Config {
         vflip: Field::NONE,
         priority: Field::NONE,
         absolute: Field::NONE,
+        hold: Field::NONE,
+        hold_next: false,
     };
 }
 
@@ -128,6 +137,9 @@ pub struct MotionObjects {
     picture: Vec<u16>,
     used: Vec<bool>,
     list: Vec<[u16; 4]>,
+    /// Where the last object stood, and where the next one has to.
+    last_x: i32,
+    next_x: Option<i32>,
 }
 
 /// The lines drawn at once: from and to, both drawn.
@@ -148,6 +160,8 @@ impl MotionObjects {
             picture: vec![EMPTY; width * height],
             used: vec![false; height],
             list: Vec::with_capacity(config.count),
+            last_x: 0,
+            next_x: None,
         }
     }
 
@@ -217,6 +231,7 @@ impl MotionObjects {
 
     fn render(&mut self, tiles: &Tiles, lines: Lines) {
         let list = std::mem::take(&mut self.list);
+        self.next_x = None;
         if self.config.reverse {
             for e in list.iter().rev() {
                 self.object(tiles, e, lines);
@@ -240,6 +255,17 @@ impl MotionObjects {
             x -= self.scroll.0;
             y -= self.scroll.1;
         }
+        if let Some(next) = self.next_x.take() {
+            x = next;
+        }
+        if c.hold.get(e) != 0 {
+            if c.hold_next {
+                self.next_x = Some(x + tw);
+            } else {
+                x = self.last_x + tw;
+            }
+        }
+        self.last_x = x;
         y &= c.space.1 - 1;
         if y >= self.height {
             y -= c.space.1;
@@ -254,7 +280,8 @@ impl MotionObjects {
         if x >= self.width || x + across * tw <= 0 {
             return;
         }
-        let code = u32::from(c.code.get(e));
+        let high = u32::from(c.code_high.get(e)) << c.code.mask.count_ones();
+        let code = high | u32::from(c.code.get(e));
         let pen =
             ((c.color.get(e) * tiles.pens) | (c.priority.get(e) << PRIORITY_SHIFT)) + c.palette;
         let (hflip, vflip) = (c.hflip.get(e) != 0, c.vflip.get(e) != 0);

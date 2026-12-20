@@ -542,7 +542,8 @@ problems here, and not to them.
 - Wave 5 Atari vector games (`crates/cab-atari-vector/`):
 - Wave 5 Atari raster games (`crates/cab-atari/`):
   - `src/mame/atari/gauntlet.cpp`, `klax.cpp`, `toobin.cpp`, `xybots.cpp`, `vindictr.cpp`,
-    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp` (`BSD-3-Clause`, Aaron Giles),
+    `blstroid.cpp`, `atarigen.cpp`, `rampart.cpp`, `foodf.cpp`, `atarisy2.cpp`, `atarisy2_v.cpp`
+    (`BSD-3-Clause`, Aaron Giles),
     `atetris.cpp` (`BSD-3-Clause`, Zsolt Vasvari, Aaron Giles)
   - `src/mame/atari/atarimo.cpp`, `slapstic.cpp`, `atarijsa.cpp`, `atariscom.cpp`
     (`BSD-3-Clause`, Aaron Giles): the motion objects, the slapstic and the sound boards

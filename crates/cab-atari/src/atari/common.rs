@@ -237,7 +237,7 @@ pub struct Raster {
     next: i32,
     render: bool,
     /// The vertical blank is on, which comes before the picture.
-    blank: bool,
+    pub(super) blank: bool,
 }
 
 impl Raster {
