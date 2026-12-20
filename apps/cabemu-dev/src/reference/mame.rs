@@ -282,7 +282,8 @@ impl Mame {
         if record {
             args.extend(["-wavwrite".to_string(), format!("{root}/mame.wav")]);
         }
-        Call { args, script: lua(total, spans, checkpoints, record, &root, start) }
+        let script = lua(total, spans, checkpoints, record, &root, start);
+        Call { args, script: with_main_cpu(script, game) }
     }
 
     /// Runs `calls` one after another, each with its script as `work/script`; returns what
@@ -441,6 +442,21 @@ const TRACKED: [&str; 9] = [
     "\"P1_BUTTON2\"",
     "\"P1_BUTTON3\"",
 ];
+
+/// `script` for a game whose main CPU has another tag than `maincpu` (`main_cpu.tsv`). Every other
+/// game's script, and with it the key of its cached runs, stays as it is.
+fn with_main_cpu(script: String, game: &str) -> String {
+    let tag = include_str!("main_cpu.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(g, _)| *g == game)
+        .map(|(_, tag)| tag.trim());
+    match tag {
+        Some(tag) => script.replace(":maincpu$", &format!(":{tag}$")),
+        None => script,
+    }
+}
 
 fn lua(
     total: i64,
