@@ -520,10 +520,40 @@ are unchanged):
 | `cinemat` | `barrier` | 1,210 | 1,081 | 20.3 M | 15.7 M |
 | `cinemat` | `speedfrk` | 2,860 | 2,601 | 52.1 M | 45.3 M |
 
-What is left: Speed Freak's engine is a 2 MHz clock through counters, about 85
-logic events a sample; Boxing Bugs and Solar Quest have clocks of 156 to 278 kHz.
-In the others, junctions and the steps of islands that move remain; the beam is
-3 to 15 % of a G80 vector game and the CCPU 14 to 21 % of a Cinematronics one.
+A second round, bit-exact (`fb`, `ram` and `snd` equal on the same 18 games):
+
+- A gate that changes only at its clock's edge, and that an edge left as it was,
+  is passed over at the next ones until another of its inputs or its register
+  changes; a clock of fixed pace whose gates are all passed over runs on alone,
+  each edge still added in turn, so its times are the same to the bit. Speed
+  Freak's 2 MHz clock drives a counter and a flip-flop that are mostly at rest.
+- Signals that no gate hears and whose mean is not kept only take their level.
+- Islands whose junctions are all their own take a step without the parts for
+  the others; the stages keep, beside the islands, which can sleep and which are
+  still, so a still one costs one test.
+- The Cinematronics program is laid out at each of the processor's 65,536
+  addresses once, so a fetch is one load.
+
+| Title | Instructions/f before | after |
+|---|---:|---:|
+| `speedfrk` | 45.7 M | 26.7 M |
+| `boxingb` | 34.2 M | 31.4 M |
+| `solarq` | 31.2 M | 28.9 M |
+| `spacfury` | 29.1 M | 28.2 M |
+| `zektor` | 23.2 M | 22.5 M |
+| `wotw` | 20.9 M | 19.7 M |
+| `starcas` | 18.5 M | 17.3 M |
+| `armora` | 18.4 M | 17.5 M |
+| `warrior` | 17.0 M | 16.0 M |
+| `spacewar` | 15.9 M | 15.0 M |
+| `barrier` | 15.6 M | 14.9 M |
+
+(1,500 frames of the play script, before: cabemu `c38785e`.)
+
+What is left: Boxing Bugs and Solar Quest count at 156 to 278 kHz through flip-flops
+and counters that really change; in the others, junctions and the steps of islands
+that move; the beam is 3 to 15 % of a G80 vector game and the CCPU about 15 % of a
+Cinematronics one.
 
 ## Notes on what did not help
 
