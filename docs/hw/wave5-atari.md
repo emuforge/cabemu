@@ -1,3 +1,98 @@
 # Atari raster games
 
-The boards of `crates/cab-atari/`.
+The boards of `crates/cab-atari/`. The crystal of most of them is 14.318181 MHz: the 68000 and the
+pixels run at half of it, the sound computer's 6502 at an eighth.
+
+| Board | Games | Processors | Sound |
+|---|---|---|---|
+| `atari_gauntlet` | Gauntlet, Gauntlet II, Vindicators Part II | 68010, 6502 | YM2151, POKEY, TMS5220C |
+| `atari_vindictr` | Vindicators | 68010, 6502 (JSA I) | YM2151, POKEY |
+| `atari_xybots` | Xybots | 68000, 6502 (JSA I) | YM2151 |
+| `atari_toobin` | Toobin' | 68010 at 8 MHz, 6502 (JSA I) | YM2151, POKEY |
+| `atari_blstroid` | Blasteroids | 68000, 6502 (JSA I) | YM2151 |
+| `atari_klax` | Klax | 68000 | MSM6295 |
+| `atari_rampart` | Rampart | 68000 | MSM6295, YM2413 |
+| `atari_foodf` | Food Fight | 68000 at 6.048 MHz | three POKEYs |
+| `atari_tetris` | Atari Tetris | 6502 | two POKEYs |
+
+## What the 68000 boards have in common (`common.rs`)
+
+- A frame starts with its vertical blank and is run line by line: 262 lines of 456 cycles on most
+  boards. A board says what each line's start does (interrupts, a scroll change, drawing).
+- The picture is drawn from the top in pieces: up to the beam's line before a scroll register or a
+  colour changes, and every 64 lines otherwise, because the motion objects' RAM is read as the
+  beam comes to it. Nothing is drawn in the vertical blank, where programs set up the next picture.
+- A 2804 or 2816 EEPROM keeps settings and high scores. A write goes through only after one to
+  another address, and the chip locks again after each.
+
+### Motion objects (`motion.rs`)
+
+Objects are four words each, linked into lists. A "slip" RAM gives the first object of the list for
+every eight lines, so an object is drawn only on the bands whose lists hold it. The fields' places
+in the words differ from board to board (`Config`).
+
+### Slapstic (`slapstic.rs`)
+
+A chip on the address bus chooses which of four 8 KiB banks of the protected ROM is seen. Address 0
+of that ROM wakes it. Then an access to one of four addresses chooses a bank, or one of three
+longer sequences does. It sees every access of the processor, also outside its ROM, and the access
+that switches the bank still reads the old one.
+
+### Sound computers (`sound.rs`)
+
+Gauntlet's own and the JSA boards are one design: the 68000's command raises the 6502's NMI, the
+6502's answer interrupts the 68000, and the coin switches are on the 6502's side. Gauntlet's
+6502 is also interrupted at line 32 of every 64, a JSA board's 249.7 times a second and by the
+YM2151's timers.
+
+The TMS5220C's clock is 7.16 MHz divided by 11, or by 9 when the program asks for a higher voice. A
+low-pass filter at 4 kHz follows the speech chips, which hold each sample.
+
+Levels come from the boards' mixers as MAME has them. They count in the chips' levels there, and
+forge's YM2151 and MSM6295 are a quarter as loud.
+
+## The boards
+
+**Gauntlet.** The playfield's bank and its vertical scroll share a word in the characters' RAM. Pen 1
+of a motion object is a shadow: it flips one bit of the playfield's colour. Each of the four
+players has a coin slot, a stick and two buttons; magic is also the start button.
+
+**Vindicators.** Columns 42 to 63 of the characters lie beyond the picture's edge. Each row holds
+commands there, which the video reads a row later: tile bank, scroll, and the line that interrupts.
+Objects of priority 4 and up are not drawn; their pens light or darken what is under them. Each
+player has two sticks, one for each tread, with a trigger and a thumb button.
+
+**Xybots.** A motion object is in front of the playfield when its priority beats the playfield's
+colour number. The stick twists to turn: L1 and R1.
+
+**Toobin'.** The screen stands upright, 384 by 512. The two interrupts are lines of the 68010's
+level: both together are level 3. One of them comes at a line that the program sets.
+
+**Blasteroids.** The picture has 640 pixels a line, with tiles of double width. A RAM of 256 bits
+says for each pair of colours whether the motion object is in front. The 68000 can halt itself to
+the next horizontal blank.
+
+**Rampart.** A bitmap of one byte a pixel, with motion objects over it. The joystick set reads its
+switches where the trackball set has its first counters.
+
+**Food Fight.** The stick is two potentiometers on an ADC0809; the left stick goes to it unchanged.
+The X2212 keeps its four-bit words through a copy the program asks for.
+
+**Atari Tetris.** The controls are on the POKEYs' pot inputs, read all at once through `ALLPOT`. Its
+slapstic (137412-101) is the kind with an 8-bit bus.
+
+## Against MAME 0.289
+
+With MAME's instruction times put into forge's 68010, Gauntlet's RAM is the same as MAME's in every
+frame with three players in the game. What differs with the real times:
+
+- **The 68010.** MAME has no loop mode, leaves the count out of a shift's time, multiplies in 30
+  cycles and clears a word at a long address in 14. The *M68000 User's Manual* (section 9, appendix
+  A) gives loop mode, two cycles for each place of a shift, 40 and 42 cycles, and four bus cycles.
+  cabemu follows the manual, so Gauntlet, Vindicators and Toobin' start a frame or so earlier.
+- **The 6502.** An interrupt that comes during a taken branch within a page is taken one
+  instruction later than after other instructions. MAME takes it at once.
+- **Random numbers.** Vindicators, Klax and Atari Tetris stir theirs while they wait for the
+  vertical blank, so a few cycles change what comes next.
+- **Colours.** MAME colours a whole picture with the colours at its end. Here each line has those of
+  its own time.
