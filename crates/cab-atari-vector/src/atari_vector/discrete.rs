@@ -34,7 +34,12 @@ pub struct Rc {
 impl Rc {
     /// For a resistance of `r` ohms and `c` farads.
     pub fn new(r: f64, c: f64) -> Self {
-        Self { share: charge(r * c, STEP), v: 0.0 }
+        Self::at(r, c, STEP)
+    }
+
+    /// The same for samples of `step` seconds.
+    pub fn at(r: f64, c: f64, step: f64) -> Self {
+        Self { share: charge(r * c, step), v: 0.0 }
     }
 
     /// The low-passed input.

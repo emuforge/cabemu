@@ -9,13 +9,19 @@ use crate::registry::DriverFactory;
 
 pub mod asteroid;
 mod asteroid_sound;
+mod avg;
+pub mod avg_board;
+mod bwidow;
+mod bzone;
 mod discrete;
 mod dvg;
 mod er2055;
+mod mathbox;
 mod mos6502;
 mod pad;
 mod roms;
 mod strokes;
+mod tempest;
 
 /// The picture's size on a 4:3 screen: a full HD screen's height.
 pub const WIDTH: usize = 1440;
@@ -28,11 +34,28 @@ pub const HEIGHT: usize = 1080;
 const TONE: [u8; 256] =
     beam::tone(&[0, 50, 76, 97, 115, 132, 147, 161, 175, 188, 200, 211, 223, 234, 245, 255]);
 
-static DRIVERS: &[DriverFactory] = &[DriverFactory {
-    driver_id: asteroid::DRIVER_ID,
-    family_name: "Atari Digital Vector Generator",
-    create: asteroid::create_driver,
-}];
+static DRIVERS: &[DriverFactory] = &[
+    DriverFactory {
+        driver_id: asteroid::DRIVER_ID,
+        family_name: "Atari Digital Vector Generator",
+        create: asteroid::create_driver,
+    },
+    DriverFactory {
+        driver_id: "atari_tempest",
+        family_name: "Atari Tempest",
+        create: avg_board::create_driver,
+    },
+    DriverFactory {
+        driver_id: "atari_bzone",
+        family_name: "Atari Battlezone",
+        create: avg_board::create_driver,
+    },
+    DriverFactory {
+        driver_id: "atari_bwidow",
+        family_name: "Atari Black Widow",
+        create: avg_board::create_driver,
+    },
+];
 
 /// This family's board drivers.
 #[must_use]
