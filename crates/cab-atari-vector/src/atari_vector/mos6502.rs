@@ -17,6 +17,9 @@ pub trait Side: Bus {
     fn pass(&mut self, cycles: u64);
 }
 
+/// Cycles of a 1.512 MHz processor that the 12.096 MHz boards' watchdogs wait: 256 of the 3 kHz clock.
+pub const WATCHDOG: u64 = 4096 / 8 * 256;
+
 /// Runs `cpu`, which MAME tags `tag`, until `until`.
 pub fn run<S: Side>(tag: &str, cpu: &mut Cpu, side: &mut S, until: u64) {
     if trace::active_for(tag) {

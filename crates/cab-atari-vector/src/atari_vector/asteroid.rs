@@ -9,14 +9,14 @@ use cab_board::{ArcadeDriver, ArcadePad, ControlHint, DriverConfig, FrameInput, 
 use cab_rom::{LoadedRomSet, RomSetDesc};
 use cab_sched::AudioMixer;
 use forge_6502::{Bus, Cpu, Variant};
-use forge_pokey::Pokey;
+use forge_pokey::{Load, Pokey};
 use forge_state::{StateIo, Stateful};
 
 use super::asteroid_sound::{AsteroidSound, LanderSound};
-use super::discrete::RATE;
+use super::discrete::{Coupling, RATE};
 use super::dvg::Dvg;
 use super::er2055::Er2055;
-use super::mos6502::{self, Side};
+use super::mos6502::{self, Side, WATCHDOG};
 use super::pad::{bit, held, left, right};
 use super::{HEIGHT, TONE, WIDTH};
 
@@ -27,6 +27,11 @@ pub const DRIVER_ID: &str = "atari_dvg";
 const NMI_EVERY: u64 = 4096 / 8 * 12;
 /// Master clock cycles in a CPU cycle.
 const MASTER: u64 = 8;
+const CPU_CLOCK: u32 = 1_512_000;
+/// POKEY cycles in one of its samples.
+const POKEY_STEP: u32 = 28;
+/// The POKEY's output on Asteroids Deluxe.
+const POKEY_LOAD: Load = Load::PullUp { ohms: 10_000, picofarads: 15_000, full: 32_768 };
 /// How long the NMI line is held, long enough for the processor to see its edge.
 const NMI_HELD: u64 = 8;
 
@@ -37,16 +42,24 @@ enum Game {
     Lander,
 }
 
+/// Where the boards' dividers stand as the processor comes out of reset, as in MAME.
+const START: u64 = 2;
+/// Bytes of work RAM.
+const RAM: usize = 0x400;
+
 /// What the processor is connected to.
 struct Hw {
     game: Game,
+    /// Cycles since the dividers started.
     cycle: u64,
     /// The next NMI, and whether self-test holds them back.
     nmi_at: u64,
     nmi: bool,
     self_test: bool,
+    /// When the program last held the watchdog off.
+    kicked: u64,
+    /// Work RAM, then vector RAM.
     ram: Vec<u8>,
-    vram: Vec<u8>,
     /// The 32 KiB that the 15 address lines reach, with the ROMs in place.
     rom: Vec<u8>,
     /// The bit of the RAM address that the RAM select line turns over.
@@ -75,7 +88,7 @@ enum Sound {
 impl Hw {
     /// The number of samples due by `cycle`.
     fn samples(cycle: u64) -> u64 {
-        cycle * u64::from(RATE) / 1_512_000
+        cycle * u64::from(RATE) / u64::from(CPU_CLOCK)
     }
 
     /// Plays up to now with the sounds as they are.
@@ -105,7 +118,7 @@ impl Hw {
     fn draw(&mut self) {
         let now = self.cycle * MASTER;
         if self.dvg.busy() {
-            let (vram, rom) = (&self.vram, &self.rom);
+            let (vram, rom) = (&self.ram[RAM..], &self.rom);
             self.dvg.run(now, |a| {
                 let at = usize::from(a & 0x1FFF);
                 if at < 0x800 { vram[at] } else { rom[0x4000 + at] }
@@ -166,6 +179,7 @@ impl Hw {
             (0x3200..=0x323F, Game::Deluxe) => self.earom.write(a, v),
             (0x3200, Game::Asteroids) => self.swap = u16::from(v & 4 != 0) << 8,
             (0x3A00, Game::Deluxe) => self.earom.control(v),
+            (0x3400, _) => self.kicked = self.cycle,
             (0x3600 | 0x3A00 | 0x3C00..=0x3C07 | 0x3E00, _) => self.write_sound(a, v),
             _ => {}
         }
@@ -236,7 +250,7 @@ impl Bus for Hw {
         } else if a < 0x2000 {
             if a < 0x400 || self.game == Game::Lander { self.ram[self.ram_at(a)] } else { 0 }
         } else if a >= 0x4000 {
-            self.vram[usize::from(a - 0x4000)]
+            self.ram[RAM + usize::from(a - 0x4000)]
         } else {
             self.read_io(a)
         };
@@ -254,7 +268,7 @@ impl Bus for Hw {
             }
         } else if (0x4000..0x4800).contains(&a) {
             self.draw();
-            self.vram[usize::from(a - 0x4000)] = value;
+            self.ram[RAM + usize::from(a - 0x4000)] = value;
         } else if a < 0x4000 {
             self.write_io(a, value);
         }
@@ -284,14 +298,14 @@ impl Bus for Hw {
 
 impl Side for Hw {
     fn quiet_until(&self, until: u64) -> u64 {
-        self.nmi_at.min(until)
+        (self.nmi_at - START).min(until)
     }
 
     fn peek(&self, address: u16) -> Option<u8> {
         let a = address & 0x7FFF;
         match a {
             0x4800.. => Some(self.rom[usize::from(a)]),
-            0x4000..0x4800 => Some(self.vram[usize::from(a - 0x4000)]),
+            0x4000..0x4800 => Some(self.ram[RAM + usize::from(a - 0x4000)]),
             0..0x400 => Some(self.ram[self.ram_at(a)]),
             _ => None,
         }
@@ -313,6 +327,7 @@ pub struct AsteroidBoard {
     hw: Hw,
     screen: BeamScreen,
     mixer: AudioMixer,
+    coupling: Coupling,
     frame_cycles: u64,
 }
 
@@ -333,10 +348,13 @@ impl AsteroidBoard {
         let mut rom = roms.require_region("maincpu")?.to_vec();
         rom.resize(0x8000, 0);
         let prom = roms.require_region("dvg")?;
+        // The counters draw 0 to 1023 across and blank the beam outside: the picture is as wide, so
+        // that what leaves the screen is cut at its edge. Down, it holds the text that the games put
+        // just above and below their 768 units of playfield.
         let window = if game == Game::Lander {
-            Window { x: -10, y: 242, w: 1045, h: 801 }
+            Window { x: 0, y: 242, w: 1024, h: 782 }
         } else {
-            Window { x: -10, y: 118, w: 1045, h: 789 }
+            Window { x: 0, y: 122, w: 1024, h: 780 }
         };
         let sheets: &'static [Sheet] = if game == Game::Deluxe { &BLUE } else { &[] };
         let mut board = Self {
@@ -345,17 +363,21 @@ impl AsteroidBoard {
             cpu: Cpu::new(Variant::Nmos),
             hw: Hw {
                 game,
-                cycle: 0,
+                cycle: START,
                 nmi_at: NMI_EVERY,
                 nmi: false,
                 self_test: false,
-                ram: vec![0; 0x400],
-                vram: vec![0; 0x800],
+                kicked: 0,
+                ram: vec![0; RAM + 0x800],
                 rom,
                 swap: 0,
                 dvg: Dvg::new(prom),
                 earom: Er2055::new(0),
-                pokey: (game == Game::Deluxe).then(Pokey::new),
+                pokey: (game == Game::Deluxe).then(|| {
+                    let mut p = Pokey::new();
+                    p.set_output(CPU_CLOCK, POKEY_STEP, POKEY_LOAD);
+                    p
+                }),
                 pokey_at: 0,
                 sound: if game == Game::Lander {
                     Sound::Lander(Box::new(LanderSound::new()))
@@ -373,6 +395,7 @@ impl AsteroidBoard {
             },
             screen: BeamScreen::new(WIDTH, HEIGHT, window, sheets, TONE),
             mixer: AudioMixer::new(RATE),
+            coupling: Coupling::default(),
             frame_cycles: NMI_EVERY * if game == Game::Lander { 6 } else { 4 },
         };
         board.reset();
@@ -401,14 +424,8 @@ impl AsteroidBoard {
             let full = pads[0].has(ArcadePad::BTN1)
                 || pads[0].has(ArcadePad::UP)
                 || pads[0].has(ArcadePad::BTN6);
-            let pulled = if full { 254 } else { u32::from(input.triggers[0][1]) };
-            // The lever moves at a hand's speed.
-            let pulled = (pulled * 254 / 255).min(254) as u8;
-            hw.thrust = if pulled > hw.thrust {
-                hw.thrust.saturating_add(24).min(pulled)
-            } else {
-                hw.thrust.saturating_sub(24).max(pulled)
-            };
+            let pulled = if full { 255 } else { u32::from(input.triggers[0][1]) };
+            hw.thrust = (pulled * 254 / 255) as u8;
             hw.self_test = service;
             return;
         }
@@ -461,16 +478,16 @@ impl ArcadeDriver for AsteroidBoard {
     fn reset(&mut self) {
         let hw = &mut self.hw;
         hw.ram.fill(0);
-        hw.vram.fill(0);
         hw.swap = 0;
-        hw.cycle = 0;
+        hw.cycle = START;
+        hw.kicked = 0;
         (hw.nmi_at, hw.nmi) = (NMI_EVERY, false);
         hw.dvg.reset();
         hw.earom.control(0);
         if let Some(p) = &mut hw.pokey {
             p.reset();
         }
-        hw.pokey_at = 0;
+        hw.pokey_at = START;
         hw.sample = 0;
         hw.sound = match hw.game {
             Game::Lander => Sound::Lander(Box::new(LanderSound::new())),
@@ -493,12 +510,20 @@ impl ArcadeDriver for AsteroidBoard {
         mos6502::run("maincpu", &mut self.cpu, hw, end);
         hw.draw();
         hw.play();
+        if hw.cycle - hw.kicked > WATCHDOG {
+            // The self-test switch stops the NMIs, and this starts the test.
+            hw.kicked = hw.cycle;
+            hw.swap = 0;
+            hw.dvg.reset();
+            self.cpu.reset();
+        }
         hw.pokey_now();
         if render_audio {
             self.mixer.begin_frame(hw.mono.len());
             self.mixer.mix_mono(&hw.mono, 256);
             if let Some(p) = &hw.pokey {
-                self.mixer.mix_resampled_mono(p.audio(), 256);
+                let rate = f64::from(CPU_CLOCK) / f64::from(POKEY_STEP);
+                self.mixer.mix_resampled_mono(self.coupling.pass(p.audio(), rate), 256);
             }
             self.mixer.finish_frame(false);
         }
@@ -528,8 +553,7 @@ impl ArcadeDriver for AsteroidBoard {
     }
 
     fn system_ram(&mut self) -> Option<&mut [u8]> {
-        let n = if self.hw.game == Game::Lander { 0x100 } else { 0x400 };
-        Some(&mut self.hw.ram[..n])
+        Some(&mut self.hw.ram)
     }
 
     fn nvram(&self) -> Option<&[u8]> {
@@ -562,8 +586,8 @@ impl ArcadeDriver for AsteroidBoard {
             hw.nmi_at.state(io);
             hw.nmi.state(io);
             hw.self_test.state(io);
+            hw.kicked.state(io);
             hw.ram.state(io);
-            hw.vram.state(io);
             hw.swap.state(io);
             hw.dvg.state(io);
             hw.earom.state(io);
@@ -578,6 +602,7 @@ impl ArcadeDriver for AsteroidBoard {
             hw.sample.state(io);
             hw.thrust.state(io);
             self.mixer.state(io);
+            self.coupling.state(io);
             self.screen.state(io);
         });
     }

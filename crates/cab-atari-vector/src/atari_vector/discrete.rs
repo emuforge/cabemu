@@ -58,6 +58,34 @@ impl Stateful for Rc {
     }
 }
 
+/// The capacitor between a POKEY's output and the amplifier, which takes its resting level out of
+/// the sound: 10 Hz, as low as keeps every note whole.
+#[derive(Clone, Debug, Default)]
+pub struct Coupling {
+    rest: f64,
+    out: Vec<i16>,
+}
+
+impl Coupling {
+    /// `sound`, of `rate` samples a second, without its resting level.
+    pub fn pass(&mut self, sound: &[i16], rate: f64) -> &[i16] {
+        let share = std::f64::consts::TAU * 10.0 / rate;
+        self.out.clear();
+        self.out.extend(sound.iter().map(|&s| {
+            let s = f64::from(s);
+            self.rest += (s - self.rest) * share;
+            (s - self.rest) as i16
+        }));
+        &self.out
+    }
+}
+
+impl Stateful for Coupling {
+    fn state(&mut self, io: &mut StateIo) {
+        self.rest.state(io);
+    }
+}
+
 /// A first or second order filter (a bilinear transform of the analog one).
 #[derive(Clone, Debug, Default)]
 pub struct Filter {
