@@ -5,12 +5,15 @@ use cab_rom::RomSetDesc;
 use crate::registry::DriverFactory;
 
 pub mod aztarac;
+pub mod cchasm;
 pub mod cinemat;
+mod ctc;
 pub mod g80;
 pub mod omegrace;
 mod overlay;
 mod pad;
 mod psg;
+mod ptm;
 mod sets;
 
 static DRIVERS: &[DriverFactory] = &[
@@ -34,6 +37,11 @@ static DRIVERS: &[DriverFactory] = &[
         family_name: "Aztarac",
         create: aztarac::create_driver,
     },
+    DriverFactory {
+        driver_id: cchasm::DRIVER_ID,
+        family_name: "Cosmic Chasm",
+        create: cchasm::create_driver,
+    },
 ];
 
 /// This family's board drivers.
@@ -45,5 +53,10 @@ pub fn drivers() -> &'static [DriverFactory] {
 /// This family's ROM sets.
 #[must_use]
 pub fn rom_sets() -> Vec<&'static RomSetDesc> {
-    [g80::roms::SETS, cinemat::roms::SETS, &[&omegrace::OMEGRACE, &aztarac::AZTARAC]].concat()
+    [
+        g80::roms::SETS,
+        cinemat::roms::SETS,
+        &[&omegrace::OMEGRACE, &aztarac::AZTARAC, &cchasm::CCHASM],
+    ]
+    .concat()
 }

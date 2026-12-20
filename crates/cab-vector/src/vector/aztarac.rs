@@ -537,7 +537,7 @@ impl ArcadeDriver for Aztarac {
             ("Left stick, D-pad", "fly"),
             ("Right stick, L1, R1, mouse", "turn the turret"),
             ("A or R2", "fire"),
-            ("B or L2", "the second button"),
+            ("B or L2", "scan for enemies"),
         ]
     }
 
