@@ -9,6 +9,7 @@ mod schedule;
 mod smoke;
 mod sound;
 mod sync;
+mod vector;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -739,24 +740,27 @@ fn shot(o: &Opts, g: &str, frames: &[i64]) -> Result<(), String> {
             println!("{g} {f}: no picture");
             continue;
         };
-        let (w, h) = (c.w + 8 + mf.w, c.h.max(mf.h));
-        let mut rgb = vec![255u8; w * h * 3];
-        for (x0, p) in [(0, c), (c.w + 8, mf)] {
-            for y in 0..p.h {
-                let row = &p.rgb[y * p.w * 3..(y + 1) * p.w * 3];
-                rgb[(y * w + x0) * 3..(y * w + x0 + p.w) * 3].copy_from_slice(row);
-            }
-        }
         let path = o.out.join(format!("{g}-{f}.png"));
-        let file = fs::File::create(&path).map_err(|e| e.to_string())?;
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
-        enc.set_color(png::ColorType::Rgb);
-        enc.write_header()
-            .and_then(|mut wr| wr.write_image_data(&rgb))
-            .map_err(|e| e.to_string())?;
+        side_by_side(c, mf, &path)?;
         println!("{}", path.display());
     }
     Ok(())
+}
+
+/// Writes cabemu's picture and MAME's next to each other as a PNG.
+fn side_by_side(c: &mame::Frame, m: &mame::Frame, path: &Path) -> Result<(), String> {
+    let (w, h) = (c.w + 8 + m.w, c.h.max(m.h));
+    let mut rgb = vec![255u8; w * h * 3];
+    for (x0, p) in [(0, c), (c.w + 8, m)] {
+        for y in 0..p.h {
+            let row = &p.rgb[y * p.w * 3..(y + 1) * p.w * 3];
+            rgb[(y * w + x0) * 3..(y * w + x0 + p.w) * 3].copy_from_slice(row);
+        }
+    }
+    let file = fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.write_header().and_then(|mut wr| wr.write_image_data(&rgb)).map_err(|e| e.to_string())
 }
 
 /// The frames whose picture MAME keeps in a run of `total` frames.
@@ -837,7 +841,7 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
                 .collect(),
             ..sp.clone()
         })
-        .filter(|sp| !sp.buttons.is_empty() || sp.axes.is_some())
+        .filter(|sp| !sp.buttons.is_empty() || !sp.pad.is_empty() || sp.axes.is_some())
         .collect();
     let quiet = cab::run(&zip, total, &[], &BTreeSet::new())?;
     r["driver"] = json!(quiet.driver);
@@ -849,7 +853,16 @@ fn game_into(o: &Opts, g: &str, out: &Path, work: &Path, r: &mut Value) -> Resul
         .keys()
         .filter_map(|f| run.frames.get(&(f + offset)).map(|p| (*f, p.clone())))
         .collect();
-    r["pictures"] = pictures::compare(&shots, &m.frames, o.attract, out);
+    r["pictures"] = if vector::screen(&zip, 0).is_some() {
+        let earlier = m
+            .frames
+            .keys()
+            .filter_map(|f| run.frames.get(&(f + offset - 1)).map(|p| (*f, p.clone())))
+            .collect();
+        vector::compare(&shots, &earlier, &m.frames, o.attract, out)
+    } else {
+        pictures::compare(&shots, &m.frames, o.attract, out)
+    };
     r["pictures"]["offset"] = json!(offset);
     r["pictures"]["input_lead"] = json!(lead);
     if let Some(mw) = &m.wav {
@@ -872,8 +885,10 @@ fn ram_sync(
     r: &mut Value,
 ) -> Result<(i64, i64, cab::Run), String> {
     let total = o.attract + o.play;
+    // A vector screen's are compared a frame earlier too.
+    let back = i64::from(vector::screen(zip, 0).is_some());
     let pictures_at = |offset: i64| -> BTreeSet<i64> {
-        m.frames.keys().map(|f| f + offset).filter(|f| *f >= 0).collect()
+        m.frames.keys().flat_map(|f| f + offset - back..=f + offset).filter(|f| *f >= 0).collect()
     };
     let with_inputs = |offset: i64, lead: i64| {
         cab::run(

@@ -13,6 +13,10 @@ pub struct Span {
     /// MAME's analog fields by input token: the port's value for a stick, wheel or pedal, the
     /// change each frame for a dial or trackball.
     pub mame: Vec<(String, i32)>,
+    /// Buttons only cabemu gets, for a board that puts the cabinet's on other ones.
+    pub pad: Vec<&'static str>,
+    /// MAME's digital inputs by token, which only MAME gets.
+    pub keys: Vec<String>,
 }
 
 /// The button names a script may use for both emulators.
@@ -80,24 +84,14 @@ pub fn read(path: &str) -> Result<Vec<Span>, String> {
         if !(1..=4).contains(&player) {
             return Err(bad(format!("player {player} is not 1 to 4")));
         }
-        let mut buttons = Vec::new();
-        for name in span.get("buttons").and_then(serde_json::Value::as_array).into_iter().flatten()
+        let buttons = names(span, "buttons").map_err(&bad)?;
+        let pad = names(span, "cabemu_buttons").map_err(&bad)?;
+        let mut keys = Vec::new();
+        for key in
+            span.get("mame_buttons").and_then(serde_json::Value::as_array).into_iter().flatten()
         {
-            let name = name.as_str().ok_or_else(|| bad("a button is not text".into()))?;
-            let lower = name.to_ascii_lowercase();
-            let canon = match lower.as_str() {
-                "b1" | "button1" => "btn1",
-                "b2" | "button2" => "btn2",
-                "b3" | "button3" => "btn3",
-                "b4" | "button4" => "btn4",
-                "b5" | "button5" => "btn5",
-                "b6" | "button6" => "btn6",
-                "start1" => "start",
-                "coin1" => "coin",
-                other => other,
-            };
-            let known = NAMES.iter().find(|n| **n == canon);
-            buttons.push(*known.ok_or_else(|| bad(format!("button {name} is not fed to MAME")))?);
+            let key = key.as_str().filter(|k| token(k));
+            keys.push(key.ok_or_else(|| bad("\"mame_buttons\" are MAME's tokens".into()))?.into());
         }
         let axes = match span.get("axes") {
             None => None,
@@ -115,7 +109,7 @@ pub fn read(path: &str) -> Result<Vec<Span>, String> {
         for (token, v) in
             span.get("mame").and_then(serde_json::Value::as_object).into_iter().flatten()
         {
-            if !token.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+            if !self::token(token) {
                 return Err(bad(format!("{token} is not a MAME input token")));
             }
             let v = v.as_i64().and_then(|v| i32::try_from(v).ok());
@@ -127,9 +121,45 @@ pub fn read(path: &str) -> Result<Vec<Span>, String> {
             ));
         }
         let (start, end) = (num("start")?, num("end")?);
-        spans.push(Span { start, end, player: player as usize - 1, buttons, axes, mame });
+        spans.push(Span {
+            start,
+            end,
+            player: player as usize - 1,
+            buttons,
+            axes,
+            mame,
+            pad,
+            keys,
+        });
     }
     Ok(spans)
+}
+
+fn token(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The button names in `span`'s list `key`.
+fn names(span: &serde_json::Value, key: &str) -> Result<Vec<&'static str>, String> {
+    let mut out = Vec::new();
+    for name in span.get(key).and_then(serde_json::Value::as_array).into_iter().flatten() {
+        let name = name.as_str().ok_or("a button is not text")?;
+        let lower = name.to_ascii_lowercase();
+        let canon = match lower.as_str() {
+            "b1" | "button1" => "btn1",
+            "b2" | "button2" => "btn2",
+            "b3" | "button3" => "btn3",
+            "b4" | "button4" => "btn4",
+            "b5" | "button5" => "btn5",
+            "b6" | "button6" => "btn6",
+            "start1" => "start",
+            "coin1" => "coin",
+            other => other,
+        };
+        let known = NAMES.iter().find(|n| **n == canon);
+        out.push(*known.ok_or_else(|| format!("button {name} is not fed to MAME"))?);
+    }
+    Ok(out)
 }
 
 /// Whether a button is a trigger, which MAME has no digital input for.
@@ -186,7 +216,7 @@ pub fn bits_at(spans: &[Span], frame: i64) -> [u32; 4] {
     let mut bits = [0; 4];
     for sp in spans {
         if frame >= sp.start && frame < sp.end {
-            for b in &sp.buttons {
+            for b in sp.buttons.iter().chain(&sp.pad) {
                 bits[sp.player & 3] |= match *b {
                     "up" => 1 << 0,
                     "down" => 1 << 1,

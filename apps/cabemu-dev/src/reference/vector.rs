@@ -1,0 +1,259 @@
+//! Games on a vector screen: MAME's bitmap of such a screen is empty, so its snapshots are kept
+//! instead, drawn at cabemu's size and shape, and the comparison looks for each picture's lines
+//! in the other.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::mame::Frame;
+
+/// Pictures past which a run keeps them at half size.
+const MANY: usize = 24;
+
+/// A game's vector screen.
+#[derive(Clone, Debug)]
+pub struct Screen {
+    /// The picture's size, upright, at the size a run keeps.
+    pub w: usize,
+    pub h: usize,
+    /// MAME's tag of the main CPU.
+    cpu: &'static str,
+}
+
+/// The vector screen of the game in `zip`, for a run that keeps `pictures` pictures; `None` for
+/// any other screen.
+pub fn screen(zip: &Path, pictures: usize) -> Option<Screen> {
+    let (set, _) = cabemu_core::identify_file(zip).ok()?;
+    let cpu = include_str!("vector.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(driver, _)| *driver == set.driver_id)?
+        .1;
+    let (w, h) = (set.screen.width as usize, set.screen.height as usize);
+    let (w, h) = if set.screen.orientation.is_vertical() { (h, w) } else { (w, h) };
+    let part = if pictures > MANY { 2 } else { 1 };
+    Some(Screen { w: w / part, h: h / part, cpu })
+}
+
+impl Screen {
+    /// MAME's arguments for a snapshot of this size, with the game's coloured overlay.
+    pub fn args(&self) -> [String; 4] {
+        ["-snapsize".into(), format!("{}x{}", self.w, self.h), "-snapview".into(), "auto".into()]
+    }
+
+    /// `mame.lua` for this game: its snapshots as pictures, and its main CPU.
+    pub fn script(&self, lua: &str) -> String {
+        lua.replace(
+            "local px, w, h = screen:pixels()",
+            "local w, h = manager.machine.video:snapshot_size()\n  \
+             local px = manager.machine.video:snapshot_pixels()",
+        )
+        .replace("tag:match(\":maincpu$\")", &format!("tag:match(\":{}$\")", self.cpu))
+    }
+
+    /// cabemu's picture at this size.
+    pub fn fit(&self, f: Frame) -> Frame {
+        if f.w != self.w * 2 || f.h != self.h * 2 {
+            return f;
+        }
+        let mut rgb = Vec::with_capacity(self.w * self.h * 3);
+        for y in 0..self.h {
+            for x in 0..self.w {
+                for k in 0..3 {
+                    let at = |dx: usize, dy: usize| {
+                        u16::from(f.rgb[((y * 2 + dy) * f.w + x * 2 + dx) * 3 + k])
+                    };
+                    rgb.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8);
+                }
+            }
+        }
+        Frame { w: self.w, h: self.h, rgb }
+    }
+}
+
+/// Light that has to be found in the other picture, of 255.
+const LIT: u8 = 28;
+/// How far from its place a line may be found, in pixels of a picture 540 high.
+const REACH: usize = 1;
+
+/// What one picture has that the other does not: pixels of light looked for, of which nothing is
+/// near in the other, and of which what is near has another colour or is far brighter or darker.
+#[derive(Clone, Copy, Debug, Default)]
+struct Missing {
+    lit: usize,
+    gone: usize,
+    off: usize,
+}
+
+fn missing(a: &Frame, b: &Frame) -> Missing {
+    let mut n = Missing::default();
+    let reach = (REACH * a.h.max(540) / 540) as i64;
+    let peak = |p: &[u8]| p.iter().copied().max().unwrap_or(0);
+    for y in 0..a.h {
+        for x in 0..a.w {
+            let p = &a.rgb[(y * a.w + x) * 3..][..3];
+            let light = peak(p);
+            if light < LIT {
+                continue;
+            }
+            n.lit += 1;
+            let (mut near, mut alike) = (false, false);
+            'find: for dy in -reach..=reach {
+                for dx in -reach..=reach {
+                    let (qx, qy) = (x as i64 + dx, y as i64 + dy);
+                    if qx < 0 || qy < 0 || qx >= b.w as i64 || qy >= b.h as i64 {
+                        continue;
+                    }
+                    let q = &b.rgb[(qy as usize * b.w + qx as usize) * 3..][..3];
+                    let other = peak(q);
+                    if other < LIT / 3 {
+                        continue;
+                    }
+                    near = true;
+                    let (l, o) = (f32::from(light), f32::from(other));
+                    if o >= l / 4.0
+                        && p.iter()
+                            .zip(q)
+                            .all(|(c, d)| (f32::from(*c) / l - f32::from(*d) / o).abs() < 0.3)
+                    {
+                        alike = true;
+                        break 'find;
+                    }
+                }
+            }
+            n.gone += usize::from(!near);
+            n.off += usize::from(near && !alike);
+        }
+    }
+    n
+}
+
+/// (share of the light that is missing from either picture, share that is there in another colour).
+fn distance(c: &Frame, m: &Frame) -> (f64, f64) {
+    if c.w != m.w || c.h != m.h {
+        return (1.0, 0.0);
+    }
+    let (a, b) = (missing(c, m), missing(m, c));
+    let all = (a.lit + b.lit).max(1) as f64;
+    ((a.gone + b.gone) as f64 / all, (a.off + b.off) as f64 / all)
+}
+
+/// Up to this share of the light two pictures are the same: the ends and crossings of lines,
+/// which each draws in its own way.
+const SAME: f64 = 0.004;
+/// Up to this share they are near: a small thing that moved.
+const NEAR: f64 = 0.04;
+
+/// Compares the pictures at each of MAME's frames with cabemu's at the same frame (`cab`) and
+/// at the one before (`earlier`): MAME shows a list when the next one starts, cabemu when it ends.
+/// Keeps up to six pairs as PNG in `out`, the worst of each part of the run.
+pub fn compare(
+    cab: &BTreeMap<i64, Frame>,
+    earlier: &BTreeMap<i64, Frame>,
+    mame: &BTreeMap<i64, Frame>,
+    attract: i64,
+    out: &Path,
+) -> Value {
+    let rows = |from: &BTreeMap<i64, Frame>| -> Vec<(i64, f64, f64)> {
+        mame.iter()
+            .filter_map(|(f, m)| from.get(f).map(|c| (*f, distance(c, m))))
+            .map(|(f, (gone, off))| (f, gone, off))
+            .collect()
+    };
+    let total = |r: &[(i64, f64, f64)]| r.iter().map(|r| (r.1 + r.2).min(0.2)).sum::<f64>();
+    let (now, before) = (rows(cab), rows(earlier));
+    let ahead = total(&before) < total(&now);
+    let (rows, from) = if ahead { (before, earlier) } else { (now, cab) };
+    if rows.is_empty() {
+        return json!({"verdict": "CABEMU_FAILED"});
+    }
+    let state = |r: &(i64, f64, f64)| {
+        if r.1 + r.2 <= SAME {
+            "same"
+        } else if r.1 + r.2 <= NEAR {
+            "near"
+        } else if r.1 <= NEAR {
+            "palette"
+        } else {
+            "different"
+        }
+    };
+    let share = |pred: &dyn Fn(&(i64, f64, f64)) -> bool, part: &dyn Fn(i64) -> bool| {
+        let of: Vec<_> = rows.iter().filter(|r| part(r.0)).collect();
+        let n = of.iter().filter(|r| pred(r)).count();
+        (n as f64 / of.len().max(1) as f64 * 1000.0).round() / 1000.0
+    };
+    let matches = |r: &(i64, f64, f64)| matches!(state(r), "same" | "near");
+    let all = |_: i64| true;
+    let dark = |f: &Frame| f.rgb.iter().all(|&v| v < LIT);
+    let blank = rows.iter().filter(|r| dark(&from[&r.0]) && !dark(&mame[&r.0])).count();
+    let (same, strictly) = (share(&matches, &all), share(&|r| state(r) == "same", &all));
+    let palette = share(&|r| state(r) == "palette", &all);
+    let verdict = if blank >= rows.len().div_ceil(2) {
+        "BLANK"
+    } else if rows.iter().all(|r| r.1 + r.2 == 0.0) {
+        "EXACT"
+    } else if strictly == 1.0 {
+        "SAME"
+    } else if same == 1.0 {
+        "CLOSE"
+    } else if same >= 0.5 {
+        "PARTLY"
+    } else {
+        "DIFFERENT"
+    };
+    // The worst picture of each sixth of the run.
+    for part in rows.chunks(rows.len().div_ceil(6)) {
+        let Some(worst) = part.iter().max_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2))) else {
+            continue;
+        };
+        let path = out.join(format!("cabemu_vs_mame_{:04}.png", worst.0));
+        let _ = super::side_by_side(&from[&worst.0], &mame[&worst.0], &path);
+    }
+    json!({
+        "verdict": verdict,
+        "how": "vector",
+        "frames_ahead": i64::from(ahead),
+        "palette_off": palette > 0.2,
+        "same": same,
+        "strictly_same": strictly,
+        "near": share(&|r| state(r) == "near", &all),
+        "palette": palette,
+        "attract_same": share(&matches, &|f| f < attract),
+        "play_same": share(&matches, &|f| f >= attract),
+        "first_divergence": rows.iter().find(|r| !matches(r)).map(|r| r.0),
+        "checkpoints": rows.iter().map(|r| json!({"frame": r.0, "state": state(r),
+            "pixels": (r.1 * 10000.0).round() / 10000.0,
+            "palette": (r.2 * 10000.0).round() / 10000.0})).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(lines: &[(usize, [u8; 3])]) -> Frame {
+        let (w, h) = (120, 540);
+        let mut rgb = vec![0; w * h * 3];
+        for &(y, colour) in lines {
+            for x in 10..110 {
+                rgb[(y * w + x) * 3..][..3].copy_from_slice(&colour);
+            }
+        }
+        Frame { w, h, rgb }
+    }
+
+    #[test]
+    fn a_line_moved_by_a_pixel_is_found_and_one_moved_by_more_is_not() {
+        let white = [200; 3];
+        let a = picture(&[(50, white), (90, white)]);
+        assert_eq!(distance(&a, &picture(&[(51, white), (90, [90; 3])])), (0.0, 0.0));
+        assert!(distance(&a, &picture(&[(54, white), (90, white)])).0 > 0.4);
+        assert!(distance(&a, &picture(&[(50, white)])).0 > 0.3);
+        let (gone, off) = distance(&a, &picture(&[(50, [200, 0, 0]), (90, white)]));
+        assert!(gone == 0.0 && off > 0.4);
+    }
+}
