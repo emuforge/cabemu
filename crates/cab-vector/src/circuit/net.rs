@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::expr::Expr;
 use super::island::{Bend, Island, Law, OpAmp, Parts, VT};
 use super::logic::{Clock, Gate, Kind, Logic, Pace};
-use super::{Bias, Circuit, Closer, Driver, Formula, Random, Rest, Sense, Stage, Timer};
+use super::{Bias, Circuit, Closer, Driver, Formula, Quick, Random, Rest, Sense, Stage, Timer};
 
 /// A pin that is always low, and one that is always high.
 const LOW: usize = usize::MAX - 1;
@@ -1014,6 +1014,14 @@ pub fn build(text: &str, rate: f64, proms: &[&[u8]]) -> Result<Circuit, String> 
             l
         },
         awake: vec![true; islands.len()],
+        quick: islands
+            .iter()
+            .zip(&timed)
+            .map(|(island, timed)| Quick {
+                sleeps: timed.is_empty() && island.can_sleep(),
+                still: false,
+            })
+            .collect(),
         islands,
         stages,
         formulas,

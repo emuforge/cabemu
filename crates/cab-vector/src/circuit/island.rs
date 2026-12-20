@@ -885,11 +885,10 @@ impl Island {
         self.still = !moved && most < 1e-9 || most == 0.0;
     }
 
-    /// Whether a step changes nothing while nothing outside it does: it is still, and no bias or
-    /// voltage of a bend outside it moves it.
-    #[inline]
-    pub fn sleeps(&self) -> bool {
-        self.still && !self.ota && self.tight == self.parts.bends.len()
+    /// Whether a step can change nothing while nothing outside it does, once it is still: no
+    /// amplifier is among its junctions, and no junction is outside it.
+    pub fn can_sleep(&self) -> bool {
+        !self.ota && self.tight == self.parts.bends.len()
     }
 
     /// The nets outside that drive it.
