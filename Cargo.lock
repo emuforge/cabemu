@@ -189,7 +189,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cab-atari"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "cab-atari-vector"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "cab-board"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-rom",
  "cab-sched",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "cab-capcom"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-cps1",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "cab-classic"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "cab-classic-ext"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-capcom",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "cab-cps1"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "cab-cv1k"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "cab-dataeast"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-cps1",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "cab-deco32"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-dataeast",
@@ -382,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "cab-drivers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-atari",
  "cab-atari-vector",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "cab-early80s"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "cab-eighties"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "cab-gaelco"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-cps1",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "cab-golden"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "cab-golden2"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-early80s",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "cab-igs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-capcom",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "cab-irem-seibu"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "cab-konami"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "cab-m68020"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-cps1",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "cab-metro"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-capcom",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "cab-mid80s"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -666,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "cab-mid90s"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-cps1",
@@ -699,7 +699,7 @@ dependencies = [
 
 [[package]]
 name = "cab-midway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "cab-namco-snk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -743,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "cab-namco32"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "cab-neogeo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "cab-nineties"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-capcom",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "cab-racers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-golden",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "cab-rom"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "forge-disc",
  "forge-zip",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "cab-sched"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-rom",
  "forge-state",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "cab-sega16"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "cab-sh2"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "cab-shmup16"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-capcom",
@@ -925,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "cab-spi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "cab-taito"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-cps1",
@@ -965,7 +965,7 @@ dependencies = [
 
 [[package]]
 name = "cab-v60"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "cab-vector"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-board",
  "cab-rom",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "cabemu"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-rom",
  "cabemu-core",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "cabemu-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-drivers",
  "cab-rom",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "cabemu-dev"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cab-drivers",
  "cab-rom",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "cabemu-lab"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cabemu-core",
  "forge-sweep",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "cabemu-libretro"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cabemu",
  "cabemu-core",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "cabemu-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cabemu",
  "forge-wasm",

@@ -6,7 +6,7 @@ on `main` with a `## <version>` section before cutting a version tag with
 [compatibility database](https://emuforge.org/emulators/cabemu/compatibility/),
 never here.
 
-## Next
+## 0.1.1
 
 437 more games on 14 more groups of boards, so cabemu now has 2,414 parent games in 6,811 ROM sets.
 What each game does is in the [compatibility database](https://emuforge.org/emulators/cabemu/compatibility/).
