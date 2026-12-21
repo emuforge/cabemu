@@ -25,6 +25,11 @@ jobs:
       linux_musl: true
       macos: true
       ios: true
+      # macOS and iOS on two Mac runners at once: one after the other they take over an hour.
+      apple_split: true
       windows: true
+      # A fat link of the Wasm core in one unit needs more memory than a runner has.
+      wasm_lto: thin
+      wasm_codegen_units: 16
     # emuforge's key for the Android app, used for pushes to main and version tags.
     secrets: inherit
