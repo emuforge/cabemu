@@ -35,8 +35,49 @@ use cab_drivers::gun::draw_sight;
 use forge_extra_autofire::{Autofire, apply_macros_consuming};
 use forge_state::{StateIo, Stateful};
 
-/// Magic header for cabemu's combined NVRAM + optional high-score battery payload.
-const SAVE_MAGIC: &[u8; 5] = b"CABS\x01";
+/// Magic header of the battery save: a count, then for each set its name and its [`SavePart`].
+/// Front ends keep one save for a game's parent and clones, and a board may refuse the EEPROM
+/// of another version, so each set reads its own part and keeps the others as they are.
+const SAVE_MAGIC: &[u8; 5] = b"CABS\x02";
+
+/// Magic header of version 1: one [`SavePart`], without the name of the set that wrote it.
+const SAVE_MAGIC_V1: &[u8; 5] = b"CABS\x01";
+
+/// The NVRAM and the high scores of one set, each after its length (`u32`, little-endian).
+struct SavePart<'a> {
+    nvram: &'a [u8],
+    hiscore: &'a [u8],
+}
+
+/// Takes a block after its `u32` length off the front of `data`.
+fn take_block<'a>(data: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let (len, rest) = data.split_first_chunk::<4>()?;
+    let (block, rest) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+    *data = rest;
+    Some(block)
+}
+
+fn put_block(out: &mut Vec<u8>, block: &[u8]) {
+    out.extend_from_slice(&(block.len() as u32).to_le_bytes());
+    out.extend_from_slice(block);
+}
+
+impl<'a> SavePart<'a> {
+    fn read(mut data: &'a [u8]) -> Option<Self> {
+        Some(Self { nvram: take_block(&mut data)?, hiscore: take_block(&mut data)? })
+    }
+}
+
+/// The parts of a version 2 save after its magic: each set's name and its [`SavePart`]'s bytes.
+fn read_parts(data: &[u8]) -> Option<Vec<(String, &[u8])>> {
+    let (&count, mut rest) = data.split_first()?;
+    (0..count)
+        .map(|_| {
+            let name = std::str::from_utf8(take_block(&mut rest)?).ok()?.to_owned();
+            Some((name, take_block(&mut rest)?))
+        })
+        .collect()
+}
 
 /// Number of frames P1 Start must be held for [`ServiceInputMode::HoldStart`] (3 seconds at 60 Hz).
 const HOLD_START_SERVICE_FRAMES: u16 = 180;
@@ -139,6 +180,11 @@ pub struct Console {
     has_prev_pointer: bool,
     triggers: [[u8; 2]; 4],
     save_buf: Vec<u8>,
+    /// The parts of the save that other sets of this game wrote ([`SAVE_MAGIC`]); a version 1
+    /// save that was not used is here without a name.
+    other_saves: Vec<(String, Vec<u8>)>,
+    /// Whether the set brings the NVRAM or EEPROM contents that its board starts with.
+    factory_nvram: bool,
     /// How many light guns the set has (`0` for none).
     guns: usize,
     /// Each player's aim, in the picture the player sees.
@@ -317,6 +363,9 @@ impl Console {
         cab_rom::attach_disks(&mut loaded, disks_of(desc), source)?;
         let driver_cfg = settings.driver_config();
         let driver = cab_drivers::registry::create_driver(&loaded, &driver_cfg)?;
+        let factory_nvram = ["eeprom", "nvram"].iter().any(|name| {
+            loaded.region(name).is_some_and(|r| r.iter().any(|&b| b != 0x00 && b != 0xFF))
+        });
         let load_warnings = loaded.warnings().to_vec();
         let modified = loaded.modified().map(str::to_owned);
         let borrowed = loaded.borrowed().to_vec();
@@ -336,6 +385,8 @@ impl Console {
             has_prev_pointer: false,
             triggers: [[0; 2]; 4],
             save_buf: Vec::new(),
+            other_saves: Vec::new(),
+            factory_nvram,
             guns: 0,
             aims: [GunAim::CENTRE; 4],
             aimed: [true, false, false, false],
@@ -888,12 +939,16 @@ impl Console {
         let nv = nvram.unwrap_or(&[]);
         let hi = hiscore.as_deref().unwrap_or(&[]);
         self.save_buf.clear();
-        self.save_buf.reserve(SAVE_MAGIC.len() + 8 + nv.len() + hi.len());
         self.save_buf.extend_from_slice(SAVE_MAGIC);
-        self.save_buf.extend_from_slice(&(nv.len() as u32).to_le_bytes());
-        self.save_buf.extend_from_slice(nv);
-        self.save_buf.extend_from_slice(&(hi.len() as u32).to_le_bytes());
-        self.save_buf.extend_from_slice(hi);
+        self.save_buf.push(1 + self.other_saves.len() as u8);
+        put_block(&mut self.save_buf, self.driver.rom_set().shortname.as_bytes());
+        self.save_buf.extend_from_slice(&(8 + nv.len() as u32 + hi.len() as u32).to_le_bytes());
+        put_block(&mut self.save_buf, nv);
+        put_block(&mut self.save_buf, hi);
+        for (name, part) in &self.other_saves {
+            put_block(&mut self.save_buf, name.as_bytes());
+            put_block(&mut self.save_buf, part);
+        }
     }
 
     /// Returns the persistent battery/NVRAM (+ optional high-score) save slice, or `None` when disabled.
@@ -902,35 +957,38 @@ impl Console {
         if self.save_buf.is_empty() { None } else { Some(&self.save_buf) }
     }
 
-    /// Restores persistent battery/NVRAM (+ optional high-score) bytes loaded from disk.
+    /// Restores this set's NVRAM (+ optional high scores) from a save on disk, and keeps what
+    /// other sets of the game have there. A version 1 save does not say which set wrote it: a
+    /// set with factory NVRAM starts from that instead.
     pub fn load_battery(&mut self, data: &[u8]) -> bool {
         if let Some(rest) = data.strip_prefix(SAVE_MAGIC) {
-            if rest.len() < 8 {
-                return false;
+            let Some(parts) = read_parts(rest) else { return false };
+            let own = self.driver.rom_set().shortname;
+            let part = match parts.iter().find(|(name, _)| name == own) {
+                Some((_, bytes)) => match SavePart::read(bytes) {
+                    Some(part) => Some(part),
+                    None => return false,
+                },
+                None => None,
+            };
+            self.other_saves = parts
+                .iter()
+                .filter(|(name, _)| name != own)
+                .take(usize::from(u8::MAX) - 1)
+                .map(|(name, bytes)| (name.clone(), bytes.to_vec()))
+                .collect();
+            if let Some(part) = part {
+                self.load_part(&part);
             }
-            let nv_len = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-            let after_nv = 4usize.saturating_add(nv_len);
-            if after_nv + 4 > rest.len() {
-                return false;
-            }
-            let nv_slice = &rest[4..after_nv];
-            let hi_len = u32::from_le_bytes([
-                rest[after_nv],
-                rest[after_nv + 1],
-                rest[after_nv + 2],
-                rest[after_nv + 3],
-            ]) as usize;
-            let hi_start = after_nv + 4;
-            let hi_end = hi_start.saturating_add(hi_len);
-            if hi_end > rest.len() {
-                return false;
-            }
-            let hi_slice = &rest[hi_start..hi_end];
-            if self.settings.save_nvram && !nv_slice.is_empty() {
-                self.driver.load_nvram(nv_slice);
-            }
-            if self.settings.save_hiscores && !hi_slice.is_empty() {
-                self.driver.load_hiscore(hi_slice);
+            self.refresh_save_buf();
+            return true;
+        }
+        if let Some(rest) = data.strip_prefix(SAVE_MAGIC_V1) {
+            let Some(part) = SavePart::read(rest) else { return false };
+            if self.factory_nvram && !part.nvram.is_empty() {
+                self.other_saves = vec![(String::new(), rest.to_vec())];
+            } else {
+                self.load_part(&part);
             }
             self.refresh_save_buf();
             return true;
@@ -942,6 +1000,15 @@ impl Console {
             return true;
         }
         false
+    }
+
+    fn load_part(&mut self, part: &SavePart<'_>) {
+        if self.settings.save_nvram && !part.nvram.is_empty() {
+            self.driver.load_nvram(part.nvram);
+        }
+        if self.settings.save_hiscores && !part.hiscore.is_empty() {
+            self.driver.load_hiscore(part.hiscore);
+        }
     }
 
     /// Serializes the entire machine state into a deterministic `forge-state` byte stream.
@@ -1172,6 +1239,58 @@ mod tests {
         settings.save_hiscores = false;
         c2.set_settings(settings);
         assert!(c2.battery().is_none());
+    }
+
+    /// Splits a version 2 save into its parts, by set.
+    fn parts_of(save: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let parts = read_parts(save.strip_prefix(SAVE_MAGIC).unwrap()).unwrap();
+        parts.into_iter().map(|(name, part)| (name, part.to_vec())).collect()
+    }
+
+    #[test]
+    fn a_save_keeps_each_sets_nvram_apart() {
+        let zip = synthetic_test_zip();
+        let load = || {
+            let settings = CoreSettings { save_nvram: true, ..CoreSettings::default() };
+            Console::load(&zip, Some("cabtest.zip"), &EmptyRomSource, settings).unwrap()
+        };
+        let mut played = load();
+        played.step_frame(&RawInput { buttons: [1 << 11, 0, 0, 0], axes: [[0; 4]; 4] });
+        let own = parts_of(played.battery().unwrap()).remove(0);
+        let fresh = parts_of(load().battery().unwrap()).remove(0);
+        assert_ne!(own.1, fresh.1, "the coin should be in the NVRAM");
+
+        // What another set wrote is not loaded, and is still there after this one saves.
+        let mut save = SAVE_MAGIC.to_vec();
+        save.push(1);
+        put_block(&mut save, b"cabtest_other");
+        put_block(&mut save, &own.1);
+        let mut console = load();
+        assert!(console.load_battery(&save));
+        let other = ("cabtest_other".to_owned(), own.1.clone());
+        assert_eq!(parts_of(console.battery().unwrap()), [fresh.clone(), other.clone()]);
+
+        // With both there, in any order, each set gets its own.
+        save[SAVE_MAGIC.len()] = 2;
+        put_block(&mut save, own.0.as_bytes());
+        put_block(&mut save, &own.1);
+        assert!(console.load_battery(&save));
+        assert_eq!(parts_of(console.battery().unwrap()), [own.clone(), other]);
+
+        // A save that is cut short changes nothing.
+        let before = console.battery().unwrap().to_vec();
+        assert!(!console.load_battery(&save[..save.len() - 1]));
+        assert_eq!(console.battery().unwrap(), before);
+
+        // Version 1 names no set: it is used only where the set has no factory NVRAM.
+        let v1 = [SAVE_MAGIC_V1.as_slice(), &own.1].concat();
+        let mut console = load();
+        assert!(console.load_battery(&v1));
+        assert_eq!(parts_of(console.battery().unwrap()), std::slice::from_ref(&own));
+        let mut console = load();
+        console.factory_nvram = true;
+        assert!(console.load_battery(&v1));
+        assert_eq!(parts_of(console.battery().unwrap()), [fresh, (String::new(), own.1)]);
     }
 
     #[test]

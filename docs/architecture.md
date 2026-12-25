@@ -133,7 +133,7 @@ instruction).
 | Main CPU | Video hardware | Scanline / VBlank interrupts and memory-mapped VRAM/register writes |
 | Main CPU | Sound CPU / audio chips | Command latches catch up sound CPU / audio chips before latch writes |
 | Sound CPU | FM / ADPCM / PSG / DAC | Register writes advance audio chip sample output to the current cycle |
-| Main CPU | NVRAM / EEPROM / EAROM | Serialized into `battery()` (`CABS\x01`) alongside optional high-score RAM |
+| Main CPU | NVRAM / EEPROM / EAROM | Serialized into `battery()` (`CABS\x02`, a part per ROM set) alongside optional high-score RAM |
 | Host input | Board I/O ports | Latched once at frame start before stepping any CPU |
 
 ## ROM sets: what an archive is, and where its ROMs are

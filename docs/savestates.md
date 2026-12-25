@@ -79,8 +79,14 @@ Namco 06xx/51xx/54xx HLE state directly inside `DRVR` v1.
   game is loaded. What a game wrote to a hard disk is: `forge-ata`'s drive keeps it in its own
   `ATA ` section (version 1, inside the board's), every sector that was written.
 - **Battery / NVRAM safety:** Savestates capture live board NVRAM so rewind and
-  slot reloads remain exact, while persistent `.sav` files on disk (`CABS\x01`
+  slot reloads remain exact, while persistent `.sav` files on disk (`CABS\x02`
   format) are only updated when NVRAM or high-score saving is enabled.
+- **One `.sav`, a part per set:** a game's parent and clones share a `.sav`, as they share
+  the game ID, and a board may refuse the EEPROM of another version (*X-Men* reports it as a
+  defective IC). `CABS\x02` therefore holds a count, then for each set its MAME name and its
+  NVRAM and high scores. A set loads its own part and keeps the others unchanged. `CABS\x01`
+  names no set: a set that brings factory NVRAM starts from that, and the old contents
+  stay in the file; the other sets load it.
 
 ## Versioning and compatibility rules
 

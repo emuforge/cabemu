@@ -6,6 +6,13 @@ on `main` with a `## <version>` section before cutting a version tag with
 [compatibility database](https://emuforge.org/emulators/cabemu/compatibility/),
 never here.
 
+## Unreleased
+
+- Each version of a game keeps its own NVRAM and EEPROM. A game's versions shared one save, and
+  *X-Men* for six players stopped at `16B BAD` after another version had been played. Where a
+  set brings its factory settings, saves from 0.1.1 and earlier are not used: operator settings and
+  high scores kept there start afresh.
+
 ## 0.1.1
 
 437 more games on 14 more groups of boards, so cabemu now has 2,414 parent games in 6,811 ROM sets.
