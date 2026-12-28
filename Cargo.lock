@@ -104,6 +104,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 
 [[package]]
+name = "ash"
+version = "0.38.0+1.3.281"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f"
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1481,7 +1487,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-6502"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1489,7 +1495,7 @@ dependencies = [
 [[package]]
 name = "forge-adsp21xx"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1497,12 +1503,13 @@ dependencies = [
 [[package]]
 name = "forge-app"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "android-activity",
  "block2 0.6.2",
  "cpal",
  "forge-disc",
+ "forge-gpu-picture",
  "forge-menu",
  "forge-pulse",
  "forge-state",
@@ -1514,6 +1521,7 @@ dependencies = [
  "jiff",
  "jni 0.21.1",
  "jpeg-encoder",
+ "libc",
  "log",
  "ndk",
  "objc2 0.6.5",
@@ -1522,6 +1530,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-game-controller",
+ "objc2-io-surface",
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit 0.3.2",
@@ -1536,7 +1545,7 @@ dependencies = [
 [[package]]
 name = "forge-arm26"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1544,7 +1553,7 @@ dependencies = [
 [[package]]
 name = "forge-arm7tdmi"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1552,7 +1561,7 @@ dependencies = [
 [[package]]
 name = "forge-ata"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-disc",
  "forge-state",
@@ -1561,7 +1570,7 @@ dependencies = [
 [[package]]
 name = "forge-c"
 version = "0.2.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-app",
  "forge-disc",
@@ -1575,7 +1584,7 @@ dependencies = [
 [[package]]
 name = "forge-deco16"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1583,7 +1592,7 @@ dependencies = [
 [[package]]
 name = "forge-disc"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "chd",
  "crc32fast",
@@ -1594,7 +1603,7 @@ dependencies = [
 [[package]]
 name = "forge-eeprom"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1602,7 +1611,7 @@ dependencies = [
 [[package]]
 name = "forge-es5505"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1610,26 +1619,34 @@ dependencies = [
 [[package]]
 name = "forge-extra-autofire"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 
 [[package]]
 name = "forge-extra-speed"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 
 [[package]]
 name = "forge-firmware"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "serde_json",
  "sha1",
 ]
 
 [[package]]
+name = "forge-gpu-picture"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
+dependencies = [
+ "ash",
+]
+
+[[package]]
 name = "forge-hc55516"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1637,7 +1654,7 @@ dependencies = [
 [[package]]
 name = "forge-hd38880"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1645,7 +1662,7 @@ dependencies = [
 [[package]]
 name = "forge-hd6309"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1653,7 +1670,7 @@ dependencies = [
 [[package]]
 name = "forge-huc6270"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-planar",
  "forge-state",
@@ -1662,7 +1679,7 @@ dependencies = [
 [[package]]
 name = "forge-huc6280"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1670,7 +1687,7 @@ dependencies = [
 [[package]]
 name = "forge-i386"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1678,7 +1695,7 @@ dependencies = [
 [[package]]
 name = "forge-i8080"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1686,7 +1703,7 @@ dependencies = [
 [[package]]
 name = "forge-i960"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1694,7 +1711,7 @@ dependencies = [
 [[package]]
 name = "forge-irem-ga20"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1702,7 +1719,7 @@ dependencies = [
 [[package]]
 name = "forge-konami-snd"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1710,7 +1727,7 @@ dependencies = [
 [[package]]
 name = "forge-lab"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "serde",
  "serde_json",
@@ -1720,7 +1737,7 @@ dependencies = [
 [[package]]
 name = "forge-libretro"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-app",
  "forge-disc",
@@ -1733,7 +1750,7 @@ dependencies = [
 [[package]]
 name = "forge-m37710"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1741,7 +1758,7 @@ dependencies = [
 [[package]]
 name = "forge-m6800"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1749,7 +1766,7 @@ dependencies = [
 [[package]]
 name = "forge-m68000"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1757,7 +1774,7 @@ dependencies = [
 [[package]]
 name = "forge-m68020"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1765,7 +1782,7 @@ dependencies = [
 [[package]]
 name = "forge-m6805"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1773,7 +1790,7 @@ dependencies = [
 [[package]]
 name = "forge-m6809"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1781,7 +1798,7 @@ dependencies = [
 [[package]]
 name = "forge-mb88xx"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1789,7 +1806,7 @@ dependencies = [
 [[package]]
 name = "forge-mcs48"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1797,7 +1814,7 @@ dependencies = [
 [[package]]
 name = "forge-mcs51"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1805,12 +1822,12 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 
 [[package]]
 name = "forge-mips3"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1818,7 +1835,7 @@ dependencies = [
 [[package]]
 name = "forge-mos6522"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1826,7 +1843,7 @@ dependencies = [
 [[package]]
 name = "forge-msm5205"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1834,7 +1851,7 @@ dependencies = [
 [[package]]
 name = "forge-msm5232"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1842,7 +1859,7 @@ dependencies = [
 [[package]]
 name = "forge-multipcm"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1850,7 +1867,7 @@ dependencies = [
 [[package]]
 name = "forge-namco-c140"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1858,7 +1875,7 @@ dependencies = [
 [[package]]
 name = "forge-namco-c352"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1866,7 +1883,7 @@ dependencies = [
 [[package]]
 name = "forge-namco-wsg"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1874,12 +1891,12 @@ dependencies = [
 [[package]]
 name = "forge-ng-bios"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 
 [[package]]
 name = "forge-ng-video"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1887,7 +1904,7 @@ dependencies = [
 [[package]]
 name = "forge-oki6295"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1895,7 +1912,7 @@ dependencies = [
 [[package]]
 name = "forge-opl"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1903,12 +1920,12 @@ dependencies = [
 [[package]]
 name = "forge-opll-patches"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 
 [[package]]
 name = "forge-pgm-bios"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1916,7 +1933,7 @@ dependencies = [
 [[package]]
 name = "forge-pic16c5x"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1924,12 +1941,12 @@ dependencies = [
 [[package]]
 name = "forge-planar"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 
 [[package]]
 name = "forge-pokey"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1937,7 +1954,7 @@ dependencies = [
 [[package]]
 name = "forge-pulse"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "log",
  "pulseaudio",
@@ -1946,7 +1963,7 @@ dependencies = [
 [[package]]
 name = "forge-qsound"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1954,7 +1971,7 @@ dependencies = [
 [[package]]
 name = "forge-r3000"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1962,7 +1979,7 @@ dependencies = [
 [[package]]
 name = "forge-rf5c68"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1970,7 +1987,7 @@ dependencies = [
 [[package]]
 name = "forge-riot"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1978,7 +1995,7 @@ dependencies = [
 [[package]]
 name = "forge-rp2a03"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1986,7 +2003,7 @@ dependencies = [
 [[package]]
 name = "forge-s14001a"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -1994,7 +2011,7 @@ dependencies = [
 [[package]]
 name = "forge-s2650"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2002,7 +2019,7 @@ dependencies = [
 [[package]]
 name = "forge-saa1099"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2010,7 +2027,7 @@ dependencies = [
 [[package]]
 name = "forge-scsi"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-disc",
  "forge-state",
@@ -2019,7 +2036,7 @@ dependencies = [
 [[package]]
 name = "forge-segapcm"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2027,7 +2044,7 @@ dependencies = [
 [[package]]
 name = "forge-sh2"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2035,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "forge-sh3"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2043,7 +2060,7 @@ dependencies = [
 [[package]]
 name = "forge-sn76477"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2051,7 +2068,7 @@ dependencies = [
 [[package]]
 name = "forge-sn76489"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2059,12 +2076,12 @@ dependencies = [
 [[package]]
 name = "forge-state"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 
 [[package]]
 name = "forge-sweep"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-lab",
  "jpeg-encoder",
@@ -2075,7 +2092,7 @@ dependencies = [
 [[package]]
 name = "forge-t11"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2083,7 +2100,7 @@ dependencies = [
 [[package]]
 name = "forge-tlcs90"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2091,7 +2108,7 @@ dependencies = [
 [[package]]
 name = "forge-tms32010"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2099,7 +2116,7 @@ dependencies = [
 [[package]]
 name = "forge-tms320c3x"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2107,7 +2124,7 @@ dependencies = [
 [[package]]
 name = "forge-tms34010"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2115,7 +2132,7 @@ dependencies = [
 [[package]]
 name = "forge-tms5220"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2123,7 +2140,7 @@ dependencies = [
 [[package]]
 name = "forge-tms9900"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2131,7 +2148,7 @@ dependencies = [
 [[package]]
 name = "forge-upd7725"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2139,7 +2156,7 @@ dependencies = [
 [[package]]
 name = "forge-upd7759"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2147,7 +2164,7 @@ dependencies = [
 [[package]]
 name = "forge-upd7810"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2155,7 +2172,7 @@ dependencies = [
 [[package]]
 name = "forge-v30"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2163,7 +2180,7 @@ dependencies = [
 [[package]]
 name = "forge-v60"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2171,7 +2188,7 @@ dependencies = [
 [[package]]
 name = "forge-vlm5030"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2179,7 +2196,7 @@ dependencies = [
 [[package]]
 name = "forge-votrax"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2187,7 +2204,7 @@ dependencies = [
 [[package]]
 name = "forge-wasm"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-app",
  "forge-disc",
@@ -2198,7 +2215,7 @@ dependencies = [
 [[package]]
 name = "forge-wd33c93"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2206,7 +2223,7 @@ dependencies = [
 [[package]]
 name = "forge-x1-010"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2214,7 +2231,7 @@ dependencies = [
 [[package]]
 name = "forge-ym2149"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2222,7 +2239,7 @@ dependencies = [
 [[package]]
 name = "forge-ym2151"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2230,7 +2247,7 @@ dependencies = [
 [[package]]
 name = "forge-ym2203"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
  "forge-ym2149",
@@ -2239,7 +2256,7 @@ dependencies = [
 [[package]]
 name = "forge-ym2413"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2247,7 +2264,7 @@ dependencies = [
 [[package]]
 name = "forge-ym2608"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
  "forge-ym2149",
@@ -2256,7 +2273,7 @@ dependencies = [
 [[package]]
 name = "forge-ym2610"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
  "forge-ym2149",
@@ -2265,7 +2282,7 @@ dependencies = [
 [[package]]
 name = "forge-ym2612"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2273,7 +2290,7 @@ dependencies = [
 [[package]]
 name = "forge-ymf271"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2281,7 +2298,7 @@ dependencies = [
 [[package]]
 name = "forge-ymf278b"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-opl",
  "forge-state",
@@ -2290,7 +2307,7 @@ dependencies = [
 [[package]]
 name = "forge-ymz280b"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2298,7 +2315,7 @@ dependencies = [
 [[package]]
 name = "forge-z80"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2306,7 +2323,7 @@ dependencies = [
 [[package]]
 name = "forge-z8000"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "forge-state",
 ]
@@ -2314,7 +2331,7 @@ dependencies = [
 [[package]]
 name = "forge-zip"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f069d885d1656e991edf713c4f0e34a844e343d0#f069d885d1656e991edf713c4f0e34a844e343d0"
+source = "git+https://github.com/emuforge/forge?rev=b70174f32f262a86980924cce6dbfa5cb117ac57#b70174f32f262a86980924cce6dbfa5cb117ac57"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -3259,6 +3276,7 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+ "objc2-io-surface",
 ]
 
 [[package]]
