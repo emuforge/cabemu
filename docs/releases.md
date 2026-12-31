@@ -6,12 +6,36 @@ on `main` with a `## <version>` section before cutting a version tag with
 [compatibility database](https://emuforge.org/emulators/cabemu/compatibility/),
 never here.
 
-## Unreleased
+## 0.1.2
 
-- Each version of a game keeps its own NVRAM and EEPROM. A game's versions shared one save, and
-  *X-Men* for six players stopped at `16B BAD` after another version had been played. Where a
-  set brings its factory settings, saves from 0.1.1 and earlier are not used: operator settings and
-  high scores kept there start afresh.
+Per-ROM-set NVRAM/EEPROM isolation and shared `forge` platform upgrades across standalone, mobile,
+and WebAssembly builds.
+
+### Core and saves
+
+- **Per-ROM-set NVRAM and EEPROM (`CABS` v2):** Each version of a game keeps its own NVRAM and
+  EEPROM section inside the shared game `.sav` file. Previously a parent and its clones shared one
+  NVRAM blob, causing boards such as *X-Men* (6 Players) to stop at `16B BAD` after another version
+  had been played. Where a set supplies factory NVRAM, saves from 0.1.1 and earlier are not loaded,
+  so operator settings and high scores for those sets start fresh.
+
+### Platform and ecosystem (`forge` `33bd5a5`)
+
+- **Shared mini-frontend pause menu:** Standalone builds use `forge-app`'s shared in-game pause
+  menu with 16 languages matching the OS locale automatically, DPI-aware landscape and portrait
+  layouts, savestate slot cards with thumbnails, and mouse, keyboard, gamepad, and touch
+  navigation.
+- **Cross-platform savestates (`forge-state` / `EMUFORG`):** Updated shared savestate packaging for
+  interoperability across standalone builds, the [emuforge frontend](https://emuforge.org/frontend/),
+  [emuserver](https://emuforge.org/server/), and [wasmemu](https://emuforge.org/web/).
+- **Android ADPF performance hints:** Reports frame timing to Android's Performance Hint Manager
+  for steadier frame pacing on mobile devices.
+- **WebAssembly and `wasmemu`:** Uses `forge`'s shared `emuforge-worker.mjs` runtime with a 180 ms
+  audio latency cap and `wasmemu-ui.wasm` overlay, with automatic `stable` and `nightly` channel
+  publishing to `wasmemu.emuforge.org`.
+- **Verification and documentation:** Added binary smoke checks (`bins`) to `tools/check.sh` and
+  updated repository documentation for the full emuforge ecosystem (`emuforge` frontend,
+  `emuserver` with CHD disc streaming, and `wasmemu`).
 
 ## 0.1.1
 
