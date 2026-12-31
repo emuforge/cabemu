@@ -6,7 +6,7 @@ You need the Rust toolchain named in `rust-toolchain.toml`.
 cargo build --release
 cargo test --workspace
 tools/check.sh          # everything CI runs; run before every push
-tools/check.sh clippy   # run one check: format, clippy, tests, licenses, or markdown
+tools/check.sh clippy   # run one check: format, clippy, tests, bins, licenses, or markdown
 ```
 
 `tools/check.sh` also needs two installed tools:

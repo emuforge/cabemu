@@ -23,8 +23,10 @@ cutting any version tag.
 | Linux (x86-64 / arm64, glibc / musl) | `cabemu` binary + `libcabemu_libretro.so` | Standalone + dual-export libretro / `forge-c` v0.2 |
 | macOS (universal) | `cabemu.app` + `libcabemu_libretro.dylib` | Standalone + dual-export libretro / `forge-c` v0.2 |
 | Windows (x86-64) | `cabemu.exe` + `cabemu_libretro.dll` | Standalone + dual-export libretro / `forge-c` v0.2 |
-| WebAssembly | `cabemu_wasm.wasm` | Zero-import `wasm32-unknown-unknown` core |
-| Integrity & telemetry | `SHA256SUMS`, `ci-report.json` | Build verification and hub/site refresh |
+| Android (arm64) | `cabemu-android-arm64.apk` + `libcabemu_libretro.so` | Standalone APK + `forge-c` v0.2 / libretro core |
+| iOS (arm64) | `cabemu-ios-arm64` framework / dylib | `forge-c` v0.2 core for the [emuforge frontend](https://emuforge.org/frontend/) |
+| WebAssembly | `cabemu_wasm.wasm` | Zero-import `wasm32-unknown-unknown` core published to [wasmemu](https://emuforge.org/web/) (`stable` and `nightly` channels at `wasmemu.emuforge.org`) |
+| Integrity & telemetry | `SHA256SUMS`, `ci-report.json` | Build verification and hub/wasmemu/site refresh |
 
 ## Local release builds
 
@@ -42,4 +44,4 @@ cargo run --manifest-path ../forge/Cargo.toml --bin forge-libretro-check -- targ
 | Workflow | Runs on | Does |
 |---|---|---|
 | `ci.yml` | pull requests, pushes to `main`, version tags | calls `emuforge/forge`'s `emulator.yml` and `emulator-release.yml` |
-| `report.yml` | completion of `ci.yml` | calls `emuforge/forge`'s `build-report.yml` to attach `ci-report.json`, notify Discord, and refresh hub and site |
+| `report.yml` | completion of `ci.yml` | calls `emuforge/forge`'s `build-report.yml` to attach `ci-report.json`, notify Discord, and refresh `hub`, `wasmemu`, and `emuforge.org` |

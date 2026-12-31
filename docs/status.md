@@ -10,7 +10,7 @@ emuforge.org, and never here.
 |---|---|---|
 | ROM loader (`cab-rom`) | done | Sets ranked by the CRC-32 and size of their ROMs, split, merged and non-merged archives in any mix, each ROM found in any archive of the folder, other dumps used with a warning, optional PLD/BIOS skipping, canonical 40-hex parent ID |
 | Scheduler, video, audio (`cab-sched`) | done | Event-driven catch-up scheduler, priority blitter, 0/90/180/270 + TATE transform, stereo mixer and zero-cost-when-off low-pass filter |
-| Core (`cabemu-core`) | done | Stepped core, 15 flat settings, 4-player 6-button + pointer/analog inputs, DIP switches, NVRAM/EEPROM + high-score hooks, versioned `forge-state` savestates |
+| Core (`cabemu-core`) | done | Stepped core, 22 flat settings, 4-player 6-button + pointer/analog inputs, DIP switches, NVRAM/EEPROM + high-score hooks, versioned `forge-state` savestates |
 | Space Invaders (`mw8080bw`) | done | Intel 8080, MB14241 shifter, cellophane color overlay, RST 1/2 interrupts, discrete SFX ([doc](hw/space-invaders.md)) |
 | Pac-Man / Ms. Pac-Man (`pacman`) | done | Z80, tilemap + 8 sprites + color PROMs, 3-voice Namco WSG, Ms. Pac-Man aux ROM banking ([doc](hw/pacman.md)) |
 | Galaxian / Galaga (`galaxian`, `galaga`) | done | Single-Z80 Galaxian and triple-Z80 Galaga, LFSR starfields, Namco WSG, built-in Namco 06xx/51xx/54xx HLE ([doc](hw/galaxian-galaga.md)) |
@@ -59,7 +59,7 @@ emuforge.org, and never here.
 
 | Target | State | Notes |
 |---|---|---|
-| Standalone (`apps/cabemu`) | done | `forge-app` desktop/Android wrapper, 15 flat settings, 4-player 6-button + analog + pointer controls, `CompanionFiles` split-set bridge |
+| Standalone (`apps/cabemu`) | done | `forge-app` desktop/Android wrapper with shared 16-language mini-frontend pause menu, 22 flat settings, 4-player 6-button + analog + pointer controls, `CompanionFiles` split-set and CHD bridge |
 | Dual-export core (`apps/cabemu-libretro`) | done | Exports both `retro_*` and `emuforge_*` (`forge-c` v0.2) with embedded controller SVG, layout TOML, PNG icon, and `identify` |
 | WebAssembly (`apps/cabemu-wasm`) | done | Zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
 | Developer CLI (`apps/cabemu-dev`) | done | `drivers`, `catalog`, `identify`, `run`, `verify`, `core`, `reload`, `disk`, `cps3` (`words`, `disasm`, `watch`), and `--features firmware` (`firmware-id` / `--firmware`) |

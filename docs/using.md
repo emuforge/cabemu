@@ -235,7 +235,28 @@ savestate slots per game live under the standard `forge-app` data directory for
 `cabemu` (overridable with `--data-dir`). See [Savestates](savestates.md) for
 the state format.
 
-## Platform notes and front ends
+## Platform notes and the emuforge ecosystem
 
-cabemu targets desktop Linux, macOS, Windows, mobile, WebAssembly, and front
-ends supporting `forge-c` v0.2 (`emuforge_*`) or libretro (`retro_*`).
+cabemu targets desktop Linux (x86-64 and arm64, glibc and musl), macOS
+(universal), Windows (x86-64), Android (arm64), iOS (arm64 core), and
+WebAssembly (`wasm32-unknown-unknown`).
+
+- **Standalone app:** ships `forge-app`'s shared mini-frontend in-game pause
+  menu (`F1` / `Escape`), automatically matching the OS locale across 16
+  languages, with DPI-aware landscape and portrait layouts, savestate slot cards
+  with thumbnails, and full mouse, keyboard, gamepad, and touch navigation.
+- **[emuforge frontend](https://emuforge.org/frontend/):** multi-system app for
+  Linux, macOS, Windows, Android, and iOS that downloads SHA-256-verified
+  `forge-c` v0.2 cores on demand and shares NVRAM saves and savestates with
+  standalone builds.
+- **[emuserver](https://emuforge.org/server/):** self-hosted personal game
+  library server supporting in-browser play, server streaming, on-demand CHD
+  disc streaming, cross-device save and savestate sync, and pairing with the
+  emuforge app.
+- **[wasmemu](https://emuforge.org/web/):** embeddable WebAssembly player
+  (`<emuforge-player>` and `wasmemu-pack`) serving cabemu's `stable` and
+  `nightly` cores at `wasmemu.emuforge.org` on `forge`'s shared
+  `emuforge-worker.mjs` runtime and `wasmemu-ui.wasm` overlay.
+- **Libretro and `forge-c`:** `libcabemu_libretro` exports both `retro_*` and
+  `emuforge_*` (`forge-c` v0.2) from the same shared library; run
+  `cabemu --install-libretro <cores-dir>` to install the core and `.info` file.

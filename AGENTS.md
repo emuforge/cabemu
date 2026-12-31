@@ -20,8 +20,10 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
   `docs/savestates.md` the savestate layout, `docs/releases.md` the release notes
   for every version tag, and `ROADMAP.md` what comes next. Keep all of `docs/`
   (including `architecture.md` and `hw/*.md`) in sync with the code in the same
-  piece of work, and update `docs/releases.md` on `main` before cutting any
-  release ([documentation](https://github.com/emuforge/harness/blob/main/guides/documentation.md)).
+  piece of work (no HTML, no em dashes, no per-game compatibility counts, verified
+  with `forge-docs check .`), and update `docs/releases.md` on `main` before
+  cutting any release
+  ([documentation](https://github.com/emuforge/harness/blob/main/guides/documentation.md)).
 - `ATTRIBUTION.md` names what this derives from. Nothing is ported before its
   license was checked and it is there. Only audited post-March-2016 MAME files
   (`BSD-3-Clause` or `GPL-2.0-or-later`, zero non-commercial clauses) may be
@@ -227,7 +229,7 @@ Mandatory adaptation rules for non-standard arcade cabinets:
   each board family driver with its `docs/hw/` page, BIOS or firmware replacement,
   apps/lab/packages, playtest fixes, and each optimization pass) once its tests
   pass. Never squash or bundle the build into a single commit.
-- `tools/check.sh` MUST pass before every push. Say which checks ran, and which
-  did not.
+- `tools/check.sh` (format, clippy, tests, bins, licenses, markdown) MUST pass
+  before every push. Say which checks ran, and which did not.
 - Documentation and comments describe what is there, without diaries.
 - No AI attribution lines in commits. No comparison with another project.
